@@ -614,9 +614,9 @@ def test_android_gradle_keeps_distribution_channel_contract():
     assert 'buildConfigField("String", "VKID_CLIENT_ID_SHA256"' in gradle
     assert 'buildConfigField("String", "VKID_CLIENT_SECRET_SHA256"' in gradle
     assert 'configuredValue("EMAIL_PASSWORD_AUTH_ENABLED")' in gradle
-    assert 'distributionChannel == "production" && emailPasswordAuthOverride == true' in gradle
-    assert '"production", "recovery-production" -> false' in gradle
-    assert "else -> emailPasswordAuthOverride ?: false" in gradle
+    assert 'distributionChannel == "production" && emailPasswordAuthOverride == true' not in gradle
+    assert '"recovery-production" -> false' in gradle
+    assert "else -> emailPasswordAuthOverride ?: true" in gradle
 
 
 def test_fresh_android_checkout_defaults_to_production_with_real_oauth():

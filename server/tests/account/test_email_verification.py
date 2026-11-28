@@ -542,11 +542,12 @@ def test_sending_is_limited_per_address_alike_for_known_and_unknown(api):
 
 def test_refused_passwords_do_not_use_up_an_address_limit(api):
     body = {"email": "typo@example.com", "installation_id": str(uuid.uuid4())}
-    for _ in range(12):
-        short = _post(api, "/v1/auth/email/register", body | {"password": "too-short"})
-        assert _outcome(short) == (400, "invalid_registration")
-        reset = _reset_confirm(api, "typo@example.com", "000000", password="too-short")
-        assert _outcome(reset) == (400, "invalid_password")
+    for rejected in ("short7!", "password1"):
+        for _ in range(6):
+            short = _post(api, "/v1/auth/email/register", body | {"password": rejected})
+            assert _outcome(short) == (400, "invalid_registration")
+            reset = _reset_confirm(api, "typo@example.com", "000000", password=rejected)
+            assert _outcome(reset) == (400, "invalid_password")
 
     assert _register(api, "typo@example.com")[0].status_code == 200
     assert _outcome(_reset_confirm(api, "typo@example.com", "000000")) == (400, "invalid_code")

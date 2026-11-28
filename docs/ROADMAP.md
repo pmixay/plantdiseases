@@ -119,17 +119,14 @@ README status section and `docs/assets/per-class.svg` (its numbers are hand-copi
 ## P4 — Product
 
 - [ ] ★ **Ship email/password sign-in (the next auth item).** The account service
-      code is done and **not deployed**: mailed codes, password reset, an encrypted
-      address, and adding email to a Yandex account or Yandex to an email account
-      (`account-server/README.md`). Left:
-      - Yandex Mail is the provider (owner's decision, 2026-11-28) and both privacy
-        policies name it. The owner approved the new deletion wording and the Yandex
-        Mail paragraph on 2026-11-28;
-      - deploy it with the `SMTP_*` settings and migration `0012`
-        (`deploy/production-vds/README.md`);
-      - the app: the code, password reset and add-email screens are on the branch
-        (`e637442`), not in a release. Production builds still reject
-        `EMAIL_PASSWORD_AUTH_ENABLED=true`.
+      is live on production with Yandex Mail, migration `0012`, mailed codes,
+      password reset, encrypted addresses, adding email to a Yandex account or
+      Yandex to an email account, and the 8-character minimum plus 10,000 common
+      passwords check (`account-server/README.md`). Both privacy policies name
+      Yandex Mail and carry the approved deletion wording (2026-11-28). The
+      Android screens are implemented and production builds enable email sign-in
+      by default (can still be disabled with `EMAIL_PASSWORD_AUTH_ENABLED=false`).
+      Left: ship the release APK with email sign-in enabled.
 - [ ] ★ **Check `util/PlantHealth.kt` thresholds against real scan histories.**
       `PlantHealth` turns a plant's scans into the one status the plant header, the
       health card and the room list show. Each scan scores 0 to 100: a healthy

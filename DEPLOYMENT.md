@@ -286,8 +286,9 @@ warning that names the setting, never its value.
 Production sends through Yandex Mail (owner's decision, 2026-11-28), and both
 privacy policies name it. A different provider needs both policies and
 `release-policy-gates.json` changed first. With your own sender domain, set up
-SPF, DKIM and DMARC so codes are not filed as spam. The VDS steps are in
-`deploy/production-vds/README.md`.
+SPF, DKIM and DMARC so codes are not filed as spam. Passwords must be 8 to 128
+characters and not in the local list of 10,000 common passwords. The VDS steps
+are in `deploy/production-vds/README.md`.
 
 ### 4.1 GeoLite2 database (usage geo totals)
 
@@ -634,7 +635,11 @@ any build whose APKs carry a different one.
 The endpoints are fixed in `app/build.gradle.kts`: app `https://pdis.arbuz.lol/`
 and account `https://pdis.arbuz.lol/id/`. Only a local mock-stack build
 overrides them (`-PAPP_API_BASE_URL=… -PACCOUNT_API_BASE_URL=…
--PACCOUNT_REAL_OAUTH=false`). PRO is not offered (a distant-future idea, hidden in the app by
+-PACCOUNT_REAL_OAUTH=false`). Email sign-in is enabled by default for
+production and ordinary builds because the production account service serves it;
+pass `-PEMAIL_PASSWORD_AUTH_ENABLED=false` (or set `EMAIL_PASSWORD_AUTH_ENABLED=false`
+in the environment) to build without email sign-in. Recovery builds keep all
+account flows off. PRO is not offered (a distant-future idea, hidden in the app by
 `ProUi.ENABLED = false`): the RuStore Console app and product IDs are not supplied. Optional VK values are supplied only after VK
 registration; each ID/value pair must be complete or absent.
 

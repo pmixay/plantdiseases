@@ -135,7 +135,7 @@ internal fun emailAuthErrorMessage(
     }
 }
 
-private const val PASSWORD_MIN_LENGTH = 15
+private const val PASSWORD_MIN_LENGTH = 8
 private const val PASSWORD_MAX_LENGTH = 128
 private const val VERIFICATION_CODE_LENGTH = 6
 private const val EMAIL_LOCAL_MAX_LENGTH = 64

@@ -46,13 +46,28 @@ class EmailAuthControllerTest {
         createController(binding, api)
 
         binding.etSignInEmail.setText("gardener@example.com")
-        binding.etSignInPassword.setText("too short pass")
+        binding.etSignInPassword.setText("short7!")
         binding.btnSignInSubmit.performClick()
 
         assertThat(binding.etSignInPassword.text?.toString()).isEmpty()
         assertThat(binding.tilSignInPassword.error?.toString())
             .isEqualTo(themedContext.getString(R.string.account_password_invalid))
         assertThat(api.emailLoginCalls).isEqualTo(0)
+    }
+
+    @Test
+    fun signInAcceptsEightCharacterPassword() = runTest {
+        val api = FakeAccountApi()
+        val repository = newRepository(api)
+        val binding = inflateBinding()
+        createController(binding, api, repository)
+
+        binding.etSignInEmail.setText("gardener@example.com")
+        binding.etSignInPassword.setText("fern8!px")
+        binding.btnSignInSubmit.performClick()
+
+        assertThat(api.emailLoginCalls).isEqualTo(1)
+        assertThat(repository.state.value).isInstanceOf(AuthState.Authenticated::class.java)
     }
 
     @Test

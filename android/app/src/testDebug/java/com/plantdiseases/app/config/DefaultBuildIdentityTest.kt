@@ -9,7 +9,7 @@ class DefaultBuildIdentityTest {
     fun ordinaryDebugBuildUsesRealOauthOnProduction() {
         assertThat(BuildConfig.ACCOUNT_UI_ENABLED).isTrue()
         assertThat(BuildConfig.SYNTHETIC_AUTH_ENABLED).isFalse()
-        assertThat(BuildConfig.EMAIL_PASSWORD_AUTH_ENABLED).isFalse()
+        assertThat(BuildConfig.EMAIL_PASSWORD_AUTH_ENABLED).isTrue()
         assertThat(BuildConfig.YANDEX_OAUTH_CONFIGURED).isTrue()
         assertThat(BuildConfig.VK_OAUTH_CONFIGURED).isFalse()
         assertThat(BuildConfig.APPLICATION_ID).isEqualTo("com.plantdiseases.app")

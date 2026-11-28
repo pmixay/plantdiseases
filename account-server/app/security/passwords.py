@@ -6,21 +6,34 @@ address itself is stored only encrypted (see ``push_crypto.encrypt_email``).
 
 from __future__ import annotations
 
+import functools
 import re
 import secrets
 import threading
 import unicodedata
 from dataclasses import dataclass
+from pathlib import Path
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from argon2.low_level import Type
 
-PASSWORD_MIN_LENGTH = 15
+PASSWORD_MIN_LENGTH = 8
 PASSWORD_MAX_LENGTH = 128
 _PASSWORD_MAX_BYTES = 1024
+_COMMON_PASSWORDS_PATH = Path(__file__).with_name("common_passwords.txt")
 _LOCAL_PART = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+\Z")
 _DOMAIN_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+
+
+@functools.cache
+def _common_passwords() -> frozenset[str]:
+    with _COMMON_PASSWORDS_PATH.open(encoding="utf-8") as handle:
+        return frozenset(
+            cleaned
+            for raw in handle
+            if (cleaned := raw.strip().casefold())
+        )
 
 
 def normalize_email(value: str) -> str:
@@ -57,11 +70,13 @@ def normalize_email(value: str) -> str:
 
 
 def validate_new_password(password: str) -> None:
-    """Apply length-only composition policy without transforming the secret."""
+    """Reject passwords outside length bounds or on the common-password list."""
 
     if not PASSWORD_MIN_LENGTH <= len(password) <= PASSWORD_MAX_LENGTH:
         raise ValueError("invalid password")
     if len(password.encode("utf-8")) > _PASSWORD_MAX_BYTES:
+        raise ValueError("invalid password")
+    if password.casefold() in _common_passwords():
         raise ValueError("invalid password")
 
 
