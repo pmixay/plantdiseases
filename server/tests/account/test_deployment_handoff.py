@@ -524,12 +524,26 @@ def test_privacy_policy_matches_account_release():
     for policy in (privacy, bundled):
         assert "Where the app offers sign-in with an email address and password" in policy
         assert "We then store your email address encrypted" in policy
-        assert "erases any stored email address at once" in policy
-        assert "сразу стирает сохранённый адрес электронной почты" in policy
+        assert "erases the email address stored by the account service at once" in policy
+        assert "сразу стирает адрес электронной почты, сохранённый в сервисе аккаунтов" in policy
     gate_texts = json.loads(RELEASE_POLICY_GATES.read_text(encoding="utf-8"))
     for key in ("disclosure_en", "disclosure_ru"):
         disclosure = gate_texts["deleted_actor_tombstone"][key]
         assert disclosure in privacy and disclosure in bundled, key
+    # The mail provider is named in both copies, in both languages, and the
+    # copies that account deletion cannot reach are disclosed.
+    mail = gate_texts["account_email_provider"]
+    assert mail["provider"] == "Google (Gmail)" and mail["country"] == "United States"
+    assert "Gmail keeps a copy of each sent message" in mail["disclosure_en"]
+    assert "Gmail сохраняет копию каждого отправленного письма" in mail["disclosure_ru"]
+    for key in ("disclosure_en", "disclosure_ru"):
+        assert mail[key] in privacy and mail[key] in bundled, key
+    for policy in (privacy, bundled):
+        assert f'id="{mail["policy_marker_id"]}"' in policy
+        assert '<meta name="plantdiseases-release-policy-schema" content="3">' in policy
+    # An approval always carries its time; a pending text never does.
+    assert mail["status"] in {"pending_approval", "approved"}
+    assert (mail["status"] == "approved") == (mail["approved_at_utc"] is not None)
     assert "Publishing a scan or a forum post requires sign-in" in privacy
     assert "It currently has no automatic expiry" not in privacy
     assert "It is kept for 30 days after deletion and then erased" in privacy
@@ -554,11 +568,12 @@ def test_privacy_policy_matches_account_release():
     assert 'href="mailto:gavel8980@gmail.com"' in privacy
     assert 'data-policy-purpose="privacy-and-deletion"' in privacy
     assert gates == {
-        "schema_version": 2,
+        "schema_version": 3,
         "private_contact": contact,
         "deleted_actor_tombstone": tombstone,
+        "account_email_provider": gates["account_email_provider"],
     }
-    assert '<meta name="plantdiseases-release-policy-schema" content="2">' in privacy
+    assert '<meta name="plantdiseases-release-policy-schema" content="3">' in privacy
     assert 'id="deleted-actor-tombstone-policy"' in privacy
     assert 'data-policy-status="approved"' in privacy
     assert 'data-retention-mode="fixed_days"' in privacy

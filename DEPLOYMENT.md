@@ -279,9 +279,10 @@ warning that names the setting, never its value.
 | `SMTP_FROM` | Sender, such as `PlantDiseases <no-reply@example.com>`. |
 | `SMTP_PASSWORD_FILE` | Absolute path of an owner-only file (no group or other bits) readable by the service user. There is no direct-value form. |
 
-Before turning it on, name the mail provider in both privacy policies if your
-disclosure duties require it, and set up SPF, DKIM and DMARC for the sender
-domain so codes are not filed as spam. The VDS steps are in
+Production sends through Gmail (owner's decision, 2026-11-28), and both privacy
+policies name it. A different provider needs both policies and
+`release-policy-gates.json` changed first. With your own sender domain, set up
+SPF, DKIM and DMARC so codes are not filed as spam. The VDS steps are in
 `deploy/production-vds/README.md`.
 
 ## 5. Running in production
@@ -621,8 +622,9 @@ the next normal release must use versionCode 21 or higher.
 Before a real-provider release the committed privacy policy must carry the
 approved private contact and deleted-actor retention disclosure. The structured
 markers in `privacy.html` must match `deploy/account-beta-test/release-policy-gates.json`
-(schema 2: exact visible `mailto:` or HTTPS contact, matching English/Russian
-tombstone disclosures, an HTTPS decision reference and a UTC approval timestamp);
+(schema 3: exact visible `mailto:` or HTTPS contact, matching English/Russian
+tombstone and account-email-provider disclosures, an HTTPS decision reference
+and a UTC approval timestamp);
 `server/tests/account/test_deployment_handoff.py` checks that consistency in the
 server CI job.
 

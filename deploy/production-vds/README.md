@@ -70,6 +70,15 @@ The code is ready; nothing below has been done on the host. The variables go in 
    chmod 400 /etc/pd-account-prod/mail-secrets/smtp-password
    ```
 
+   **Gmail values:** `SMTP_HOST=smtp.gmail.com`; `SMTP_PORT=587` (STARTTLS) or `465` (TLS); `SMTP_USER` is the full
+   Gmail address, and `SMTP_FROM` uses that address, with a display name if wanted. The secret file holds a Google
+   **app password**, not the account password; creating one needs 2-Step Verification on that account. Paste it without
+   spaces. Gmail caps daily sending, so check Google's current limit for the account type.
+
+   **Sent copies:** Gmail saves every message sent over SMTP in the account's Sent folder, with the member's address,
+   and bounce notices arrive in its inbox. Account deletion does not reach them. The privacy policy says so and offers
+   removal on request: delete a member's messages (and empty the Trash) when asked. Use a mailbox only for this.
+
 2. Add to the env file: `EMAIL_PASSWORD_AUTH_ENABLED=true`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_FROM` and
    `SMTP_PASSWORD_FILE=/run/mail-secrets/smtp-password`. `PROD_MAIL_SECRETS_DIR` is needed only for another directory.
    Check that the host can reach the SMTP port; some providers block outgoing mail ports.

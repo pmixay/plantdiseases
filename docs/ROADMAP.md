@@ -121,14 +121,15 @@ README status section and `docs/assets/per-class.svg` (its numbers are hand-copi
       code is done and **not deployed**: mailed codes, password reset, an encrypted
       address, and adding email to a Yandex account or Yandex to an email account
       (`account-server/README.md`). Left:
-      - choose a mail provider, name it in both privacy policies if required,
-        and approve the new deletion wording in `release-policy-gates.json` (then
-        update its `approved_at_utc`);
+      - Gmail is the provider (owner's decision, 2026-11-28) and both privacy
+        policies name it. Approve the new deletion wording and the Gmail
+        paragraph in `release-policy-gates.json`, then set the paragraph to
+        `approved` and update both `approved_at_utc` values;
       - deploy it with the `SMTP_*` settings and migration `0012`
         (`deploy/production-vds/README.md`);
-      - the app: code entry, password reset and linking screens. Production
-        builds still reject `EMAIL_PASSWORD_AUTH_ENABLED=true`, and the debug
-        mock-stack flow predates the code step.
+      - the app: the code, password reset and add-email screens are on the branch
+        (`e637442`), not in a release. Production builds still reject
+        `EMAIL_PASSWORD_AUTH_ENABLED=true`.
 - [ ] ★ **Check `util/PlantHealth.kt` thresholds against real scan histories.**
       `PlantHealth` turns a plant's scans into the one status the plant header, the
       health card and the room list show. Each scan scores 0 to 100: a healthy

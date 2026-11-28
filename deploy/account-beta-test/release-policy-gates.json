@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "private_contact": {
     "status": "approved",
     "uri": "mailto:gavel8980@gmail.com",
@@ -12,8 +12,17 @@
     "retention_days": 30,
     "legal_basis": null,
     "policy_marker_id": "deleted-actor-tombstone-policy",
-    "disclosure_en": "You can choose Delete account on the account screen after reauthenticating with Yandex ID or your email password. This revokes every session, erases any stored email address at once, deletes operational profile and sign-in credentials, and removes or de-identifies associated community posts and answers. A minimal pseudonymous deleted-actor marker is retained separately in the community and account services so removed material cannot reappear while deletion completes. It is kept for 30 days after deletion and then erased. On-device scans are separate and can be removed in the app or through Android storage controls.",
-    "disclosure_ru": "Вы можете выбрать «Удалить аккаунт» на экране аккаунта после повторного подтверждения через Yandex ID или паролем от почты. Это отзывает все сеансы, сразу стирает сохранённый адрес электронной почты, удаляет рабочие данные профиля и учётные данные входа и удаляет или обезличивает связанные публикации и ответы сообщества. Минимальный псевдонимный маркер удалённого участника сохраняется отдельно в сервисах сообщества и аккаунтов, чтобы удалённые материалы не появились снова, пока удаление завершается. Он хранится 30 дней после удаления и затем стирается. Локальные сканы на устройстве удаляются отдельно средствами приложения или Android.",
+    "disclosure_en": "You can choose Delete account on the account screen after reauthenticating with Yandex ID or your email password. This revokes every session, erases the email address stored by the account service at once, deletes operational profile and sign-in credentials, and removes or de-identifies associated community posts and answers. Copies of account email already sent stay in the operator's Gmail mailbox until they are removed (see External processing and transfers). A minimal pseudonymous deleted-actor marker is retained separately in the community and account services so removed material cannot reappear while deletion completes. It is kept for 30 days after deletion and then erased. On-device scans are separate and can be removed in the app or through Android storage controls.",
+    "disclosure_ru": "Вы можете выбрать «Удалить аккаунт» на экране аккаунта после повторного подтверждения через Yandex ID или паролем от почты. Это отзывает все сеансы, сразу стирает адрес электронной почты, сохранённый в сервисе аккаунтов, удаляет рабочие данные профиля и учётные данные входа и удаляет или обезличивает связанные публикации и ответы сообщества. Копии уже отправленных писем об аккаунте остаются в почтовом ящике Gmail оператора, пока их не удалят (см. «Внешняя обработка и передача данных»). Минимальный псевдонимный маркер удалённого участника сохраняется отдельно в сервисах сообщества и аккаунтов, чтобы удалённые материалы не появились снова, пока удаление завершается. Он хранится 30 дней после удаления и затем стирается. Локальные сканы на устройстве удаляются отдельно средствами приложения или Android.",
     "approved_at_utc": "2026-10-09T12:29:59Z"
+  },
+  "account_email_provider": {
+    "status": "pending_approval",
+    "provider": "Google (Gmail)",
+    "country": "United States",
+    "policy_marker_id": "account-email-provider",
+    "disclosure_en": "<b>Account email through Google's Gmail (United States).</b> Where the app offers sign-in with an email address and password, sign-in codes and related account notices are sent through Google's Gmail service; our server hands them to it over an encrypted connection. Google receives your email address and the message, including the code, and processes them under its own terms and privacy policy. No other account data is sent for this. Gmail keeps a copy of each sent message in the operator's mailbox, and delivery failure notices with the address may stay there too. Deleting your account in the app does not remove these copies; to have them removed, write to us at the address under Contact.",
+    "disclosure_ru": "<b>Письма об аккаунте через Gmail компании Google (США).</b> Если приложение предлагает вход по электронной почте и паролю, коды входа и связанные с аккаунтом уведомления отправляются через сервис Google Gmail; наш сервер передаёт их туда по зашифрованному соединению. Google получает адрес электронной почты и письмо, включая код, и обрабатывает их по своим условиям и политике конфиденциальности. Другие данные аккаунта для этого не передаются. Gmail сохраняет копию каждого отправленного письма в почтовом ящике оператора; там же могут оставаться уведомления о недоставке с этим адресом. Удаление аккаунта в приложении не удаляет эти копии; чтобы удалить их, напишите нам по адресу из раздела «Контакты».",
+    "approved_at_utc": null
   }
 }
