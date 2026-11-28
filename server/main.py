@@ -1804,15 +1804,17 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
             # above, so without this arm the access log simply has no line for
             # the request that failed. Log it as the 500 the client will get
             # (`_unhandled_exception_handler` produces the response), then
-            # re-raise so that handler still runs.
+            # re-raise so that handler still runs. Same shape as the success
+            # line: the route template, never the raw path (it can carry ids)
+            # and never the client IP, which is kept out of every log.
             elapsed = time.time() - start
+            route = request.scope.get("route")
             logger.info(
-                "REQUEST %s %s -> %d (%.3fs) IP=%s",
+                "REQUEST %s %s -> %d (%.3fs)",
                 request.method,
-                request.url.path,
+                getattr(route, "path", "unmatched"),
                 500,
                 elapsed,
-                _client_ip(request),
             )
             raise
         finally:

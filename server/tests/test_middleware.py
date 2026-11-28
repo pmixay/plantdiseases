@@ -280,3 +280,8 @@ def test_unhandled_exception_is_a_logged_json_500_with_a_server_trace_id(
         "REQUEST GET /api/health -> 500" in rec.getMessage()
         for rec in caplog.records
     ), "the failing request produced no access-log line"
+    # The client address never reaches the log, not even for a 500.
+    assert not any(
+        "IP=" in rec.getMessage() or "testclient" in rec.getMessage()
+        for rec in caplog.records
+    )

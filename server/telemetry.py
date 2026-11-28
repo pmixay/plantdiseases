@@ -51,6 +51,7 @@ ALLOWED_KINDS = frozenset(
         "http_error",
         "model_unavailable",
         "invalid_envelope",
+        "quota_denied",
     }
 )
 ALLOWED_FAMILIES = frozenset({"aqua", "gamma", "frontier", "unknown"})
