@@ -147,19 +147,18 @@ def test_care_plan_polish_prompt_echoes_canonical_numbers(tmp_path, monkeypatch)
     assert "red_flags" in system
 
 
-def test_care_plan_polish_rejection_is_counted(tmp_path, monkeypatch):
+def test_care_plan_polish_rejection_is_logged(tmp_path, monkeypatch, caplog):
     """A polish that contradicts the canonical dosages is dropped silently —
-    the user still gets the deterministic summary. Without a counter, a prompt
-    or model regression that fails the guard on every call is indistinguishable
-    from everything working, so /api/metrics tracks the reject ratio."""
+    the user still gets the deterministic summary. The log line is the only
+    sign a prompt or model regression is failing the guard on every call."""
+    import logging
+
     import ai_services as ai
     import care_plan
 
     monkeypatch.setattr(ai, "OPENROUTER_API_KEY", "test-key")
     monkeypatch.setattr(care_plan._CARE_PLAN_DISK, "dir", tmp_path / "care_plan_polish")
     care_plan._CARE_PLAN_CACHE._d.clear()
-    for key in care_plan._care_plan_totals:
-        care_plan._care_plan_totals[key] = 0
 
     def fake_call(system, blocks, max_tokens=None, require_complete=False,
                   reasoning_effort=None, session_id=None, cache_prefix=False):
@@ -169,14 +168,11 @@ def test_care_plan_polish_rejection_is_counted(tmp_path, monkeypatch):
 
     monkeypatch.setattr(ai, "_call_openrouter", fake_call)
 
-    plan = care_plan.generate_care_plan(disease="leaf_spot", species="Ficus",
-                                 light="medium", season="growing")
+    with caplog.at_level(logging.INFO, logger=care_plan.logger.name):
+        plan = care_plan.generate_care_plan(disease="leaf_spot", species="Ficus",
+                                     light="medium", season="growing")
     assert "99" not in plan["summary_md"], "rejected polish must not reach the user"
-    snap = care_plan.care_plan_metrics_snapshot()
-    assert snap["attempts"] == 1
-    assert snap["rejected"] == 1
-    assert snap["accepted"] == 0
-    assert snap["reject_ratio"] == 1.0
+    assert "rejected by the dosage guard" in caplog.text
 
 
 def test_care_plan_unknown_disease_falls_through():

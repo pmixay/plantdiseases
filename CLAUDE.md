@@ -169,7 +169,7 @@ pipeline instance. Preserve: an unknown family string falls back to the default;
 unavailable family answers HTTP 200 `available:false`, not an error. Details: `README.md`.
 
 **Server layout:** `main.py` is the HTTP layer (app, middleware, admission, limiter and quota
-state, metrics, lifespan) and wires the flat modules beside it (`ls server/`). The route
+state, lifespan) and wires the flat modules beside it (`ls server/`). The route
 handlers live in `routes_*.py`, each with its own request models and helpers; each
 `register(router, m)` gets the `main` module and reaches `main`'s state as `m.name` and other
 modules as `m.module.name` at call time — never `from main import …` — so a test's patch is

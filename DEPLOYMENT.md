@@ -130,7 +130,6 @@ Defaults below are the **code** defaults.
 |---|---|---|
 | `require_api_key` | `false` | When true, every non-exempt route needs `X-API-Key:` or `Authorization: Bearer …`. An unknown key is 401 either way. |
 | `api_keys` | `{}` | `{"<key>": {"rate_limit_rps": …, "burst": …, "quota_daily": …}}`. Missing sub-fields inherit the global rate/burst; `quota_daily: 0` = unlimited. Accepted as a dict or a JSON string. |
-| `metrics_snapshot_ttl_seconds` | `5.0` | `/api/metrics` shares its two store aggregates (full-table scans of the training and community databases) between requests for this long. `0` recomputes on every request. |
 | `rate_limit_rps` / `rate_limit_burst` | `2.0` / `20.0` | Per-identity token bucket (`ip:<addr>` or `key:<key>`); over-limit = 429 + `Retry-After`. One user scan fans out into ~8 requests, hence the burst of 20. |
 | `violation_threshold` / `violation_window` / `ban_duration` | `40` / `60.0` / `300.0` | Sustained over-limit requests earn a temporary 403 ban. |
 | `feedback_ip_pepper` | *(empty → generated)* | Peppers the SHA-256 of a client IP before storage. Blank mints a random one persisted as `.ip_hash_pepper` beside the feedback DB — **set it explicitly** to control rotation, share one across replicas, or if the state dir is read-only. Changing it resets the 24 h per-IP write quotas once. |
@@ -332,30 +331,6 @@ sudo systemctl enable --now plantdiseases
 journalctl -u plantdiseases -f
 ```
 
-## 6. Reverse proxy & TLS (nginx + Let's Encrypt)
-
-```nginx
-# /etc/nginx/sites-available/plantdiseases.conf
-server {
-    listen 80;
-    server_name plantdiseases.example.com;
-    return 301 https://$host$request_uri;
-}
-
-# Access log without the install's pseudo-id (a bearer value). App builds that
-# predate the X-User-Pseudo-Id header send it as `?user_pseudo_id=`; $uri
-# drops the query.
-log_format plantdiseases '$remote_addr [$time_local] "$request_method $uri" '
-                         '$status $body_bytes_sent $request_time';
-
-server {
-    listen 443 ssl http2;
-    server_name plantdiseases.example.com;
-    access_log /var/log/nginx/plantdiseases.access.log plantdiseases;
-
-- JSON counters: `GET /api/metrics`
-- Prometheus exposition: `GET /api/metrics/prometheus`
-
 ### 5.1 Community moderation
 
 Shared scans are moderated locally, not through an HTTP admin route. The app
@@ -413,8 +388,27 @@ Staff sign in with Yandex ID in the browser. To turn it on, once:
 The browser reaches the account service at `/id/` on the same host (set
 `admin_panel_account_base_path` if it lives elsewhere). The session stays in
 that browser tab only; Sign out revokes it.
-  (`Content-Type: text/plain; version=0.0.4`)
-- Liveness probe: `GET /api/health` — also used by the container `HEALTHCHECK`.
+
+## 6. Reverse proxy & TLS (nginx + Let's Encrypt)
+
+```nginx
+# /etc/nginx/sites-available/plantdiseases.conf
+server {
+    listen 80;
+    server_name plantdiseases.example.com;
+    return 301 https://$host$request_uri;
+}
+
+# Access log without the install's pseudo-id (a bearer value). App builds that
+# predate the X-User-Pseudo-Id header send it as `?user_pseudo_id=`; $uri
+# drops the query.
+log_format plantdiseases '$remote_addr [$time_local] "$request_method $uri" '
+                         '$status $body_bytes_sent $request_time';
+
+server {
+    listen 443 ssl http2;
+    server_name plantdiseases.example.com;
+    access_log /var/log/nginx/plantdiseases.access.log plantdiseases;
 
     client_max_body_size 15m;          # must exceed max_request_bytes
     proxy_read_timeout   60s;          # must exceed inference_timeout
@@ -473,31 +467,23 @@ header is not being honoured.
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/health` | Liveness. **503 `Pipeline not ready` until the models finish loading**; then 200 with `status`, `version`, `num_classes`, `uptime_seconds`, `total_requests`. |
+| `GET /api/health` | Liveness. **503 `Pipeline not ready` until the models finish loading**; then 200 with `status`, `version`, `num_classes`, `uptime_seconds`. Also the container `HEALTHCHECK`. |
 | `GET /api/capabilities` | Families + availability, model/version metadata, `int8_shipped`. |
-| `GET /api/metrics` | JSON counters. |
-| `GET /api/metrics/prometheus` | `text/plain; version=0.0.4`. |
 
 Rate-limiter exemptions are `/api/health`, `/api/capabilities`, and GET/HEAD on
-`/api/guide/*`, `/api/community/thumb/*`, `/api/aqua/manifest`. **The metrics
-endpoints are not exempt** — they run full-table SQLite aggregates, so they are
-metered like any other route, and they sit behind `require_api_key` when it is
-on. At the default 2 rps a 15 s scrape is nowhere near the bucket; if you
-tighten the limit, give the scraper its own API key.
+`/api/guide/*`, `/api/community/thumb/*`, `/api/aqua/manifest`.
+
+There is no metrics or Prometheus endpoint, and no `/docs`, `/redoc` or
+`/openapi.json`: the API contract is the committed `server/openapi.json`.
+Watch the logs instead (§5): every request is logged with its status and
+duration, and a rejected care-plan polish logs `Care-plan polish rejected by
+the dosage guard` (users still get the deterministic summary, so nothing else
+shows it).
 
 `/api/capabilities` always reports `aqua: available:true` — it describes the
 on-device tier, not server state. To check whether the TFLite model is actually
 hosted, curl `/api/aqua/manifest`, which returns `available:false` when
 `aqua_static_dir` is unprovisioned.
-
-Counters worth alerting on, from `/api/metrics`:
-
-| Counter | Healthy | A bad value means |
-|---|---|---|
-| `prompt_cache.hit_ratio` | somewhat under 1.0, with a small steady `cache_write_tokens_in` | Near `0.0` over real traffic: the shared prefix changed or fell under `min_prefix_tokens`. Check `shared_prefix_tokens_est` still clears it and that nothing volatile crept in ahead of the preamble. |
-| `prompt_cache.enabled` | `true` | Caching was turned off; every call pays full input price. |
-| `ai_doctor.cache_hit_ratio` | same shape, chat only | Chat-specific prefix breakage. |
-| `care_plan_polish.reject_ratio` | near 0 | Climbing after a model/prompt change = the model is drifting off the plan's canonical watering/feeding/NPK numbers and the LLM summary is being silently discarded (users see the deterministic fallback, so nothing else surfaces it). |
 
 ## 8. Android release: signing & FCM
 
@@ -616,8 +602,7 @@ where the app was installed *from* RuStore, not from a sideloaded build.
 - [ ] All storage paths point into the state directory; it is backed up.
 - [ ] `scan_recording_enabled` matches what your privacy policy discloses.
 - [ ] Service runs as a non-root user; you know which commit is deployed.
-- [ ] Logs rotating (`log_dir`) and shipped off-box; Prometheus scraping
-      `/api/metrics/prometheus`.
+- [ ] Logs rotating (`log_dir`) and shipped off-box.
 - [ ] `GET /api/health` returns 200 with `status: "ok"` **through nginx, from
       another machine** (a loopback curl cannot tell you the bind was right).
 - [ ] `GET /api/capabilities`: `gamma` true, `frontier` matches

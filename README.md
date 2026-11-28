@@ -182,8 +182,6 @@ authoritative list.
 |---|---|---|
 | `GET`  | `/api/health`              | Liveness + uptime + class count |
 | `GET`  | `/api/capabilities`        | Per-family availability (aqua / gamma / frontier) **plus** consolidated server version, model architecture, and bilingual class metadata (this folds in the former `/api/version` & `/api/classes`) |
-| `GET`  | `/api/metrics`             | JSON counters (requests, errors, latency) |
-| `GET`  | `/api/metrics/prometheus`  | Prometheus text exposition (v0.0.4) |
 | `POST` | `/api/telemetry/errors` | Consent-gated, errors-only technical reports |
 
 **Diagnosis**

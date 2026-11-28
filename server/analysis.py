@@ -402,7 +402,6 @@ async def analyze_image_admitted(
 ) -> JSONResponse:
     """The body of ``/api/analyze``, run while holding an inference slot."""
     if m.pipeline is None:
-        m._record_error()
         raise HTTPException(status_code=503, detail="Server starting up, try again shortly")
 
     consent_version = (training_consent_version or "").strip().lower()
@@ -450,10 +449,7 @@ async def analyze_image_admitted(
         )
     )
 
-    start_time = time.time()
-
     if not image.content_type or image.content_type not in m.ALLOWED_CONTENT_TYPES:
-        m._record_error()
         logger.warning("Analyze upload type rejected")
         raise HTTPException(
             status_code=400,
@@ -463,10 +459,8 @@ async def analyze_image_admitted(
     try:
         contents = await m._read_upload(image)
     except HTTPException:
-        m._record_error()
         raise
     except Exception as exc:
-        m._record_error()
         logger.warning("Analyze upload read failed")
         raise HTTPException(status_code=400, detail="Could not read uploaded file") from exc
 
@@ -479,18 +473,15 @@ async def analyze_image_admitted(
         # cheap magic-byte check stays inline.
         img = await loop.run_in_executor(None, m._open_image, contents)
     except HTTPException:
-        m._record_error()
         raise
     except Exception as exc:
         # Guard against any non-HTTPException leaking from PIL — return a
         # consistent 400 instead of letting the request crash with 500.
-        m._record_error()
         logger.warning("Analyze image validation failed")
         raise HTTPException(status_code=400, detail="Cannot read image file") from exc
 
     img_w, img_h = img.size
     if img_w > m.MAX_IMAGE_DIMENSION or img_h > m.MAX_IMAGE_DIMENSION:
-        m._record_error()
         logger.warning("Analyze image dimensions rejected")
         raise HTTPException(
             status_code=400,
@@ -498,7 +489,6 @@ async def analyze_image_admitted(
                    f"Maximum dimension: {m.MAX_IMAGE_DIMENSION}px",
         )
     if min(img_w, img_h) < m.MIN_IMAGE_DIMENSION:
-        m._record_error()
         logger.warning("Analyze image dimensions rejected")
         raise HTTPException(
             status_code=400,
@@ -654,7 +644,6 @@ async def analyze_image_admitted(
     except TimeoutError as exc:
         if species_task is not None:
             species_task.cancel()
-        m._record_error()
         logger.error("Inference timed out")
         raise HTTPException(
             status_code=504,
@@ -663,7 +652,6 @@ async def analyze_image_admitted(
     except Exception as exc:
         if species_task is not None:
             species_task.cancel()
-        m._record_error()
         logger.error("Inference failed")
         raise HTTPException(status_code=500, detail="Internal inference error") from exc
     # Inference is done: give the slot back before waiting on PlantNet.
@@ -671,14 +659,7 @@ async def analyze_image_admitted(
 
     class_name = result["class_name"]
     confidence = result["confidence"]
-    abstained, abstention_reason = pipeline_module._derive_abstention(result)
-
-    elapsed = time.time() - start_time
-    metric_class = (
-        f"abstained:{abstention_reason or pipeline_module.ABSTENTION_REASON_UNKNOWN}"
-        if abstained else class_name
-    )
-    m._record_analysis(metric_class, elapsed * 1000)
+    abstained, _abstention_reason = pipeline_module._derive_abstention(result)
 
     logger.info("Analysis completed")
 
@@ -793,25 +774,17 @@ async def identify_admitted(
 ) -> JSONResponse:
     """The body of ``/api/identify``, run while holding an inference slot."""
     if m.pipeline is None:
-        m._record_error()
         raise HTTPException(status_code=503, detail="Server starting up, try again shortly")
     if not image.content_type or image.content_type not in m.ALLOWED_CONTENT_TYPES:
-        m._record_error()
         raise HTTPException(status_code=400, detail="Unsupported image format")
     try:
         contents = await m._read_upload(image)
     except HTTPException:
-        m._record_error()
         raise
     except Exception as exc:
-        m._record_error()
         logger.warning("Identify upload read failed")
         raise HTTPException(status_code=400, detail="Could not read uploaded file") from exc
-    try:
-        m._validate_image_bytes(contents)
-    except HTTPException:
-        m._record_error()
-        raise
+    m._validate_image_bytes(contents)
     organ = (organ or "auto").strip().lower()
     if organ not in ("leaf", "flower", "fruit", "bark", "habit", "auto"):
         organ = "auto"
@@ -825,23 +798,19 @@ async def identify_admitted(
     try:
         img = await loop.run_in_executor(None, m._open_image, contents)
     except HTTPException:
-        m._record_error()
         raise
     except Exception as exc:
-        m._record_error()
         logger.exception("Unexpected error while decoding /api/identify upload: %s", exc)
         raise HTTPException(status_code=400, detail="Cannot read image file") from exc
 
     img_w, img_h = img.size
     if img_w > m.MAX_IMAGE_DIMENSION or img_h > m.MAX_IMAGE_DIMENSION:
-        m._record_error()
         raise HTTPException(
             status_code=400,
             detail=f"Image resolution too large ({img_w}x{img_h}). "
                    f"Maximum dimension: {m.MAX_IMAGE_DIMENSION}px",
         )
     if min(img_w, img_h) < m.MIN_IMAGE_DIMENSION:
-        m._record_error()
         raise HTTPException(
             status_code=400,
             detail=f"Image resolution too small ({img_w}x{img_h}). "
@@ -854,14 +823,12 @@ async def identify_admitted(
             timeout=m.INFERENCE_TIMEOUT,
         )
     except TimeoutError as exc:
-        m._record_error()
         logger.error("NAP filter timed out after %.0fs for /api/identify", m.INFERENCE_TIMEOUT)
         raise HTTPException(
             status_code=504,
             detail=f"Analysis timed out after {int(m.INFERENCE_TIMEOUT)} seconds",
         ) from exc
     except Exception as exc:
-        m._record_error()
         logger.exception("NAP filter crashed for /api/identify: %s", exc)
         raise HTTPException(status_code=500, detail="Internal inference error") from exc
 
@@ -884,10 +851,8 @@ async def identify_admitted(
             lambda: metadata_free_external_jpeg(m, img),
         )
     except HTTPException:
-        m._record_error()
         raise
     except Exception as exc:
-        m._record_error()
         logger.warning("Identify image validation failed")
         raise HTTPException(status_code=400, detail="Cannot read image file") from exc
     cached_result = await loop.run_in_executor(
@@ -913,20 +878,16 @@ async def identify_admitted(
         if plantnet.plantnet_configured():
             await m._authorize_metered_feature(request, feature="plant_identification")
             identification_authorized = True
-    try:
-        result = cached_result
-        if result is None:
-            result = await loop.run_in_executor(
-                m._get_net_executor(),
-                lambda: plantnet.identify_species(
-                    external_image,
-                    organ=organ,
-                    lang=plantnet_lang,
-                ),
-            )
-    except HTTPException:
-        m._record_error()
-        raise
+    result = cached_result
+    if result is None:
+        result = await loop.run_in_executor(
+            m._get_net_executor(),
+            lambda: plantnet.identify_species(
+                external_image,
+                organ=organ,
+                lang=plantnet_lang,
+            ),
+        )
     upstream_attempted = (
         result.get("_upstream_attempted")
         if isinstance(result, dict)

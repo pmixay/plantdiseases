@@ -1,4 +1,4 @@
-"""Service metadata: health, capabilities, metrics, client telemetry.
+"""Service metadata: health, capabilities, client telemetry.
 
 Moved out of ``main.py``. ``register(router, m)`` adds the routes to the
 ``/api`` router and receives the ``main`` module; every handler reaches shared
@@ -14,7 +14,6 @@ import time
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from starlette.responses import Response as StarletteResponse
 
 # Imports work flat (``uvicorn main:app`` from ``server/``) or as ``server.*``.
 try:
@@ -25,13 +24,6 @@ try:
     from . import diseases_data
 except ImportError:
     import diseases_data
-
-
-_PROM_LABEL_ESCAPE = str.maketrans({"\\": r"\\", "\"": r"\"", "\n": r"\n"})
-
-
-def _prom_label(value: str) -> str:
-    return value.translate(_PROM_LABEL_ESCAPE)
 
 
 class TelemetryErrorRequest(BaseModel):
@@ -96,7 +88,7 @@ class TelemetryErrorRequest(BaseModel):
 def register(router: APIRouter, m) -> None:
     @router.get("/health")
     async def health_check():
-        """Health check — server status, uptime, request count."""
+        """Health check — server status and uptime."""
         if m.pipeline is None:
             raise HTTPException(status_code=503, detail="Pipeline not ready")
         uptime = time.time() - m.SERVER_START_TIME if m.SERVER_START_TIME else 0
@@ -105,7 +97,6 @@ def register(router: APIRouter, m) -> None:
             "version": m.app_version.APP_VERSION,
             "num_classes": len(m.pipeline.classifier.CLASS_NAMES),
             "uptime_seconds": round(uptime, 1),
-            "total_requests": m._snapshot_metrics()["total_requests"],
             "account_feature_expected": m.ACCOUNT_FEATURE_EXPECTED,
             "account_auth_configured": bool(
                 getattr(m.account_authenticator, "configured", False)
@@ -208,103 +199,6 @@ def register(router: APIRouter, m) -> None:
             "model": model,
             "classes": classes_list,
         }
-
-
-    @router.get("/metrics")
-    async def metrics():
-        """Operational metrics (JSON). Useful for dashboards and jury demos."""
-        snap = m._snapshot_metrics()
-        uptime = time.time() - m.SERVER_START_TIME if m.SERVER_START_TIME else 0
-        # The two store snapshots run full-table scans, so they come from a
-        # short-lived shared snapshot; the in-process counters above are just
-        # dict reads.
-        training_snapshot, community_snapshot = await m._metrics_store_snapshots()
-        return {
-            "uptime_seconds": round(uptime, 1),
-            **snap,
-            "ai_doctor": m.plant_doctor.chat_metrics_snapshot(),
-            # Across every OpenRouter caller, not just the doctor — the number that
-            # answers "is prompt caching engaging at all" after a model switch.
-            "prompt_cache": m.ai_services.prompt_cache_metrics_snapshot(),
-            "care_plan_polish": m.care_plan.care_plan_metrics_snapshot(),
-            "plantnet": m.plantnet.plantnet_metrics_snapshot(),
-            "training": training_snapshot,
-            "community": community_snapshot,
-        }
-
-
-    @router.get("/metrics/prometheus")
-    async def metrics_prometheus():
-        """Prometheus text exposition (v0.0.4) of the same counters as /api/metrics."""
-        snap = m._snapshot_metrics()
-        plantnet = m.plantnet.plantnet_metrics_snapshot()
-        uptime = time.time() - m.SERVER_START_TIME if m.SERVER_START_TIME else 0
-        version = _prom_label(m.app_version.APP_VERSION)
-
-        lines = [
-            "# HELP plantdiseases_uptime_seconds Seconds since the server started.",
-            "# TYPE plantdiseases_uptime_seconds gauge",
-            f"plantdiseases_uptime_seconds {uptime:.3f}",
-            "# HELP plantdiseases_requests_total Total HTTP requests handled.",
-            "# TYPE plantdiseases_requests_total counter",
-            f"plantdiseases_requests_total {snap['total_requests']}",
-            "# HELP plantdiseases_analyses_total Total successful /api/analyze responses.",
-            "# TYPE plantdiseases_analyses_total counter",
-            f"plantdiseases_analyses_total {snap['total_analyses']}",
-            "# HELP plantdiseases_errors_total Total error responses from /api/analyze.",
-            "# TYPE plantdiseases_errors_total counter",
-            f"plantdiseases_errors_total {snap['total_errors']}",
-            "# HELP plantdiseases_inference_inflight Inference requests holding an admission slot.",
-            "# TYPE plantdiseases_inference_inflight gauge",
-            f"plantdiseases_inference_inflight {snap['inference_inflight']}",
-            "# HELP plantdiseases_inference_busy_rejections_total Inference requests turned away with 503 (server full).",
-            "# TYPE plantdiseases_inference_busy_rejections_total counter",
-            f"plantdiseases_inference_busy_rejections_total {snap['inference_busy_rejections']}",
-            "# HELP plantdiseases_analyze_latency_ms_avg Average analyse latency in milliseconds.",
-            "# TYPE plantdiseases_analyze_latency_ms_avg gauge",
-            f"plantdiseases_analyze_latency_ms_avg {snap['avg_latency_ms']}",
-            "# HELP plantdiseases_build_info Build version label.",
-            "# TYPE plantdiseases_build_info gauge",
-            f'plantdiseases_build_info{{version="{version}"}} 1',
-            "# HELP plantdiseases_class_predictions_total Count of predictions per class.",
-            "# TYPE plantdiseases_class_predictions_total counter",
-        ]
-        for class_name, count in sorted(snap["class_counts"].items()):
-            lines.append(
-                f'plantdiseases_class_predictions_total{{class="{_prom_label(class_name)}"}} {count}'
-            )
-
-        lines.extend(
-            [
-                "# HELP plantdiseases_plantnet_cache_hits_total PlantNet responses served from the local image cache.",
-                "# TYPE plantdiseases_plantnet_cache_hits_total counter",
-                f"plantdiseases_plantnet_cache_hits_total {plantnet['cache_hits_total']}",
-                "# HELP plantdiseases_plantnet_upstream_attempts_total Real PlantNet network attempts after budget authorization.",
-                "# TYPE plantdiseases_plantnet_upstream_attempts_total counter",
-                f"plantdiseases_plantnet_upstream_attempts_total {plantnet['upstream_attempts_total']}",
-                "# HELP plantdiseases_plantnet_upstream_retries_total Real PlantNet retry attempts after a transient failure.",
-                "# TYPE plantdiseases_plantnet_upstream_retries_total counter",
-                f"plantdiseases_plantnet_upstream_retries_total {plantnet['upstream_retries_total']}",
-                "# HELP plantdiseases_plantnet_budget_denials_total Attempts denied by a configured shared ceiling.",
-                "# TYPE plantdiseases_plantnet_budget_denials_total counter",
-                f"plantdiseases_plantnet_budget_denials_total {plantnet['budget_denials_total']}",
-                "# HELP plantdiseases_plantnet_budget_unavailable_total Attempts denied because the shared authority was unavailable.",
-                "# TYPE plantdiseases_plantnet_budget_unavailable_total counter",
-                f"plantdiseases_plantnet_budget_unavailable_total {plantnet['budget_unavailable_total']}",
-                "# HELP plantdiseases_plantnet_reserved_cost_micros_total Marginal-cost exposure reserved by this process.",
-                "# TYPE plantdiseases_plantnet_reserved_cost_micros_total counter",
-                f"plantdiseases_plantnet_reserved_cost_micros_total {plantnet['reserved_cost_micros_total']}",
-                "# HELP plantdiseases_plantnet_daily_cost_exposure_micros Latest shared UTC-day marginal-cost exposure observed.",
-                "# TYPE plantdiseases_plantnet_daily_cost_exposure_micros gauge",
-                f"plantdiseases_plantnet_daily_cost_exposure_micros {plantnet['daily_cost_exposure_micros']}",
-            ]
-        )
-
-        body = "\n".join(lines) + "\n"
-        return StarletteResponse(
-            content=body,
-            media_type="text/plain; version=0.0.4; charset=utf-8",
-        )
 
 
     @router.post("/telemetry/errors")

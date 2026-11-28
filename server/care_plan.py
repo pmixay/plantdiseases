@@ -13,7 +13,6 @@ import datetime as _dt
 import json
 import logging
 import re
-import threading
 
 try:
     from . import ai_services
@@ -312,33 +311,6 @@ Use ONLY facts present in the JSON: copy every interval, dosage, NPK ratio, temp
 and percentage exactly as written. Output the bullets and nothing else - no heading, no
 intro line, no closing remark."""
 
-# Polish outcome counters for /api/metrics. A polish that drifts off the
-# canonical dosages is dropped SILENTLY (the user still gets the deterministic
-# summary), so without a counter a model or prompt change that starts failing
-# the dosage guard on every call looks exactly like everything working. This is
-# the one direct quality signal we have on care-plan prose: watch `rejected`
-# against `accepted`.
-_care_plan_totals = {"attempts": 0, "accepted": 0, "rejected": 0, "failed": 0}
-_care_plan_lock = threading.Lock()
-
-
-def care_plan_metrics_snapshot() -> dict:
-    """Read-only snapshot of care-plan polish outcomes for /api/metrics.
-
-    ``rejected`` counts polishes the model returned but the canonical-dosage
-    guard refused (the plan's own numbers were contradicted); ``failed`` counts
-    calls that never produced text at all (API error / truncation). Both fall
-    back to the deterministic summary, so neither is user-visible directly.
-    """
-    with _care_plan_lock:
-        attempts = _care_plan_totals["attempts"]
-        rejected = _care_plan_totals["rejected"]
-        return {
-            **_care_plan_totals,
-            "reject_ratio": round(rejected / attempts, 4) if attempts else 0.0,
-        }
-
-
 def _polish_plan_with_llm(plan: dict, locale: str, *, cached_only: bool = False) -> dict:
     """Optional LLM polish step. Returns the plan with a friendly
     Markdown summary attached, or the input plan unchanged on failure.
@@ -405,8 +377,6 @@ def _polish_plan_with_llm(plan: dict, locale: str, *, cached_only: bool = False)
     # per-plan value ahead of every stable rule behind it — a guaranteed miss.
     system = ai_services._system_prompt(_CARE_PLAN_POLISH_TASK, canonical_hint, locale_hint)
     user_blocks = [{"role": "user", "content": json.dumps(plan, ensure_ascii=False)}]
-    with _care_plan_lock:
-        _care_plan_totals["attempts"] += 1
     try:
         # Also uncached upstream: short prompt, and identical plans are already
         # served from _CARE_PLAN_CACHE / _CARE_PLAN_DISK before we get here.
@@ -419,14 +389,12 @@ def _polish_plan_with_llm(plan: dict, locale: str, *, cached_only: bool = False)
             _CARE_PLAN_CACHE.put(cache_key, polish)
             _CARE_PLAN_DISK.put(cache_key, polish)
             plan = {**plan, "summary_md": polish}
-            with _care_plan_lock:
-                _care_plan_totals["accepted"] += 1
-        else:
-            with _care_plan_lock:
-                _care_plan_totals["rejected"] += 1
+        elif polish:
+            # Dropped silently for the user (the deterministic summary stays),
+            # so the log is the only sign a model or prompt change has started
+            # contradicting the plan's own numbers.
+            logger.info("Care-plan polish rejected by the dosage guard")
     except Exception:  # noqa: BLE001 - provider response details stay private
-        with _care_plan_lock:
-            _care_plan_totals["failed"] += 1
         logger.info("Care-plan polish skipped")
     return plan
 

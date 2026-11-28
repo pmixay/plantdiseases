@@ -127,9 +127,9 @@ def test_analyze_rate_limit_returns_429_with_retry_after(rate_limited_client, pn
 
 
 def test_gzip_middleware_compresses_large_responses(client):
-    """`/openapi.json` is tens of KB of JSON. GZip should kick in for
-    clients that advertise Accept-Encoding: gzip."""
-    r = client.get("/openapi.json", headers={"Accept-Encoding": "gzip"})
+    """`/api/capabilities` carries the whole class table, well over 1 KB.
+    GZip should kick in for clients that advertise Accept-Encoding: gzip."""
+    r = client.get("/api/capabilities", headers={"Accept-Encoding": "gzip"})
     assert r.status_code == 200
     # TestClient transparently decompresses, but the response headers
     # still carry Content-Encoding: gzip when the middleware was active.
@@ -198,46 +198,6 @@ def test_body_over_global_cap_gets_413_on_any_route(client):
     assert "too large" in r.json()["detail"].lower()
 
 
-def test_metrics_endpoints_are_rate_limited(rate_limited_client):
-    """/api/metrics* used to be exempt from the limiter while being the most
-    expensive unauthenticated request in the API (full-table SQLite
-    aggregates on the event loop). Exempting it made it a free amplifier."""
-    first = rate_limited_client.get("/api/metrics")
-    assert first.status_code == 200, first.text
-    # The `rate_limited_client` fixture runs a one-token bucket.
-    statuses = [rate_limited_client.get("/api/metrics").status_code for _ in range(3)]
-    assert 429 in statuses, f"metrics never throttled: {statuses}"
-
-
-def test_metrics_store_aggregates_are_shared_within_the_ttl(client, monkeypatch):
-    """Each /api/metrics used to re-run the full-table scans behind its
-    ``training`` and ``community`` blocks. Inside the TTL they are computed
-    once; the in-process counters beside them stay live."""
-    import community
-    import main as server_main
-
-    scans = {"community": 0}
-
-    def _counting_snapshot():
-        scans["community"] += 1
-        return {"scans": scans["community"]}
-
-    monkeypatch.setattr(community, "stats_snapshot", _counting_snapshot)
-    monkeypatch.setattr(server_main, "_metrics_store_snapshot", None)
-    monkeypatch.setattr(server_main, "METRICS_SNAPSHOT_TTL_SECONDS", 60.0)
-
-    first = client.get("/api/metrics").json()
-    second = client.get("/api/metrics").json()
-    assert scans["community"] == 1
-    assert first["community"] == second["community"] == {"scans": 1}
-    # The request counter is not part of the snapshot.
-    assert second["total_requests"] > first["total_requests"]
-
-    # TTL 0 turns the snapshot off: every request scans again.
-    monkeypatch.setattr(server_main, "METRICS_SNAPSHOT_TTL_SECONDS", 0.0)
-    assert client.get("/api/metrics").json()["community"] == {"scans": 2}
-
-
 def test_client_supplied_trace_id_is_ignored(client):
     """A caller-selected ID must not become an undeclared stable correlate."""
     # Non-ASCII is omitted deliberately: the HTTP client refuses to encode it,
@@ -260,8 +220,8 @@ def test_client_supplied_trace_id_is_ignored(client):
 # ── Unhandled exceptions ──────────────────────────────────────────────
 # Before `_unhandled_exception_handler` existed, an exception escaping a
 # handler was answered by Starlette's ServerErrorMiddleware: plain-text
-# "Internal Server Error", no X-Trace-ID, no access-log line and no error
-# metric — the one request an operator most needs to find had nothing to
+# "Internal Server Error", no X-Trace-ID and no access-log line — the one
+# request an operator most needs to find had nothing to
 # grep for. These pin the replacement.
 
 def _client_swallowing_server_errors():
@@ -278,27 +238,27 @@ def _client_swallowing_server_errors():
     return TestClient(server_main.app, raise_server_exceptions=False)
 
 
-def test_unhandled_exception_is_a_logged_counted_json_500_with_a_server_trace_id(
+def test_unhandled_exception_is_a_logged_json_500_with_a_server_trace_id(
     monkeypatch, caplog,
 ):
     """One failing handler, every promise the 500 path makes: the shared JSON
     error shape, a server-minted trace id (with or without a client one), no
-    leaked exception text, an error-counter increment and an access-log line."""
+    leaked exception text and an access-log line."""
     import logging
 
-    import community
     import main as server_main
 
-    def _boom():
-        raise RuntimeError("store exploded")
-
-    before = server_main._snapshot_metrics()["total_errors"]
-    monkeypatch.setattr(community, "stats_snapshot", _boom)
+    class _ExplodingPipeline:
+        @property
+        def classifier(self):
+            raise RuntimeError("store exploded")
 
     with caplog.at_level(logging.INFO, logger="plantdiseases"):
         with _client_swallowing_server_errors() as c:
-            r = c.get("/api/metrics", headers={"X-Trace-ID": "trace-abc_123"})
-            bare = c.get("/api/metrics")
+            # After startup: the lifespan installs the test pipeline itself.
+            monkeypatch.setattr(server_main, "pipeline", _ExplodingPipeline())
+            r = c.get("/api/health", headers={"X-Trace-ID": "trace-abc_123"})
+            bare = c.get("/api/health")
 
     assert r.status_code == 500
     # The same JSON {"detail": ...} shape every other error on this API uses.
@@ -316,8 +276,7 @@ def test_unhandled_exception_is_a_logged_counted_json_500_with_a_server_trace_id
     assert bare.status_code == 500
     assert bare.headers.get("X-Trace-ID")
 
-    assert server_main._snapshot_metrics()["total_errors"] == before + 2
     assert any(
-        "REQUEST GET /api/metrics -> 500" in rec.getMessage()
+        "REQUEST GET /api/health -> 500" in rec.getMessage()
         for rec in caplog.records
     ), "the failing request produced no access-log line"

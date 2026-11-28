@@ -9,7 +9,7 @@
     "/api/health": {
       "get": {
         "summary": "Health Check",
-        "description": "Health check — server status, uptime, request count.",
+        "description": "Health check — server status and uptime.",
         "operationId": "health_check_api_health_get",
         "responses": {
           "200": {
@@ -28,40 +28,6 @@
         "summary": "Capabilities",
         "description": "Model-family availability for the scan-screen picker.\n\nThe client calls this once when opening the picker to decide which\ntiers to offer. It greys out / blocks any family reported unavailable —\nnotably ``frontier`` when ``FRONTIER_ENABLED`` is false or its bundle\nfailed to load. ``aqua`` is always offered because it runs on-device\n(its real capability depends on the app shipping the tflite student).\nTolerates a not-yet-ready pipeline so the app can call it during boot.",
         "operationId": "capabilities_api_capabilities_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/metrics": {
-      "get": {
-        "summary": "Metrics",
-        "description": "Operational metrics (JSON). Useful for dashboards and jury demos.",
-        "operationId": "metrics_api_metrics_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/metrics/prometheus": {
-      "get": {
-        "summary": "Metrics Prometheus",
-        "description": "Prometheus text exposition (v0.0.4) of the same counters as /api/metrics.",
-        "operationId": "metrics_prometheus_api_metrics_prometheus_get",
         "responses": {
           "200": {
             "description": "Successful Response",

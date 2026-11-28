@@ -1120,7 +1120,6 @@ class _DailyQuota:
         self._day = ""
         self._counts: dict[str, int] = {}
         self._full_logged = False
-        self.rejections = 0
 
     def try_consume(self, key: str) -> bool:
         if self.limit <= 0:
@@ -1133,7 +1132,6 @@ class _DailyQuota:
                 self._full_logged = False
             used = self._counts.get(key, 0)
             if used >= self.limit:
-                self.rejections += 1
                 return False
             if used == 0 and len(self._counts) >= self.max_keys:
                 if not self._full_logged:
@@ -1151,7 +1149,6 @@ class _DailyQuota:
             self._day = ""
             self._counts.clear()
             self._full_logged = False
-            self.rejections = 0
 
 
 _analyze_quota = _DailyQuota("analyze", ANALYZE_DAILY_QUOTA)
@@ -1277,19 +1274,17 @@ INFER_BUSY_RETRY_AFTER_SECONDS = config.get_int("INFER_BUSY_RETRY_AFTER_SECONDS"
 _admission_lock = threading.Lock()
 _inference_inflight = 0
 _inference_inflight_by_ip: dict[str, int] = {}
-_inference_busy_rejections = 0
 
 
 def _try_admit_inference(client_ip: str) -> bool:
     """Claim an inference slot for ``client_ip``; False when either cap is full."""
-    global _inference_inflight, _inference_busy_rejections
+    global _inference_inflight
     with _admission_lock:
         per_ip = _inference_inflight_by_ip.get(client_ip, 0)
         if (
             (INFER_MAX_INFLIGHT > 0 and _inference_inflight >= INFER_MAX_INFLIGHT)
             or (INFER_MAX_INFLIGHT_PER_IP > 0 and per_ip >= INFER_MAX_INFLIGHT_PER_IP)
         ):
-            _inference_busy_rejections += 1
             return False
         _inference_inflight += 1
         _inference_inflight_by_ip[client_ip] = per_ip + 1
@@ -1348,81 +1343,8 @@ async def _inference_slot(request: Request):
         slot.release()
 
 
-# ── Thread-safe server metrics ──────────────────────────────────────
+# Set by the lifespan; /api/health reports uptime from it.
 SERVER_START_TIME: float = 0.0
-_metrics_lock = threading.Lock()
-_total_requests = 0
-_total_analyses = 0
-_total_errors = 0
-_latency_sum_ms = 0.0
-_latency_count = 0
-_class_counts: dict[str, int] = {}
-
-
-def _record_request() -> None:
-    global _total_requests
-    with _metrics_lock:
-        _total_requests += 1
-
-
-def _record_analysis(class_name: str, elapsed_ms: float) -> None:
-    global _total_analyses, _latency_sum_ms, _latency_count
-    with _metrics_lock:
-        _total_analyses += 1
-        _latency_sum_ms += elapsed_ms
-        _latency_count += 1
-        _class_counts[class_name] = _class_counts.get(class_name, 0) + 1
-
-
-def _record_error() -> None:
-    global _total_errors
-    with _metrics_lock:
-        _total_errors += 1
-
-
-# /api/metrics also reports two store aggregates, each several full-table
-# COUNT(*) scans over the training and community databases. They move slowly and
-# a dashboard or scraper has no use for them fresher than its own interval, so
-# requests inside the TTL share one snapshot instead of each re-scanning the
-# tables. 0 disables the cache.
-METRICS_SNAPSHOT_TTL_SECONDS = max(0.0, config.get_float("METRICS_SNAPSHOT_TTL_SECONDS", 5.0))
-_metrics_store_snapshot: tuple[float, dict, dict] | None = None
-
-
-async def _metrics_store_snapshots() -> tuple[dict, dict]:
-    """``(training, community)`` aggregates for /api/metrics, at most
-    ``METRICS_SNAPSHOT_TTL_SECONDS`` old.
-
-    No lock: two requests that both find the snapshot stale each recompute it,
-    which costs what every request cost before and cannot corrupt anything —
-    the last writer simply wins.
-    """
-    global _metrics_store_snapshot
-    ttl = METRICS_SNAPSHOT_TTL_SECONDS
-    cached = _metrics_store_snapshot
-    if ttl > 0 and cached is not None and time.monotonic() - cached[0] < ttl:
-        return cached[1], cached[2]
-    # Blocking sqlite3, so both hop to a worker thread.
-    loop = asyncio.get_running_loop()
-    training = await loop.run_in_executor(None, training_store.training_counts)
-    community_stats = await loop.run_in_executor(None, community.stats_snapshot)
-    _metrics_store_snapshot = (time.monotonic(), training, community_stats)
-    return training, community_stats
-
-
-def _snapshot_metrics() -> dict:
-    with _metrics_lock:
-        avg = _latency_sum_ms / _latency_count if _latency_count else 0.0
-        return {
-            "total_requests": _total_requests,
-            "total_analyses": _total_analyses,
-            "total_errors": _total_errors,
-            "avg_latency_ms": round(avg, 1),
-            "class_counts": dict(_class_counts),
-            "inference_inflight": _inference_inflight,
-            "inference_busy_rejections": _inference_busy_rejections,
-            "daily_quota_rejections": {q.name: q.rejections for q in _DAILY_QUOTAS},
-        }
 
 
 pipeline: pipeline_module.PlantDiseasePipeline | synthetic_pipeline.SyntheticPipeline | None = None
@@ -1548,14 +1470,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # Health and metadata are free: both are O(1) reads of in-memory
         # state, and a client that cannot poll /api/health cannot tell "server
         # down" from "you are throttled".
-        #
-        # /api/metrics* is NOT on this list any more. Those two handlers run
-        # full-table SQLite aggregates (feedback_counts, community_stats) on
-        # the event loop, so an exemption made the single most expensive
-        # unauthenticated request in the API also the only unmetered one — a
-        # free amplifier, one cheap GET to many table scans. They are ordinary
-        # rate-limited endpoints now; at the default 2 req/s a Prometheus
-        # scrape every 15 s is nowhere near the bucket.
         path = request.url.path
         if path in ("/api/health", "/api/capabilities"):
             return await call_next(request)
@@ -1853,7 +1767,6 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
         # backed by the scope dict and survives — so that handler can stamp
         # the SAME trace id on the 500 that this log line carries.
         request.state.trace_id = trace_id
-        _record_request()
         start = time.time()
         try:
             response: StarletteResponse = await call_next(request)
@@ -2043,6 +1956,11 @@ app = FastAPI(
     version=app_version.APP_VERSION,
     root_path=APP_ROOT_PATH,
     lifespan=lifespan,
+    # No public API browser or schema: the committed openapi.json is the
+    # contract (tools/export_openapi.py builds it from app.openapi()).
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
 
 
@@ -2053,10 +1971,9 @@ async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSON
     Without this, an exception escaping a handler is turned into a response by
     Starlette's ServerErrorMiddleware: a bare text/plain "Internal Server
     Error" with NO ``X-Trace-ID`` header (that is only set on the success path
-    in :class:`RequestLoggingMiddleware`) and no metrics increment — so the one
-    request the operator most needs to find is the one with nothing to grep
-    for. Here we count it, log it with a traceback under the request's trace
-    id, and hand back the same JSON ``{"detail": ...}`` shape every other error
+    in :class:`RequestLoggingMiddleware`) — so the one request the operator
+    most needs to find is the one with nothing to grep for. Here we log it
+    with a traceback under the request's trace id, and hand back the same JSON ``{"detail": ...}`` shape every other error
     on this API uses, carrying the trace id the access log line also shows.
 
     The handler runs OUTSIDE every middleware added below, so ``request_id_var``
@@ -2073,7 +1990,6 @@ async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSON
     Starlette re-raises after this returns, so uvicorn still logs the traceback
     and ``TestClient(raise_server_exceptions=True)`` still surfaces it in tests.
     """
-    _record_error()
     # Server-minted only: RequestLoggingMiddleware deliberately ignores any
     # client-supplied trace id, so this must not reintroduce one via headers.
     trace_id = getattr(request.state, "trace_id", "") or uuid.uuid4().hex

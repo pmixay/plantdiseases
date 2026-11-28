@@ -246,7 +246,7 @@ class _LRU:
             while len(self._d) > self.maxsize:
                 self._d.popitem(last=False)
 
-    def __len__(self) -> int:  # for /api/metrics
+    def __len__(self) -> int:
         with self._lock:
             return len(self._d)
 
@@ -498,8 +498,8 @@ def _estimate_tokens(text: str) -> int:
     per token, while the punctuation, snake_case identifiers and Cyrillic in
     these prompts all tokenise DENSER than that. So this under-counts, and a
     prompt that clears PROMPT_CACHE_MIN_PREFIX_TOKENS by this estimate clears
-    it for real. Used for the metrics readout and the preamble-size test — never
-    for anything the provider bills on.
+    it for real. Used only by the preamble-size test, never for anything the
+    provider bills on.
     """
     return len(text) // 4
 
@@ -542,58 +542,6 @@ def _prompt_subject(scientific_name: str) -> str:
         return ""
     collapsed = " ".join(scientific_name.split())
     return "".join(ch for ch in collapsed if ch.isprintable())[:120].strip()
-
-
-# Deployment-wide prompt-cache accounting, across every surface that calls
-# OpenRouter — not just the chat doctor. `plant_doctor._chat_totals` still tracks the
-# doctor on its own (its budget caps are per-session), but the question an
-# operator actually asks after a model switch is "is caching engaging AT ALL",
-# and that is only answerable across all four callers: the species screens and
-# the care-plan polish share the same house preamble and the same cache entry.
-_prompt_cache_totals = {
-    "requests": 0, "tokens_in": 0, "cached_tokens_in": 0, "cache_write_tokens_in": 0,
-}
-_prompt_cache_lock = threading.Lock()
-
-
-def _record_prompt_cache_usage(tokens_in: int, cache_stats: dict) -> None:
-    """Fold one completed OpenRouter call into the deployment-wide totals."""
-    with _prompt_cache_lock:
-        _prompt_cache_totals["requests"] += 1
-        _prompt_cache_totals["tokens_in"] += tokens_in
-        _prompt_cache_totals["cached_tokens_in"] += cache_stats["cached_tokens"]
-        _prompt_cache_totals["cache_write_tokens_in"] += cache_stats["cache_write_tokens"]
-
-
-def prompt_cache_metrics_snapshot() -> dict:
-    """Read-only prompt-cache counters for /api/metrics, across all callers.
-
-    ``cached_tokens_in`` / ``cache_write_tokens_in`` are subsets of
-    ``tokens_in``: the input tokens the provider served from (and wrote to) its
-    cache. ``hit_ratio`` is the share served from cache.
-
-    Reading it: a ratio near 0.0 over a non-trivial request count means caching
-    is not engaging — on gpt-5.6 that is almost always a prefix under
-    PROMPT_CACHE_MIN_PREFIX_TOKENS, a prefix that changed (an edit to
-    `_HOUSE_PREAMBLE`, or a per-request value that crept ahead of it), or a
-    model/provider that doesn't cache. A ratio that sits just under 1.0 with a
-    small steady ``cache_write_tokens_in`` is the healthy shape: the tail of
-    each request is new, everything ahead of it is a read.
-    """
-    with _prompt_cache_lock:
-        tokens_in = _prompt_cache_totals["tokens_in"]
-        cached_in = _prompt_cache_totals["cached_tokens_in"]
-        return {
-            "enabled": OPENROUTER_PROMPT_CACHING,
-            "model": OPENROUTER_MODEL,
-            "requests": _prompt_cache_totals["requests"],
-            "tokens_in": tokens_in,
-            "cached_tokens_in": cached_in,
-            "cache_write_tokens_in": _prompt_cache_totals["cache_write_tokens_in"],
-            "hit_ratio": round(cached_in / tokens_in, 4) if tokens_in else 0.0,
-            "min_prefix_tokens": PROMPT_CACHE_MIN_PREFIX_TOKENS,
-            "shared_prefix_tokens_est": _estimate_tokens(_HOUSE_PREAMBLE),
-        }
 
 
 _OPENROUTER_TRANSIENT_STATUSES = frozenset({408, 425, 429, 500, 502, 503, 504})
@@ -857,10 +805,6 @@ def _call_openrouter(
             "cached_tokens": _int_or_zero(details.get("cached_tokens")),
             "cache_write_tokens": _int_or_zero(details.get("cache_write_tokens")),
         }
-        # Recorded here rather than at the call sites: this is the one place
-        # every OpenRouter request passes through, so the deployment-wide hit
-        # ratio can't drift out of date when a new caller forgets to count.
-        _record_prompt_cache_usage(tin, cache_stats)
         if require_complete and finish_reason == "length":
             # Hit max_tokens mid-answer. Returning the partial would cache/serve a
             # reply cut off mid-word (truncated JSON parses as empty; a truncated

@@ -789,32 +789,6 @@ def daily_write_count_for_ip_hash(ip_hash: str | None) -> int:
     return int(row[0]) if row else 0
 
 
-def stats_snapshot() -> dict:
-    init_db()
-    now = int(time.time())
-    day_ago = now - 86_400
-    week_ago = now - 7 * 86_400
-    with _connect() as conn:
-        total = conn.execute("SELECT COUNT(*) FROM community_scans").fetchone()[0]
-        last_24h = conn.execute(
-            "SELECT COUNT(*) FROM community_scans WHERE created_at >= ?",
-            (day_ago,),
-        ).fetchone()[0]
-        last_7d = conn.execute(
-            "SELECT COUNT(*) FROM community_scans WHERE created_at >= ?",
-            (week_ago,),
-        ).fetchone()[0]
-        region_count = conn.execute(
-            "SELECT COUNT(DISTINCT region) FROM community_scans"
-        ).fetchone()[0]
-    return {
-        "total": int(total),
-        "last_24h": int(last_24h),
-        "last_7d": int(last_7d),
-        "regions": int(region_count),
-    }
-
-
 __all__ = [
     "COMMUNITY_DB_PATH",
     "COMMUNITY_THUMB_DIR",
@@ -822,5 +796,4 @@ __all__ = [
     "init_db",
     "public_scan_token",
     "resolve_scan_token",
-    "stats_snapshot",
 ]

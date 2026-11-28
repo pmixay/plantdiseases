@@ -113,15 +113,6 @@ class _ChatSession:
 
 _chat_sessions: dict[str, _ChatSession] = {}
 _chat_lock = threading.Lock()
-# Server-wide totals for the abuse log / Prometheus.
-_chat_totals = {
-    "requests": 0, "rejected": 0, "tokens_in": 0, "tokens_out": 0,
-    # Prompt-cache accounting. Both are subsets of tokens_in: cached tokens
-    # were read from the provider's cache (billed at a fraction of input
-    # price), cache_write tokens were stored into it (billed at or slightly
-    # above input price, once, and amortised by later reads).
-    "cached_tokens_in": 0, "cache_write_tokens_in": 0,
-}
 
 
 def _gc_chat_sessions(now: float) -> None:
@@ -254,7 +245,6 @@ def chat_reply(
             sess = _ChatSession(session_id)
             _chat_sessions[session_id] = sess
         if sess.turn_count >= CHAT_SESSION_TURN_CAP:
-            _chat_totals["rejected"] += 1
             return {
                 "available": False,
                 "reply": "",
@@ -262,7 +252,6 @@ def chat_reply(
                 "turn_cap": CHAT_SESSION_TURN_CAP,
             }
         if sess.tokens_in + sess.tokens_out >= CHAT_SESSION_TOKEN_CAP:
-            _chat_totals["rejected"] += 1
             return {
                 "available": False,
                 "reply": "",
@@ -303,14 +292,6 @@ def chat_reply(
         sess.tokens_out += tout
         sess.turn_count += 1
         sess.last_active = time.time()
-        _chat_totals["requests"] += 1
-        _chat_totals["tokens_in"] += tin
-        _chat_totals["tokens_out"] += tout
-        # Subsets of tokens_in, tracked separately so /api/metrics can show
-        # what share of input is actually being served from cache — the only
-        # way to tell whether prompt caching is working against a given model.
-        _chat_totals["cached_tokens_in"] += cache_stats["cached_tokens"]
-        _chat_totals["cache_write_tokens_in"] += cache_stats["cache_write_tokens"]
         # Snapshot session counters inside the lock — another concurrent
         # turn for the same session_id would otherwise mutate them
         # between the increment and the response build.
@@ -339,29 +320,3 @@ def chat_reply(
             "tokens_remaining": budget_left_tokens,
         },
     }
-
-
-def chat_metrics_snapshot() -> dict:
-    """Read-only snapshot of cross-session chat counters for /api/metrics.
-
-    ``cached_tokens_in`` / ``cache_write_tokens_in`` are subsets of
-    ``tokens_in``; ``cache_hit_ratio`` is the share of input tokens served from
-    the provider's prompt cache. These count the DOCTOR only — see
-    ``prompt_cache_metrics_snapshot`` for the same figures across every
-    OpenRouter caller, which is the number to read when asking whether caching
-    is engaging at all.
-    """
-    with _chat_lock:
-        tokens_in = _chat_totals["tokens_in"]
-        cached_in = _chat_totals["cached_tokens_in"]
-        return {
-            "active_sessions": len(_chat_sessions),
-            "requests": _chat_totals["requests"],
-            "rejected": _chat_totals["rejected"],
-            "tokens_in": tokens_in,
-            "tokens_out": _chat_totals["tokens_out"],
-            "prompt_caching": ai_services.OPENROUTER_PROMPT_CACHING,
-            "cached_tokens_in": cached_in,
-            "cache_write_tokens_in": _chat_totals["cache_write_tokens_in"],
-            "cache_hit_ratio": round(cached_in / tokens_in, 4) if tokens_in else 0.0,
-        }

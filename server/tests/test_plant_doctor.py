@@ -70,30 +70,6 @@ def test_chat_system_prompt_keeps_volatile_context_behind_the_prefix():
     assert len(shared) > len(ai._HOUSE_PREAMBLE)
 
 
-def test_chat_metrics_snapshot_reports_cache_hit_ratio():
-    """The hit ratio is how an operator tells caching is working at all — a
-    ratio pinned at 0.0 over real traffic means the model/provider isn't
-    caching, or the prefix is under its minimum."""
-    import plant_doctor
-
-    plant_doctor._chat_totals.update({
-        "requests": 4, "rejected": 0, "tokens_in": 2000, "tokens_out": 100,
-        "cached_tokens_in": 1500, "cache_write_tokens_in": 500,
-    })
-    try:
-        snap = plant_doctor.chat_metrics_snapshot()
-        assert snap["cached_tokens_in"] == 1500
-        assert snap["cache_hit_ratio"] == 0.75
-    finally:
-        plant_doctor._chat_totals.update({
-            "requests": 0, "rejected": 0, "tokens_in": 0, "tokens_out": 0,
-            "cached_tokens_in": 0, "cache_write_tokens_in": 0,
-        })
-
-    # No traffic yet must not divide by zero.
-    assert plant_doctor.chat_metrics_snapshot()["cache_hit_ratio"] == 0.0
-
-
 def test_chat_session_hardcap_evicts_oldest(monkeypatch):
     import plant_doctor
 

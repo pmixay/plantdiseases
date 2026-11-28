@@ -294,9 +294,9 @@ def test_prompt_caching_can_be_disabled(monkeypatch):
 
 
 def test_call_openrouter_reports_cache_usage(monkeypatch):
-    """Cached/written prompt tokens come back so /api/metrics can show whether
-    caching actually engages. They are a SUBSET of prompt_tokens, never added
-    to it."""
+    """Cached/written prompt tokens come back (the doctor reports
+    ``cached_input_tokens`` in its usage block). They are a SUBSET of
+    prompt_tokens, never added to it."""
     import ai_services as ai
 
     mock_openrouter_post(
@@ -414,29 +414,6 @@ def test_prompt_cache_key_suppressed_when_caching_disabled(monkeypatch):
     mock_openrouter_post(monkeypatch, finish_reason="stop", captured=captured)
     ai._call_openrouter("sys", [{"role": "user", "content": "hi"}])
     assert "prompt_cache_key" not in captured["payload"]
-
-
-def test_prompt_cache_metrics_cover_every_caller(monkeypatch):
-    """The doctor's own counters can't answer "is caching engaging at all" —
-    three of the four callers never touch them. This snapshot is recorded in
-    _call_openrouter, so a new caller is counted without opting in."""
-    import ai_services as ai
-
-    mock_openrouter_post(
-        monkeypatch, finish_reason="stop",
-        usage={
-            "prompt_tokens": 2000, "completion_tokens": 40,
-            "prompt_tokens_details": {"cached_tokens": 1600, "cache_write_tokens": 400},
-        },
-    )
-    ai._call_openrouter("sys", [{"role": "user", "content": "hi"}])
-    snap = ai.prompt_cache_metrics_snapshot()
-    assert snap["requests"] == 1
-    assert snap["tokens_in"] == 2000
-    assert snap["cached_tokens_in"] == 1600
-    assert snap["cache_write_tokens_in"] == 400
-    assert snap["hit_ratio"] == 0.8
-    assert snap["shared_prefix_tokens_est"] >= snap["min_prefix_tokens"]
 
 
 def test_prompt_subject_cannot_break_out_of_its_line():
