@@ -104,13 +104,19 @@ version (§1), locale, country and region (§4), conformal set size (`1`, `2`,
 
 ## 4. Geo
 
-`GEOIP_DB_PATH` (config) points to an offline MMDB file (DB-IP "IP to City Lite",
-CC BY 4.0, attribution required, monthly updates) read with the `maxminddb`
-package. It is provisioned out of band like the Aqua model, never committed;
-missing or unreadable means geo is `unknown` everywhere and the status page shows
-the component degraded. A helper `server/tools/fetch_geoip.py` downloads the
-current month's file. Stored granularity: ISO country code and first-level
-region name. The IP comes from `_client_ip()` (trusted proxies honoured).
+`GEOIP_DB_PATH` (config) points to an offline MaxMind **GeoLite2-City** MMDB file
+read with the `maxminddb` package. It is provisioned out of band like the Aqua
+model, never committed; missing or unreadable means geo is `unknown` everywhere
+and the status page shows the component degraded. A helper
+`server/tools/fetch_geoip.py` downloads the current file from MaxMind with the
+operator's account id and license key (`MAXMIND_ACCOUNT_ID`,
+`MAXMIND_LICENSE_KEY` from the environment, never committed); `geoipupdate`
+works too. The GeoLite2 EULA requires the attribution "This product includes
+GeoLite2 data created by MaxMind, available from https://www.maxmind.com" (shown
+in the privacy policy and the panel's Geo page) and replacing the file when
+MaxMind publishes an update (weekly), deleting old copies within 30 days. Stored
+granularity: ISO country code and first-level subdivision name. The IP comes
+from `_client_ip()` (trusted proxies honoured).
 
 ## 5. Storage
 
@@ -189,5 +195,5 @@ approximate country and region from the request IP using an offline database in
 memory and stores neither the IP nor a hash; only daily totals are kept, for 465
 days; account session times also feed aggregate active-account counts. The old
 sentences "we never derive location from your IP address" and "IP ... used only in
-process memory for rate limiting" change accordingly. DB-IP attribution goes in
-the policy and the panel.
+process memory for rate limiting" change accordingly. MaxMind GeoLite2 attribution goes
+in the policy and the panel.
