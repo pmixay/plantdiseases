@@ -63,6 +63,12 @@
             android:screenOrientation="portrait" />
 
         <activity
+            android:name=".ui.account.EmailAuthActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".ui.pro.ProActivity"
             android:exported="true"
             android:launchMode="singleTop"

@@ -5,10 +5,13 @@ import com.plantdiseases.app.data.account.AccountProfile
 import com.plantdiseases.app.data.account.AccountSession
 import com.plantdiseases.app.data.account.AuthProvider
 import com.plantdiseases.app.data.account.DeletionResponse
-import com.plantdiseases.app.data.account.ExchangeResult
+import com.plantdiseases.app.data.account.EmailCodeSentResponse
+import com.plantdiseases.app.data.account.EmailVerificationResponse
 import com.plantdiseases.app.data.account.EntitlementsResponse
+import com.plantdiseases.app.data.account.ExchangeResult
 import com.plantdiseases.app.data.account.LinkResponse
 import com.plantdiseases.app.data.account.NicknameResponse
+import com.plantdiseases.app.data.account.PasswordResetRequestedResponse
 import com.plantdiseases.app.data.account.ReauthResponse
 import com.plantdiseases.app.data.account.TokenProfile
 
@@ -16,13 +19,43 @@ open class FakeAccountApi : AccountApi {
     var exchangeResult: ExchangeResult = authenticated()
     var exchangeCalls = 0
     var lastExchangeInstallationId: String? = null
-    var emailRegistrationResult = emailProfileRequired()
+    var emailRegistrationResult = emailVerificationRequired()
+    var emailVerifyResult = emailProfileRequired()
     var emailLoginResult: ExchangeResult = authenticated()
+    var emailPasswordResetRequestResult = PasswordResetRequestedResponse(
+        status = "code_sent_if_registered",
+        expiresIn = 900,
+    )
+    var addEmailResult = EmailCodeSentResponse(
+        status = "verification_required",
+        provider = AuthProvider.EMAIL.wireName,
+        expiresIn = 900,
+    )
+    var confirmAddEmailResult = LinkResponse("linked", AuthProvider.EMAIL.wireName)
     var emailRegistrationCalls = 0
+    var emailVerifyCalls = 0
     var emailLoginCalls = 0
+    var passwordResetRequestCalls = 0
+    var passwordResetConfirmCalls = 0
+    var addEmailCalls = 0
+    var confirmAddEmailCalls = 0
     var lastEmail: String? = null
     var lastEmailPassword: String? = null
     var lastEmailInstallationId: String? = null
+    var lastVerifyToken: String? = null
+    var lastVerifyCode: String? = null
+    var lastPasswordResetEmail: String? = null
+    var lastPasswordResetCode: String? = null
+    var lastPasswordResetNewPassword: String? = null
+    var lastAddEmailReauthToken: String? = null
+    var lastAddEmailCode: String? = null
+    var emailRegistrationFailure: Exception? = null
+    var emailVerifyFailure: Exception? = null
+    var emailLoginFailure: Exception? = null
+    var passwordResetRequestFailure: Exception? = null
+    var passwordResetConfirmFailure: Exception? = null
+    var addEmailFailure: Exception? = null
+    var confirmAddEmailFailure: Exception? = null
     var emailReauthCalls = 0
     var lastEmailReauthPassword: String? = null
     var lastEmailReauthScope: String? = null
@@ -69,12 +102,26 @@ open class FakeAccountApi : AccountApi {
         email: String,
         password: String,
         installationId: String,
-    ): ExchangeResult.ProfileRequired {
+    ): EmailVerificationResponse {
         emailRegistrationCalls++
         lastEmail = email
         lastEmailPassword = password
         lastEmailInstallationId = installationId
+        emailRegistrationFailure?.let { throw it }
         return emailRegistrationResult
+    }
+
+    override suspend fun verifyEmail(
+        pendingSignupToken: String,
+        code: String,
+        installationId: String,
+    ): ExchangeResult.ProfileRequired {
+        emailVerifyCalls++
+        lastVerifyToken = pendingSignupToken
+        lastVerifyCode = code
+        lastEmailInstallationId = installationId
+        emailVerifyFailure?.let { throw it }
+        return emailVerifyResult
     }
 
     override suspend fun loginEmail(
@@ -86,7 +133,51 @@ open class FakeAccountApi : AccountApi {
         lastEmail = email
         lastEmailPassword = password
         lastEmailInstallationId = installationId
+        emailLoginFailure?.let { throw it }
         return emailLoginResult
+    }
+
+    override suspend fun requestPasswordReset(email: String): PasswordResetRequestedResponse {
+        passwordResetRequestCalls++
+        lastPasswordResetEmail = email
+        passwordResetRequestFailure?.let { throw it }
+        return emailPasswordResetRequestResult
+    }
+
+    override suspend fun confirmPasswordReset(
+        email: String,
+        code: String,
+        newPassword: String,
+    ) {
+        passwordResetConfirmCalls++
+        lastPasswordResetEmail = email
+        lastPasswordResetCode = code
+        lastPasswordResetNewPassword = newPassword
+        passwordResetConfirmFailure?.let { throw it }
+    }
+
+    override suspend fun addEmail(
+        accessToken: String,
+        email: String,
+        password: String,
+        reauthToken: String,
+    ): EmailCodeSentResponse {
+        addEmailCalls++
+        lastEmail = email
+        lastEmailPassword = password
+        lastAddEmailReauthToken = reauthToken
+        addEmailFailure?.let { throw it }
+        return addEmailResult
+    }
+
+    override suspend fun confirmAddEmail(
+        accessToken: String,
+        code: String,
+    ): LinkResponse {
+        confirmAddEmailCalls++
+        lastAddEmailCode = code
+        confirmAddEmailFailure?.let { throw it }
+        return confirmAddEmailResult
     }
 
     override suspend fun completeSignup(
@@ -232,6 +323,13 @@ open class FakeAccountApi : AccountApi {
             expiresIn = 300,
             profile = profile,
             session = session,
+        )
+
+        fun emailVerificationRequired() = EmailVerificationResponse(
+            status = "verification_required",
+            provider = AuthProvider.EMAIL.wireName,
+            pendingSignupToken = "email-pending",
+            expiresIn = 900,
         )
 
         fun emailProfileRequired() = ExchangeResult.ProfileRequired(

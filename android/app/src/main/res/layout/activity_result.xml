@@ -402,6 +402,41 @@
 
                     </LinearLayout>
 
+                    <!-- Re-check an uncertain result with the frontier model
+                         (ModelSelector.offersFrontier). While the server does
+                         not offer frontier the button stays visible but
+                         disabled, and the caption says why. -->
+                    <LinearLayout
+                        android:id="@+id/frontier_recheck"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_sm"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btn_frontier_recheck"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="-8dp"
+                            android:text="@string/frontier_recheck"
+                            android:textColor="@color/frontier_recheck_ink"
+                            app:icon="@drawable/ic_scan"
+                            app:iconTint="@color/frontier_recheck_ink" />
+
+                        <TextView
+                            android:id="@+id/tv_frontier_unavailable"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/frontier_recheck_unavailable"
+                            android:textColor="@color/on_surface"
+                            android:textSize="@dimen/text_caption"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+
+                    </LinearLayout>
+
                 </LinearLayout>
 
                 </FrameLayout>

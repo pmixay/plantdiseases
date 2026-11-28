@@ -5,9 +5,12 @@ import com.plantdiseases.app.data.account.AccountApiException
 import com.plantdiseases.app.data.account.AccountProfile
 import com.plantdiseases.app.data.account.AccountSession
 import com.plantdiseases.app.data.account.AuthProvider
+import com.plantdiseases.app.data.account.EmailCodeSentResponse
+import com.plantdiseases.app.data.account.EmailVerificationResponse
 import com.plantdiseases.app.data.account.ExchangeResult
 import com.plantdiseases.app.data.account.LinkResponse
 import com.plantdiseases.app.data.account.NicknameResponse
+import com.plantdiseases.app.data.account.PasswordResetRequestedResponse
 import com.plantdiseases.app.data.account.ReauthResponse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -330,10 +333,27 @@ class AuthRepository(
             api.loginEmail(email, password, currentInstallationId)
         }
 
-    suspend fun registerWithEmail(email: String, password: String) =
-        beginAuthentication { currentInstallationId ->
+    suspend fun registerWithEmail(
+        email: String,
+        password: String,
+    ): EmailVerificationResponse = pushMutationMutex.withLock {
+        sessionMutex.withLock {
+            val currentInstallationId = prepareNewAuthentication()
             api.registerEmail(email, password, currentInstallationId)
         }
+    }
+
+    suspend fun verifyEmailSignup(pendingSignupToken: String, code: String) =
+        beginAuthentication { currentInstallationId ->
+            api.verifyEmail(pendingSignupToken, code, currentInstallationId)
+        }
+
+    suspend fun requestPasswordReset(email: String): PasswordResetRequestedResponse =
+        api.requestPasswordReset(email)
+
+    suspend fun confirmPasswordReset(email: String, code: String, newPassword: String) {
+        api.confirmPasswordReset(email, code, newPassword)
+    }
 
     /**
      * OAuth and private-password entry points deliberately converge before
@@ -347,22 +367,7 @@ class AuthRepository(
     ) {
         pushMutationMutex.withLock {
             sessionMutex.withLock {
-                // Treat an existing refresh credential as an account switch, even
-                // if UI state was lost. Move its proof out of the active vault and
-                // attempt the same idempotent remote revocation as explicit logout
-                // before accepting credentials for another account.
-                val displaced = prepareLocalLogout()
-                val displacedRevocation = completePreparedRevocation(displaced)
-                rotateAfterCredentialTermination(displaced, displacedRevocation)
-                if (!logoutIsDurable(displaced, displacedRevocation)) {
-                    throw LogoutNotDurableException()
-                }
-                displacedRevocation.cancellation?.let { throw it }
-                currentCoroutineContext().ensureActive()
-                if (signupCompletions.read() != null) {
-                    throw SignupCompletionInProgressException()
-                }
-                val currentInstallationId = installationId.get()
+                val currentInstallationId = prepareNewAuthentication()
                 when (val result = request(currentInstallationId)) {
                     is ExchangeResult.Authenticated -> acceptAuthenticated(result)
                     is ExchangeResult.ProfileRequired -> {
@@ -396,6 +401,27 @@ class AuthRepository(
                 }
             }
         }
+    }
+
+    /** Must be called while [pushMutationMutex] and [sessionMutex] are held. */
+    @Suppress("ThrowsCount")
+    private suspend fun prepareNewAuthentication(): String {
+        // Treat an existing refresh credential as an account switch, even
+        // if UI state was lost. Move its proof out of the active vault and
+        // attempt the same idempotent remote revocation as explicit logout
+        // before accepting credentials for another account.
+        val displaced = prepareLocalLogout()
+        val displacedRevocation = completePreparedRevocation(displaced)
+        rotateAfterCredentialTermination(displaced, displacedRevocation)
+        if (!logoutIsDurable(displaced, displacedRevocation)) {
+            throw LogoutNotDurableException()
+        }
+        displacedRevocation.cancellation?.let { throw it }
+        currentCoroutineContext().ensureActive()
+        if (signupCompletions.read() != null) {
+            throw SignupCompletionInProgressException()
+        }
+        return installationId.get()
     }
 
     @Suppress("ThrowsCount") // preserve cancellation and exact-retry failures separately
@@ -626,6 +652,18 @@ class AuthRepository(
         reauthToken: String,
     ): Result<LinkResponse> = authenticatedCall { token ->
         api.linkProvider(token, provider, providerAccessToken, reauthToken)
+    }
+
+    suspend fun addEmail(
+        email: String,
+        password: String,
+        reauthToken: String,
+    ): Result<EmailCodeSentResponse> = authenticatedCall { token ->
+        api.addEmail(token, email, password, reauthToken)
+    }
+
+    suspend fun confirmAddEmail(code: String): Result<LinkResponse> = authenticatedCall { token ->
+        api.confirmAddEmail(token, code)
     }
 
     suspend fun changeNickname(nickname: String): Result<NicknameResponse> {
@@ -1061,49 +1099,6 @@ class AuthRepository(
         },
     )
 
-    private fun AccountApiException.isDefinitiveRefreshFailure(): Boolean =
-        statusCode == 401 ||
-            (
-                statusCode == 409 &&
-                    errorCode in setOf("deletion_pending", "signup_confirmation_required")
-                )
-
-    private fun AccountApiException.isDefinitiveSignupFailure(): Boolean =
-        errorCode in DEFINITIVE_ABANDONED_SIGNUP_ERRORS ||
-            errorCode == "signup_completion_conflict"
-
-    private data class AuthenticatedSnapshot(
-        val sessionId: String,
-        val accessToken: String,
-    )
-
-    private data class LogoutPreparation(
-        val refreshToken: String?,
-        val credentialRead: Boolean,
-        val queued: Boolean,
-        val credentialDestroyed: Boolean,
-        val hadCredential: Boolean,
-        val activeAccessToken: String?,
-        val activeSessionId: String?,
-    )
-
-    private data class RevocationCompletion(
-        val revoked: Boolean,
-        val queued: Boolean,
-        val cancellation: CancellationException?,
-    )
-
-    private data class LogoutCompletion(
-        val revocation: RevocationCompletion,
-        val cancellation: CancellationException?,
-    )
-
-    private enum class SignupReconciliation {
-        AUTHENTICATED,
-        NO_LIVE_CREDENTIAL,
-        CONFIRMED_REAUTH_REQUIRED,
-    }
-
     private companion object {
         val EDITABLE_NICKNAME_REJECTIONS = setOf(
             "nickname_invalid",
@@ -1111,5 +1106,48 @@ class AuthRepository(
         )
     }
 }
+
+private data class AuthenticatedSnapshot(
+    val sessionId: String,
+    val accessToken: String,
+)
+
+private data class LogoutPreparation(
+    val refreshToken: String?,
+    val credentialRead: Boolean,
+    val queued: Boolean,
+    val credentialDestroyed: Boolean,
+    val hadCredential: Boolean,
+    val activeAccessToken: String?,
+    val activeSessionId: String?,
+)
+
+private data class RevocationCompletion(
+    val revoked: Boolean,
+    val queued: Boolean,
+    val cancellation: CancellationException?,
+)
+
+private data class LogoutCompletion(
+    val revocation: RevocationCompletion,
+    val cancellation: CancellationException?,
+)
+
+private enum class SignupReconciliation {
+    AUTHENTICATED,
+    NO_LIVE_CREDENTIAL,
+    CONFIRMED_REAUTH_REQUIRED,
+}
+
+private fun AccountApiException.isDefinitiveRefreshFailure(): Boolean =
+    statusCode == 401 ||
+        (
+            statusCode == 409 &&
+                errorCode in setOf("deletion_pending", "signup_confirmation_required")
+            )
+
+private fun AccountApiException.isDefinitiveSignupFailure(): Boolean =
+    errorCode in DEFINITIVE_ABANDONED_SIGNUP_ERRORS ||
+        errorCode == "signup_completion_conflict"
 
 private fun rethrowCancellation(failure: CancellationException): Nothing = throw failure

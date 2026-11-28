@@ -17,8 +17,12 @@
             android:id="@+id/toolbar"
             android:layout_width="match_parent"
             android:layout_height="?attr/actionBarSize"
-            android:title="@string/account_title"
-            app:navigationIcon="@drawable/ic_back" />
+            android:background="@color/background"
+            app:navigationIcon="@drawable/ic_back"
+            app:navigationIconTint="@color/toolbar_title"
+            app:title="@string/account_title"
+            app:titleTextAppearance="@style/TextAppearance.App.Toolbar"
+            app:titleTextColor="@color/toolbar_title" />
 
         <androidx.core.widget.NestedScrollView
             android:id="@+id/account_scroll"
@@ -141,95 +145,6 @@
                         android:layout_height="wrap_content"
                         android:orientation="vertical">
 
-                        <LinearLayout
-                            android:id="@+id/email_auth_group"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginBottom="@dimen/space_md"
-                            android:orientation="vertical">
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/account_email_beta_label"
-                                android:textAllCaps="true"
-                                android:textColor="@color/primary"
-                                android:textSize="12sp"
-                                android:textStyle="bold" />
-
-                            <com.google.android.material.textfield.TextInputLayout
-                                android:id="@+id/email_layout"
-                                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="@dimen/space_sm"
-                                android:hint="@string/account_email">
-
-                                <com.google.android.material.textfield.TextInputEditText
-                                    android:id="@+id/et_email"
-                                    android:layout_width="match_parent"
-                                    android:layout_height="wrap_content"
-                                    android:autofillHints="emailAddress"
-                                    android:imeOptions="actionNext"
-                                    android:importantForAutofill="yes"
-                                    android:inputType="textEmailAddress"
-                                    android:maxLength="254"
-                                    android:maxLines="1" />
-                            </com.google.android.material.textfield.TextInputLayout>
-
-                            <com.google.android.material.textfield.TextInputLayout
-                                android:id="@+id/password_layout"
-                                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="@dimen/space_sm"
-                                android:hint="@string/account_password"
-                                app:endIconMode="password_toggle"
-                                app:helperText="@string/account_password_requirements">
-
-                                <com.google.android.material.textfield.TextInputEditText
-                                    android:id="@+id/et_password"
-                                    android:layout_width="match_parent"
-                                    android:layout_height="wrap_content"
-                                    android:autofillHints="password"
-                                    android:imeOptions="actionDone"
-                                    android:importantForAutofill="yes"
-                                    android:inputType="textPassword"
-                                    android:maxLength="128"
-                                    android:maxLines="1"
-                                    android:saveEnabled="false" />
-                            </com.google.android.material.textfield.TextInputLayout>
-
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btn_email_sign_in"
-                                style="@style/App.Button.Filled"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="@dimen/space_md"
-                                android:minHeight="56dp"
-                                android:text="@string/account_email_sign_in" />
-
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btn_email_create"
-                                style="@style/Widget.Material3.Button.OutlinedButton"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="@dimen/space_sm"
-                                android:minHeight="52dp"
-                                android:text="@string/account_email_create" />
-
-                            <TextView
-                                android:id="@+id/tv_email_beta_warning"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="@dimen/space_md"
-                                android:background="@drawable/bg_email_beta_notice"
-                                android:padding="@dimen/space_md"
-                                android:text="@string/account_email_beta_warning"
-                                android:textColor="@color/on_surface"
-                                android:textSize="@dimen/text_body_sm" />
-                        </LinearLayout>
-
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btn_yandex"
                             style="@style/App.Button.Yandex"
@@ -237,6 +152,21 @@
                             android:layout_height="wrap_content"
                             android:text="@string/account_continue_yandex"
                             app:icon="@drawable/ic_yandex_id" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btn_email_sign_in"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_sm"
+                            android:minHeight="56dp"
+                            android:text="@string/account_email_sign_in"
+                            android:textColor="@color/on_surface"
+                            android:visibility="gone"
+                            app:cornerRadius="28dp"
+                            app:icon="@drawable/ic_mail"
+                            app:iconGravity="textStart"
+                            app:iconTint="@color/on_surface" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btn_vk"
@@ -396,11 +326,21 @@
                                 tools:text="Yandex ID" />
 
                             <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btn_link_yandex"
+                                android:id="@+id/btn_link_email"
                                 style="@style/Widget.Material3.Button.OutlinedButton"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="@dimen/space_md"
+                                android:text="@string/account_link_email"
+                                android:textColor="@color/on_surface"
+                                android:visibility="gone" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btn_link_yandex"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="@dimen/space_sm"
                                 android:text="@string/account_link_yandex" />
 
                             <com.google.android.material.button.MaterialButton

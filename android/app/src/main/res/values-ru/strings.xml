@@ -19,18 +19,52 @@
     <string name="account_privacy_open_failed">Не удалось открыть политику конфиденциальности.</string>
     <string name="account_continue_yandex">Войти с Яндекс ID</string>
     <string name="account_continue_vk">Продолжить с VK ID</string>
-    <string name="account_email_beta_label">Почта (бета)</string>
     <string name="account_email">Адрес электронной почты</string>
     <string name="account_password">Пароль</string>
-    <string name="account_password_requirements">От 15 до 128 символов</string>
+    <string name="account_password_requirements">Не менее 15 символов (до 128). Используйте уникальный пароль.</string>
     <string name="account_email_sign_in">Войти по почте</string>
-    <string name="account_email_create">Создать по почте</string>
-    <string name="account_email_beta_warning">Важно для бета-версии: подтверждение почты, сброс и восстановление пароля ещё не готовы. Не используйте пароль от другого сервиса.</string>
     <string name="account_email_invalid">Введите корректный адрес электронной почты.</string>
     <string name="account_password_invalid">Используйте пароль длиной от 15 до 128 символов.</string>
     <string name="account_email_reauth_title">Подтвердите паролем</string>
     <string name="account_email_reauth_body">Введите пароль PlantDiseases. Приложение отправит его только для этого подтверждения и не сохранит.</string>
     <string name="account_email_reauth_confirm">Подтвердить</string>
+    <string name="email_auth_sign_in_title">Вход по почте</string>
+    <string name="email_auth_sign_in_subtitle">Введите адрес почты и пароль, чтобы продолжить.</string>
+    <string name="email_auth_sign_in_submit">Войти</string>
+    <string name="email_auth_forgot_password">Забыли пароль?</string>
+    <string name="email_auth_go_to_sign_up">Создать аккаунт</string>
+    <string name="email_auth_sign_up_title">Регистрация по почте</string>
+    <string name="email_auth_sign_up_subtitle">Мы отправим 6-значный код на почту для подтверждения адреса.</string>
+    <string name="email_auth_confirm_password">Повторите пароль</string>
+    <string name="email_auth_passwords_do_not_match">Пароли не совпадают.</string>
+    <string name="email_auth_send_code">Отправить код</string>
+    <string name="email_auth_go_to_sign_in">Уже есть аккаунт? Войти</string>
+    <string name="email_auth_verify_title">Введите код</string>
+    <string name="email_auth_verify_body">Введите 6-значный код, отправленный на %1$s. Код действует %2$d мин.</string>
+    <string name="email_auth_code_hint">6-значный код</string>
+    <string name="email_auth_code_caption">6 цифр из письма. Если письма нет, проверьте папку Спам.</string>
+    <string name="email_auth_code_invalid">Введите 6-значный код из письма.</string>
+    <string name="email_auth_verify_submit">Подтвердить код</string>
+    <string name="email_auth_change_email">Указать другую почту</string>
+    <string name="email_auth_reset_title">Сброс пароля</string>
+    <string name="email_auth_reset_subtitle">Введите адрес почты. Если аккаунт существует, мы отправим 6-значный код.</string>
+    <string name="email_auth_reset_send">Отправить код сброса</string>
+    <string name="email_auth_reset_have_code">У меня уже есть код</string>
+    <string name="email_auth_reset_confirm_title">Новый пароль</string>
+    <string name="email_auth_reset_confirm_body">Если адрес %1$s зарегистрирован, на него отправлен 6-значный код (действует %2$d мин.). Смена пароля завершит сессии на всех устройствах.</string>
+    <string name="email_auth_new_password">Новый пароль</string>
+    <string name="email_auth_reset_submit">Изменить пароль</string>
+    <string name="email_auth_reset_request_again">Запросить новый код</string>
+    <string name="email_auth_reset_done">Пароль обновлён. Войдите с новым паролем.</string>
+    <string name="email_auth_add_title">Добавить почту</string>
+    <string name="email_auth_add_subtitle">Добавьте почту и пароль как дополнительный способ входа в этот аккаунт.</string>
+    <string name="email_auth_add_done">Вход по почте добавлен к аккаунту.</string>
+    <string name="email_auth_error_invalid_code">Код не подошёл. Проверьте 6 цифр или запросите новый код.</string>
+    <string name="email_auth_error_code_expired">Срок действия кода истёк. Начните заново, чтобы получить новый код.</string>
+    <string name="email_auth_error_rate_limited">Слишком много попыток. Подождите несколько минут и попробуйте снова.</string>
+    <string name="email_auth_error_unavailable">Вход по почте временно недоступен. Попробуйте позже.</string>
+    <string name="email_auth_error_deletion_pending">Этот аккаунт поставлен на удаление, вход недоступен.</string>
+    <string name="email_auth_error_reauth_expired">Подтверждение истекло. Начните добавление почты заново.</string>
     <string name="account_finish_profile">Выберите псевдоним</string>
     <string name="account_finish_profile_body">Публичный псевдоним нужен до создания аккаунта. Можно отменить и остаться гостем.</string>
     <string name="account_nickname">Псевдоним</string>
@@ -50,6 +84,7 @@
     <string name="account_provider_vk">VK ID</string>
     <string name="account_provider_email">Почта</string>
     <string name="account_provider_unknown">Провайдер входа</string>
+    <string name="account_link_email">Добавить почту</string>
     <string name="account_link_yandex">Связать Яндекс ID</string>
     <string name="account_link_vk">Связать VK ID</string>
     <string name="account_devices">Устройства</string>
@@ -438,6 +473,10 @@
     <string name="warning_offline_scan">Рассчитано на телефоне, офлайн - без сервера. Пересканируйте онлайн для более точного диагноза.</string>
     <string name="improve_online">Улучшить онлайн-анализом</string>
     <string name="improve_online_no_network">Подключитесь к интернету, чтобы улучшить этот скан.</string>
+    <!-- Result screen: re-check an uncertain result with the frontier model -->
+    <string name="frontier_recheck">Проверить более мощной моделью</string>
+    <string name="frontier_recheck_unavailable">Более мощная модель сейчас недоступна.</string>
+    <string name="frontier_recheck_no_network">Подключитесь к интернету, чтобы проверить более мощной моделью.</string>
 
     <!-- Empty states -->
     <string name="first_scan_cta">Сделать первый скан</string>
@@ -760,8 +799,6 @@
     <string name="water_calc_entry_title">Калькулятор полива</string>
     <string name="water_calc_entry_subtitle">Оцените, сколько и как часто поливать это растение.</string>
 
-    <!-- Accessibility: state announced on the selected model-family row -->
-    <string name="cd_selected">Выбрано</string>
 
     <!-- Symptom checker (no-photo diagnosis fallback) -->
     <string name="symptom_checker_title">Подбор по симптомам</string>
@@ -967,22 +1004,10 @@
     <string name="light_meter_entry_subtitle_recorded">Последнее измерение здесь: %1$d лк, %2$s</string>
 
     <!-- Экран сканирования → выбор модели -->
-    <string name="model_family_title">Модель диагностики</string>
-    <string name="model_family_subtitle">Выберите, как анализировать снимок</string>
-    <string name="model_family_aqua">Aqua</string>
-    <string name="model_family_aqua_desc">Работает офлайн на телефоне. Быстро, без подключения.</string>
-    <string name="model_family_gamma">Gamma</string>
-    <string name="model_family_gamma_desc">Сбалансированная облачная модель. Рекомендуется по умолчанию.</string>
-    <string name="model_family_frontier">Frontier</string>
-    <string name="model_family_frontier_desc">Самая большая и точная облачная модель.</string>
-    <string name="model_family_unavailable">Недоступна на этом сервере</string>
     <string name="model_unavailable_title">Модель недоступна</string>
-    <string name="model_unavailable_detail">Этот вариант модели стал недоступен. Выберите Gamma и повторите попытку.</string>
+    <string name="model_unavailable_detail">Эта модель сейчас недоступна. Повторите попытку позже.</string>
     <string name="analysis_contract_error_title">Результат нельзя принять</string>
     <string name="analysis_contract_error_detail">Диагноз пришёл неполным или противоречивым. Сделайте резкое фото одного листа при хорошем освещении.</string>
-    <string name="model_family_offline_badge">Офлайн</string>
-    <string name="model_family_needs_connection">Нужен интернет</string>
-    <string name="model_family_cd">Выбрать модель диагностики</string>
 
 
     <!-- Главная -->

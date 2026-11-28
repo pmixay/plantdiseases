@@ -19,18 +19,52 @@
     <string name="account_privacy_open_failed">The privacy policy could not be opened.</string>
     <string name="account_continue_yandex">Sign in with Yandex ID</string>
     <string name="account_continue_vk">Continue with VK ID</string>
-    <string name="account_email_beta_label">Email beta</string>
     <string name="account_email">Email address</string>
     <string name="account_password">Password</string>
-    <string name="account_password_requirements">15-128 characters</string>
+    <string name="account_password_requirements">At least 15 characters (up to 128). Use a unique passphrase.</string>
     <string name="account_email_sign_in">Sign in with email</string>
-    <string name="account_email_create">Create with email</string>
-    <string name="account_email_beta_warning">Beta warning: email verification, password reset and recovery are not ready. Do not reuse a password from another service.</string>
     <string name="account_email_invalid">Enter a valid email address.</string>
     <string name="account_password_invalid">Use a password between 15 and 128 characters.</string>
     <string name="account_email_reauth_title">Confirm with your password</string>
     <string name="account_email_reauth_body">Enter your PlantDiseases password. It is sent only for this confirmation and is not saved by the app.</string>
     <string name="account_email_reauth_confirm">Confirm</string>
+    <string name="email_auth_sign_in_title">Sign in with email</string>
+    <string name="email_auth_sign_in_subtitle">Enter your email address and password to continue.</string>
+    <string name="email_auth_sign_in_submit">Sign in</string>
+    <string name="email_auth_forgot_password">Forgot password?</string>
+    <string name="email_auth_go_to_sign_up">Create an account</string>
+    <string name="email_auth_sign_up_title">Create account</string>
+    <string name="email_auth_sign_up_subtitle">We will email a 6-digit verification code to confirm your address.</string>
+    <string name="email_auth_confirm_password">Confirm password</string>
+    <string name="email_auth_passwords_do_not_match">Passwords do not match.</string>
+    <string name="email_auth_send_code">Send verification code</string>
+    <string name="email_auth_go_to_sign_in">Already have an account? Sign in</string>
+    <string name="email_auth_verify_title">Enter verification code</string>
+    <string name="email_auth_verify_body">Enter the 6-digit code sent to %1$s. The code expires in %2$d minutes.</string>
+    <string name="email_auth_code_hint">6-digit code</string>
+    <string name="email_auth_code_caption">6 digits from the email. Check spam if you do not see it.</string>
+    <string name="email_auth_code_invalid">Enter the 6-digit code from the email.</string>
+    <string name="email_auth_verify_submit">Confirm code</string>
+    <string name="email_auth_change_email">Use a different email</string>
+    <string name="email_auth_reset_title">Reset password</string>
+    <string name="email_auth_reset_subtitle">Enter your email address. If it is registered, we will send a 6-digit code.</string>
+    <string name="email_auth_reset_send">Send reset code</string>
+    <string name="email_auth_reset_have_code">I already have a code</string>
+    <string name="email_auth_reset_confirm_title">Set a new password</string>
+    <string name="email_auth_reset_confirm_body">If %1$s is registered, a 6-digit code was sent (valid for %2$d minutes). Changing your password signs out all devices.</string>
+    <string name="email_auth_new_password">New password</string>
+    <string name="email_auth_reset_submit">Change password</string>
+    <string name="email_auth_reset_request_again">Request a new code</string>
+    <string name="email_auth_reset_done">Password updated. Sign in with your new password.</string>
+    <string name="email_auth_add_title">Add email</string>
+    <string name="email_auth_add_subtitle">Add an email address and password as another way to sign in to this account.</string>
+    <string name="email_auth_add_done">Email sign-in added to your account.</string>
+    <string name="email_auth_error_invalid_code">That code did not work. Check the 6 digits or request a new code.</string>
+    <string name="email_auth_error_code_expired">That code has expired. Start again to get a new code.</string>
+    <string name="email_auth_error_rate_limited">Too many attempts. Wait a few minutes and try again.</string>
+    <string name="email_auth_error_unavailable">Email sign-in is temporarily unavailable. Try again later.</string>
+    <string name="email_auth_error_deletion_pending">This account is scheduled for deletion and cannot sign in.</string>
+    <string name="email_auth_error_reauth_expired">Confirmation expired. Start adding your email again.</string>
     <string name="account_finish_profile">Choose a nickname</string>
     <string name="account_finish_profile_body">A public nickname is required before the account is created. You can cancel and return to Guest.</string>
     <string name="account_nickname">Nickname</string>
@@ -50,6 +84,7 @@
     <string name="account_provider_vk">VK ID</string>
     <string name="account_provider_email">Email</string>
     <string name="account_provider_unknown">Sign-in provider</string>
+    <string name="account_link_email">Add email</string>
     <string name="account_link_yandex">Link Yandex ID</string>
     <string name="account_link_vk">Link VK ID</string>
     <string name="account_devices">Devices</string>
@@ -444,6 +479,10 @@
     <string name="warning_offline_scan">Computed on your phone, offline - no server. Re-scan online for a more thorough diagnosis.</string>
     <string name="improve_online">Improve with online analysis</string>
     <string name="improve_online_no_network">Connect to the internet to improve this scan.</string>
+    <!-- Result screen: re-check an uncertain result with the frontier model -->
+    <string name="frontier_recheck">Check with the larger model</string>
+    <string name="frontier_recheck_unavailable">The larger model is not available right now.</string>
+    <string name="frontier_recheck_no_network">Connect to the internet to check with the larger model.</string>
 
     <!-- Empty states -->
     <string name="first_scan_cta">Take First Scan</string>
@@ -755,8 +794,6 @@
     <string name="water_calc_entry_title">Water Calculator</string>
     <string name="water_calc_entry_subtitle">Estimate how much and how often to water this plant.</string>
 
-    <!-- Accessibility: state announced on the selected model-family row -->
-    <string name="cd_selected">Selected</string>
 
     <!-- Symptom checker (no-photo diagnosis fallback) -->
     <string name="symptom_checker_title">Symptom checker</string>
@@ -970,23 +1007,10 @@
     <string name="light_meter_entry_subtitle">Use your phone\'s light sensor to check the lux level at this plant\'s spot.</string>
     <string name="light_meter_entry_subtitle_recorded">Last measured here: %1$d lx, %2$s</string>
 
-    <!-- Scan screen → model-family picker -->
-    <string name="model_family_title">Diagnosis model</string>
-    <string name="model_family_subtitle">Pick how this scan is analysed</string>
-    <string name="model_family_aqua">Aqua</string>
-    <string name="model_family_aqua_desc">Runs offline on your phone. Fast, works with no connection.</string>
-    <string name="model_family_gamma">Gamma</string>
-    <string name="model_family_gamma_desc">Balanced cloud model. Recommended for most scans.</string>
-    <string name="model_family_frontier">Frontier</string>
-    <string name="model_family_frontier_desc">Largest, most accurate cloud model.</string>
-    <string name="model_family_unavailable">Unavailable on this server</string>
     <string name="model_unavailable_title">Model unavailable</string>
-    <string name="model_unavailable_detail">This model tier became unavailable. Choose Gamma and try again.</string>
+    <string name="model_unavailable_detail">This model is not available right now. Try again later.</string>
     <string name="analysis_contract_error_title">Couldn\'t trust this result</string>
     <string name="analysis_contract_error_detail">The diagnosis came back incomplete or inconsistent. Retake a sharp, well-lit photo of a single leaf.</string>
-    <string name="model_family_offline_badge">Offline</string>
-    <string name="model_family_needs_connection">Needs a connection</string>
-    <string name="model_family_cd">Choose diagnosis model</string>
 
 
     <!-- Home -->

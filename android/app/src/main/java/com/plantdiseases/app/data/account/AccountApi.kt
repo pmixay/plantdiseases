@@ -11,6 +11,12 @@ interface AccountApi {
         email: String,
         password: String,
         installationId: String,
+    ): EmailVerificationResponse
+
+    suspend fun verifyEmail(
+        pendingSignupToken: String,
+        code: String,
+        installationId: String,
     ): ExchangeResult.ProfileRequired
 
     suspend fun loginEmail(
@@ -18,6 +24,26 @@ interface AccountApi {
         password: String,
         installationId: String,
     ): ExchangeResult
+
+    suspend fun requestPasswordReset(email: String): PasswordResetRequestedResponse
+
+    suspend fun confirmPasswordReset(
+        email: String,
+        code: String,
+        newPassword: String,
+    )
+
+    suspend fun addEmail(
+        accessToken: String,
+        email: String,
+        password: String,
+        reauthToken: String,
+    ): EmailCodeSentResponse
+
+    suspend fun confirmAddEmail(
+        accessToken: String,
+        code: String,
+    ): LinkResponse
 
     suspend fun completeSignup(
         pendingSignupToken: String,

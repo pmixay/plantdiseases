@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import yaml
@@ -27,7 +28,7 @@ PRODUCTION_COMPOSE = (
     REPOSITORY_ROOT / "deploy" / "production-vds" / "compose.production.yml"
 )
 
-ACCOUNT_SCHEMA_HEAD = "0011_community_roles_rewards"
+ACCOUNT_SCHEMA_HEAD = "0012_email_verification"
 ACCOUNT_TABLES = {
     "account_consents",
     "account_deletion_jobs",
@@ -56,6 +57,7 @@ ACCOUNT_TABLES = {
     "vendor_budget_receipts",
     "community_roles",
     "community_rewards",
+    "email_codes",
 }
 
 
@@ -192,7 +194,7 @@ def test_german_staging_uses_real_providers_and_model_with_isolated_state():
     assert app["TRAINING_CAPTURE_ENABLED"] == "false"
     assert app["TELEMETRY_ENABLED"] == "false"
     assert app["PLANTNET_API_KEY"] == ""
-    assert app["OPENROUTER_API_KEY"] == ""
+    assert app["LLM_BASE_URL"] == ""
     assert app["INTERNAL_SERVICE_TOKEN_FILE"] == (
         "/run/internal-token/internal.token"
     )
@@ -253,6 +255,38 @@ def test_german_staging_uses_real_providers_and_model_with_isolated_state():
     assert "labeling.db" not in text
     for volume in compose["volumes"].values():
         assert str(volume["name"]).startswith("${BETA_VOLUME_PREFIX:?")
+
+
+def test_production_records_consented_error_reports():
+    # Production was cut from the staging file, which keeps telemetry off, and
+    # silently dropped every opted-in app error report until this was pinned.
+    app_service = _yaml(PRODUCTION_COMPOSE)["services"]["prod-app-api"]
+    app = app_service["environment"]
+    assert app["TELEMETRY_ENABLED"] == "true"
+    consent_prefs = (
+        REPOSITORY_ROOT / "android" / "app" / "src" / "main" / "java" / "com"
+        / "plantdiseases" / "app" / "util" / "PrivacyConsentPrefs.kt"
+    ).read_text(encoding="utf-8")
+    app_version = re.search(r'TELEMETRY_CONSENT_VERSION = "([^"]+)"', consent_prefs)
+    assert app_version, "PrivacyConsentPrefs.TELEMETRY_CONSENT_VERSION not found"
+    # A mismatch answers every report with 422 telemetry_consent_version_invalid.
+    assert app["TELEMETRY_CONSENT_VERSION"] == app_version.group(1)
+    assert app["TELEMETRY_DB_PATH"] == "/data/telemetry/telemetry.db"
+    assert "prod_telemetry:/data/telemetry" in app_service["volumes"]
+
+
+def test_composes_configure_the_llm_backend_not_openrouter():
+    # The server reads LLM_BASE_URL / LLM_API_KEY_FILE now; a leftover
+    # OPENROUTER_* key would do nothing, and would read as if it did.
+    local_compose = REPOSITORY_ROOT / "deploy" / "account-beta-test" / "compose.local.yml"
+    for path in (PRODUCTION_COMPOSE, GERMAN_COMPOSE, local_compose):
+        for name, service in _yaml(path)["services"].items():
+            stale = [key for key in service.get("environment") or {} if key.startswith("OPENROUTER_")]
+            assert not stale, f"{path.name} {name} still sets {stale}"
+    app = _yaml(PRODUCTION_COMPOSE)["services"]["prod-app-api"]["environment"]
+    assert app["LLM_BASE_URL"] == "${PROD_LLM_BASE_URL:-}"
+    assert app["LLM_API_KEY_FILE"] == "${PROD_LLM_KEY_FILE:-}"
+    assert "LLM_API_KEY" not in app  # production takes the key from a file only
 
 
 def test_german_runtime_images_are_digest_pinned_and_only_apis_bind_loopback():
@@ -480,14 +514,36 @@ def test_privacy_policy_matches_account_release():
     # The first release is Yandex-only with push and billing off (plan decision 3);
     # the policy must not offer or describe sign-in methods or services that are not live.
     assert "You can sign in with Yandex ID. We store" in privacy
-    for not_live in (
-        "VK ID",
-        "email address and password",
-        "Argon2id",
-        "Firebase Cloud Messaging",
-        "RuStore",
-    ):
+    for not_live in ("VK ID", "Firebase Cloud Messaging", "RuStore"):
         assert not_live not in privacy, f"policy still describes {not_live}"
+    # Email sign-in is the second method: both copies of the policy say what is
+    # stored for it and that deletion erases the address.
+    bundled = (
+        REPOSITORY_ROOT / "android" / "app" / "src" / "main" / "assets" / "privacy_policy.html"
+    ).read_text(encoding="utf-8")
+    for policy in (privacy, bundled):
+        assert "Where the app offers sign-in with an email address and password" in policy
+        assert "We then store your email address encrypted" in policy
+        assert "erases the email address stored by the account service at once" in policy
+        assert "сразу стирает адрес электронной почты, сохранённый в сервисе аккаунтов" in policy
+    gate_texts = json.loads(RELEASE_POLICY_GATES.read_text(encoding="utf-8"))
+    for key in ("disclosure_en", "disclosure_ru"):
+        disclosure = gate_texts["deleted_actor_tombstone"][key]
+        assert disclosure in privacy and disclosure in bundled, key
+    # The mail provider is named in both copies, in both languages, and the
+    # copies that account deletion cannot reach are disclosed.
+    mail = gate_texts["account_email_provider"]
+    assert mail["provider"] == "Yandex (Yandex Mail)" and mail["country"] == "Russia"
+    assert "Yandex Mail may keep a copy of each sent message" in mail["disclosure_en"]
+    assert "Яндекс Почта может сохранять копию каждого отправленного письма" in mail["disclosure_ru"]
+    for key in ("disclosure_en", "disclosure_ru"):
+        assert mail[key] in privacy and mail[key] in bundled, key
+    for policy in (privacy, bundled):
+        assert f'id="{mail["policy_marker_id"]}"' in policy
+        assert '<meta name="plantdiseases-release-policy-schema" content="3">' in policy
+    # An approval always carries its time; a pending text never does.
+    assert mail["status"] in {"pending_approval", "approved"}
+    assert (mail["status"] == "approved") == (mail["approved_at_utc"] is not None)
     assert "Publishing a scan or a forum post requires sign-in" in privacy
     assert "It currently has no automatic expiry" not in privacy
     assert "It is kept for 30 days after deletion and then erased" in privacy
@@ -512,11 +568,12 @@ def test_privacy_policy_matches_account_release():
     assert 'href="mailto:gavel8980@gmail.com"' in privacy
     assert 'data-policy-purpose="privacy-and-deletion"' in privacy
     assert gates == {
-        "schema_version": 2,
+        "schema_version": 3,
         "private_contact": contact,
         "deleted_actor_tombstone": tombstone,
+        "account_email_provider": gates["account_email_provider"],
     }
-    assert '<meta name="plantdiseases-release-policy-schema" content="2">' in privacy
+    assert '<meta name="plantdiseases-release-policy-schema" content="3">' in privacy
     assert 'id="deleted-actor-tombstone-policy"' in privacy
     assert 'data-policy-status="approved"' in privacy
     assert 'data-retention-mode="fixed_days"' in privacy
@@ -617,6 +674,38 @@ def test_android_ci_signs_with_the_permanent_key_and_proves_it():
     assert "assembleRelease" in command
     assert "assembleRecoveryProduction" not in command
     assert "Staging" not in command
+
+
+def test_account_schema_constants_follow_the_models_and_migrations():
+    """A new table or revision must reach every grant script, or deploy fails."""
+
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    from app.db.models import Base
+
+    scripts = ScriptDirectory.from_config(
+        Config(str(REPOSITORY_ROOT / "account-server" / "alembic.ini"))
+    )
+    assert scripts.get_heads() == [ACCOUNT_SCHEMA_HEAD]
+    assert ACCOUNT_TABLES == set(Base.metadata.tables) | {"alembic_version"}
+    production_roles = (
+        REPOSITORY_ROOT / "deploy" / "production-vds" / "postgres-init" / "10-account-roles.sh"
+    ).read_text(encoding="utf-8")
+    for table in ACCOUNT_TABLES - {"alembic_version"}:
+        assert f"('{table}')" in production_roles, table
+
+
+def test_production_mail_settings_default_to_email_sign_in_off():
+    compose = _yaml(PRODUCTION_COMPOSE)
+    account = compose["x-account-environment"]
+    assert account["EMAIL_PASSWORD_AUTH_ENABLED"] == "${EMAIL_PASSWORD_AUTH_ENABLED:-false}"
+    for name in ("SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_FROM", "SMTP_PASSWORD_FILE"):
+        assert account[name] == f"${{{name}:-}}", name
+    mounts = compose["services"]["prod-account-api"]["volumes"]
+    assert (
+        "${PROD_MAIL_SECRETS_DIR:-/etc/pd-account-prod/mail-secrets}:/run/mail-secrets:ro"
+        in mounts
+    )
 
 
 def test_database_role_provisioning_is_idempotent_and_url_safe():
