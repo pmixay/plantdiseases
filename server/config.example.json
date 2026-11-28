@@ -60,7 +60,7 @@
     "chat_session_max_messages": 60,
     "chat_history_keep_last": 12,
     "moderation_ai_enabled": false,
-    "moderation_ai_model": "gpt-terra-6.1",
+    "moderation_ai_model": "gpt-6.1-terra",
     "moderation_ai_dismiss_confidence": 0.9,
     "moderation_ai_max_reports_for_autodismiss": 4,
     "moderation_ai_max_images": 4,

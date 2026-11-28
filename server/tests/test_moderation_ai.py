@@ -310,11 +310,11 @@ def test_call_llm_vision_retries_text_only_when_images_are_refused(monkeypatch):
     reply = ai_services.call_llm_vision(
         "sys",
         [ai_services.text_part("case"), ai_services.image_part("data:image/jpeg;base64,AA==")],
-        model="gpt-terra-6.1", total_timeout=10,
+        model="gpt-6.1-terra", total_timeout=10,
     )
     assert reply["used_images"] is False and json.loads(reply["text"])["verdict"]
     assert len(payloads) == 2
-    assert payloads[0]["model"] == "gpt-terra-6.1"
+    assert payloads[0]["model"] == "gpt-6.1-terra"
     assert payloads[0]["response_format"] == {"type": "json_object"}
     assert [p["type"] for p in payloads[1]["messages"][-1]["content"]] == ["text"]
 
@@ -412,6 +412,21 @@ def test_removed_or_deleted_target_is_skipped_without_a_call(mai, forum, mod, vi
     assert vision.calls == [] and _rows()[0][:2] == ("pending", "skipped")
 
 
+def test_failed_calls_do_not_fill_the_daily_cap(mai, forum, vision, monkeypatch):
+    monkeypatch.setattr(mai, "DAILY_CAP", 1)
+    vision.text = "not json"
+    post = _post(forum)
+    _report(forum, post["id"])
+    mai.process_next()
+    assert mai.usage_today()["judgments"] == 0
+    vision.text = _reply()
+    other = _post(forum, author="b", title="Two")
+    _report(forum, other["id"])
+    mai.process_next(now=int(time.time()) + 10_000)
+    assert len(vision.calls) == 2
+    assert mai.usage_today()["judgments"] == 1
+
+
 def test_daily_cap_skips_to_humans(mai, forum, vision, monkeypatch):
     monkeypatch.setattr(mai, "DAILY_CAP", 1)
     first, second = _post(forum, title="One"), _post(forum, author="b", title="Two")
@@ -456,6 +471,8 @@ def test_failures_retry_then_stay_with_humans(mai, forum, mod, vision):
         mai.process_next(now=now + 10_000 * attempt)
     assert len(vision.calls) == mai.MAX_ATTEMPTS
     assert _rows()[0][:2] == ("pending", "error")
+    # Failed calls never use up the daily cap; only answered ones count.
+    assert mai.usage_today()["judgments"] == 0
     assert mod.queue(kind="reports")["items"][0]["ai"]["state"] == "error"
     assert mai.status("running")[0] == "degraded"
 
@@ -466,6 +483,7 @@ def test_malformed_reply_counts_as_error(mai, forum, vision):
     _report(forum, post["id"])
     mai.process_next()
     assert _rows()[0][1] == "pending" and mai.usage_today()["errors"] == 1
+    assert mai.usage_today()["judgments"] == 0
 
 
 def test_disabled_feature_never_calls_and_leaves_the_queue_as_is(mai, forum, mod, vision,

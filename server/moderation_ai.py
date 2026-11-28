@@ -26,7 +26,8 @@ What the verdict may do
   (whose "keep" restores it).
 
 When the AI is off, unconfigured, fails (after ``MAX_ATTEMPTS``), or the
-daily cap (``MODERATION_AI_DAILY_CAP``) is reached, the reports simply stay
+daily cap (``MODERATION_AI_DAILY_CAP``, answered calls only; failed calls do not
+count) is reached, the reports simply stay
 with the humans and nothing closes automatically.
 
 Privacy posture
@@ -75,7 +76,7 @@ logger = logging.getLogger(__name__)
 # ── configuration (config.json > env > default; read once at import) ──
 
 ENABLED = get_bool("MODERATION_AI_ENABLED", False)
-DEFAULT_MODEL = "gpt-terra-6.1"
+DEFAULT_MODEL = "gpt-6.1-terra"
 MODEL = get_str("MODERATION_AI_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
 DISMISS_CONFIDENCE = get_float("MODERATION_AI_DISMISS_CONFIDENCE", 0.9)
 MAX_REPORTS_FOR_AUTODISMISS = get_int("MODERATION_AI_MAX_REPORTS_FOR_AUTODISMISS", 4)
@@ -593,7 +594,6 @@ def _claim(now: int) -> Case | str | None:
             "AND state = 'pending' AND ai_state = 'pending'",
             (now + int(TIMEOUT * 2) + 60, post_internal, answer_internal),
         )
-        _bump(conn, day, "judgments")
         return case
 
 
@@ -646,6 +646,11 @@ def _apply(case: Case, verdict: Verdict, now: int) -> str:
             "AND state = 'pending'",
             key,
         ).fetchall()
+        day = _day(now)
+        if verdict.state != "error":
+            # The cap counts answered calls only: a failed call (transport
+            # error, refusal, malformed reply) does not use up the day.
+            _bump(conn, day, "judgments")
         if frozenset(int(r[0]) for r in current) != case.report_ids:
             # A new report arrived or a person settled some while the model
             # thought: release the lease so the target is judged afresh.
@@ -655,7 +660,6 @@ def _apply(case: Case, verdict: Verdict, now: int) -> str:
                 key,
             )
             return "stale"
-        day = _day(now)
         if verdict.state == "error":
             _bump(conn, day, "errors")
             attempts = max((int(r[1] or 0) for r in current), default=0) + 1

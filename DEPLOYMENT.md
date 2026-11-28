@@ -191,10 +191,10 @@ the hardened unit in §5. Point every one of these at the state directory.
 | `chat_session_turn_cap` / `chat_session_token_cap` / `chat_session_ttl_sec` | `20` / `32000` / `3600` | Reasoning tokens draw down the token cap, which is why it is 32000 — lower values end a conversation before the turn cap does. |
 | `chat_session_max_messages` / `chat_history_keep_last` / `chat_session_max_sessions` | `60` / `12` / `10000` | |
 | `species_profile_cache_size` / `_ttl_seconds` | `256` / `2592000` (30 d) | `species_diseases_*` and `care_plan_*` take the same size with a `604800` (7 d) TTL. |
-| `moderation_ai_enabled` / `moderation_ai_model` | `false` / `gpt-terra-6.1` | AI pre-moderation of community reports (§5.1). Needs `llm_base_url`; the model must serve image input and be listed by the backend (codex-lb: `GET /v1/models`). |
+| `moderation_ai_enabled` / `moderation_ai_model` | `false` / `gpt-6.1-terra` | AI pre-moderation of community reports (§5.1). Needs `llm_base_url`; the model must serve image input and be listed by the backend (codex-lb: `GET /v1/models`). |
 | `moderation_ai_dismiss_confidence` / `moderation_ai_max_reports_for_autodismiss` | `0.9` / `4` | A report closes on its own only for a `no_violation` verdict at or above the confidence, reported by at most this many members. |
 | `moderation_ai_max_images` / `moderation_ai_image_max_side` | `4` / `1024` | Photos per judgment, sent as metadata-free JPEG shrunk to this longer side. |
-| `moderation_ai_timeout` / `moderation_ai_daily_cap` | `60.0` / `500` | Per-judgment ceiling (retries included) and judgments per UTC day; past the cap reports go to moderators unjudged. |
+| `moderation_ai_timeout` / `moderation_ai_daily_cap` | `60.0` / `500` | Per-judgment ceiling (retries included) and answered judgments per UTC day (failed calls do not count); past the cap reports go to moderators unjudged. |
 
 **Push**
 
@@ -447,7 +447,7 @@ are in
 
 **AI pre-moderation of reports (optional).** With `moderation_ai_enabled`
 and an LLM backend set, every reported forum post or answer is judged once by
-`moderation_ai_model` (default `gpt-terra-6.1`, check the exact id with the
+`moderation_ai_model` (default `gpt-6.1-terra`, check the exact id with the
 backend's `GET /v1/models`) in a background worker, never on the report
 request. Sent: the reported title and text (for an answer, also its thread
 title), up to `moderation_ai_max_images` of its photos and the report
