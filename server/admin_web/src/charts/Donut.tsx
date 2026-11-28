@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { count, percent } from "../lib/format";
+import { compact, count, percent } from "../lib/format";
 import { ChartEmpty, TONES, type SeriesTone } from "./base";
 
 export interface Slice {
@@ -58,7 +58,7 @@ export function Donut({ slices, ariaLabel, centerLabel }: { slices: Slice[]; ari
           })}
         </g>
         <text className="donut-total" x={SIZE / 2} y={SIZE / 2 - 2} textAnchor="middle">
-          {count(shown ? shown.value : total)}
+          {compact(shown ? shown.value : total)}
         </text>
         <text className="axis-text" x={SIZE / 2} y={SIZE / 2 + 16} textAnchor="middle">
           {shown ? percent(shown.value, total) : centerLabel}

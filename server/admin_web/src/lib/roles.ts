@@ -31,7 +31,10 @@ export function accessOf(roles: StaffRole[]): Access {
   const globalModerator = admin || roles.some((item) => item.role === "moderator" && item.scope === "*");
   const expert = canAct(roles, "expert", null);
   const queues: QueueKind[] = [];
-  if (moderator) queues.push("reports", "hidden", "appeals");
+  if (moderator) queues.push("reports");
+  // Reports the AI pre-check dismissed: forum-wide moderators and admins.
+  if (globalModerator) queues.push("ai_dismissed");
+  if (moderator) queues.push("hidden", "appeals");
   if (globalModerator) queues.push("rewards");
   if (expert) queues.push("label_review");
   return {

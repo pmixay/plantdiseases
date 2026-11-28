@@ -16,7 +16,22 @@ export interface AuthorRef {
   author_token?: string | null;
 }
 
-export type QueueKind = "reports" | "hidden" | "appeals" | "rewards" | "label_review";
+export type QueueKind = "reports" | "hidden" | "appeals" | "rewards" | "label_review" | "ai_dismissed";
+
+/** Which reports the queue lists: the default hides what the AI pre-check dismissed. */
+export type AiFilter = "needs_review" | "all";
+
+export type AiState = "pending" | "no_violation" | "unclear" | "violation" | "error" | "skipped";
+
+/** The AI pre-moderation verdict on a reported item. */
+export interface AiVerdict {
+  state: AiState;
+  reason_code: string | null;
+  confidence: number | null;
+  summary: string | null;
+  used_images: boolean | null;
+  judged_at: number | null;
+}
 
 export interface QueueItem {
   // reports, hidden
@@ -29,6 +44,9 @@ export interface QueueItem {
   state?: string | null;
   space?: string | null;
   author?: AuthorRef | null;
+  ai?: AiVerdict | null;
+  // ai_dismissed
+  dismissed_at?: number | null;
   // appeals
   appeal_id?: string | null;
   text?: string | null;
@@ -271,4 +289,105 @@ export interface SubscriptionsReply {
   by_state: { state: string; n: number }[];
   by_plan: { plan: string; n: number }[];
   new_by_day: { day: string; n: number }[];
+}
+
+// ── usage metrics (docs/USAGE_METRICS.md section 6) ─────────────────────
+// Every list is oldest day first and zero-filled. Geo and the per-country
+// disease cells withhold counts under 5: the value is null and `hidden` is true.
+
+export interface UsageReply {
+  days: number;
+  by_day: { day: string; active: number; guests: number; accounts: number; account_share: number; installs: number }[];
+  wau: { week: string; active: number }[];
+  mau: { month: string; active: number }[];
+  versions: { app_version: string; active: number; share: number }[];
+  versions_by_day: { day: string; versions: Record<string, number> }[];
+  android_api: { bucket: string; n: number }[];
+  freq7: { days_active: number; n: number }[];
+  freq28: { days_active: number; n: number }[];
+  opens_prev_day: { bucket: string; n: number }[];
+  installs_by_version: { app_version: string; n: number }[];
+  locale: { locale: string; n: number }[];
+  accounts_active: { d1: number; d7: number; d30: number; history: { day: string; d1: number; d7: number; d30: number }[] };
+  signups_by_day: { day: string; n: number }[];
+}
+
+export interface ScansReply {
+  days: number;
+  by_day: { day: string; server: number; aqua: number; diagnosed: number; abstained: number; failed: number }[];
+  outcomes: { outcome: string; n: number }[];
+  abstention_reasons: { reason: string; n: number }[];
+  families: { family: string; n: number }[];
+  fallbacks: { reason: string; n: number }[];
+  callers: { caller: string; n: number }[];
+  confidence: { bucket: string; n: number }[];
+  latency: { bucket: string; n: number }[];
+  cache_hit_rate: number | null;
+  species_resolved_rate: number | null;
+  conformal_sizes: { size: string | number; n: number }[];
+  versions: { app_version: string; n: number }[];
+  identify: {
+    by_day: { day: string; n: number }[];
+    outcomes: { outcome: string; n: number }[];
+    organs: { organ: string; n: number }[];
+  };
+}
+
+export interface DiseasesReply {
+  days: number;
+  classes: { class: string; server: number; aqua: number; total: number; share: number }[];
+  by_day: { day: string; classes: Record<string, number> }[];
+  by_family: { family: string; classes: Record<string, number> }[];
+  confidence_by_class: { class: string; buckets: Record<string, number> }[];
+  by_country: { country: string; top: { class: string; n: number | null; hidden?: boolean }[] }[];
+  top_species: { species: string; class: string; n: number }[];
+}
+
+export interface GeoCountry {
+  country: string;
+  active: number | null;
+  installs: number | null;
+  scans: number | null;
+  share: number | null;
+  hidden?: boolean;
+}
+
+export interface GeoRegion {
+  country: string;
+  region: string;
+  active: number | null;
+  installs: number | null;
+  scans: number | null;
+  hidden?: boolean;
+}
+
+export interface GeoReply {
+  days: number;
+  available: boolean;
+  countries: GeoCountry[];
+  regions: GeoRegion[];
+  unknown_share: number | null;
+  /** The DB-IP licence notice, when the server sends it. */
+  attribution?: string | null;
+}
+
+export interface CommunityDay {
+  day: string;
+  posts: number;
+  answers: number;
+  likes: number;
+  reactions: number;
+  reports: number;
+  follows: number;
+  shared_scans: number;
+  active_authors: number;
+}
+
+export interface CommunityReply {
+  days: number;
+  by_day: CommunityDay[];
+  totals: Partial<Record<Exclude<keyof CommunityDay, "day">, number>> & Record<string, number | undefined>;
+  by_space: { space: string; posts: number; answers: number }[];
+  by_kind: { kind: string; n: number }[];
+  mod_actions: { action: string; n: number }[];
 }

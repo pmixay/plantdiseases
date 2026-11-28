@@ -5,8 +5,10 @@ import {
   Gauge,
   Globe,
   LayoutDashboard,
+  Leaf,
   ListChecks,
   MessagesSquare,
+  ScanLine,
   ScrollText,
   ShieldCheck,
   TrendingUp,
@@ -18,8 +20,10 @@ import type { Access } from "./lib/roles";
 export type PageKey =
   | "overview"
   | "usage"
-  | "community"
+  | "scans"
+  | "diseases"
   | "geo"
+  | "community"
   | "status"
   | "errors"
   | "limits"
@@ -49,8 +53,10 @@ export const NAV: NavGroup[] = [
     items: [
       { key: "overview", label: "Overview", icon: LayoutDashboard, allowed: admin },
       { key: "usage", label: "Usage", icon: TrendingUp, allowed: admin },
-      { key: "community", label: "Community", icon: MessagesSquare, allowed: admin },
+      { key: "scans", label: "Scans", icon: ScanLine, allowed: admin },
+      { key: "diseases", label: "Diseases", icon: Leaf, allowed: admin },
       { key: "geo", label: "Geo", icon: Globe, allowed: admin },
+      { key: "community", label: "Community", icon: MessagesSquare, allowed: admin },
     ],
   },
   {

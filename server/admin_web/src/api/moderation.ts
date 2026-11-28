@@ -2,6 +2,7 @@
 import { api, publicApi } from "./http";
 import type {
   ActorSummary,
+  AiFilter,
   AuditReply,
   MeReply,
   ModPost,
@@ -17,7 +18,8 @@ const id = encodeURIComponent;
 
 export const me = () => api<MeReply>("/community/admin/me");
 
-export const queue = (kind: QueueKind) => api<QueueReply>("/community/admin/queue", { query: { kind } });
+export const queue = (kind: QueueKind, ai: AiFilter = "needs_review") =>
+  api<QueueReply>("/community/admin/queue", { query: { kind, ai: kind === "reports" ? ai : undefined } });
 
 export const post = (postId: string) => api<ModPost>(`/community/admin/posts/${id(postId)}`);
 
@@ -56,6 +58,13 @@ export const verifyAnswer = (answerId: string, verified: boolean) =>
 
 export const dismissReports = (targetType: string, targetId: string) =>
   api<unknown>("/community/admin/reports/dismiss", {
+    method: "POST",
+    body: { target_type: targetType, target_id: targetId },
+  });
+
+/** Put reports the AI pre-check dismissed back into the reports queue. */
+export const reopenReports = (targetType: string, targetId: string) =>
+  api<unknown>("/community/admin/reports/reopen", {
     method: "POST",
     body: { target_type: targetType, target_id: targetId },
   });

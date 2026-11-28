@@ -18,17 +18,21 @@ import { accessOf, rolesLabel, type Access } from "./lib/roles";
 import { useTheme } from "./lib/theme";
 import { allowedPages, NAV, type PageKey } from "./nav";
 import { AuditPage } from "./pages/Audit";
+import { CommunityPage } from "./pages/Community";
+import { DiseasesPage } from "./pages/Diseases";
 import { ErrorsPage } from "./pages/Errors";
+import { GeoPage } from "./pages/Geo";
 import { LimitsPage } from "./pages/Limits";
 import { LoginPage, type LoginMessage } from "./pages/Login";
 import { MemberPage } from "./pages/Member";
 import { OverviewPage } from "./pages/Overview";
-import { PendingPage } from "./pages/Pending";
 import { PostReviewPage } from "./pages/PostReview";
 import { QueuesPage } from "./pages/Queues";
 import { RolesPage } from "./pages/Roles";
+import { ScansPage } from "./pages/Scans";
 import { StatusPage } from "./pages/Status";
 import { TrainingPage } from "./pages/Training";
+import { UsagePage } from "./pages/Usage";
 import { Brand } from "./ui/brand";
 import { IconButton, Tip } from "./ui/controls";
 import { FeedbackProvider } from "./ui/feedback";
@@ -199,16 +203,22 @@ function Shell({ roles, themeButton, onSignOut }: { roles: StaffRole[]; themeBut
   let content: React.ReactNode;
   switch (page) {
     case "overview":
-      content = <OverviewPage />;
+      content = <OverviewPage go={go} />;
       break;
     case "usage":
-      content = <PendingPage title="Usage" />;
+      content = <UsagePage />;
       break;
-    case "community":
-      content = <PendingPage title="Community" />;
+    case "scans":
+      content = <ScansPage />;
+      break;
+    case "diseases":
+      content = <DiseasesPage />;
       break;
     case "geo":
-      content = <PendingPage title="Geo" />;
+      content = <GeoPage />;
+      break;
+    case "community":
+      content = <CommunityPage />;
       break;
     case "status":
       content = <StatusPage />;

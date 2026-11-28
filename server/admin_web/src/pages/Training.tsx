@@ -126,6 +126,8 @@ function TrainingBody({ data }: { data: TrainingReply }) {
         <Card title="Source">
           <Donut slices={named(data.totals.by_source, (r) => r.source, (r) => r.n)} ariaLabel="Samples by source" centerLabel="samples" />
         </Card>
+      </div>
+      <div className="grid-3">
         <Card title="Review status">
           <BarList rows={named(data.totals.by_review_status, (r) => r.status, (r) => r.n)} ariaLabel="Samples by review status" />
         </Card>
@@ -135,6 +137,8 @@ function TrainingBody({ data }: { data: TrainingReply }) {
         <Card title="Consent receipts">
           <BarList ordered rows={RECEIPTS.map((key) => ({ label: words(key), value: data.receipts[key] ?? 0 }))} tone="s3" ariaLabel="Consent receipts by state" />
         </Card>
+      </div>
+      <div className="grid-2">
         <Card title="Sharpness">
           <BarList ordered rows={named(data.by_blur, (r) => r.bucket, (r) => r.n)} tone="s4" ariaLabel="Samples by blur bucket" />
         </Card>

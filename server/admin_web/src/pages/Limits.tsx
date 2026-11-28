@@ -1,10 +1,10 @@
 import { CircleCheck, CircleHelp, CircleMinus, CircleX, Gauge, TriangleAlert, type LucideIcon } from "lucide-react";
 import * as ops from "../api/ops";
 import type { LimitItem, LimitState } from "../api/types";
-import { count, percent, until, when, words } from "../lib/format";
+import { compact, count, detailText, percent, until, when, words } from "../lib/format";
 import { useLoad } from "../lib/useLoad";
-import { DetailCard } from "../ui/details";
-import { Chip, EmptyState, Load, Meter, PageHeader, Refresh } from "../ui/layout";
+import { GroupBlock, SlimRow } from "../ui/groups";
+import { EmptyState, Load, Meter, PageHeader, Refresh } from "../ui/layout";
 
 const REFRESH_MS = 60_000;
 
@@ -31,6 +31,9 @@ const SOURCE: Record<string, string> = {
   upstream_headers: "Upstream reply headers",
 };
 
+const SEVERITY: LimitState[] = ["exhausted", "warning", "ok", "unknown", "disabled"];
+const SUMMARY_WORD: Record<LimitState, string> = { ok: "OK", warning: "running low", exhausted: "exhausted", unknown: "unknown", disabled: "off" };
+
 export function LimitsPage() {
   const state = useLoad(() => ops.limits(), [], REFRESH_MS);
   return (
@@ -45,18 +48,11 @@ export function LimitsPage() {
           if (!services.length) return <EmptyState icon={Gauge} title="No limits reported" />;
           return (
             <div className="stack">
-              {services.map((service) => (
-                <section key={service}>
-                  <h2 className="section-title">{service}</h2>
-                  <div className="grid-cards">
-                    {reply.items
-                      .filter((item) => item.service === service)
-                      .map((item) => (
-                        <LimitCard key={item.key} item={item} />
-                      ))}
-                  </div>
-                </section>
-              ))}
+              <div className="groups">
+                {services.map((service) => (
+                  <ServiceGroup key={service} service={service} items={reply.items.filter((item) => item.service === service)} />
+                ))}
+              </div>
               <p className="foot-note">Checked {when(reply.generated_at)}</p>
             </div>
           );
@@ -66,46 +62,77 @@ export function LimitsPage() {
   );
 }
 
-function LimitCard({ item }: { item: LimitItem }) {
-  const state = STATE[item.state] ?? STATE.unknown;
-  const Icon = state.icon;
-  const metered = item.limit !== null && item.used !== null && item.limit > 0;
-  const details = {
-    ...item.details,
-    source: SOURCE[item.source] ?? words(item.source),
-    ...(item.updated_at ? { updated: when(item.updated_at) } : {}),
-  };
+function stateOf(item: LimitItem): LimitState {
+  return item.state in STATE ? item.state : "unknown";
+}
+
+function ServiceGroup({ service, items }: { service: string; items: LimitItem[] }) {
+  const states = items.map(stateOf);
+  const worst = SEVERITY.find((value) => states.includes(value)) ?? "ok";
+  const headline: LimitState = worst;
+  const summary = SEVERITY.filter((value) => states.includes(value))
+    .map((value) => `${states.filter((s) => s === value).length} ${SUMMARY_WORD[value]}`)
+    .join(", ");
+  const problem = headline === "exhausted" || headline === "warning";
   return (
-    <DetailCard className={`status-card state-${state.tone}`} details={details}>
-      <div className="status-head">
-        <span className="state-icon">
-          <Icon size={22} aria-hidden="true" />
+    <GroupBlock
+      id={"limits." + service}
+      title={service}
+      summary={summary}
+      tone={STATE[headline].tone}
+      pill={STATE[headline].label}
+      defaultOpen={problem}
+    >
+      {[...items]
+        .sort((a, b) => SEVERITY.indexOf(stateOf(a)) - SEVERITY.indexOf(stateOf(b)))
+        .map((item) => (
+          <LimitRow key={item.key} item={item} />
+        ))}
+    </GroupBlock>
+  );
+}
+
+function LimitRow({ item }: { item: LimitItem }) {
+  const state = STATE[stateOf(item)];
+  const metered = item.limit !== null && item.used !== null && item.limit > 0;
+  const per = WINDOW[item.window] ?? words(item.window).toLowerCase();
+  const figures =
+    item.used !== null && item.limit !== null
+      ? `${compact(item.used)} of ${compact(item.limit)} ${item.unit}`
+      : item.limit !== null
+        ? `${compact(item.limit)} ${item.unit}`
+        : item.used !== null
+          ? `${compact(item.used)} ${item.unit} used`
+          : "No figure";
+  const details: [string, React.ReactNode][] = [
+    ["Kind", words(item.kind)],
+    ["Window", words(per)],
+    ...(metered ? ([["Used", percent(item.used ?? 0, item.limit ?? 0)]] as [string, string][]) : []),
+    ...(item.remaining !== null ? ([["Left", count(item.remaining)]] as [string, string][]) : []),
+    ...(item.resets_at ? ([["Resets", `${when(item.resets_at)}, ${until(item.resets_at)}`]] as [string, string][]) : []),
+    ["Source", SOURCE[item.source] ?? words(item.source)],
+    ...(item.updated_at ? ([["Updated", when(item.updated_at)]] as [string, string][]) : []),
+    ...Object.entries(item.details ?? {}).map(([key, value]): [string, string] => [words(key), detailText(value)]),
+  ];
+  return (
+    <SlimRow
+      icon={state.icon}
+      tone={state.tone}
+      name={item.name}
+      summary={`${words(item.kind)}, ${per}`}
+      middle={
+        <span className="limit-line">
+          {metered ? (
+            <Meter value={item.used ?? 0} max={item.limit ?? 0} tone={state.tone} label={`${item.name}: ${percent(item.used ?? 0, item.limit ?? 0)} used`} />
+          ) : (
+            <span className="limit-nometer" />
+          )}
+          <span className="limit-figure">{figures}</span>
+          <span className="limit-reset">{item.resets_at ? `Resets ${until(item.resets_at)}` : ""}</span>
         </span>
-        <h3>{item.name}</h3>
-        <Chip tone={state.tone}>{state.label}</Chip>
-      </div>
-      <div className="limit-figures">
-        {item.used !== null ? (
-          <span className="limit-used">{count(item.used)}</span>
-        ) : item.limit !== null ? (
-          <span className="limit-used">{count(item.limit)}</span>
-        ) : (
-          <span className="limit-used">-</span>
-        )}
-        <span className="limit-of">
-          {item.used !== null && item.limit !== null ? `of ${count(item.limit)} ` : ""}
-          {item.unit} {WINDOW[item.window] ?? words(item.window).toLowerCase()}
-        </span>
-      </div>
-      {metered ? (
-        <Meter value={item.used ?? 0} max={item.limit ?? 0} tone={state.tone} label={`${item.name}: ${percent(item.used ?? 0, item.limit ?? 0)} used`} />
-      ) : null}
-      <div className="limit-foot">
-        <Chip>{words(item.kind)}</Chip>
-        {metered ? <span>{percent(item.used ?? 0, item.limit ?? 0)} used</span> : null}
-        {item.remaining !== null ? <span>{count(item.remaining)} left</span> : null}
-        {item.resets_at ? <span>Resets {until(item.resets_at)}</span> : null}
-      </div>
-    </DetailCard>
+      }
+      pill={state.label}
+      details={details}
+    />
   );
 }

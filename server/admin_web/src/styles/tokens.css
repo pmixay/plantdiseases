@@ -75,6 +75,22 @@
   --series-5: #d6497f;
   --series-bad: #c4341f;
   --series-muted: #93a79a;
+  --series-6: #3046b8;
+  --series-7: #c8571c;
+  --series-8: #13866a;
+  /* One-hue ramps: ordinal steps (buckets in order) and the map's sequential
+     scale, whose lightest step may recede toward the surface. */
+  --ord-1: #84c277;
+  --ord-2: #55a64f;
+  --ord-3: #378a42;
+  --ord-4: #216a32;
+  --ord-5: #0f4a22;
+  --seq-1: #d4eccb;
+  --seq-2: #a3d595;
+  --seq-3: #64b35e;
+  --seq-4: #2f8a43;
+  --seq-5: #11582a;
+  --map-empty: #e4ebe2;
 
   --tip-bg: #0f2417;
   --tip-ink: #ffffff;
@@ -122,6 +138,20 @@
     --series-5: #e0689a;
     --series-bad: #cf3d2a;
     --series-muted: #5d7366;
+    --series-6: #6f84ee;
+    --series-7: #d9692f;
+    --series-8: #2aa888;
+    --ord-1: #2a5a3a;
+    --ord-2: #2f7d48;
+    --ord-3: #45a760;
+    --ord-4: #73cf8a;
+    --ord-5: #b5efc1;
+    --seq-1: #1c3a28;
+    --seq-2: #265c38;
+    --seq-3: #2f8a4c;
+    --seq-4: #55b56e;
+    --seq-5: #a2e6b2;
+    --map-empty: #1d2b24;
     --tip-bg: #e9f6ec;
     --tip-ink: #0a140f;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 20px rgba(0, 0, 0, 0.25);
@@ -168,6 +198,20 @@
   --series-5: #e0689a;
   --series-bad: #cf3d2a;
   --series-muted: #5d7366;
+  --series-6: #6f84ee;
+  --series-7: #d9692f;
+  --series-8: #2aa888;
+  --ord-1: #2a5a3a;
+  --ord-2: #2f7d48;
+  --ord-3: #45a760;
+  --ord-4: #73cf8a;
+  --ord-5: #b5efc1;
+  --seq-1: #1c3a28;
+  --seq-2: #265c38;
+  --seq-3: #2f8a4c;
+  --seq-4: #55b56e;
+  --seq-5: #a2e6b2;
+  --map-empty: #1d2b24;
   --tip-bg: #e9f6ec;
   --tip-ink: #0a140f;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 20px rgba(0, 0, 0, 0.25);

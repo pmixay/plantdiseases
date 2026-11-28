@@ -14,13 +14,38 @@ small dependency-free SVG layer in `src/charts/`.
 
 | Path | What |
 |---|---|
-| `src/api/` | Typed API layer: `http.ts` (session, refresh, fetch), `signin.ts` (Yandex implicit flow), `moderation.ts`, `ops.ts`, `types.ts` |
-| `src/lib/` | Role rules, formatting, theme, the `useLoad` hook |
-| `src/ui/` | Buttons, tooltips, cards, drawer, dialogs, toasts, brand |
-| `src/charts/` | `StackedBars`/`BarChart`, `LineArea`, `Donut`, `BarList`, `StatTile` + `Sparkline` |
-| `src/pages/` | One file per page |
+| `src/api/` | Typed API layer: `http.ts` (session, refresh, fetch), `signin.ts` (Yandex implicit flow), `moderation.ts`, `ops.ts`, `metrics.ts` (usage metrics), `types.ts` |
+| `src/lib/` | Role rules, formatting, theme, the `useLoad` hook, `range.ts` (the range the metrics pages share, kept per tab) |
+| `src/ui/` | Buttons, tooltips, segmented choice, cards, drawer, dialogs, toasts, brand, `groups.tsx` (collapsible status blocks with slim rows) |
+| `src/charts/` | `StackedBars`/`BarChart`, `LineArea`/`ShareArea`, `ShareBars`, `Donut`, `BarList`, `StatTile` + `Sparkline`, `WorldMap` |
+| `src/pages/` | One file per page; `metricsShared.tsx` holds what the metrics pages share |
 | `src/styles/` | `tokens.css` holds every colour for the light and dark themes |
 | `public/fonts/` | Self-hosted Montserrat and Benzin (see its README) |
+
+The Insights pages (Overview, Usage, Scans, Diseases, Geo, Community) read the
+`/api/admin/usage|scans|diseases|geo|community` routes, whose shapes are
+section 6 of `docs/USAGE_METRICS.md`. Operations pages (Status, Limits) use one
+collapsible block per group: groups with a problem start open, the choice is
+kept for the tab, and a row's details show on hover or keyboard focus.
+
+### Colour
+
+Categorical series use the fixed slots `s1` to `s8` (checked for colour-blind
+separation in both themes; a ninth series folds into "Other"). Buckets with an
+order use the one-hue ramp `o1` to `o5`; the world map uses `--seq-1` to
+`--seq-5` on a log scale with round breaks. Never a second y-axis: a share next
+to counts gets its own small chart.
+
+### World map
+
+`src/charts/world.ts` is generated, not hand-written: country outlines from
+Natural Earth 1:110m (public domain) via `world-atlas@2.0.2`
+`countries-110m.json`, Antarctica left out, projected with `d3-geo`
+`geoNaturalEarth1` to a 960 wide box, one decimal, keyed by ISO 3166-1 alpha-2
+(numeric ids mapped with `i18n-iso-countries`; Kosovo is `XK`, Northern Cyprus
+is drawn as `CY`, Somaliland as `SO`). The generator ran once outside the
+build; none of those packages is a dependency. Country names come from the
+browser's `Intl.DisplayNames`.
 
 ## Develop
 
@@ -64,3 +89,8 @@ committed, which keeps the build reproducible.
   main ink colour; grey is for disabled controls only.
 - Operations data is day-granular and carries no identity: do not add
   per-user counts.
+- Small cells stay hidden: a geo or per-country count under 5 arrives as
+  `null` (with `hidden: true`) and is shown as "< 5" with a tooltip, never
+  estimated.
+- The Geo page shows the GeoIP licence notice the server sends (`attribution`)
+  with its link, as the data licence requires.

@@ -306,13 +306,14 @@ strong {
 
 .page-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
-  gap: 16px;
+  gap: 12px 16px;
   margin-bottom: 18px;
 }
 
 .page-head-text {
-  flex: 1 1 auto;
+  flex: 1 1 380px;
   min-width: 0;
 }
 
@@ -326,7 +327,11 @@ strong {
 }
 
 .page-head-actions {
+  flex: 0 0 auto;
+  margin-left: auto;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 8px;
 }

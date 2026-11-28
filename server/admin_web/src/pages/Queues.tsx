@@ -1,17 +1,40 @@
-import { BellOff, EyeOff, Flag, Inbox, Scale, Snowflake, Tags, Undo2, Gavel } from "lucide-react";
+import { useState } from "react";
+import {
+  Bot,
+  BotOff,
+  BellOff,
+  CircleAlert,
+  CircleCheck,
+  CircleHelp,
+  CircleMinus,
+  EyeOff,
+  Flag,
+  Gavel,
+  Images,
+  Inbox,
+  LoaderCircle,
+  RotateCcw,
+  Scale,
+  ShieldAlert,
+  Snowflake,
+  Tags,
+  Undo2,
+  type LucideIcon,
+} from "lucide-react";
 import type { Go } from "../App";
 import * as moderation from "../api/moderation";
-import type { QueueItem, QueueKind } from "../api/types";
+import type { AiFilter, AiState, AiVerdict, QueueItem, QueueKind } from "../api/types";
 import { when, words } from "../lib/format";
 import type { Access } from "../lib/roles";
 import { useLoad } from "../lib/useLoad";
-import { Button, IconButton, Tabs, type TabItem } from "../ui/controls";
+import { Button, IconButton, Segmented, Tabs, Tip, type TabItem } from "../ui/controls";
 import { useFeedback } from "../ui/feedback";
 import { Chip, EmptyState, Load, PageHeader, Refresh } from "../ui/layout";
 import { Author, OpenPost } from "./shared";
 
 const KINDS: Record<QueueKind, Omit<TabItem<QueueKind>, "key">> = {
   reports: { label: "Reports", icon: Flag },
+  ai_dismissed: { label: "Dismissed by AI", icon: BotOff },
   hidden: { label: "Hidden", icon: EyeOff },
   appeals: { label: "Appeals", icon: Scale },
   rewards: { label: "Frozen discounts", icon: Snowflake },
@@ -27,7 +50,8 @@ interface Props {
 
 export function QueuesPage({ access, kind, onKind, go }: Props) {
   const active = access.queues.includes(kind) ? kind : (access.queues[0] ?? "label_review");
-  const state = useLoad(() => moderation.queue(active), [active]);
+  const [ai, setAi] = useState<AiFilter>("needs_review");
+  const state = useLoad(() => moderation.queue(active, ai), [active, ai]);
   const tabs = access.queues.map((key) => ({ key, ...KINDS[key] }));
   return (
     <>
@@ -35,6 +59,24 @@ export function QueuesPage({ access, kind, onKind, go }: Props) {
         <Refresh loading={state.loading} onClick={state.reload} />
       </PageHeader>
       <Tabs items={tabs} value={active} onChange={onKind} label="Queue" />
+      {active === "reports" ? (
+        <div className="queue-tools">
+          <Segmented<AiFilter>
+            value={ai}
+            options={["needs_review", "all"]}
+            onChange={setAi}
+            labelOf={(value) => (value === "all" ? "All reports" : "Needs review")}
+            label="Which reports"
+          />
+          <span className="queue-tools-note">
+            {ai === "all" ? "Includes reports the AI pre-check found no violation in." : "Reports the AI pre-check dismissed are in their own queue."}
+          </span>
+        </div>
+      ) : active === "ai_dismissed" ? (
+        <div className="queue-tools">
+          <span className="queue-tools-note">The AI pre-check found no violation in these. Reopen one to put its reports back in the queue.</span>
+        </div>
+      ) : null}
       <Load state={state}>
         {(queue) =>
           queue.kind !== active ? null : queue.items.length ? (
@@ -159,6 +201,7 @@ function QueueCard({ kind, item, access, go, reload }: { kind: QueueKind; item: 
   const targetType = item.target_type;
   const targetId = item.target_id;
   const hidden = Boolean(item.state && item.state !== "visible");
+  const showAi = kind === "reports" || kind === "ai_dismissed";
   return (
     <article className={hidden ? "card item item-removed" : "card item"}>
       <div className="item-head">
@@ -173,7 +216,9 @@ function QueueCard({ kind, item, access, go, reload }: { kind: QueueKind; item: 
         {(item.reasons ?? []).map((reason) => (
           <Chip key={reason}>{words(reason)}</Chip>
         ))}
+        {kind === "ai_dismissed" && item.dismissed_at ? <span className="item-when">Dismissed {when(item.dismissed_at)}</span> : null}
       </div>
+      {showAi ? <AiLine ai={item.ai ?? null} /> : null}
       {item.excerpt ? <p className="quote">{item.excerpt}</p> : null}
       <div className="item-actions">
         <Author author={item.author} access={access} go={go} />
@@ -187,7 +232,67 @@ function QueueCard({ kind, item, access, go, reload }: { kind: QueueKind; item: 
             onClick={() => act(() => moderation.dismissReports(targetType, targetId), { after: reload })}
           />
         ) : null}
+        {kind === "ai_dismissed" && targetType && targetId && access.globalModerator ? (
+          <IconButton
+            icon={RotateCcw}
+            label="Reopen reports"
+            disabled={busy}
+            onClick={() => act(() => moderation.reopenReports(targetType, targetId), { after: reload })}
+          />
+        ) : null}
       </div>
     </article>
+  );
+}
+
+const AI: Record<AiState, { label: string; tone: "plain" | "green" | "warn" | "bad" | "off"; icon: LucideIcon }> = {
+  violation: { label: "Violation likely", tone: "bad", icon: ShieldAlert },
+  unclear: { label: "Unclear", tone: "warn", icon: CircleHelp },
+  no_violation: { label: "No violation", tone: "green", icon: CircleCheck },
+  pending: { label: "Pending", tone: "off", icon: LoaderCircle },
+  error: { label: "Error", tone: "off", icon: CircleAlert },
+  skipped: { label: "Skipped", tone: "off", icon: CircleMinus },
+};
+
+/** The AI pre-check's verdict: a pill with reason and confidence, the summary on hover. */
+function AiLine({ ai }: { ai: AiVerdict | null }) {
+  if (!ai) {
+    return (
+      <div className="ai-line">
+        <Chip tone="off" icon={Bot}>
+          AI: not checked
+        </Chip>
+      </div>
+    );
+  }
+  const look = AI[ai.state] ?? AI.error;
+  const parts = [look.label];
+  if (ai.reason_code) parts.push(words(ai.reason_code));
+  if (ai.confidence !== null && ai.confidence !== undefined) parts.push(`${Math.round(ai.confidence * 100)}%`);
+  const pill = (
+    <span className="ai-pill" tabIndex={ai.summary ? 0 : undefined}>
+      <Chip tone={look.tone} icon={look.icon}>
+        AI: {parts.join(", ")}
+      </Chip>
+    </span>
+  );
+  return (
+    <div className="ai-line">
+      {ai.summary ? (
+        <Tip label={ai.summary} side="bottom" wrap>
+          {pill}
+        </Tip>
+      ) : (
+        pill
+      )}
+      {ai.used_images ? (
+        <Tip label="The AI looked at the images too" side="bottom">
+          <span className="ai-pill" tabIndex={0}>
+            <Chip icon={Images}>Images checked</Chip>
+          </span>
+        </Tip>
+      ) : null}
+      {ai.judged_at ? <span className="ai-when">Checked {when(ai.judged_at)}</span> : null}
+    </div>
   );
 }

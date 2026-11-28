@@ -4,9 +4,9 @@ import type { LucideIcon } from "lucide-react";
 type Side = "top" | "bottom" | "left" | "right";
 
 /** A hover and keyboard-focus tooltip. The label is plain text, drawn by CSS. */
-export function Tip({ label, side = "top", children }: { label: string; side?: Side; children: ReactNode }) {
+export function Tip({ label, side = "top", wrap, children }: { label: string; side?: Side; wrap?: boolean; children: ReactNode }) {
   return (
-    <span className={`tip tip-${side}`} data-tip={label}>
+    <span className={`tip tip-${side}${wrap ? " tip-wrap" : ""}`} data-tip={label}>
       {children}
     </span>
   );
@@ -105,6 +105,39 @@ export function Tabs<T extends string>({ items, value, onChange, label }: { item
           {Icon ? <Icon size={16} aria-hidden="true" /> : null}
           <span>{text}</span>
           {badge ? <span className="tab-badge">{badge}</span> : null}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export const HIDDEN_TIP = "Fewer than 5: hidden for privacy";
+
+/** A count the server withheld because it was under 5. */
+export function HiddenCount({ side = "top" }: { side?: Side }) {
+  return (
+    <Tip label={HIDDEN_TIP} side={side}>
+      <span className="hidden-count" tabIndex={0} aria-label={HIDDEN_TIP}>
+        {"< 5"}
+      </span>
+    </Tip>
+  );
+}
+
+/** A row of mutually exclusive choices, for a handful of short options. */
+export function Segmented<T extends string>({ value, options, onChange, labelOf, label }: { value: T; options: readonly T[]; onChange: (value: T) => void; labelOf?: (value: T) => string; label: string }) {
+  return (
+    <div className="segmented" role="radiogroup" aria-label={label}>
+      {options.map((option) => (
+        <button
+          key={option}
+          type="button"
+          role="radio"
+          aria-checked={option === value}
+          className={option === value ? "segment active" : "segment"}
+          onClick={() => onChange(option)}
+        >
+          {labelOf ? labelOf(option) : option}
         </button>
       ))}
     </div>

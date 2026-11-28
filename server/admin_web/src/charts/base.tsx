@@ -3,7 +3,7 @@
 // follows the light and dark themes without knowing either.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-export type SeriesTone = "s1" | "s2" | "s3" | "s4" | "s5" | "bad" | "muted";
+export type SeriesTone = "s1" | "s2" | "s3" | "s4" | "s5" | "s6" | "s7" | "s8" | "o1" | "o2" | "o3" | "o4" | "o5" | "bad" | "muted";
 
 export interface Series {
   key: string;
@@ -13,6 +13,13 @@ export interface Series {
 
 /** Fixed order: colour follows the entity, never its rank. */
 export const TONES: readonly SeriesTone[] = ["s1", "s2", "s3", "s4", "s5"];
+
+/** The eight categorical slots, for charts that show up to eight named series
+ *  plus "Other". The order was checked for colour-blind separation. */
+export const TONES8: readonly SeriesTone[] = ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"];
+
+/** One-hue ordinal steps, light to dark, for buckets that have an order. */
+export const ORDINAL: readonly SeriesTone[] = ["o1", "o2", "o3", "o4", "o5"];
 
 export function useWidth<T extends HTMLElement>(): [React.RefObject<T>, number] {
   const ref = useRef<T>(null);

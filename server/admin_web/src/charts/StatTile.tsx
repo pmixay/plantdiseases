@@ -1,4 +1,5 @@
-import type { LucideIcon } from "lucide-react";
+import { ArrowUpRight, type LucideIcon } from "lucide-react";
+import { Tip } from "../ui/controls";
 import type { SeriesTone } from "./base";
 
 /** A bare trend line for a tile: no axes, the last point marked. It gives way
@@ -27,15 +28,20 @@ interface Props {
   accent?: boolean;
   spark?: number[];
   sparkTone?: SeriesTone;
+  /** Makes the whole tile a link to the page that explains the number. */
+  onOpen?: () => void;
+  openLabel?: string;
 }
 
 /** One headline number. `accent` paints the tile with the brand gradient. */
-export function StatTile({ label, value, hint, icon: Icon, accent, spark, sparkTone = "s1" }: Props) {
-  return (
-    <div className={accent ? "tile tile-accent" : "tile"}>
+export function StatTile({ label, value, hint, icon: Icon, accent, spark, sparkTone = "s1", onOpen, openLabel }: Props) {
+  const className = (accent ? "tile tile-accent" : "tile") + (onOpen ? " tile-link" : "");
+  const body = (
+    <>
       <div className="tile-label">
         {Icon ? <Icon size={15} aria-hidden="true" /> : null}
-        {label}
+        <span className="tile-label-text">{label}</span>
+        {onOpen ? <ArrowUpRight size={15} aria-hidden="true" className="tile-open" /> : null}
       </div>
       <div className="tile-row">
         <div className="tile-value" title={value}>
@@ -44,6 +50,17 @@ export function StatTile({ label, value, hint, icon: Icon, accent, spark, sparkT
         {spark ? <Sparkline values={spark} tone={accent ? "on-accent" : sparkTone} /> : null}
       </div>
       {hint ? <div className="tile-hint">{hint}</div> : null}
-    </div>
+    </>
   );
+  if (onOpen) {
+    const tip = openLabel ?? "Open details";
+    return (
+      <Tip label={tip} side="top">
+        <button type="button" className={className} aria-label={`${label}: ${value}. ${tip}`} onClick={onOpen}>
+          {body}
+        </button>
+      </Tip>
+    );
+  }
+  return <div className={className}>{body}</div>;
 }

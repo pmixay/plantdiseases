@@ -6,6 +6,14 @@
 .fill-bad { fill: var(--series-bad); }
 .fill-muted { fill: var(--series-muted); }
 .fill-on-accent { fill: var(--on-accent); }
+.fill-s6 { fill: var(--series-6); }
+.fill-s7 { fill: var(--series-7); }
+.fill-s8 { fill: var(--series-8); }
+.fill-o1 { fill: var(--ord-1); }
+.fill-o2 { fill: var(--ord-2); }
+.fill-o3 { fill: var(--ord-3); }
+.fill-o4 { fill: var(--ord-4); }
+.fill-o5 { fill: var(--ord-5); }
 
 .stroke-s1 { stroke: var(--series-1); }
 .stroke-s2 { stroke: var(--series-2); }
@@ -15,6 +23,14 @@
 .stroke-bad { stroke: var(--series-bad); }
 .stroke-muted { stroke: var(--series-muted); }
 .stroke-on-accent { stroke: var(--on-accent); }
+.stroke-s6 { stroke: var(--series-6); }
+.stroke-s7 { stroke: var(--series-7); }
+.stroke-s8 { stroke: var(--series-8); }
+.stroke-o1 { stroke: var(--ord-1); }
+.stroke-o2 { stroke: var(--ord-2); }
+.stroke-o3 { stroke: var(--ord-3); }
+.stroke-o4 { stroke: var(--ord-4); }
+.stroke-o5 { stroke: var(--ord-5); }
 
 .swatch-s1 { background: var(--series-1); }
 .swatch-s2 { background: var(--series-2); }
@@ -23,6 +39,14 @@
 .swatch-s5 { background: var(--series-5); }
 .swatch-bad { background: var(--series-bad); }
 .swatch-muted { background: var(--series-muted); }
+.swatch-s6 { background: var(--series-6); }
+.swatch-s7 { background: var(--series-7); }
+.swatch-s8 { background: var(--series-8); }
+.swatch-o1 { background: var(--ord-1); }
+.swatch-o2 { background: var(--ord-2); }
+.swatch-o3 { background: var(--ord-3); }
+.swatch-o4 { background: var(--ord-4); }
+.swatch-o5 { background: var(--ord-5); }
 
 .chart {
   display: flex;
@@ -164,6 +188,7 @@
 .chart-tip-row b {
   margin-left: auto;
   padding-left: 12px;
+  white-space: nowrap;
 }
 
 .donut {
@@ -187,16 +212,25 @@
   font: 600 20px var(--font-display);
 }
 
+/* One grid for the whole list: the label column fits the longest label (up
+   to 45%), so every bar starts at the same x and short labels waste nothing. */
 .bar-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: fit-content(45%) minmax(48px, 1fr) auto;
+  row-gap: 4px;
+}
+
+.bar-list > li {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
 }
 
 .bar-list-row {
+  grid-column: 1 / -1;
   width: 100%;
   display: grid;
-  grid-template-columns: minmax(90px, 34%) minmax(40px, 1fr) auto;
+  grid-template-columns: subgrid;
   align-items: center;
   gap: 12px;
   padding: 5px 6px;
@@ -250,15 +284,14 @@
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
-@media (max-width: 1280px) {
-  .tiles-5 {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
+.tiles-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 @media (max-width: 900px) {
   .tiles,
-  .tiles-5 {
+  .tiles-5,
+  .tiles-3 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -290,6 +323,7 @@
 }
 
 .tile-row {
+  min-height: 34px;
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
@@ -319,4 +353,185 @@
 
 .tile-accent .area {
   opacity: 0.22;
+}
+
+/* ── links on tiles ────────────────────────────────────────────────────── */
+
+.tiles > .tip {
+  display: flex;
+  min-width: 0;
+}
+
+.tiles > .tip > .tile {
+  flex: 1 1 auto;
+}
+
+.tile-link {
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s ease, transform 0.06s ease, box-shadow 0.12s ease;
+}
+
+.tile-link:hover {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-pop);
+}
+
+/* A link tile keeps the accent ink: `.tile-link` resets color to inherit. */
+.tile-accent.tile-link {
+  color: var(--on-accent);
+}
+
+.tile-accent.tile-link:hover {
+  border-color: transparent;
+  filter: brightness(1.08);
+}
+
+.tile-link:active {
+  transform: translateY(1px);
+}
+
+.tile-label-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tile-open {
+  flex: none;
+  color: var(--accent);
+}
+
+.tile-accent .tile-open {
+  color: var(--on-accent);
+}
+
+.tile-label > svg:first-child {
+  flex: none;
+}
+
+/* ── shares over time and per row ──────────────────────────────────────── */
+
+.share-area {
+  stroke: var(--surface);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.share-grid {
+  stroke: var(--surface);
+  opacity: 0.45;
+}
+
+.crosshair-strong {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.share-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.share-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 30%) minmax(60px, 1fr) 64px;
+  align-items: center;
+  gap: 12px;
+  padding: 3px 6px;
+  border-radius: 8px;
+  transition: opacity 0.12s ease;
+}
+
+.share-label {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-track {
+  display: flex;
+  gap: 2px;
+  height: 14px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+
+.share-seg {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+}
+
+.share-total {
+  text-align: right;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+/* ── world map ─────────────────────────────────────────────────────────── */
+
+.world {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.world-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.map-country {
+  stroke: var(--surface);
+  stroke-width: 0.6;
+  stroke-linejoin: round;
+  transition: opacity 0.12s ease;
+}
+
+.map-country:hover {
+  stroke: var(--ink);
+  stroke-width: 1;
+}
+
+.map-pick {
+  cursor: pointer;
+}
+
+.map-outline {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.6;
+  pointer-events: none;
+}
+
+.map-empty { fill: var(--map-empty); background: var(--map-empty); }
+.map-q1 { fill: var(--seq-1); background: var(--seq-1); }
+.map-q2 { fill: var(--seq-2); background: var(--seq-2); }
+.map-q3 { fill: var(--seq-3); background: var(--seq-3); }
+.map-q4 { fill: var(--seq-4); background: var(--seq-4); }
+.map-q5 { fill: var(--seq-5); background: var(--seq-5); }
+
+.map-swatch {
+  border: 1px solid var(--line-strong);
+}
+
+.world-legend {
+  justify-content: flex-start;
+}
+
+.hidden-count {
+  font-weight: 700;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  cursor: help;
+  white-space: nowrap;
 }

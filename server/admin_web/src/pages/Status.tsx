@@ -1,10 +1,10 @@
 import { CircleCheck, CircleMinus, CircleX, TriangleAlert, type LucideIcon } from "lucide-react";
 import * as ops from "../api/ops";
 import type { ComponentState, StatusComponent, StatusReply } from "../api/types";
-import { duration, when, words } from "../lib/format";
+import { detailText, duration, when, words } from "../lib/format";
 import { useLoad } from "../lib/useLoad";
-import { DetailCard } from "../ui/details";
-import { Chip, Load, PageHeader, Refresh } from "../ui/layout";
+import { GroupBlock, SlimRow, type Tone } from "../ui/groups";
+import { Load, PageHeader, Refresh } from "../ui/layout";
 
 const REFRESH_MS = 30_000;
 const GROUPS = ["models", "integrations", "accounts", "storage", "runtime"];
@@ -74,37 +74,58 @@ function StatusBody({ reply }: { reply: StatusReply }) {
           </div>
         </dl>
       </section>
-      {groups.map((group) => {
-        const items = reply.components.filter((c) => c.group === group);
-        if (!items.length) return null;
-        return (
-          <section key={group}>
-            <h2 className="section-title">{GROUP_NAMES[group] ?? words(group)}</h2>
-            <div className="grid-cards">
-              {items.map((component) => (
-                <ComponentCard key={component.key} component={component} />
-              ))}
-            </div>
-          </section>
-        );
-      })}
+      <div className="groups">
+        {groups.map((group) => {
+          const items = reply.components.filter((c) => c.group === group);
+          if (!items.length) return null;
+          return <StatusGroup key={group} group={group} items={items} />;
+        })}
+      </div>
     </div>
   );
 }
 
-function ComponentCard({ component }: { component: StatusComponent }) {
-  const state: ComponentState = component.state in STATE_ICON ? component.state : "down";
-  const Icon = STATE_ICON[state];
+const TONE: Record<ComponentState, Tone> = { up: "green", degraded: "warn", down: "bad", disabled: "off" };
+const SUMMARY_WORD: Record<ComponentState, string> = { up: "operational", degraded: "degraded", down: "down", disabled: "off" };
+const SEVERITY: ComponentState[] = ["down", "degraded", "up", "disabled"];
+
+function stateOf(component: StatusComponent): ComponentState {
+  return component.state in STATE_ICON ? component.state : "down";
+}
+
+function StatusGroup({ group, items }: { group: string; items: StatusComponent[] }) {
+  const states = items.map(stateOf);
+  // "Off" is not a problem: a group of up and off items reads up.
+  const headline: ComponentState = SEVERITY.find((state) => states.includes(state)) ?? "up";
+  const summary = SEVERITY.filter((state) => states.includes(state))
+    .map((state) => `${states.filter((s) => s === state).length} ${SUMMARY_WORD[state]}`)
+    .join(", ");
+  const problem = headline === "down" || headline === "degraded";
   return (
-    <DetailCard className={`status-card state-${state}`} details={component.details ?? {}}>
-      <div className="status-head">
-        <span className="state-icon">
-          <Icon size={22} aria-hidden="true" />
-        </span>
-        <h3>{component.name}</h3>
-        <Chip tone={state === "up" ? "green" : state === "degraded" ? "warn" : state === "down" ? "bad" : "off"}>{STATE_LABEL[state]}</Chip>
-      </div>
-      <p className="status-summary">{component.summary}</p>
-    </DetailCard>
+    <GroupBlock
+      id={"status." + group}
+      title={GROUP_NAMES[group] ?? words(group)}
+      summary={summary}
+      tone={TONE[headline]}
+      pill={problem ? STATE_LABEL[headline] : headline === "disabled" ? "Off" : "Operational"}
+      defaultOpen={problem}
+    >
+      {[...items]
+        .sort((a, b) => SEVERITY.indexOf(stateOf(a)) - SEVERITY.indexOf(stateOf(b)))
+        .map((component) => {
+          const state = stateOf(component);
+          return (
+            <SlimRow
+              key={component.key}
+              icon={STATE_ICON[state]}
+              tone={TONE[state]}
+              name={component.name}
+              summary={component.summary}
+              pill={STATE_LABEL[state]}
+              details={Object.entries(component.details ?? {}).map(([key, value]): [string, React.ReactNode] => [words(key), detailText(value)])}
+            />
+          );
+        })}
+    </GroupBlock>
   );
 }
