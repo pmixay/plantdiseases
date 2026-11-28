@@ -816,17 +816,10 @@ class ScanRepository(
     }
 
     /** Parse pipeline warnings JSON array (flags like "uncertain_healthy"). */
-    fun parseWarnings(json: String?): List<String> = parseStringList(json)
+    fun parseWarnings(json: String?): List<String> =
+        if (json.isNullOrEmpty()) emptyList() else parseStringList(json)
 
     /** Classes of a scan's persisted conformal prediction set ("either of these"). */
-    fun parsePredictionSet(json: String?): List<String> = parseStringList(json)
-
-    private fun parseStringList(json: String?): List<String> {
-        if (json.isNullOrEmpty()) return emptyList()
-        return try {
-            AppJson.decodeFromString<List<String>>(json)
-        } catch (e: Exception) {
-            emptyList()
-        }
-    }
+    fun parsePredictionSet(json: String?): List<String> =
+        if (json.isNullOrEmpty()) emptyList() else parseStringList(json)
 }
