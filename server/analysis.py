@@ -416,16 +416,16 @@ async def analyze_image_admitted(
     # when the family isn't available on this server. Mirrors the optional-
     # feature pattern (PlantNet / chat): HTTP 200 with ``available:false``
     # so the client renders "unavailable" instead of treating it as a hard
-    # error. The app additionally checks /api/capabilities up front to grey
-    # the option out, so this is the defensive backstop.
+    # error. The app additionally checks /api/capabilities up front to disable
+    # its frontier re-check, so this is the defensive backstop.
     if family == "frontier" and not m._family_available("frontier"):
         return JSONResponse(content={
             "available": False,
             "family": "frontier",
             "reason": "frontier_disabled",
             "message": (
-                "Frontier inference is not enabled on this server. "
-                "Pick Gamma for an online diagnosis, or Aqua for offline."
+                "Frontier inference is not enabled on this server; "
+                "the default model's result stands."
             ),
         })
     serving_pipeline = pipeline_for_family(m, family) or m.pipeline

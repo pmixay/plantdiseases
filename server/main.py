@@ -251,7 +251,7 @@ CLASSIFIER_PATH = MODELS_DIR / "classifier.onnx"
 #                artefacts. When disabled, /api/analyze?family=frontier
 #                returns a graceful ``available:false`` payload (never 500)
 #                and /api/capabilities reports it unavailable so the app can
-#                grey it out in the model picker.
+#                disable its frontier re-check button.
 KNOWN_FAMILIES = ("aqua", "gamma", "frontier")
 DEFAULT_FAMILY = "gamma"
 FRONTIER_ENABLED = config.get_bool("FRONTIER_ENABLED", False)

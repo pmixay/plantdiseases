@@ -153,6 +153,8 @@ Each item is its own PR; don't fold one into another.
       button's padding, icon tints, the climate-chip gaps and the health-card heart.
       Also open a disease, a healthy, a not-a-plant and an offline result:
       `ResultActivity.displayResult` was split without a test that renders it.
+      And an uncertain result: the "Check with the larger model" button, disabled
+      with its caption while frontier is off, enabled once the server offers it.
 
 ---
 

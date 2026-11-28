@@ -438,6 +438,10 @@
     <string name="warning_offline_scan">Рассчитано на телефоне, офлайн - без сервера. Пересканируйте онлайн для более точного диагноза.</string>
     <string name="improve_online">Улучшить онлайн-анализом</string>
     <string name="improve_online_no_network">Подключитесь к интернету, чтобы улучшить этот скан.</string>
+    <!-- Result screen: re-check an uncertain result with the frontier model -->
+    <string name="frontier_recheck">Проверить более мощной моделью</string>
+    <string name="frontier_recheck_unavailable">Более мощная модель сейчас недоступна.</string>
+    <string name="frontier_recheck_no_network">Подключитесь к интернету, чтобы проверить более мощной моделью.</string>
 
     <!-- Empty states -->
     <string name="first_scan_cta">Сделать первый скан</string>
@@ -760,8 +764,6 @@
     <string name="water_calc_entry_title">Калькулятор полива</string>
     <string name="water_calc_entry_subtitle">Оцените, сколько и как часто поливать это растение.</string>
 
-    <!-- Accessibility: state announced on the selected model-family row -->
-    <string name="cd_selected">Выбрано</string>
 
     <!-- Symptom checker (no-photo diagnosis fallback) -->
     <string name="symptom_checker_title">Подбор по симптомам</string>
@@ -967,22 +969,10 @@
     <string name="light_meter_entry_subtitle_recorded">Последнее измерение здесь: %1$d лк, %2$s</string>
 
     <!-- Экран сканирования → выбор модели -->
-    <string name="model_family_title">Модель диагностики</string>
-    <string name="model_family_subtitle">Выберите, как анализировать снимок</string>
-    <string name="model_family_aqua">Aqua</string>
-    <string name="model_family_aqua_desc">Работает офлайн на телефоне. Быстро, без подключения.</string>
-    <string name="model_family_gamma">Gamma</string>
-    <string name="model_family_gamma_desc">Сбалансированная облачная модель. Рекомендуется по умолчанию.</string>
-    <string name="model_family_frontier">Frontier</string>
-    <string name="model_family_frontier_desc">Самая большая и точная облачная модель.</string>
-    <string name="model_family_unavailable">Недоступна на этом сервере</string>
     <string name="model_unavailable_title">Модель недоступна</string>
-    <string name="model_unavailable_detail">Этот вариант модели стал недоступен. Выберите Gamma и повторите попытку.</string>
+    <string name="model_unavailable_detail">Эта модель сейчас недоступна. Повторите попытку позже.</string>
     <string name="analysis_contract_error_title">Результат нельзя принять</string>
     <string name="analysis_contract_error_detail">Диагноз пришёл неполным или противоречивым. Сделайте резкое фото одного листа при хорошем освещении.</string>
-    <string name="model_family_offline_badge">Офлайн</string>
-    <string name="model_family_needs_connection">Нужен интернет</string>
-    <string name="model_family_cd">Выбрать модель диагностики</string>
 
 
     <!-- Главная -->

@@ -47,6 +47,8 @@ import com.plantdiseases.app.util.ImageUtils
 import com.plantdiseases.app.util.InAppReviewManager
 import com.plantdiseases.app.util.LocaleHelper
 import com.plantdiseases.app.util.ModelFamily
+import com.plantdiseases.app.util.ModelFamilyPrefs
+import com.plantdiseases.app.util.ModelSelector
 import com.plantdiseases.app.util.PrivacyConsentPrefs
 import com.plantdiseases.app.util.enableWhileOnline
 import dagger.hilt.android.AndroidEntryPoint
@@ -109,6 +111,9 @@ class ResultActivity : AppCompatActivity() {
     private lateinit var onboardingCoordinator: OnboardingCoordinator
 
     private var pendingScanForToolbar: ScanEntity? = null
+
+    /** One capability refresh per screen, however often the result re-binds. */
+    private var frontierCapabilityRequested = false
 
     /** True for the one render that follows a just-completed analysis; see
      *  [EXTRA_FRESH_SCAN]. Cleared as soon as it is spent. */
@@ -550,6 +555,7 @@ class ResultActivity : AppCompatActivity() {
 
             val statusBackgroundColor = bindStatusLabel(isInconclusive, isNotAPlant, isHealthyVerdict)
             bindInlineConfidenceAdvisory(confidenceAdvisory, statusBackgroundColor)
+            bindFrontierRecheck(scan, repository, warnings)
 
             // Rejections keep only neutral retry/correction content. The raw
             // class/probabilities remain stored for audit but never leak into
@@ -718,6 +724,58 @@ class ResultActivity : AppCompatActivity() {
             )
             tvInlineConfidenceBody.setText(R.string.inline_confidence_retake)
         }
+    }
+
+    /**
+     * Offer the frontier model on an uncertain server result
+     * ([ModelSelector.offersFrontier]). The button is shown whenever it could
+     * help and enabled only while the server offers frontier; the cached
+     * capability renders at once and a fresh one replaces it when it arrives.
+     */
+    private fun bindFrontierRecheck(scan: ScanEntity, repository: ScanRepository, warnings: List<String>) {
+        val offered = ModelSelector.offersFrontier(
+            warnings = warnings,
+            abstentionReason = repository.abstentionReason(scan),
+            confidence = scan.confidence,
+            predictionSetSize = repository.parsePredictionSet(scan.predictionSet).size,
+        )
+        binding.frontierRecheck.visibility = if (offered) View.VISIBLE else View.GONE
+        if (!offered) return
+        renderFrontierAvailability(ModelFamilyPrefs.frontierAvailable(this))
+        binding.btnFrontierRecheck.setOnClickListener { recheckWithFrontier(scan) }
+        if (frontierCapabilityRequested) return
+        frontierCapabilityRequested = true
+        lifecycleScope.launch {
+            scanRepository.fetchCapabilities().onSuccess { caps ->
+                val available = caps.families.firstOrNull { it.id == ModelFamily.FRONTIER.id }?.available ?: false
+                ModelFamilyPrefs.setFrontierAvailable(this@ResultActivity, available)
+                if (!isFinishing && !isDestroyed) renderFrontierAvailability(available)
+            }
+        }
+    }
+
+    private fun renderFrontierAvailability(available: Boolean) {
+        binding.btnFrontierRecheck.isEnabled = available
+        binding.tvFrontierUnavailable.visibility = if (available) View.GONE else View.VISIBLE
+    }
+
+    /** Re-run the photo through the frontier model; its result replaces this
+     *  scan in place (the same force-family + replace-scan flow as the online
+     *  upgrade below). Metered like any larger-model analysis: the analysis
+     *  screen shows the daily-limit dialog if the allowance is used up. */
+    private fun recheckWithFrontier(scan: ScanEntity) {
+        if (!connectivity.lastKnownOnline) {
+            Toast.makeText(this, R.string.frontier_recheck_no_network, Toast.LENGTH_SHORT).show()
+            return
+        }
+        startActivity(
+            Intent(this, AnalysisActivity::class.java).apply {
+                putExtra(AnalysisActivity.EXTRA_IMAGE_PATH, scan.imagePath)
+                putExtra(AnalysisActivity.EXTRA_FORCE_FAMILY, ModelFamily.FRONTIER.id)
+                putExtra(AnalysisActivity.EXTRA_REPLACE_SCAN_ID, scan.id)
+            },
+        )
+        finish()
     }
 
     /** Re-run an offline scan's photo through the full online model. Needs the

@@ -26,7 +26,7 @@ a care plan you can follow.
 | | |
 |---|---|
 | 📷 **Diagnose from a photo** | 9-class verdict with calibrated confidence, top-3 alternatives and a conformal prediction set. A blur gate and an out-of-distribution gate refuse shots the model shouldn't judge. |
-| 📴 **Works offline** | Pick the on-device **Aqua** model on the scan screen: a MobileNetV3-Small TFLite file, downloaded once from your server and cached. No network at scan time. |
+| 📴 **Works offline** | With no connection the app switches to the on-device **Aqua** model by itself: a MobileNetV3-Small TFLite file, downloaded once from your server and cached. No network at scan time. |
 | 🩺 **No photo? Describe it** | Symptom triage diagnoses from a checklist when the camera or the ML pipeline can't be used. |
 | 🌍 **Bilingual care plans** | Every diagnosis ships in English and Russian: description, treatment checklist, prevention, watering / feeding / humidity schedule, red flags. |
 | 🪴 **Personal garden** | Plants grouped into rooms, scan history per plant, a month-grid care calendar, treatment plans, watering and feeding reminders, a lunar calendar, side-by-side photo comparison and a health trend. |
@@ -96,7 +96,12 @@ at runtime the manifest-bound `classes.json` is the source of truth.
 |---|---|---|
 | `aqua` | MobileNetV3-Small distilled from `gamma` → TFLite float32 | **On the phone, offline.** Blur gate and `not_a_plant` head; no calibrated OOD overlay. |
 | **`gamma`** | frozen DINOv2 ViT-S/14 + LoRA + MLP head → ONNX | **Server default.** Full pipeline above. |
-| `frontier` | frozen DINOv2 ViT-B/14 + LoRA + MLP head | Server, off by default (`FRONTIER_ENABLED`, wants a GPU). The app shows it as unavailable until enabled. |
+| `frontier` | frozen DINOv2 ViT-B/14 + LoRA + MLP head | Server, off by default (`FRONTIER_ENABLED`, wants a GPU). Offered as a re-check of uncertain results; the button stays disabled until it is enabled. |
+
+The app picks the tier itself, with no picker: Aqua when it is offline, Gamma otherwise.
+An uncertain Gamma result (low confidence, a two-class conformal set, "uncertain
+healthy", an inconclusive rejection) gets a "Check with the larger model" button
+that re-runs the photo on `frontier` and replaces the result.
 
 An unknown family falls back to the default; an unavailable one answers `available:false`
 rather than erroring. Training happens only in the Colab notebook

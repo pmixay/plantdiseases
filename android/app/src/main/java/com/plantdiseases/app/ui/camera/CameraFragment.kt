@@ -40,6 +40,7 @@ import com.plantdiseases.app.util.Haptics
 import com.plantdiseases.app.util.ImageUtils
 import com.plantdiseases.app.util.ModelFamily
 import com.plantdiseases.app.util.ModelFamilyPrefs
+import com.plantdiseases.app.util.ModelSelector
 import com.plantdiseases.app.util.ConnectivityObserver
 import com.plantdiseases.app.util.applyStatusBarTopInset
 import com.plantdiseases.app.util.onConnectivityChanged
@@ -278,27 +279,9 @@ class CameraFragment : Fragment() {
             permissionLauncher.launch(Manifest.permission.CAMERA)
         }
 
-        // The diagnosis-model picker is meaningless for species ID, so hide
-        // the chip and skip its wiring in identify mode.
-        if (identifyMode) {
-            binding.btnModelFamily.visibility = View.GONE
-        } else {
-            refreshModelFamilyChip()
-            // Fragment Result instead of a lambda field on the sheet: the
-            // chip-refresh signal survives a config-change recreation while the
-            // picker is open (re-registered here on every view creation).
-            childFragmentManager.setFragmentResultListener(
-                ModelPickerSheet.REQUEST_KEY,
-                viewLifecycleOwner,
-            ) { _, _ ->
-                if (_binding != null) refreshModelFamilyChip()
-            }
-            binding.btnModelFamily.setOnClickListener {
-                Haptics.tick(requireContext())
-                ModelPickerSheet.show(childFragmentManager)
-            }
-            syncModelCapabilities()
-        }
+        // The model is chosen automatically (ModelSelector); species ID uses
+        // no diagnosis model, so only the scan mode syncs capabilities.
+        if (!identifyMode) syncModelCapabilities()
 
         binding.cameraPreview.setOnTouchListener { _, event ->
             scaleGestureDetector.onTouchEvent(event)
@@ -309,34 +292,21 @@ class CameraFragment : Fragment() {
         }
     }
 
-    /** Update the picker chip to show the family a capture would actually
-     *  run on — which offline is Aqua, not whatever the user last picked. */
-    private fun refreshModelFamilyChip() {
-        val family = effectiveFamily()
-        binding.tvModelFamily.setText(family.labelRes)
-        binding.ivModelFamilyIcon.setImageResource(family.iconRes)
-    }
-
     /**
-     * The family this capture will really use. Offline, the two server tiers
-     * cannot run at all, so an installed on-device model takes over — decided
-     * here, before the shutter, rather than after a wasted image re-encode and
-     * a connect timeout downstream.
+     * The family this capture will use: the on-device model offline (when
+     * installed), the default server model otherwise. Decided here, before the
+     * shutter, rather than after a wasted image re-encode and a connect timeout
+     * downstream.
      */
-    private fun effectiveFamily(): ModelFamily {
-        val selected = ModelFamilyPrefs.selected(requireContext())
-        return if (isOffline && !selected.onDevice && AquaClassifier.isAvailable(requireContext())) {
-            ModelFamily.AQUA
-        } else {
-            selected
-        }
-    }
+    private fun effectiveFamily(): ModelFamily = ModelSelector.forScan(
+        online = !isOffline,
+        aquaInstalled = AquaClassifier.isAvailable(requireContext()),
+    )
 
     /**
      * Reflect reachability on the scan screen. Offline the app is limited to
      * the on-device model, so the banner says which of the two situations the
-     * user is in — a limited scan still works, or scanning is unavailable —
-     * and the picker chip switches to the family that will actually run.
+     * user is in: a limited scan still works, or scanning is unavailable.
      */
     private fun applyOfflineScanState() {
         binding.offlineBanner.setText(
@@ -346,11 +316,10 @@ class CameraFragment : Fragment() {
                 R.string.offline_notice_scan_unavailable
             },
         )
-        refreshModelFamilyChip()
     }
 
-    /** Refresh per-family availability from the server so the picker can grey
-     *  out frontier when it isn't enabled, and download/update the Aqua
+    /** Refresh per-family availability from the server so the result screen's
+     *  frontier re-check is enabled only when it can run, and download/update the Aqua
      *  on-device model when the server has one. Best-effort: failures keep the
      *  last-known state (frontier stays disabled; the existing Aqua model, if
      *  any, is untouched). */
@@ -363,9 +332,6 @@ class CameraFragment : Fragment() {
                 if (!isAdded) return@onSuccess
                 val frontier = caps.families.firstOrNull { it.id == "frontier" }?.available ?: false
                 ModelFamilyPrefs.setFrontierAvailable(requireContext(), frontier)
-                // If frontier was selected but is no longer offered, the chip
-                // must reflect the fallback selection.
-                refreshModelFamilyChip()
             }
             // Pull the Aqua on-device model when the server hosts a new build.
             // Runs on the app scope so a tab switch mid-download doesn't cancel
@@ -790,9 +756,10 @@ class CameraFragment : Fragment() {
 
     private fun navigateToAnalysis(imagePath: String) {
         captureInFlight = true
-        // Only when reachability overrode the user's pick — otherwise let
-        // analysis read the preference itself, as it always has.
-        val override = effectiveFamily().takeIf { it != ModelFamilyPrefs.selected(requireContext()) }
+        // Only the offline choice is handed over: online, analysis runs the
+        // default server model and keeps its own fallback to the on-device
+        // model if the connection drops on the way.
+        val override = effectiveFamily().takeIf { it.onDevice }
         val intent = Intent(requireContext(), AnalysisActivity::class.java).apply {
             putExtra(AnalysisActivity.EXTRA_IMAGE_PATH, imagePath)
             // Camera-origin flag: gates the post-verdict device-gallery
@@ -832,12 +799,6 @@ class CameraFragment : Fragment() {
         // analysis without a fresh photo (cancelled, error, etc.).
         captureInFlight = false
         setShutterBusy(false)
-        // Re-sync the model-family chip from the persisted selection. Covers
-        // the case where the picker sheet's callback was lost to a
-        // config-change recreation while it was open — the chip would
-        // otherwise keep showing the previously-selected family. (No chip in
-        // identify mode.)
-        if (_binding != null && !identifyMode) refreshModelFamilyChip()
         // RESUMED is now the one signal that means "the camera is on screen":
         // the pager resumes only the page the user settled on, and an activity
         // host (species identify) resumes for as long as it's foreground. So

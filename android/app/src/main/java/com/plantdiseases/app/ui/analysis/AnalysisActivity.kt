@@ -41,7 +41,6 @@ import com.plantdiseases.app.util.BlurGate
 import com.plantdiseases.app.util.ImageUtils
 import com.plantdiseases.app.util.LocaleHelper
 import com.plantdiseases.app.util.ModelFamily
-import com.plantdiseases.app.util.ModelFamilyPrefs
 import com.plantdiseases.app.util.PrivacyConsentPrefs
 import com.plantdiseases.app.util.TelemetryReporter
 import dagger.hilt.android.AndroidEntryPoint
@@ -179,11 +178,14 @@ class AnalysisActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             val locale = if (LocaleHelper.isRussian(this@AnalysisActivity)) "ru" else "en"
-            val family = forcedFamily ?: ModelFamilyPrefs.selected(this@AnalysisActivity)
+            // The caller hands over a family only for the offline scan (Aqua),
+            // a garden scan, the "improve online" upgrade or the frontier
+            // re-check; everything else runs the default server model.
+            val family = forcedFamily ?: ModelFamily.DEFAULT
             TelemetryReporter.crumb("analyze_started_${family.id}")
 
-            // Aqua runs fully on-device when its TFLite model is installed —
-            // no network, minimal result. The picker only offers Aqua once
+            // Aqua runs fully on-device when its TFLite model is installed:
+            // no network, minimal result. The selector only chooses Aqua once
             // the model is present, so a missing model simply falls through
             // to the server (tagged family=aqua).
             if (family == ModelFamily.AQUA && AquaClassifier.isAvailable(this@AnalysisActivity)) {
@@ -230,13 +232,13 @@ class AnalysisActivity : AppCompatActivity() {
                     is com.plantdiseases.app.data.repository.NoNetworkException -> {
                         // Offline — but if the on-device Aqua model is
                         // installed, answer with it instead of failing.
-                        // (Had Aqua been the selected family we'd have run
-                        // it above; reaching here means a server family was
-                        // picked while offline, e.g. the default gamma.)
-                        // Don't silently fall back to Aqua when the user
-                        // explicitly forced a server family (the "improve
-                        // online" upgrade) — that would just reproduce the
-                        // offline result they're trying to replace.
+                        // (Had Aqua been chosen we'd have run it above;
+                        // reaching here means the connection dropped after the
+                        // default server model was chosen.)
+                        // Don't silently fall back to Aqua when a server
+                        // family was asked for on purpose (the "improve
+                        // online" upgrade, the frontier re-check): that would
+                        // just reproduce the result being replaced.
                         val offline = if (
                             forcedFamily == null &&
                             AquaClassifier.isAvailable(this@AnalysisActivity)

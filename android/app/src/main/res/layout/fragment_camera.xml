@@ -48,56 +48,6 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />
 
-    <!-- Model-family picker pill: family icon, the active model's name and a
-         dropdown chevron. Opens the picker bottom sheet. -->
-    <LinearLayout
-        android:id="@+id/btn_model_family"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_margin="@dimen/space_md"
-        android:background="@drawable/bg_model_picker_pill"
-        android:clickable="true"
-        android:contentDescription="@string/model_family_cd"
-        android:elevation="10dp"
-        android:focusable="true"
-        android:gravity="center_vertical"
-        android:minHeight="40dp"
-        android:orientation="horizontal"
-        android:paddingStart="@dimen/space_md"
-        android:paddingEnd="@dimen/space_sm"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/offline_banner">
-
-        <ImageView
-            android:id="@+id/iv_model_family_icon"
-            android:layout_width="18dp"
-            android:layout_height="18dp"
-            android:contentDescription="@null"
-            android:importantForAccessibility="no"
-            android:src="@drawable/ic_family_gamma"
-            app:tint="?attr/colorOnSecondaryContainer" />
-
-        <TextView
-            android:id="@+id/tv_model_family"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="@dimen/space_sm"
-            android:fontFamily="sans-serif-medium"
-            android:importantForAccessibility="no"
-            android:text="@string/model_family_gamma"
-            android:textColor="?attr/colorOnSecondaryContainer"
-            android:textSize="@dimen/text_body_sm" />
-
-        <ImageView
-            android:layout_width="20dp"
-            android:layout_height="20dp"
-            android:layout_marginStart="@dimen/space_xs"
-            android:contentDescription="@null"
-            android:importantForAccessibility="no"
-            android:src="@drawable/ic_chevron_down"
-            app:tint="?attr/colorOnSecondaryContainer" />
-    </LinearLayout>
-
     <!-- Shutter flash overlay. -->
     <View
         android:id="@+id/shutter_flash"

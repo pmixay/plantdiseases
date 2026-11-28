@@ -444,6 +444,10 @@
     <string name="warning_offline_scan">Computed on your phone, offline - no server. Re-scan online for a more thorough diagnosis.</string>
     <string name="improve_online">Improve with online analysis</string>
     <string name="improve_online_no_network">Connect to the internet to improve this scan.</string>
+    <!-- Result screen: re-check an uncertain result with the frontier model -->
+    <string name="frontier_recheck">Check with the larger model</string>
+    <string name="frontier_recheck_unavailable">The larger model is not available right now.</string>
+    <string name="frontier_recheck_no_network">Connect to the internet to check with the larger model.</string>
 
     <!-- Empty states -->
     <string name="first_scan_cta">Take First Scan</string>
@@ -755,8 +759,6 @@
     <string name="water_calc_entry_title">Water Calculator</string>
     <string name="water_calc_entry_subtitle">Estimate how much and how often to water this plant.</string>
 
-    <!-- Accessibility: state announced on the selected model-family row -->
-    <string name="cd_selected">Selected</string>
 
     <!-- Symptom checker (no-photo diagnosis fallback) -->
     <string name="symptom_checker_title">Symptom checker</string>
@@ -970,23 +972,10 @@
     <string name="light_meter_entry_subtitle">Use your phone\'s light sensor to check the lux level at this plant\'s spot.</string>
     <string name="light_meter_entry_subtitle_recorded">Last measured here: %1$d lx, %2$s</string>
 
-    <!-- Scan screen → model-family picker -->
-    <string name="model_family_title">Diagnosis model</string>
-    <string name="model_family_subtitle">Pick how this scan is analysed</string>
-    <string name="model_family_aqua">Aqua</string>
-    <string name="model_family_aqua_desc">Runs offline on your phone. Fast, works with no connection.</string>
-    <string name="model_family_gamma">Gamma</string>
-    <string name="model_family_gamma_desc">Balanced cloud model. Recommended for most scans.</string>
-    <string name="model_family_frontier">Frontier</string>
-    <string name="model_family_frontier_desc">Largest, most accurate cloud model.</string>
-    <string name="model_family_unavailable">Unavailable on this server</string>
     <string name="model_unavailable_title">Model unavailable</string>
-    <string name="model_unavailable_detail">This model tier became unavailable. Choose Gamma and try again.</string>
+    <string name="model_unavailable_detail">This model is not available right now. Try again later.</string>
     <string name="analysis_contract_error_title">Couldn\'t trust this result</string>
     <string name="analysis_contract_error_detail">The diagnosis came back incomplete or inconsistent. Retake a sharp, well-lit photo of a single leaf.</string>
-    <string name="model_family_offline_badge">Offline</string>
-    <string name="model_family_needs_connection">Needs a connection</string>
-    <string name="model_family_cd">Choose diagnosis model</string>
 
 
     <!-- Home -->
