@@ -81,6 +81,9 @@ Server rules:
   `android_api` 1..100 bucketed like telemetry; `locale` `en`/`ru`/other;
   integers within their ranges; `aqua_days` up to 7 entries, days within the last
   8 days, classes from the in-head class list plus `not_a_plant`, counts 0..500.
+  A well-formed class the server head does not know (the Aqua bundle is
+  versioned separately) is counted as `other` instead of rejecting the day; only
+  a malformed key is a 422.
 - In-memory per-IP cap of 50 reports per UTC day (NAT shares IPs), like the other
   write caps; over the cap answers 200 with `recorded: false`.
 - Response `{"ok": true, "recorded": true|false}`; the Kotlin DTO is
@@ -185,6 +188,28 @@ All take `days` (1..465, default 30); lists are oldest day first and zero-filled
   reactions, reports, follows, shared_scans, active_authors}], totals: {...},
   by_space: [{space, posts, answers}], by_kind: [{kind, n}], mod_actions:
   [{action, n}]}`
+
+### Implementation notes (server)
+
+Additions and readings of the contract above, as built; nothing in it changes:
+
+- `GET /api/admin/geo` also returns `attribution` (the GeoLite2 EULA text
+  above) for the panel's Geo page. Every country and region row carries
+  `hidden` (`true` when any of its cells is under 5); a hidden `active` also
+  hides that row's `share`.
+- `by_country` cells under 5 in `/api/admin/diseases` are left out of `top`
+  (a country with none left is left out).
+- Every `app_version` key is `<versionName>+<versionCode>` (the §1 format):
+  the daily report's `app_version` and `app_build` are joined that way.
+- `active` figures summed over a range are device-days; `wau` / `mau` are the
+  `first_in_week` / `first_in_month` reports. `shared_scans` counts scans
+  shared to the community map (`community_scans`).
+- On `/api/admin/scans`, `diagnosed` and `abstained` add server and Aqua scans;
+  `failed` is the server outcomes without a verdict.
+- `active_days_7` / `active_days_28` are 1..7 / 1..28 (today is always active)
+  and `active_days_7` may not exceed `active_days_28`.
+- The status page shows `geoip` disabled when `GEOIP_DB_PATH` is unset and
+  degraded when it is set but missing or unreadable.
 
 ## 7. Privacy policy
 

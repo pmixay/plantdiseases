@@ -25,6 +25,8 @@ STATUS_KEYS = [
     ("aqua_model", "models"),
     ("plantnet", "integrations"),
     ("llm", "integrations"),
+    ("moderation_ai", "integrations"),
+    ("geoip", "integrations"),
     ("account_service", "accounts"),
     ("account_auth", "accounts"),
     ("entitlements", "accounts"),
@@ -34,6 +36,7 @@ STATUS_KEYS = [
     ("db_community", "storage"),
     ("db_training", "storage"),
     ("db_telemetry", "storage"),
+    ("db_usage", "storage"),
     ("disk", "storage"),
     ("inference_admission", "runtime"),
     ("rate_limiter", "runtime"),
@@ -359,7 +362,7 @@ def test_quick_check_is_cached(client, staff, monkeypatch):
     monkeypatch.setattr(routes_admin_ops.sqlite_store, "connect", counting)
     _components(client)
     first = calls["n"]
-    assert first == 3
+    assert first == 4
     _components(client)
     assert calls["n"] == first
 

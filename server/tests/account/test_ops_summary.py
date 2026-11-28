@@ -9,11 +9,13 @@ from datetime import UTC, datetime, timedelta
 from app.config import Settings
 from app.db.models import (
     Account,
+    AccountDeletionJob,
     Base,
     BillingCustomer,
     Subscription,
     VendorBudgetAuthority,
 )
+from app.db.models import Session as AccountSession
 from app.db.repository import AccountRepository
 from app.main import create_app
 from app.services.entitlements import EntitlementService, QuotaPolicy
@@ -117,6 +119,30 @@ def _subscription(
     return customer_id, purchase_id
 
 
+def _session(
+    factory: sessionmaker[Session],
+    account_id: uuid.UUID,
+    *,
+    last_used: datetime,
+    revoked: bool = False,
+) -> set[str]:
+    session_id, installation_id = uuid.uuid4(), uuid.uuid4()
+    with factory.begin() as session:
+        session.add(
+            AccountSession(
+                id=session_id,
+                account_id=account_id,
+                installation_id=installation_id,
+                created_at=last_used - timedelta(hours=1),
+                last_used_at=last_used,
+                idle_expires_at=last_used + timedelta(days=30),
+                absolute_expires_at=last_used + timedelta(days=90),
+                revoked_at=last_used + timedelta(minutes=5) if revoked else None,
+            )
+        )
+    return {str(session_id), str(installation_id)}
+
+
 def _snapshot(factory: sessionmaker[Session]) -> dict[str, list[tuple]]:
     with factory() as session:
         return {
@@ -149,6 +175,23 @@ def _seeded(engine: Engine):
                 created_at=created, expires_at=expires,
             )
         )
+    # Activity: the first account used a session 2 hours ago (and another 20
+    # days ago); the second only 5 days ago, on a session since revoked.
+    secrets |= _session(factory, first_account, last_used=NOW - timedelta(hours=2))
+    secrets |= _session(factory, first_account, last_used=NOW - timedelta(days=20))
+    secrets |= _session(factory, second_account, last_used=NOW - timedelta(days=5), revoked=True)
+    third_account, third_actor = _account(factory, "OpsIvy")
+    secrets |= {str(third_account), str(third_actor)}
+    secrets |= _session(factory, third_account, last_used=NOW - timedelta(days=45))
+    with factory.begin() as session:
+        session.get(Account, third_account).created_at = NOW - timedelta(days=3)
+        job = AccountDeletionJob(
+            account_id=third_account, community_actor_id=third_actor,
+            created_at=NOW - timedelta(days=1),
+        )
+        session.add(job)
+        session.flush()
+        secrets.add(str(job.id))
     entitlements = EntitlementService(
         repository=repository,
         rustore_client=None,
@@ -233,7 +276,7 @@ def test_summary_counts_seeded_data_without_identifiers(db_engine: Engine):
     body = response.json()
     assert set(body) == {
         "generated_at", "subscriptions", "plantnet_budget", "feature_limits",
-        "feature_usage_today",
+        "feature_usage_today", "active_accounts", "signups_by_day", "deletions_by_day",
     }
     assert body["generated_at"] == int(NOW.timestamp())
 
@@ -287,9 +330,19 @@ def test_summary_counts_seeded_data_without_identifiers(db_engine: Engine):
     assert usage["ai_doctor"] == {"feature": "ai_doctor", "used": 1, "accounts": 1, "denied": 0}
     assert usage["care_plan"] == {"feature": "care_plan", "used": 0, "accounts": 0, "denied": 0}
 
+    # Distinct accounts by last session use; a revoked session still counts.
+    assert body["active_accounts"] == {"d1": 1, "d7": 2, "d30": 2}
+    signups = body["signups_by_day"]
+    deletions = body["deletions_by_day"]
+    assert [item["day"] for item in signups] == [item["day"] for item in new_by_day]
+    assert [item["day"] for item in deletions] == [item["day"] for item in new_by_day]
+    assert all(set(item) == {"day", "n"} for item in signups + deletions)
+    assert {item["day"]: item["n"] for item in deletions if item["n"]} == {"2030-03-14": 1}
+    assert {item["day"]: item["n"] for item in signups if item["n"]} == {"2030-03-12": 1}
+
     text = response.text
     assert _UUID.search(text) is None
-    for secret in secrets | {"private-order-7c1d", "OpsFern", "OpsMoss", "RUB"}:
+    for secret in secrets | {"private-order-7c1d", "OpsFern", "OpsMoss", "OpsIvy", "RUB"}:
         assert secret not in text
 
 

@@ -89,7 +89,13 @@ def register(router: APIRouter, m) -> None:
         ``Retry-After`` before its upload is read (see ``_inference_slot``), and
         each IP gets ``ANALYZE_DAILY_QUOTA`` analyses a day (429 past it).
         """
-        async with m._inference_slot(request) as slot:
+        usage = analysis.observe_usage(
+            m, request, kind="analyze", family=family, locale=locale
+        )
+        async with (
+            analysis.usage_counted(request, usage),
+            analysis.counted_inference_slot(m, request) as slot,
+        ):
             # Taken once admitted, so a busy 503 (and the app's retry of it)
             # does not spend the caller's allowance.
             m._require_daily_quota(m._analyze_quota, request)
@@ -99,6 +105,7 @@ def register(router: APIRouter, m) -> None:
                 species=species, locale=locale, family=family,
                 training_consent=training_consent,
                 training_consent_version=training_consent_version,
+                usage=usage,
             )
 
 
@@ -131,11 +138,18 @@ def register(router: APIRouter, m) -> None:
         count against ``PLANTNET_DAILY_QUOTA_PER_IP`` (``available: false``,
         ``source: "quota"`` past it).
         """
-        async with m._inference_slot(request) as slot:
+        usage = analysis.observe_usage(
+            m, request, kind="identify", locale=locale, organ=organ
+        )
+        async with (
+            analysis.usage_counted(request, usage),
+            analysis.counted_inference_slot(m, request) as slot,
+        ):
             m._require_daily_quota(m._identify_quota, request)
             return await analysis.identify_admitted(
                 m, request, image, slot,
                 client_ip=m._client_key(m._client_ip(request)), organ=organ, locale=locale,
+                usage=usage,
             )
 
 

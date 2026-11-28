@@ -193,6 +193,19 @@ def _llm_upstream(ctx: LimitContext) -> list[dict]:
     return [item]
 
 
+def _moderation_ai_daily(ctx: LimitContext) -> list[dict]:
+    ai = ctx.m.moderation_ai
+    usage = ai.usage_today(ctx.now)
+    return [limit_item(
+        "moderation_ai_daily", service=_API, name="AI report pre-moderation per day",
+        kind="cap", window="day", limit=int(ai.DAILY_CAP), used=int(usage["judgments"]),
+        unit="judgments", source="live", resets_at=_next_utc_midnight(ctx.now),
+        updated_at=int(ctx.now), disabled=not ai.ENABLED,
+        details={"model": ai.MODEL, "errors_today": int(usage["errors"]),
+                 "auto_dismissed_today": int(usage["dismissed"])},
+    )]
+
+
 def _int_or_none(value: Any) -> int | None:
     return None if value is None else int(value)
 
@@ -377,6 +390,7 @@ LimitSource = Callable[[LimitContext], list[dict]]
 LIMIT_SOURCES: list[LimitSource] = [
     _plantnet_budget,
     _llm_upstream,
+    _moderation_ai_daily,
     _daily_ip_quotas,
     _rate_limiter,
     _inference_admission,

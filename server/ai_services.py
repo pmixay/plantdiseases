@@ -555,11 +555,12 @@ def _blames_schema(response: Any) -> bool:
     return any(hint in lowered for hint in _SCHEMA_ERROR_HINTS)
 
 
-def _normalise_effort(effort: str) -> str:
+def _normalise_effort(effort: str, model_id: str | None = None) -> str:
     """Map a reasoning effort the configured model doesn't accept onto the
     nearest level it does. Identity for every model/level pair we know is fine.
-    A vendor-prefixed id ("openai/gpt-5.6-luna") matches like the bare one."""
-    model = LLM_MODEL.removeprefix("openai/")
+    A vendor-prefixed id ("openai/gpt-5.6-luna") matches like the bare one.
+    ``model_id`` names a per-call model; ``None`` means ``LLM_MODEL``."""
+    model = (model_id or LLM_MODEL).removeprefix("openai/")
     for prefix, aliases in _EFFORT_ALIASES.items():
         if model.startswith(prefix):
             return aliases.get(effort, effort)
@@ -701,6 +702,8 @@ def _call_llm(
     *, max_tokens: int | None = None, require_complete: bool = False,
     reasoning_effort: str | None = None,
     json_schema: dict | None = None, schema_name: str = "response",
+    model: str | None = None, total_timeout: float | None = None,
+    response_format: dict | None = None,
 ) -> tuple[str, int, int, dict]:
     """Run one Chat Completions request against ``LLM_BASE_URL`` with bounded retry.
 
@@ -733,6 +736,12 @@ def _call_llm(
     schema outright (4xx) is retried once without it so the feature degrades to
     the old prose-parsing path instead of going dark.
 
+    ``model`` and ``total_timeout`` override ``LLM_MODEL`` and
+    ``LLM_TOTAL_TIMEOUT`` for this call only (report pre-moderation runs on its
+    own model). ``response_format`` sends a plain ``response_format`` object
+    (e.g. ``{"type": "json_object"}``) when no ``json_schema`` is given; a
+    backend that rejects it is retried without it, like a rejected schema.
+
     Only standard Chat Completions fields are sent: codex-lb refuses fields it
     cannot honour rather than dropping them, so nothing gateway-specific goes on
     the wire.
@@ -753,14 +762,16 @@ def _call_llm(
         messages.append({"role": "system", "content": system_text})
     messages.extend(history)
 
-    payload: dict[str, Any] = {"model": LLM_MODEL, "messages": messages}
+    model_id = (model or "").strip() or LLM_MODEL
+    budget = LLM_TOTAL_TIMEOUT if total_timeout is None else float(total_timeout)
+    payload: dict[str, Any] = {"model": model_id, "messages": messages}
     if LLM_TOKEN_LIMIT_FIELD in _TOKEN_LIMIT_FIELDS:
         payload[LLM_TOKEN_LIMIT_FIELD] = max_tokens or CHAT_MAX_TOKENS
     # Reasoning effort for this call (see LLM_REASONING_EFFORT). A recognised
     # level is forwarded after normalisation; any other value (e.g. "omit")
     # sends no reasoning field and lets the model use its own default.
     effort = _normalise_effort(
-        (reasoning_effort or LLM_REASONING_EFFORT).strip().lower()
+        (reasoning_effort or LLM_REASONING_EFFORT).strip().lower(), model_id
     )
     if effort in _LLM_REASONING_EFFORTS:
         payload["reasoning_effort"] = effort
@@ -771,6 +782,8 @@ def _call_llm(
                 "name": schema_name, "strict": True, "schema": json_schema,
             },
         }
+    elif response_format is not None:
+        payload["response_format"] = dict(response_format)
     if LLM_PROMPT_CACHING and LLM_PROMPT_CACHE_KEY:
         # Cache-routing key. Sent on EVERY call, not just the conversational
         # ones: gpt-5.6 needs it for reliable prefix matching, and one shared
@@ -785,7 +798,7 @@ def _call_llm(
     start_time = time.time()
     for attempt in range(_LLM_MAX_RETRIES):
         elapsed = time.time() - start_time
-        remaining = LLM_TOTAL_TIMEOUT - elapsed
+        remaining = budget - elapsed
         if remaining <= 0.5:
             if last_exc:
                 raise last_exc
@@ -867,3 +880,115 @@ def _sleep_for_retry(attempt: int, retry_after: str | None) -> None:
         except ValueError:
             pass
     time.sleep(min(delay, 8.0))
+
+
+# ── Vision: chat completions with image parts ───────────────────────
+#
+# One caller today (``moderation_ai``): a user message made of content parts,
+# text and ``image_url`` parts carrying a downscaled JPEG as a data URL. It
+# rides on ``_call_llm`` (retries, timeouts, usage, the passive rate-limit
+# capture and prompt caching all apply) and adds one fallback of its own: a
+# backend or model that refuses image input is asked once more with the text
+# parts only, and the caller is told the photos were not seen.
+
+VISION_JPEG_QUALITY = 85
+# A 4xx with one of these statuses, on a request that carried images, is
+# taken as "this backend/model will not take the images" (413: too large).
+_IMAGE_REJECT_STATUSES = frozenset({400, 413, 415, 422})
+
+
+def encode_image_data_url(
+    image_bytes: bytes, *, max_side: int = 1024, quality: int = VISION_JPEG_QUALITY,
+) -> str | None:
+    """A ``data:image/jpeg;base64,...`` URL of the photo, or ``None``.
+
+    The photo is decoded, turned upright from its EXIF orientation, flattened
+    to RGB, shrunk so its longer side is at most ``max_side`` and re-encoded
+    as a JPEG without any metadata (no EXIF, GPS or ICC block survives).
+    Undecodable bytes give ``None``, never an exception.
+    """
+    import base64
+    import io
+
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
+    side = max(64, int(max_side))
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as source:
+            source.load()
+            image = ImageOps.exif_transpose(source) or source
+            image = image.convert("RGB")
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+        return None
+    image.thumbnail((side, side), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    image.save(out, format="JPEG", quality=int(quality), optimize=True)
+    return "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode("ascii")
+
+
+def text_part(text: str) -> dict:
+    return {"type": "text", "text": text}
+
+
+def image_part(data_url: str) -> dict:
+    return {"type": "image_url", "image_url": {"url": data_url}}
+
+
+def _has_images(parts: list[dict]) -> bool:
+    return any(part.get("type") == "image_url" for part in parts)
+
+
+def call_llm_vision(
+    system_text: str,
+    parts: list[dict],
+    *,
+    model: str | None = None,
+    total_timeout: float | None = None,
+    max_tokens: int | None = None,
+    reasoning_effort: str | None = None,
+    json_object: bool = True,
+) -> dict[str, Any]:
+    """One chat completion whose user message is ``parts`` (text and images).
+
+    Returns ``{"text", "used_images", "prompt_tokens", "completion_tokens",
+    "cache_stats"}``. ``used_images`` is False when the request carried no
+    image or when the backend refused the images and the text-only retry
+    answered. ``json_object`` asks for ``response_format: json_object``; a
+    backend that rejects that is retried without it by ``_call_llm``. Raises
+    like ``_call_llm`` on every other failure.
+    """
+    import requests
+
+    def ask(content: list[dict]) -> tuple[str, int, int, dict]:
+        return _call_llm(
+            system_text,
+            [{"role": "user", "content": content}],
+            max_tokens=max_tokens,
+            require_complete=True,
+            reasoning_effort=reasoning_effort,
+            model=model,
+            total_timeout=total_timeout,
+            response_format={"type": "json_object"} if json_object else None,
+        )
+
+    with_images = _has_images(parts)
+    try:
+        text, tin, tout, cache_stats = ask(parts)
+        used_images = with_images
+    except requests.HTTPError as exc:
+        status = getattr(exc.response, "status_code", None)
+        if not with_images or status not in _IMAGE_REJECT_STATUSES:
+            raise
+        logger.warning(
+            "LLM backend refused image input (HTTP %s); retrying text-only", status
+        )
+        text_only = [part for part in parts if part.get("type") != "image_url"]
+        text, tin, tout, cache_stats = ask(text_only)
+        used_images = False
+    return {
+        "text": text,
+        "used_images": used_images,
+        "prompt_tokens": tin,
+        "completion_tokens": tout,
+        "cache_stats": cache_stats,
+    }

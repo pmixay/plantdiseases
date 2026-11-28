@@ -303,7 +303,8 @@ def test_limits_registry_has_every_source_with_the_contract_shape(client, staff,
         for value in item["details"].values():
             assert value is None or isinstance(value, (str, int, float, bool))
     for key in (
-        "plantnet_attempts", "plantnet_cost", "llm_upstream", "ip_daily_analyze",
+        "plantnet_attempts", "plantnet_cost", "llm_upstream", "moderation_ai_daily",
+        "ip_daily_analyze",
         "ip_daily_identify", "ip_daily_plantnet", "ip_daily_chat", "ip_daily_care_plan",
         "ip_daily_species_ai", "rate_limit", "abuse_ban", "inference_admission",
         "daily_write_telemetry", "daily_write_community_scan", "daily_write_feedback",

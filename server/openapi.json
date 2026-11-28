@@ -77,6 +77,43 @@
         }
       }
     },
+    "/api/usage/daily": {
+      "post": {
+        "summary": "Usage Daily",
+        "description": "Count one anonymous daily usage report (docs/USAGE_METRICS.md §2).\n\nOnly daily totals are kept: the client address is looked up in the\noffline GeoIP database in memory for a country and region and then\ndropped. Past ``USAGE_DAILY_CAP_PER_IP`` reports a day from one\naddress (NAT shares them) the answer is still 200, ``recorded: false``.",
+        "operationId": "usage_daily_api_usage_daily_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UsageDailyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/analyze": {
       "post": {
         "summary": "Analyze Image",
@@ -2558,7 +2595,7 @@
     "/api/community/admin/queue": {
       "get": {
         "summary": "Moderation Queue",
-        "description": "Moderation work by kind. ``label_review`` is for experts; ``rewards``\nlists members whose achievement discount is frozen for review.",
+        "description": "Moderation work by kind. ``label_review`` is for experts; ``rewards``\nlists members whose achievement discount is frozen for review.\n\nReport items carry the AI pre-moderation verdict as ``ai`` (or null).\n``ai=all`` also lists the reports the AI closed in the last 30 days;\n``ai_dismissed`` lists only those (global moderators and admins).",
         "operationId": "moderation_queue_api_community_admin_queue_get",
         "security": [
           {
@@ -2576,7 +2613,8 @@
                 "hidden",
                 "appeals",
                 "rewards",
-                "label_review"
+                "label_review",
+                "ai_dismissed"
               ],
               "type": "string",
               "default": "reports",
@@ -2593,6 +2631,20 @@
               "minimum": 1,
               "default": 50,
               "title": "Limit"
+            }
+          },
+          {
+            "name": "ai",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "needs_review",
+                "all"
+              ],
+              "type": "string",
+              "default": "needs_review",
+              "title": "Ai"
             }
           }
         ],
@@ -2827,6 +2879,48 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ModDismiss"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/community/admin/reports/reopen": {
+      "post": {
+        "summary": "Moderation Reopen Reports",
+        "description": "Global moderators and admins put reports the AI closed back in the\nhuman queue; the AI verdict is marked overridden.",
+        "operationId": "moderation_reopen_reports_api_community_admin_reports_reopen_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModReopen"
               }
             }
           },
@@ -4254,6 +4348,236 @@
           }
         ]
       }
+    },
+    "/api/admin/usage": {
+      "get": {
+        "summary": "Admin Usage",
+        "description": "Admin only. Daily active devices, versions, frequency, installs, accounts.",
+        "operationId": "admin_usage_api_admin_usage_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 465,
+              "minimum": 1,
+              "default": 30,
+              "title": "Days"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/scans": {
+      "get": {
+        "summary": "Admin Scans",
+        "description": "Admin only. Server and on-device scan totals and identify outcomes.",
+        "operationId": "admin_scans_api_admin_scans_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 465,
+              "minimum": 1,
+              "default": 30,
+              "title": "Days"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/diseases": {
+      "get": {
+        "summary": "Admin Diseases",
+        "description": "Admin only. Diagnosed classes by day, family, confidence and country.",
+        "operationId": "admin_diseases_api_admin_diseases_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 465,
+              "minimum": 1,
+              "default": 30,
+              "title": "Days"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/geo": {
+      "get": {
+        "summary": "Admin Geo",
+        "description": "Admin only. Countries and regions (cells under 5 hidden), GeoLite2 attribution.",
+        "operationId": "admin_geo_api_admin_geo_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 465,
+              "minimum": 1,
+              "default": 30,
+              "title": "Days"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/community": {
+      "get": {
+        "summary": "Admin Community",
+        "description": "Admin only. Community activity per day from the nightly snapshots.",
+        "operationId": "admin_community_api_admin_community_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 465,
+              "minimum": 1,
+              "default": 30,
+              "title": "Days"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5311,6 +5635,31 @@
         ],
         "title": "ModPostAction"
       },
+      "ModReopen": {
+        "properties": {
+          "target_type": {
+            "type": "string",
+            "enum": [
+              "post",
+              "answer"
+            ],
+            "title": "Target Type"
+          },
+          "target_id": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Target Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "target_type",
+          "target_id"
+        ],
+        "title": "ModReopen"
+      },
       "ModRewardFreeze": {
         "properties": {
           "frozen": {
@@ -5580,6 +5929,138 @@
         ],
         "title": "TelemetryErrorRequest",
         "description": "One consented report containing only allowlisted technical enums."
+      },
+      "UsageAquaDay": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "maxLength": 10,
+            "minLength": 10,
+            "title": "Day"
+          },
+          "scans": {
+            "type": "integer",
+            "maximum": 500.0,
+            "minimum": 0.0,
+            "title": "Scans"
+          },
+          "abstained": {
+            "type": "integer",
+            "maximum": 500.0,
+            "minimum": 0.0,
+            "title": "Abstained"
+          },
+          "classes": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "title": "Classes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "day",
+          "scans",
+          "abstained"
+        ],
+        "title": "UsageAquaDay",
+        "description": "On-device scans of one completed UTC day: counts per outcome and class."
+      },
+      "UsageDailyRequest": {
+        "properties": {
+          "schema": {
+            "type": "integer",
+            "const": 1,
+            "title": "Schema"
+          },
+          "app_version": {
+            "type": "string",
+            "maxLength": 24,
+            "minLength": 1,
+            "title": "App Version"
+          },
+          "app_build": {
+            "type": "integer",
+            "maximum": 999999999.0,
+            "minimum": 0.0,
+            "title": "App Build"
+          },
+          "android_api": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Android Api"
+          },
+          "signed_in": {
+            "type": "boolean",
+            "title": "Signed In"
+          },
+          "locale": {
+            "type": "string",
+            "maxLength": 16,
+            "minLength": 1,
+            "title": "Locale"
+          },
+          "first_in_week": {
+            "type": "boolean",
+            "title": "First In Week"
+          },
+          "first_in_month": {
+            "type": "boolean",
+            "title": "First In Month"
+          },
+          "active_days_7": {
+            "type": "integer",
+            "maximum": 7.0,
+            "minimum": 1.0,
+            "title": "Active Days 7"
+          },
+          "active_days_28": {
+            "type": "integer",
+            "maximum": 28.0,
+            "minimum": 1.0,
+            "title": "Active Days 28"
+          },
+          "opens_prev_day": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 0.0,
+            "title": "Opens Prev Day"
+          },
+          "install": {
+            "type": "boolean",
+            "title": "Install"
+          },
+          "aqua_days": {
+            "items": {
+              "$ref": "#/components/schemas/UsageAquaDay"
+            },
+            "type": "array",
+            "maxItems": 7,
+            "title": "Aqua Days"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "schema",
+          "app_version",
+          "app_build",
+          "android_api",
+          "signed_in",
+          "locale",
+          "first_in_week",
+          "first_in_month",
+          "active_days_7",
+          "active_days_28",
+          "opens_prev_day",
+          "install"
+        ],
+        "title": "UsageDailyRequest",
+        "description": "The anonymous once-a-day usage report. Counts and coarse dimensions only:\nno identifier of any kind is accepted (``extra=\"forbid\"``)."
       },
       "ValidationError": {
         "properties": {

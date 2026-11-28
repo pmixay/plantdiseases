@@ -157,6 +157,7 @@ the hardened unit in §5. Point every one of these at the state directory.
 | `community_db_path` / `community_thumb_dir` | `server/community.db` / `server/community_thumbs` |
 | `labeling_db_path` / `labeling_img_dir` | `server/labeling.db` / `server/labeling_images` |
 | `telemetry_db_path` | `server/telemetry.db` |
+| `usage_metrics_db_path` | `server/usage_metrics.db` (anonymous daily usage totals, `docs/USAGE_METRICS.md`) |
 | `plant_photo_cache_dir` | `server/plant_photo_cache` |
 | `ai_cache_dir` | `server/ai_cache` |
 
@@ -190,6 +191,10 @@ the hardened unit in §5. Point every one of these at the state directory.
 | `chat_session_turn_cap` / `chat_session_token_cap` / `chat_session_ttl_sec` | `20` / `32000` / `3600` | Reasoning tokens draw down the token cap, which is why it is 32000 — lower values end a conversation before the turn cap does. |
 | `chat_session_max_messages` / `chat_history_keep_last` / `chat_session_max_sessions` | `60` / `12` / `10000` | |
 | `species_profile_cache_size` / `_ttl_seconds` | `256` / `2592000` (30 d) | `species_diseases_*` and `care_plan_*` take the same size with a `604800` (7 d) TTL. |
+| `moderation_ai_enabled` / `moderation_ai_model` | `false` / `gpt-terra-6.1` | AI pre-moderation of community reports (§5.1). Needs `llm_base_url`; the model must serve image input and be listed by the backend (codex-lb: `GET /v1/models`). |
+| `moderation_ai_dismiss_confidence` / `moderation_ai_max_reports_for_autodismiss` | `0.9` / `4` | A report closes on its own only for a `no_violation` verdict at or above the confidence, reported by at most this many members. |
+| `moderation_ai_max_images` / `moderation_ai_image_max_side` | `4` / `1024` | Photos per judgment, sent as metadata-free JPEG shrunk to this longer side. |
+| `moderation_ai_timeout` / `moderation_ai_daily_cap` | `60.0` / `500` | Per-judgment ceiling (retries included) and judgments per UTC day; past the cap reports go to moderators unjudged. |
 
 **Push**
 
@@ -284,6 +289,45 @@ privacy policies name it. A different provider needs both policies and
 SPF, DKIM and DMARC so codes are not filed as spam. The VDS steps are in
 `deploy/production-vds/README.md`.
 
+### 4.1 GeoLite2 database (usage geo totals)
+
+The anonymous usage totals (`docs/USAGE_METRICS.md`) count a country and
+first-level region per daily report and scan. `server/geoip.py` looks the
+client IP up in memory in an offline MaxMind **GeoLite2-City** file and drops
+it: the IP and any hash of it are never written to disk or logs, and no IP is
+sent to MaxMind or anyone else. The file is provisioned out of band like the
+Aqua model and never committed. `GEOIP_DB_PATH` unset: geo totals are
+`unknown` and the status page shows `geoip` disabled; set but missing or
+unreadable: `unknown` and `degraded`. The server reopens the file within a
+minute of it being replaced, so an update needs no restart.
+
+1. Create a free MaxMind account, accept the GeoLite2 EULA and generate a
+   license key.
+2. Download with the helper (offline tool, never imported by the server). The
+   account id and key come from the environment only, never `config.json`, and
+   are never printed; it keeps only `GeoLite2-City.mmdb` from the archive,
+   checks that it opens as a GeoLite2-City database and replaces the target
+   atomically:
+
+   ```bash
+   sudo install -d -o plantd -g plantd /var/lib/plantdiseases/geoip
+   sudo -u plantd env MAXMIND_ACCOUNT_ID=123456 MAXMIND_LICENSE_KEY=... \
+       /opt/plantdiseases/.venv/bin/python /opt/plantdiseases/server/tools/fetch_geoip.py \
+       /var/lib/plantdiseases/geoip/GeoLite2-City.mmdb
+   ```
+
+   MaxMind's `geoipupdate` (`EditionIDs GeoLite2-City`,
+   `DatabaseDirectory /var/lib/plantdiseases/geoip`) works too.
+3. Refresh at least weekly (MaxMind publishes updates every week; the EULA
+   requires replacing the file with each update): a systemd timer or cron job running the same
+   command, with the key in an owner-only `EnvironmentFile=`. The helper and
+   `geoipupdate` overwrite in place, so no old copy is left behind; delete any
+   other copy (a backup, a manual download) within 30 days, as the EULA asks.
+4. Attribution: the EULA requires "This product includes GeoLite2 data
+   created by MaxMind, available from https://www.maxmind.com". The privacy
+   policies carry it and `GET /api/admin/geo` returns it as `attribution` for
+   the panel's Geo page.
+
 ## 5. Running in production
 
 `server/start.sh` is a **first-run convenience only**: it always binds
@@ -318,6 +362,8 @@ Environment=COMMUNITY_THUMB_DIR=/var/lib/plantdiseases/community_thumbs
 Environment=LABELING_DB_PATH=/var/lib/plantdiseases/labeling.db
 Environment=LABELING_IMG_DIR=/var/lib/plantdiseases/labeling_images
 Environment=TELEMETRY_DB_PATH=/var/lib/plantdiseases/telemetry.db
+Environment=USAGE_METRICS_DB_PATH=/var/lib/plantdiseases/usage_metrics.db
+Environment=GEOIP_DB_PATH=/var/lib/plantdiseases/geoip/GeoLite2-City.mmdb
 Environment=PLANT_PHOTO_CACHE_DIR=/var/lib/plantdiseases/plant_photo_cache
 ExecStart=/opt/plantdiseases/.venv/bin/uvicorn main:app \
           --host 127.0.0.1 --port 8000 \
@@ -352,7 +398,7 @@ Two things this unit is doing that are easy to get wrong:
 `--limit-concurrency 64` caps simultaneously-accepted connections — past that
 uvicorn answers 503 instead of queueing unboundedly. `--no-access-log` drops
 uvicorn's own request line: the app already logs every request (method, path
-without query string, status, duration, client IP), and uvicorn's line would
+template, status, duration; never the client IP), and uvicorn's line would
 record query strings, where older app builds put the install's pseudo-id.
 
 ```bash
@@ -398,6 +444,27 @@ Use `--action dismiss` when the content does not violate the published rules.
 The public criteria, response targets, retention, and Russian operator summary
 are in
 [docs/COMMUNITY_RULES_AND_MODERATION.md](docs/COMMUNITY_RULES_AND_MODERATION.md).
+
+**AI pre-moderation of reports (optional).** With `moderation_ai_enabled`
+and an LLM backend set, every reported forum post or answer is judged once by
+`moderation_ai_model` (default `gpt-terra-6.1`, check the exact id with the
+backend's `GET /v1/models`) in a background worker, never on the report
+request. Sent: the reported title and text (for an answer, also its thread
+title), up to `moderation_ai_max_images` of its photos and the report
+categories with counts. Never sent: account or actor ids, nicknames, author
+tokens, emails, IP addresses or who reported. A clear `no_violation`
+(confidence at least `moderation_ai_dismiss_confidence`, at most
+`moderation_ai_max_reports_for_autodismiss` distinct reporters, no staff action
+on the target yet, content still visible) closes the reports like a moderator's
+"keep", logged as an automatic action with reason `ai_prejudge`. Everything
+else (and content the report threshold already hid) stays in the queue with
+the verdict attached. The AI never removes, hides or sanctions. Off, failing
+(three attempts) or past `moderation_ai_daily_cap`: reports go to moderators
+and nothing closes. Global moderators review AI closes in the `ai_dismissed`
+queue (`GET /api/community/admin/queue?kind=ai_dismissed`, last 30 days) and
+reopen with `POST /api/community/admin/reports/reopen`. The admin status page
+shows a `moderation_ai` component, the limits page a `moderation_ai_daily` cap.
+The verdict is stored with the report rows and deleted with them.
 
 **Staff panel on a computer: `/admin/`.** The app API serves a desktop panel
 ("PD panel": built bundle in `server/admin_panel/`, React source in
@@ -529,6 +596,7 @@ cached 30 s); without it their account sections report unavailable:
 | `GET /api/admin/training` | Aggregate counts from the de-identified training store (`days` 1-90, default 30): totals by source, review and export status, per-day captures (zero-filled), class, model family and version, blur and severity breakdowns, feedback outcomes and correction pairs, live receipt states, plus the capture settings. Counts only: no sample, image, receipt or correction text. |
 | `GET /api/admin/limits` | Every limit, quota, budget and cap as one list (`key`, `kind`, `window`, `limit`, `used`, `remaining`, `state`, `source`, `details`): the PlantNet budget and per-plan feature quotas with today's aggregate use from the account service, the LLM backend's rate-limit headers as last seen on replies already made (no extra request), the per-IP daily quotas, rate limiter and bans, inference admission, write caps, guest allowances and chat-session caps. Per-client counters report only how many clients are tracked. |
 | `GET /api/admin/subscriptions` | Subscription counts by state and plan and new ones per day, from the account service (`available: false` when it is not configured or not reachable). Staff only; nothing user-facing. |
+| `GET /api/admin/usage` · `scans` · `diseases` · `geo` · `community` | The anonymous usage totals (`docs/USAGE_METRICS.md` §6; `days` 1-465, default 30, oldest day first, zero-filled): daily active devices, versions, frequency, installs and active accounts; server and on-device scans, outcomes, families, latency and identify outcomes; diagnosed classes; countries and regions (any cell under 5 hidden, with the GeoLite2 attribution); community activity. Read from `usage_metrics.db`, which holds daily totals only: no request row, IP, IP hash or identifier. Account and community figures are snapshotted by the nightly prune pass (active accounts, signups and deletions from the account service's ops summary, counts only). |
 
 Watch the logs instead (§5): every request is logged with its status and
 duration, and a rejected care-plan polish logs `Care-plan polish rejected by

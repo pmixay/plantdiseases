@@ -43,6 +43,7 @@ ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/api/chat"): "ChatResponse",
     ("POST", "/api/progression"): "ProgressionResponse",
     ("POST", "/api/feedback"): "FeedbackResponse",
+    ("POST", "/api/usage/daily"): "UsageDailyResponse",
     ("GET", "/api/species-info"): "SpeciesInfoResponse",
     ("GET", "/api/species-diseases"): "SpeciesDiseasesResponse",
     ("GET", "/api/species-profile"): "SpeciesProfileResponse",

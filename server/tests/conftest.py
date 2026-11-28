@@ -297,6 +297,15 @@ def _stub_pipeline_for_lifespan(tmp_path_factory):
     telemetry.TELEMETRY_DB_PATH = state_dir / "telemetry.db"
     telemetry._initialised = False
 
+    # The anonymous usage totals and the GeoIP reader: a session store, and
+    # no GeoIP database unless a test provides one.
+    import geoip
+    import usage_metrics
+    usage_metrics.USAGE_METRICS_DB_PATH = state_dir / "usage_metrics.db"
+    usage_metrics.discard_pending()
+    geoip.GEOIP_DB_PATH = ""
+    geoip.reset()
+
     async def _skip_external_warmup() -> None:
         return None
 

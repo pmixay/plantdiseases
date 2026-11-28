@@ -1,6 +1,7 @@
 """Read-only, aggregate operations figures for the staff admin panel.
 
-Everything here is a count or a configured limit. No account, actor,
+Everything here is a count or a configured limit (active accounts, signups
+and deletions per day included: counts only). No account, actor,
 purchase, order, customer or request identifier, no email and no free text
 leaves this module, and nothing is reserved, consumed or written: every query
 is a plain ``SELECT`` inside a transaction that changes no row.
@@ -16,8 +17,11 @@ from sqlalchemy import distinct, func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.db.models import (
+    Account,
+    AccountDeletionJob,
     FeatureUsage,
     FeatureUsageReceipt,
+    Session,
     Subscription,
     VendorBudgetAuthority,
     VendorBudgetDaily,
@@ -27,6 +31,7 @@ from app.services.entitlements import FEATURE_ORDER, QuotaPolicy
 from app.services.vendor_budgets import PlantNetBudgetPolicy
 
 HISTORY_DAYS = 30
+ACTIVE_WINDOWS_DAYS = (("d1", 1), ("d7", 7), ("d30", 30))
 _PLANTNET_PROVIDER = "plantnet"
 
 
@@ -68,6 +73,11 @@ class OpsSummaryService:
                 subscriptions = self._subscriptions(session, now=now, today=today)
                 budget = self._plantnet_budget(session, today=today)
                 usage = self._feature_usage_today(session, today=today)
+                active_accounts = self._active_accounts(session, now=now)
+                signups = self._per_day(session, Account.created_at, today=today)
+                deletions = self._per_day(
+                    session, AccountDeletionJob.created_at, today=today
+                )
         except SQLAlchemyError:
             raise OpsSummaryUnavailable from None
         return {
@@ -76,7 +86,41 @@ class OpsSummaryService:
             "plantnet_budget": budget,
             "feature_limits": self._feature_limits(),
             "feature_usage_today": usage,
+            "active_accounts": active_accounts,
+            "signups_by_day": signups,
+            "deletions_by_day": deletions,
         }
+
+    def _active_accounts(self, session, *, now: datetime) -> dict:
+        """Accounts with a session used in the last 1, 7 and 30 days.
+
+        ``sessions.last_used_at`` decides, revoked or not: signing out later
+        does not undo the activity. A count of distinct accounts only; no
+        account or session id leaves.
+        """
+        return {
+            name: int(
+                session.scalar(
+                    select(func.count(distinct(Session.account_id))).where(
+                        Session.last_used_at >= now - timedelta(days=days),
+                    )
+                )
+                or 0
+            )
+            for name, days in ACTIVE_WINDOWS_DAYS
+        }
+
+    def _per_day(self, session, column, *, today: date) -> list[dict]:
+        """Rows per UTC day of ``column`` over the history window, zero-filled."""
+        first_day = today - timedelta(days=HISTORY_DAYS - 1)
+        start = datetime.combine(first_day, datetime.min.time(), tzinfo=UTC)
+        counted: Counter[date] = Counter()
+        for (value,) in session.execute(select(column).where(column >= start)):
+            if value is not None:
+                day = _as_utc(value).date()
+                if first_day <= day <= today:
+                    counted[day] += 1
+        return [{"day": day.isoformat(), "n": counted.get(day, 0)} for day in _days(today)]
 
     def _subscriptions(self, session, *, now: datetime, today: date) -> dict:
         by_state: Counter[str] = Counter()

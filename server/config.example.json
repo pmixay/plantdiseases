@@ -58,7 +58,16 @@
     "chat_session_token_cap": 32000,
     "chat_session_ttl_sec": 3600,
     "chat_session_max_messages": 60,
-    "chat_history_keep_last": 12
+    "chat_history_keep_last": 12,
+    "moderation_ai_enabled": false,
+    "moderation_ai_model": "gpt-terra-6.1",
+    "moderation_ai_dismiss_confidence": 0.9,
+    "moderation_ai_max_reports_for_autodismiss": 4,
+    "moderation_ai_max_images": 4,
+    "moderation_ai_image_max_side": 1024,
+    "moderation_ai_timeout": 60.0,
+    "moderation_ai_daily_cap": 500,
+    "_moderation_ai_note": "AI pre-moderation of community reports (needs llm_base_url). Each reported post or answer is sent once, off the request path, with its title, text, up to moderation_ai_max_images photos (downscaled to moderation_ai_image_max_side, no metadata) and the report categories with counts; never an account id, nickname, email, IP address or reporter. A no_violation verdict at or above moderation_ai_dismiss_confidence closes the reports automatically only if at most moderation_ai_max_reports_for_autodismiss members reported it, no moderator has acted on it and it is still visible; everything else stays in the human queue with the verdict attached. The AI never removes, hides or sanctions. Off, failing or past moderation_ai_daily_cap (judgments per UTC day): reports go to moderators and nothing closes. moderation_ai_model must be an id the backend serves."
   },
   "plantnet": {
     "plantnet_api_key": "",
@@ -67,6 +76,14 @@
     "plantnet_project": "all",
     "plantnet_timeout": 8.0,
     "plantnet_cache_size": 256
+  },
+  "usage": {
+    "usage_metrics_db_path": "",
+    "usage_metrics_retention_days": 465,
+    "usage_daily_cap_per_ip": 50,
+    "_usage_note": "Anonymous usage totals (docs/USAGE_METRICS.md): one SQLite file of daily counts per dimension, never a row per request, device, account or IP. Blank usage_metrics_db_path keeps usage_metrics.db beside the server code; production points it into the state directory. Totals older than usage_metrics_retention_days are pruned nightly. usage_daily_cap_per_ip caps POST /api/usage/daily per address per UTC day (past it the answer is 200, recorded false).",
+    "geoip_db_path": "",
+    "_geoip_note": "Absolute path to an offline MaxMind GeoLite2-City .mmdb (tools/fetch_geoip.py or geoipupdate; see DEPLOYMENT.md). The client IP is looked up in memory for a country and first-level region and dropped, never stored, logged or hashed. Blank: every geo total is unknown and the status page shows GeoIP disabled; set but missing or unreadable: degraded. The GeoLite2 EULA requires weekly replacement and its attribution, which the panel's Geo page shows."
   },
   "security": {
     "admin_panel_yandex_client_id": "",

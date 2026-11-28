@@ -193,6 +193,10 @@ seen. Tests patch the module that owns a name (`community`, `ai_services`, `rout
 code moved out of `main` that needs its state takes `m` as its first argument (`analysis.py`).
 Shared route dependencies live in `deps.py`. Privacy-sensitive: `training_store.py` and `telemetry.py` are
 consent-gated and de-identified (no account, actor, device or IP data; no free text).
+`usage_metrics.py` / `geoip.py` (anonymous usage totals, `docs/USAGE_METRICS.md`) are aggregate-only:
+daily counts per dimension, no identifiers; the client IP is looked up in memory and never stored.
+`moderation_ai.py` (optional AI first look at forum reports) sends only the reported content and
+report categories, never identities, and may only close reports, never change content or sanction.
 `account_*.py` are fail-closed clients to the account service. `beta_runtime.py` /
 `synthetic_pipeline.py` are a weight-free pipeline for local/staging only — never a
 production fallback. `server/tools/` is offline helpers, never imported by the server.

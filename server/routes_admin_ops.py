@@ -346,6 +346,7 @@ def _data_dirs(m) -> list[Path]:
         Path(m.training_store.TRAINING_DB_PATH).parent,
         Path(m.training_store.TRAINING_IMAGE_DIR),
         Path(m.telemetry.TELEMETRY_DB_PATH).parent,
+        Path(m.usage_metrics.USAGE_METRICS_DB_PATH).parent,
         Path(m.ai_services._AI_CACHE_DIR),
         Path(m.LOG_DIR),
         Path(m.AQUA_STATIC_DIR),
@@ -532,7 +533,36 @@ def _integration_components(m) -> list[dict]:
             "llm", group, "LLM backend", "disabled",
             "No chat backend is set, rules-based fallbacks serve.",
         )
-    return [plantnet, llm]
+    return [plantnet, llm, _moderation_ai_component(m), _geoip_component(m)]
+
+
+def _moderation_ai_component(m) -> dict:
+    """AI pre-moderation of community reports (moderation_ai.py)."""
+    state, summary, details = m.moderation_ai.status(_task_state(m._moderation_ai_task))
+    return _component(
+        "moderation_ai", "integrations", "AI report pre-moderation", state, summary, details
+    )
+
+
+def _geoip_component(m) -> dict:
+    """The offline GeoLite2 database behind the anonymous usage geo totals."""
+    group = "integrations"
+    details = m.geoip.status()
+    state = details.pop("state", "degraded")
+    if state == "disabled":
+        return _component(
+            "geoip", group, "GeoIP database", "disabled",
+            "No GeoIP database is set, usage geo totals count as unknown.", details,
+        )
+    if state == "up":
+        return _component(
+            "geoip", group, "GeoIP database", "up",
+            "The offline GeoLite2 database is loaded.", details,
+        )
+    return _component(
+        "geoip", group, "GeoIP database", "degraded",
+        "The GeoIP database is missing or unreadable, geo counts as unknown.", details,
+    )
 
 
 def _account_auth_component(m) -> dict:
@@ -782,11 +812,12 @@ async def build_status(m) -> dict:
             ),
         )
 
-    aqua, community_db, training_db, telemetry_db, disk, ready = await asyncio.gather(
+    aqua, community_db, training_db, telemetry_db, usage_db, disk, ready = await asyncio.gather(
         _in_thread(None, m.routes_content.aqua_manifest_payload, Path(m.AQUA_STATIC_DIR)),
         store("db_community", "Community database", m.community.COMMUNITY_DB_PATH),
         store("db_training", "Training database", m.training_store.TRAINING_DB_PATH),
         store("db_telemetry", "Telemetry database", m.telemetry.TELEMETRY_DB_PATH),
+        store("db_usage", "Usage totals database", m.usage_metrics.USAGE_METRICS_DB_PATH),
         _in_thread(
             None, _disk_component, _data_dirs(m),
             fallback=_component(
@@ -832,6 +863,7 @@ async def build_status(m) -> dict:
         community_db,
         training_db,
         telemetry_db,
+        usage_db,
         disk,
         *_runtime_components(m, telemetry_db, training_db),
     ]

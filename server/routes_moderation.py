@@ -57,6 +57,13 @@ class ModDismiss(BaseModel):
     target_id: str = Field(..., min_length=1, max_length=32)
 
 
+class ModReopen(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    target_type: Literal["post", "answer"]
+    target_id: str = Field(..., min_length=1, max_length=32)
+
+
 class ModSanction(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -157,11 +164,18 @@ def register(router: APIRouter, m) -> None:
     @router.get("/community/admin/queue", dependencies=[Depends(m.community_bearer)])
     async def moderation_queue(
         request: Request,
-        kind: Literal["reports", "hidden", "appeals", "rewards", "label_review"] = "reports",
+        kind: Literal[
+            "reports", "hidden", "appeals", "rewards", "label_review", "ai_dismissed"
+        ] = "reports",
         limit: int = Query(50, ge=1, le=100),
+        ai: Literal["needs_review", "all"] = "needs_review",
     ):
         """Moderation work by kind. ``label_review`` is for experts; ``rewards``
-        lists members whose achievement discount is frozen for review."""
+        lists members whose achievement discount is frozen for review.
+
+        Report items carry the AI pre-moderation verdict as ``ai`` (or null).
+        ``ai=all`` also lists the reports the AI closed in the last 30 days;
+        ``ai_dismissed`` lists only those (global moderators and admins)."""
         if kind == "label_review":
             await staff(request, _EXPERTS)
             result = await run(m.community_labels.review_queue, limit=limit)
@@ -170,9 +184,15 @@ def register(router: APIRouter, m) -> None:
             await global_moderator(request)
             result = await run(m.community_achievements.frozen_queue, limit=limit)
             return JSONResponse(content=result, headers=_NO_STORE)
+        if kind == "ai_dismissed":
+            await global_moderator(request)
+            result = await run(community_moderation.queue, kind=kind, scopes=None, limit=limit)
+            return JSONResponse(content=result, headers=_NO_STORE)
         _principal, roles = await staff(request, _MODERATORS)
         scopes = m.account_roles.scopes_for(roles, _MODERATORS)
-        result = await run(community_moderation.queue, kind=kind, scopes=scopes, limit=limit)
+        result = await run(
+            community_moderation.queue, kind=kind, scopes=scopes, limit=limit, ai=ai
+        )
         return JSONResponse(content=result, headers=_NO_STORE)
 
     @router.get(
@@ -251,6 +271,21 @@ def register(router: APIRouter, m) -> None:
         principal, _roles = await staff(request, _MODERATORS, space=space)
         result = await run(
             community_moderation.dismiss_reports,
+            moderator_actor_id=principal.actor_id,
+            target_type=payload.target_type,
+            target_id=payload.target_id,
+        )
+        return JSONResponse(content=result, headers=_NO_STORE)
+
+    @router.post(
+        "/community/admin/reports/reopen", dependencies=[Depends(m.community_bearer)]
+    )
+    async def moderation_reopen_reports(payload: ModReopen, request: Request):
+        """Global moderators and admins put reports the AI closed back in the
+        human queue; the AI verdict is marked overridden."""
+        principal, _roles = await global_moderator(request)
+        result = await run(
+            community_moderation.reopen_ai_dismissed,
             moderator_actor_id=principal.actor_id,
             target_type=payload.target_type,
             target_id=payload.target_id,

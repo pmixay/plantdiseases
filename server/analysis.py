@@ -9,6 +9,7 @@ reads that state as ``m.name`` at call time, so a test that patches a name on
 import asyncio
 import contextlib
 import copy
+import dataclasses
 import functools
 import hashlib
 import io
@@ -51,6 +52,11 @@ try:
     from . import training_store
 except ImportError:
     import training_store
+try:
+    from . import geoip, usage_metrics
+except ImportError:
+    import geoip
+    import usage_metrics
 
 
 logger = logging.getLogger("plantdiseases")
@@ -381,6 +387,246 @@ async def species_identify_best_effort(
     return shaped
 
 
+# ── anonymous usage totals (docs/USAGE_METRICS.md §3) ─────────────────
+#
+# One observation per /api/analyze or /api/identify request. It holds only
+# the dimensions of the daily totals: enums, buckets, the app version, and a
+# country and region looked up from the client address in memory. The address
+# itself is not kept on it. Every step is fail-soft and does no I/O on the
+# event loop: the totals go to an in-memory buffer that a pool thread writes.
+
+ANALYZE_OUTCOMES = (
+    "diagnosed", "abstained", "rejected_upload", "quota", "busy", "timeout", "error",
+)
+IDENTIFY_OUTCOMES = (
+    "identified", "not_a_plant", "no_match", "quota", "not_configured", "error",
+)
+IDENTIFY_ORGANS = ("leaf", "flower", "fruit", "bark", "habit", "auto")
+_UPLOAD_REJECTION_STATUSES = frozenset({400, 413, 415, 422})
+
+
+@dataclasses.dataclass(slots=True)
+class UsageObservation:
+    kind: str  # "analyze" or "identify"
+    started: float
+    caller: str
+    app_version: str
+    country: str
+    region: str
+    locale: str
+    family: str = ""
+    organ: str = "auto"
+    outcome: str | None = None
+    rows: list[tuple] = dataclasses.field(default_factory=list)
+
+
+def usage_caller(request: Request) -> str:
+    """``api_key``, ``account`` or ``guest``, from what the request carries.
+
+    No network call: a compact three-part bearer counts as an account (an
+    invalid one ends as an ``error`` outcome anyway).
+    """
+    if isinstance(getattr(request.state, "legacy_api_key_principal", None), tuple):
+        return "api_key"
+    authorization = request.headers.get("authorization", "")
+    scheme, _, bearer = authorization.partition(" ")
+    if scheme.lower() == "bearer" and bearer.strip().count(".") == 2:
+        return "account"
+    return "guest"
+
+
+def observe_usage(
+    m,
+    request: Request,
+    *,
+    kind: str,
+    family: str | None = None,
+    locale: str | None = None,
+    organ: str | None = None,
+) -> UsageObservation | None:
+    """Start an observation; ``None`` (count nothing) if that fails."""
+    try:
+        country, region = geoip.lookup(m._client_ip(request))
+        chosen_organ = (organ or "auto").strip().lower()
+        return UsageObservation(
+            kind=kind,
+            started=time.monotonic(),
+            caller=usage_caller(request),
+            app_version=usage_metrics.parse_app_version(
+                request.headers.get(usage_metrics.APP_VERSION_HEADER)
+            ),
+            country=country,
+            region=region,
+            locale=usage_metrics.locale_bucket(locale),
+            family=normalise_family(m, family) if kind == "analyze" else "",
+            organ=chosen_organ if chosen_organ in IDENTIFY_ORGANS else "auto",
+        )
+    except Exception:  # noqa: BLE001 - counting never breaks a request
+        logger.warning("Usage observation could not start")
+        return None
+
+
+def note_analyze_unavailable(usage: UsageObservation | None, reason: str) -> None:
+    """An ``available:false`` answer (frontier off): an ``error`` outcome."""
+    if usage is None:
+        return
+    usage.outcome = "error"
+    usage.rows.append(("scan_misc", "fallback_reason", usage_metrics.token(reason), 1))
+
+
+def note_analyze_payload(
+    usage: UsageObservation | None,
+    payload: dict,
+    *,
+    served_family: str,
+    requested_family: str,
+    fallback_reason: str | None,
+    cache_hit: bool,
+) -> None:
+    """Record the verdict dimensions of one analyze response. Never raises."""
+    if usage is None:
+        return
+    try:
+        abstained, reason = pipeline_module._derive_abstention(payload)
+        usage.family = usage_metrics.token(served_family)
+        rows: list[tuple] = [
+            ("scan_misc", "requested_family", usage_metrics.token(requested_family), 1),
+            ("scan_misc", "cache_hit", "1" if cache_hit else "0", 1),
+        ]
+        if fallback_reason:
+            rows.append(("scan_misc", "fallback_reason", usage_metrics.token(fallback_reason), 1))
+        if abstained:
+            rows.append(("scan_misc", "abstention_reason", usage_metrics.token(reason), 1))
+        else:
+            class_name = usage_metrics.token(payload.get("class_name"), "other")
+            bucket = usage_metrics.confidence_bucket(float(payload.get("confidence") or 0.0))
+            rows.append(("scan_class", class_name, usage.family, bucket, 1))
+            rows.append(("scan_class_geo", usage.country, class_name, 1))
+            rows.append(("scan_misc", "severity", usage_metrics.token(payload.get("severity")), 1))
+            members = (payload.get("prediction_set") or {}).get("classes")
+            if isinstance(members, list) and members:
+                rows.append(
+                    ("scan_misc", "conformal_size", usage_metrics.conformal_size(len(members)), 1)
+                )
+            best = (payload.get("species") or {}).get("best") or {}
+            raw_species = best.get("scientific_name")
+            species = raw_species.strip() if isinstance(raw_species, str) else ""
+            rows.append(("scan_misc", "species_resolved", "yes" if species else "no", 1))
+            if species:
+                rows.append(("scan_species", species, class_name, 1))
+        usage.rows.extend(rows)
+        usage.outcome = "abstained" if abstained else "diagnosed"
+    except Exception:  # noqa: BLE001 - counting never breaks a request
+        logger.warning("Usage verdict could not be recorded")
+
+
+def note_identify_payload(usage: UsageObservation | None, payload: dict) -> None:
+    """Record the outcome of one identify response. Never raises."""
+    if usage is None:
+        return
+    try:
+        source = str(payload.get("source") or "")
+        if source == "skipped_nap":
+            usage.outcome = "not_a_plant"
+        elif source in ("quota", "budget_exhausted", "rate_limited"):
+            usage.outcome = "quota"
+        elif source == "no_api_key":
+            usage.outcome = "not_configured"
+        elif not payload.get("available"):
+            usage.outcome = "error"
+        elif payload.get("results"):
+            usage.outcome = "identified"
+        else:
+            usage.outcome = "no_match"
+    except Exception:  # noqa: BLE001 - counting never breaks a request
+        logger.warning("Usage verdict could not be recorded")
+
+
+def _failure_outcome(usage: UsageObservation, request: Request, exc: BaseException) -> str:
+    marked = getattr(request.state, "usage_outcome", None)
+    status = getattr(exc, "status_code", None)
+    if usage.kind == "identify":
+        # Identify has no busy outcome in §3: a refused admission is an error.
+        return "quota" if marked == "quota" or status in (402, 429) else "error"
+    if marked in ("busy", "quota"):
+        return marked
+    if status == 504:
+        return "timeout"
+    if status in (402, 429):
+        return "quota"
+    if status in _UPLOAD_REJECTION_STATUSES:
+        return "rejected_upload"
+    return "error"
+
+
+def finish_usage(usage: UsageObservation | None, outcome: str | None = None) -> None:
+    """Buffer the observation's totals and queue the write. Never raises."""
+    if usage is None:
+        return
+    try:
+        final = outcome or usage.outcome or "error"
+        if usage.kind == "identify":
+            rows: list[tuple] = [
+                ("identify", final, usage.organ, usage.caller, 1),
+                ("identify_misc", "app_version", usage.app_version, 1),
+                ("identify_misc", "country", usage.country, 1),
+            ]
+        else:
+            rows = [
+                ("scan", final, usage.family, usage.caller, 1),
+                ("scan_geo", usage.country, usage.region, final, 1),
+                ("scan_misc", "app_version", usage.app_version, 1),
+                ("scan_misc", "locale", usage.locale, 1),
+                (
+                    "scan_misc", "latency",
+                    usage_metrics.latency_bucket(time.monotonic() - usage.started), 1,
+                ),
+                *usage.rows,
+            ]
+        usage_metrics.add(rows)
+        usage_metrics.schedule_flush()
+    except Exception:  # noqa: BLE001 - counting never breaks a request
+        logger.warning("Usage totals could not be recorded")
+
+
+@contextlib.asynccontextmanager
+async def counted_inference_slot(m, request: Request):
+    """``m._inference_slot(request)``, marking a refused admission as ``busy``.
+
+    The busy 503 is raised before the slot is held, so it is told apart from
+    every later 503 (a pipeline that is still starting, say) by where it
+    came from rather than by its status.
+    """
+    async with contextlib.AsyncExitStack() as stack:
+        try:
+            slot = await stack.enter_async_context(m._inference_slot(request))
+        except HTTPException:
+            with contextlib.suppress(Exception):
+                request.state.usage_outcome = "busy"
+            raise
+        yield slot
+
+
+@contextlib.asynccontextmanager
+async def usage_counted(request: Request, usage: UsageObservation | None):
+    """Count the request once its outcome is known, whatever it was.
+
+    Wraps admission, the daily quota and the handler body, so busy, quota,
+    upload-rejection, timeout and error outcomes are counted as well as
+    verdicts. A cancelled request (client gone) is not counted.
+    """
+    try:
+        yield usage
+    except asyncio.CancelledError:
+        raise
+    except BaseException as exc:
+        if usage is not None:
+            finish_usage(usage, _failure_outcome(usage, request, exc))
+        raise
+    else:
+        finish_usage(usage)
+
+
 async def plantnet_quota_exhausted() -> dict:
     """Species block for a scan whose IP has used up its PlantNet allowance."""
     return {"available": False, "source": "quota", "best": None, "candidates": []}
@@ -399,6 +645,7 @@ async def analyze_image_admitted(
     family: str,
     training_consent: bool,
     training_consent_version: str | None,
+    usage: UsageObservation | None = None,
 ) -> JSONResponse:
     """The body of ``/api/analyze``, run while holding an inference slot."""
     if m.pipeline is None:
@@ -418,6 +665,7 @@ async def analyze_image_admitted(
     # error. The app additionally checks /api/capabilities up front to disable
     # its frontier re-check, so this is the defensive backstop.
     if family == "frontier" and not m._family_available("frontier"):
+        note_analyze_unavailable(usage, "frontier_disabled")
         return JSONResponse(content={
             "available": False,
             "family": "frontier",
@@ -578,6 +826,11 @@ async def analyze_image_admitted(
                 result=copy.deepcopy(cached_payload),
                 consent_version=consent_version,
             )
+        note_analyze_payload(
+            usage, cached_payload, served_family=served_family,
+            requested_family=requested_family,
+            fallback_reason=family_fallback_reason, cache_hit=True,
+        )
         return JSONResponse(content=cached_payload)
 
     # Only uncached work spends a daily allowance: a repeated photo is served
@@ -759,6 +1012,11 @@ async def analyze_image_admitted(
         background_tasks.add_task(
             record_popular_contribution, auto_best.get("scientific_name"), class_name,
         )
+    note_analyze_payload(
+        usage, response_payload, served_family=served_family,
+        requested_family=requested_family,
+        fallback_reason=family_fallback_reason, cache_hit=False,
+    )
     return JSONResponse(content=response_payload)
 
 
@@ -771,6 +1029,7 @@ async def identify_admitted(
     client_ip: str,
     organ: str,
     locale: str,
+    usage: UsageObservation | None = None,
 ) -> JSONResponse:
     """The body of ``/api/identify``, run while holding an inference slot."""
     if m.pipeline is None:
@@ -835,6 +1094,7 @@ async def identify_admitted(
     # The NAP gate was the only inference here; PlantNet waits slot-free.
     slot.release()
     if nap_result.get("class_name") == "not_a_plant":
+        note_identify_payload(usage, {"source": "skipped_nap"})
         return JSONResponse(content={
             "available": False,
             "results": [],
@@ -869,6 +1129,7 @@ async def identify_admitted(
         # Per-IP allowance on PlantNet lookups (a cache hit spends none),
         # checked before the account's metered budget is touched.
         if not m._plantnet_quota.try_consume(client_ip):
+            note_identify_payload(usage, {"source": "quota"})
             return JSONResponse(content={
                 "available": False,
                 "results": [],
@@ -907,6 +1168,7 @@ async def identify_admitted(
     # would otherwise corrupt the PlantNet LRU entry for the next reader.
     public_result = copy.deepcopy(result)
     public_result.pop("_upstream_attempted", None)
+    note_identify_payload(usage, public_result)
     return JSONResponse(content={**public_result, "organ": organ})
 
 

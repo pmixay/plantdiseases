@@ -3,7 +3,8 @@
 ``GET /v1/internal/ops/summary`` behind the private service token (the same
 credential and base URL the role and entitlement clients use). It is read for
 the staff admin panel only: subscription counts, the PlantNet budget ledger,
-the per-plan feature limits and today's aggregate feature usage.
+the per-plan feature limits, today's aggregate feature usage, and the counts
+of active accounts, signups and deletions the usage snapshots store.
 
 The answer is rebuilt field by field from the documented shape, so anything
 else the account service might ever add (an identifier, say) is dropped here
@@ -82,6 +83,22 @@ def _counted(value: Any, key: str) -> list[dict]:
     ]
 
 
+def _per_day(value: Any) -> list[dict] | None:
+    if value is None:
+        return None
+    return [
+        {"day": _day(item["day"]), "n": _required_int(item["n"])} for item in _items(value)
+    ]
+
+
+def _active_accounts(value: Any) -> dict | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ValueError("expected an object")
+    return {key: _required_int(value[key]) for key in ("d1", "d7", "d30")}
+
+
 def sanitize_summary(payload: Any) -> dict:
     """The summary with exactly the documented fields, or ``ValueError``."""
     if not isinstance(payload, dict):
@@ -139,6 +156,11 @@ def sanitize_summary(payload: Any) -> dict:
             }
             for item in _items(payload["feature_usage_today"])
         ],
+        # Counts for the usage snapshots. ``None`` when the account service
+        # predates them, so an older service still serves the rest.
+        "active_accounts": _active_accounts(payload.get("active_accounts")),
+        "signups_by_day": _per_day(payload.get("signups_by_day")),
+        "deletions_by_day": _per_day(payload.get("deletions_by_day")),
     }
 
 

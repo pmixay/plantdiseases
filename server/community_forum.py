@@ -92,6 +92,8 @@ EXCERPT_CHARS = 280
 UNATTACHED_MEDIA_TTL_S = 24 * 3_600
 REMOVED_CONTENT_PURGE_DAYS = 30
 REPORTS_PER_DAY = 30
+# Published rule: report records are kept for at most 180 days.
+REPORT_RETENTION_DAYS = 180
 
 MEDIA_LONG_EDGE = 1_600
 MEDIA_MIN_EDGE = 32
@@ -282,12 +284,40 @@ CREATE TABLE IF NOT EXISTS forum_reports (
                       CHECK(state IN ('pending', 'dismissed', 'actioned')),
     created_at        INTEGER NOT NULL,
     resolved_at       INTEGER,
+    -- AI pre-moderation (moderation_ai.py). Staff-only; erased with the row.
+    ai_state          TEXT,
+    ai_reason_code    TEXT,
+    ai_confidence     REAL,
+    ai_summary        TEXT,
+    ai_model          TEXT,
+    ai_judged_at      INTEGER,
+    ai_used_images    INTEGER,
+    ai_overridden     INTEGER NOT NULL DEFAULT 0,
+    ai_attempts       INTEGER NOT NULL DEFAULT 0,
+    ai_next_at        INTEGER,
+    ai_dismissed_at   INTEGER,
     UNIQUE(reporter_actor_id, target_type, post_id, answer_id)
 );
 CREATE INDEX IF NOT EXISTS ix_forum_reports_queue  ON forum_reports(state, created_at);
 CREATE INDEX IF NOT EXISTS ix_forum_reports_target ON forum_reports(post_id, answer_id);
 CREATE INDEX IF NOT EXISTS ix_forum_reports_actor  ON forum_reports(reporter_actor_id, created_at);
 """
+
+# Columns added to forum_reports after launch (older databases gain them in
+# ``init_db``). They hold the AI pre-moderation verdict, see moderation_ai.py.
+_REPORT_AI_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("ai_state", "TEXT"),
+    ("ai_reason_code", "TEXT"),
+    ("ai_confidence", "REAL"),
+    ("ai_summary", "TEXT"),
+    ("ai_model", "TEXT"),
+    ("ai_judged_at", "INTEGER"),
+    ("ai_used_images", "INTEGER"),
+    ("ai_overridden", "INTEGER NOT NULL DEFAULT 0"),
+    ("ai_attempts", "INTEGER NOT NULL DEFAULT 0"),
+    ("ai_next_at", "INTEGER"),
+    ("ai_dismissed_at", "INTEGER"),
+)
 
 _FTS_SCHEMA = (
     "CREATE VIRTUAL TABLE IF NOT EXISTS forum_search USING fts5("
@@ -319,6 +349,12 @@ event_listeners: list = []  # Callable[[str, dict], None]
 write_guards: list = []
 text_guards: list = []
 media_guards: list = []
+# Run inside the report transaction right after a new report row is stored:
+#   report_hooks(conn, report_id, post_internal, answer_internal)
+# A failing hook is logged and never refuses the report.
+report_hooks: list = []
+# Run inside the prune transaction after the purges: prune_hooks(conn, now).
+prune_hooks: list = []
 
 
 def _guard(
@@ -372,8 +408,13 @@ def init_db() -> None:
                 ("forum_posts", "accepted_at", "INTEGER"),
                 ("forum_answers", "verified_by_actor_id", "TEXT"),
                 ("forum_answers", "verified_at", "INTEGER"),
+                *(("forum_reports", column, decl) for column, decl in _REPORT_AI_COLUMNS),
             ):
                 community._add_column_if_missing(conn, table, column, decl)
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS ix_forum_reports_ai "
+                "ON forum_reports(ai_state, state)"
+            )
             # The retired scan second-opinion sync linked forum rows to its
             # source rows through these UNIQUE columns. SQLite cannot drop a
             # UNIQUE column, so older databases keep them unused; clear the
@@ -2238,11 +2279,18 @@ def report_content(
             )
             if recent >= REPORTS_PER_DAY:
                 raise ForumError("report_limit", 429)
-            created = conn.execute(
+            cursor = conn.execute(
                 "INSERT OR IGNORE INTO forum_reports (reporter_actor_id, target_type, post_id, "
                 "answer_id, target_actor_id, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (reporter, kind, post_internal, answer_internal, target_actor, reason_value, timestamp),
-            ).rowcount
+            )
+            created = cursor.rowcount
+            if created:
+                for hook in list(report_hooks):
+                    try:
+                        hook(conn, int(cursor.lastrowid or 0), post_internal, answer_internal)
+                    except Exception:  # noqa: BLE001 - a hook must never refuse a report
+                        logger.warning("Forum report hook failed")
             conn.execute("COMMIT")
         except Exception:
             with contextlib.suppress(sqlite3.Error):
@@ -2485,6 +2533,12 @@ def prune(*, now: int | None = None) -> dict[str, int]:
                 )
                 conn.execute("DELETE FROM forum_reports WHERE answer_id = ?", (answer_id,))
                 conn.execute("DELETE FROM forum_answers WHERE id = ?", (answer_id,))
+            expired_reports = conn.execute(
+                "DELETE FROM forum_reports WHERE created_at < ?",
+                (timestamp - REPORT_RETENTION_DAYS * 86_400,),
+            ).rowcount
+            for hook in list(prune_hooks):
+                hook(conn, timestamp)
             conn.execute("COMMIT")
         except Exception:
             with contextlib.suppress(sqlite3.Error):
@@ -2495,6 +2549,7 @@ def prune(*, now: int | None = None) -> dict[str, int]:
         "orphan_media": len(orphan_files),
         "posts": len(stale_posts),
         "answers": len(stale_answers),
+        "expired_reports": int(expired_reports or 0),
     }
 
 

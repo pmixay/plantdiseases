@@ -189,6 +189,7 @@ authoritative list.
 | `GET`  | `/api/health`              | Liveness + uptime + class count |
 | `GET`  | `/api/capabilities`        | Per-family availability (aqua / gamma / frontier) **plus** consolidated server version, model architecture, and bilingual class metadata (this folds in the former `/api/version` & `/api/classes`) |
 | `POST` | `/api/telemetry/errors` | Consent-gated, errors-only technical reports |
+| `POST` | `/api/usage/daily` | Anonymous once-a-day usage report: counts only, no identifier; the server keeps daily totals and never the IP (`docs/USAGE_METRICS.md`) |
 
 **Diagnosis**
 
@@ -230,9 +231,10 @@ authoritative list.
 | `PUT` · `DELETE` | `/api/community/me/avatar` | Publish (re-encoded square JPEG, ≤ 512 px) or withdraw my Community profile photo; opt-in in the app, account required |
 | `GET`  | `/api/community/avatars/{author_token}` | A member's public profile photo (404 when none); authors in the feed and threads carry `avatar_version`, sent back as `?v=` to cache-bust |
 | `GET`  | `/api/community/helpers/{author_token}` · `/api/community/me/achievements` | Level, achievements and helper stats (own view adds the achievement discount) |
-| `*`    | `/api/community/admin/…` · `/api/community/moderation/…` | Staff tools (queue, remove/restore, lock, sanctions, appeals, roles, audit) and members' notices and appeals |
+| `*`    | `/api/community/admin/…` · `/api/community/moderation/…` | Staff tools (queue with optional AI pre-moderation verdicts, remove/restore, lock, sanctions, appeals, roles, audit) and members' notices and appeals |
 | `GET`  | `/admin/` | Desktop staff panel (moderation, plus status, errors, limits and training data for admins) over the staff routes; Yandex ID sign-in in the browser (`DEPLOYMENT.md` §5.1) |
 | `GET`  | `/api/admin/status` · `/api/admin/errors/…` | Admin-only operations: service status and client error reports (not public; `DEPLOYMENT.md` §7) |
+| `GET`  | `/api/admin/usage` · `scans` · `diseases` · `geo` · `community` | Admin-only anonymous usage statistics from daily totals (not public; `docs/USAGE_METRICS.md` §6) |
 
 Response shapes and validation rules are documented inline in
 [`server/main.py`](server/main.py).

@@ -84,6 +84,8 @@ try:
         config,
         deps,
         feedback_labels,
+        geoip,  # noqa: F401  (routes reach it as m.geoip)
+        moderation_ai,
         plant_doctor,
         plant_photos,
         plantnet,
@@ -93,6 +95,7 @@ try:
         routes_admin_insights,
         routes_admin_ops,
         routes_admin_panel,
+        routes_admin_usage,
         routes_assistant,
         routes_community,
         routes_content,
@@ -108,6 +111,8 @@ try:
         synthetic_pipeline,
         telemetry,
         training_store,
+        usage_metrics,
+        usage_snapshot,
     )
     from . import (
         pipeline as pipeline_module,
@@ -132,6 +137,8 @@ except ImportError:
     import config
     import deps
     import feedback_labels
+    import geoip  # noqa: F401 - the routes reach it as m.geoip
+    import moderation_ai
     import pipeline as pipeline_module
     import plant_doctor  # noqa: F401 - the routes reach it as m.plant_doctor
     import plant_photos
@@ -142,6 +149,7 @@ except ImportError:
     import routes_admin_insights
     import routes_admin_ops
     import routes_admin_panel
+    import routes_admin_usage
     import routes_assistant
     import routes_community
     import routes_content
@@ -157,6 +165,8 @@ except ImportError:
     import synthetic_pipeline
     import telemetry
     import training_store
+    import usage_metrics
+    import usage_snapshot
 
 
 # Limit Pillow decompression to prevent zip-bomb DoS
@@ -1190,6 +1200,10 @@ TELEMETRY_CONSENT_VERSION = config.get_str(
 ).strip()
 TELEMETRY_DAILY_CAP_PER_IP = config.get_int("TELEMETRY_DAILY_CAP_PER_IP", 200)
 TELEMETRY_RETENTION_DAYS = config.get_int("TELEMETRY_RETENTION_DAYS", 30)
+# Anonymous usage totals (docs/USAGE_METRICS.md): daily reports per IP per UTC
+# day (past it: 200, recorded false) and how long the daily totals are kept.
+USAGE_DAILY_CAP_PER_IP = config.get_int("USAGE_DAILY_CAP_PER_IP", 50)
+USAGE_METRICS_RETENTION_DAYS = config.get_int("USAGE_METRICS_RETENTION_DAYS", 465)
 # Retention windows (days). Daily background task in the FastAPI
 # lifespan drops rows past this age.
 COMMUNITY_RETENTION_DAYS = config.get_int("COMMUNITY_RETENTION_DAYS", 90)
@@ -1354,6 +1368,8 @@ SERVER_START_TIME: float = 0.0
 # seconds), read by the admin status page (routes_admin_ops.py).
 _prune_task: "asyncio.Task[None] | None" = None
 _warm_task: "asyncio.Task[None] | None" = None
+# AI pre-moderation of community reports (moderation_ai.py); None when off.
+_moderation_ai_task: "asyncio.Task[None] | None" = None
 _prune_last: dict[str, float | None] = {
     "started_at": None,
     "finished_at": None,
@@ -1399,8 +1415,10 @@ def _is_trusted_proxy(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool
 def _client_ip(request: Request) -> str:
     """Return the real client IP, honouring X-Forwarded-For only for trusted proxies.
 
-    This value is used only by in-process abuse controls. It and its hash are
-    not written to feedback, account-era community rows, or telemetry.
+    This value is used only in process: by the abuse controls and by the
+    in-memory GeoIP lookup of the anonymous usage totals (``geoip.py``). It and
+    its hash are not written to feedback, account-era community rows,
+    telemetry or the usage totals.
 
     The header is walked RIGHT-to-LEFT. The reverse proxy documented in
     DEPLOYMENT.md forwards ``$proxy_add_x_forwarded_for``, which *appends* the
@@ -1832,7 +1850,7 @@ async def lifespan(app: FastAPI):
     notice bad diagnoses.
     """
     global pipeline, pipeline_frontier, SERVER_START_TIME, _inference_executor, _net_executor
-    global _prune_task, _warm_task
+    global _prune_task, _warm_task, _moderation_ai_task
     SERVER_START_TIME = time.time()
     _inference_executor = _get_inference_executor()
     _net_executor = _get_net_executor()
@@ -1893,6 +1911,12 @@ async def lifespan(app: FastAPI):
     warm_task = _warm_task = (
         asyncio.create_task(_warm_placeholder_images()) if POPULAR_WARM_ENABLED else None
     )
+    # Judges new community reports off the request path, one at a time.
+    moderation_task = _moderation_ai_task = (
+        asyncio.create_task(moderation_ai.run_worker(_get_net_executor))
+        if moderation_ai.ENABLED
+        else None
+    )
     try:
         yield
     finally:
@@ -1900,6 +1924,10 @@ async def lifespan(app: FastAPI):
         prune_task.cancel()
         if warm_task is not None:
             warm_task.cancel()
+        if moderation_task is not None:
+            moderation_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await moderation_task
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await prune_task
         if warm_task is not None:
@@ -1945,6 +1973,14 @@ async def _prune_loop() -> None:
             )
             removed_tm = await asyncio.get_running_loop().run_in_executor(
                 None, telemetry.prune_older_than, TELEMETRY_RETENTION_DAYS,
+            )
+            # Usage totals: drop the expired ones, then snapshot the account
+            # and community figures (set, not added, so a rerun is harmless).
+            await asyncio.get_running_loop().run_in_executor(
+                None, usage_metrics.prune_older_than, USAGE_METRICS_RETENTION_DAYS,
+            )
+            await asyncio.get_running_loop().run_in_executor(
+                _get_net_executor(), usage_snapshot.run,
             )
             if (
                 training_pruned["samples"]
@@ -2336,6 +2372,7 @@ for _routes in (
     routes_legacy_app,
     routes_admin_ops,
     routes_admin_insights,
+    routes_admin_usage,
 ):
     _registered = len(api_router.routes)
     _routes.register(api_router, sys.modules[__name__])

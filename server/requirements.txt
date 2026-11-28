@@ -37,3 +37,7 @@ requests>=2.34.2
 # account service confirms the live session/authorization version.
 PyJWT[crypto]==2.15.1
 cryptography==50.0.2
+# Offline country/region lookup for the anonymous usage totals (geoip.py):
+# reads a MaxMind GeoLite2-City MMDB provisioned out of band (GEOIP_DB_PATH).
+# Without the file, geo is "unknown" and nothing else changes.
+maxminddb==3.3.0

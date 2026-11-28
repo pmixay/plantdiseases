@@ -953,8 +953,9 @@ def internal_ops_summary(request: Request) -> dict:
     """Aggregate counts and configured limits for the staff admin panel.
 
     Read-only: it reserves, consumes and writes nothing. Only counts, plan and
-    state names, feature names, days and limits leave the service; no account,
-    actor, purchase, order or request identifier.
+    state names, feature names, days and limits leave the service (active
+    accounts, signups and deletions are counts too); no account, actor,
+    session, purchase, order or request identifier.
     """
     _require_internal_service(request)
     service = _ops_summary(request)
