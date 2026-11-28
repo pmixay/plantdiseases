@@ -533,9 +533,9 @@ def test_privacy_policy_matches_account_release():
     # The mail provider is named in both copies, in both languages, and the
     # copies that account deletion cannot reach are disclosed.
     mail = gate_texts["account_email_provider"]
-    assert mail["provider"] == "Google (Gmail)" and mail["country"] == "United States"
-    assert "Gmail keeps a copy of each sent message" in mail["disclosure_en"]
-    assert "Gmail сохраняет копию каждого отправленного письма" in mail["disclosure_ru"]
+    assert mail["provider"] == "Yandex (Yandex Mail)" and mail["country"] == "Russia"
+    assert "Yandex Mail may keep a copy of each sent message" in mail["disclosure_en"]
+    assert "Яндекс Почта может сохранять копию каждого отправленного письма" in mail["disclosure_ru"]
     for key in ("disclosure_en", "disclosure_ru"):
         assert mail[key] in privacy and mail[key] in bundled, key
     for policy in (privacy, bundled):

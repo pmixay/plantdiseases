@@ -121,10 +121,9 @@ README status section and `docs/assets/per-class.svg` (its numbers are hand-copi
       code is done and **not deployed**: mailed codes, password reset, an encrypted
       address, and adding email to a Yandex account or Yandex to an email account
       (`account-server/README.md`). Left:
-      - Gmail is the provider (owner's decision, 2026-11-28) and both privacy
-        policies name it. Approve the new deletion wording and the Gmail
-        paragraph in `release-policy-gates.json`, then set the paragraph to
-        `approved` and update both `approved_at_utc` values;
+      - Yandex Mail is the provider (owner's decision, 2026-11-28) and both privacy
+        policies name it. The owner approved the new deletion wording and the Yandex
+        Mail paragraph on 2026-11-28;
       - deploy it with the `SMTP_*` settings and migration `0012`
         (`deploy/production-vds/README.md`);
       - the app: the code, password reset and add-email screens are on the branch

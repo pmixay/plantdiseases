@@ -279,8 +279,8 @@ warning that names the setting, never its value.
 | `SMTP_FROM` | Sender, such as `PlantDiseases <no-reply@example.com>`. |
 | `SMTP_PASSWORD_FILE` | Absolute path of an owner-only file (no group or other bits) readable by the service user. There is no direct-value form. |
 
-Production sends through Gmail (owner's decision, 2026-11-28), and both privacy
-policies name it. A different provider needs both policies and
+Production sends through Yandex Mail (owner's decision, 2026-11-28), and both
+privacy policies name it. A different provider needs both policies and
 `release-policy-gates.json` changed first. With your own sender domain, set up
 SPF, DKIM and DMARC so codes are not filed as spam. The VDS steps are in
 `deploy/production-vds/README.md`.
