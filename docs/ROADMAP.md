@@ -22,34 +22,24 @@ as last recorded. Line counts are approximate; re-measure before acting on one.
 | **Model** | 2.7.5 deployed (dataset v8). Weak spot: scorch read as healthy. A statistical tie with 2.7.2 on the shared holdout. |
 | **Accounts backend** | Live on the production VDS under `/id/`; real Yandex flow and deletion verified; privacy policy served at `/privacy.html`; a Telegram alert watches for stuck deletions. No backup job (owner's decision). |
 | **Data** | v8 is the corpus. The v9 minimum round is open (`docs/V9_MINIMUM_ROUND.md`): batch 1 (87 photos) reviewed, 13 early-scorch families usable after review. Locked test set T and OOD benchmark v3 are specified, not started. |
-| **Code / CI** | `main` is at #190. Work since 2026-11-24 is on `claude/likikikpa` (PR #191, open): OpenRouter replaced by an OpenAI-compatible backend (codex-lb), consented error reports recorded in production, the v9 screening harness, Android UI polish. The server job gates on ruff, mypy (every server module) and pytest; every app response is checked against the app's own models (`tests/app_contract.py`). |
+| **Code / CI** | `main` is at #190. Work since 2026-11-24 is on `claude/likikikpa` (PR #191, open): OpenRouter replaced by an OpenAI-compatible backend (codex-lb), consented error reports enabled in production, the v9 screening harness, Android UI polish. The server job gates on ruff, mypy (every server module) and pytest; every app response is checked against the app's own models (`tests/app_contract.py`). |
 
 ---
 
 ## P0 — Production
 
-- [ ] ★ **Create the first forum admin** on production:
-      `python manage_roles.py grant --nickname … --role admin` in the account-api
-      container (migration 0011 must run first).
-- [ ] ★ **Turn on the desktop moderation panel** (`/admin/`): add a Web services
-      platform with the redirect URL `https://<host>/admin/` to the Android app's
-      Yandex OAuth app, set `admin_panel_yandex_client_id`, restart the API, then
-      sign in once and work a real queue (`DEPLOYMENT.md` §5.1).
-- [ ] ★ **Deploy PR #191's app API.** Two production changes ride on it, and the
-      running container has neither: consented error reports (it still drops every
-      report 1.9 users opted into) and the codex-lb backend (OpenRouter is gone, so
-      the doctor chat, species AI sections and care-plan polish answer "not
-      configured" until codex-lb is set). Before `compose.sh up -d --no-build
-      prod-app-api`:
-      - `/run/app-config/config.json` sets no `telemetry_enabled` (the file wins over
-        the environment) and no `openrouter_*` keys (ignored, with a warning);
-      - codex-lb: API-key auth on, a key created, `PROD_LLM_BASE_URL` and
-        `PROD_LLM_KEY_FILE` set (`deploy/production-vds/README.md`), and
-        `GET /v1/models` serves `gpt-5.6-luna` (or set `llm_model`);
-      - re-copy `privacy.html` to the web root.
-      Then confirm `printenv TELEMETRY_ENABLED`, one doctor reply,
-      `/api/metrics` → `prompt_cache`, and rows in `/data/telemetry/telemetry.db`
-      within a day.
+- [ ] ★ **Finish the desktop moderation panel: the owner's Yandex step.** The panel
+      is on since 2026-11-28 (`admin_panel_yandex_client_id` is set and
+      `/admin/config.json` reports it available). Left: add a Web services platform
+      with the redirect URL `https://pdis.arbuz.lol/admin/` to the Android app's
+      Yandex OAuth app, then sign in once and work a real queue
+      (`DEPLOYMENT.md` §5.1).
+- [ ] **PR #191's app API: check the prompt cache.** The code is live (`35da1c5`,
+      `plantdiseases.service`; `deploy/production-vds/README.md`). On 2026-11-28
+      codex-lb required a key and served `gpt-5.6-luna`, doctor output and
+      care-plan polishes were counted, and a test error report was stored and then
+      removed. Left: `/api/metrics` → `prompt_cache.hit_ratio` stayed 0.0 (16
+      requests before the 13:47 UTC restart, 4 after it).
 
 ---
 
@@ -127,6 +117,18 @@ README status section and `docs/assets/per-class.svg` (its numbers are hand-copi
 
 ## P4 — Product
 
+- [ ] ★ **Ship email/password sign-in (the next auth item).** The account service
+      code is done and **not deployed**: mailed codes, password reset, an encrypted
+      address, and adding email to a Yandex account or Yandex to an email account
+      (`account-server/README.md`). Left:
+      - choose a mail provider, name it in both privacy policies if required,
+        and approve the new deletion wording in `release-policy-gates.json` (then
+        update its `approved_at_utc`);
+      - deploy it with the `SMTP_*` settings and migration `0012`
+        (`deploy/production-vds/README.md`);
+      - the app: code entry, password reset and linking screens. Production
+        builds still reject `EMAIL_PASSWORD_AUTH_ENABLED=true`, and the debug
+        mock-stack flow predates the code step.
 - [ ] ★ **Check `util/PlantHealth.kt` thresholds against real scan histories.**
       `PlantHealth` turns a plant's scans into the one status the plant header, the
       health card and the room list show. Each scan scores 0 to 100: a healthy
@@ -172,7 +174,8 @@ Each item is its own PR; don't fold one into another.
   starved classes); multi-label (sigmoid head, per-class thresholds and conformal,
   after the boundary is stable, never during); segmentation instead of a box, for
   measured lesion area and severity.
-- ★ **PRO subscriptions (distant future).** The purchase validation, callback inbox
+- ★ **PRO subscriptions (distant future).** Blocked on an owner with a confirmed
+  Gosuslugi account. The purchase validation, callback inbox
   and Android payment client stay in the code, switched off and invisible
   (`ProUi.ENABLED = false`, `RUSTORE_LIFECYCLE_ENABLED` / `RUSTORE_CHECKOUT_ENABLED`
   off). Reviving it needs RuStore keys and products, a sandbox purchase test and the
@@ -180,7 +183,8 @@ Each item is its own PR; don't fold one into another.
   already derives 2 % per achievement up to 40 % (`/v1/me/community-reward`), but
   RuStore has one price per product (21 discount products per period, or coarser
   steps; and whether a revoked discount changes an auto-renewing price).
-- **VK ID sign-in.** Merged, switched off until VK registration.
+- ★ **VK ID sign-in.** Blocked on an owner with a confirmed Gosuslugi account.
+  Merged and switched off; it also needs VK registration.
 - **Ship Aqua's OOD floor** with the first `combined` notebook run after the next app
   release is planned: §5 writes it into the Aqua sidecar (`ood`); copy that
   `classes.json` with the model into `server/static/aqua/`. Only apps after 1.9 read
@@ -259,7 +263,12 @@ Run-to-run noise is ~2 pp at `SEED=0`; read any single-knob delta inside it as n
   keeps them off.
 - **Release signing runs in CI** (owner's decision, 2026-11-14): the android job
   signs with the permanent key from repository secrets.
-- **VK ID stays switched off** until VK registration.
+- **Yandex is the only external sign-in** (owner's decision, 2026-11-28).
+  Email/password is the next auth item (P4).
+- **Yandex verification is not pursued** (owner's decision, 2026-11-28): the app
+  works unverified.
+- **VK ID and subscriptions wait in "Later"**, blocked on an owner with a
+  confirmed Gosuslugi account (2026-11-28). VK ID stays switched off.
 - **PRO is a distant-future idea, not a plan** (owner's decision, 2026-11-16).
   The app and server show no PRO wording and lock nothing behind it; only
   documents may mention it, and only as something far off. Signed-in accounts
@@ -293,11 +302,11 @@ Run-to-run noise is ~2 pp at `SEED=0`; read any single-knob delta inside it as n
 - **One JSON library on Android: kotlinx.serialization** (2026-11-24). Gson is
   gone; `@SerialName` names are unchanged, so rows and cache files written by the
   Gson-era app keep decoding.
-- **No Compose rewrite, single `:app` module.**
+- **No Compose migration, single `:app` module.**
 - **Stay free and honest.** Calibrated, OOD-aware, offline-capable, privacy-first.
   Diagnosis and Community reading need no account; Community writes need a verified
-  Yandex sign-in (no email/password in production). Posts stay linked to the
-  pseudonymous actor until the account is deleted.
+  Yandex sign-in (email/password is not in production yet). Posts stay linked to
+  the pseudonymous actor until the account is deleted.
 - **Not planned:** a first-launch intro video; room-level care defaults
   (`RoomEntity.baselineLux` stays unused).
 - **The data loop is local.** Collect and judge offline → Kaggle supplement → notebook pulls it.
