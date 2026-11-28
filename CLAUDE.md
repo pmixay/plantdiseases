@@ -7,6 +7,7 @@ Guidance for Claude Code (claude.ai/code) when working in this repository.
 | Dir | Stack | What it is |
 |---|---|---|
 | `server/` | Python, FastAPI, ONNX Runtime | ML inference API + the two-stage pipeline. |
+| `server/admin_web/` | React, TypeScript, Vite | Source of the staff panel at `/admin/`; its built bundle is committed to `server/admin_panel/`. |
 | `account-server/` | Python, FastAPI, SQLAlchemy/Alembic, PostgreSQL | Separate account service: sign-in, sessions, deletion, daily quotas (PRO entitlements exist but are dormant). |
 | `android/` | Kotlin, Gradle, Material 3 | Phone client (CameraX, Room, Ktor + kotlinx.serialization, Hilt). |
 | `site/` | Static HTML | One self-contained `index.html`; figures copied by hand from docs (`site/README.md` lists which). |
@@ -82,6 +83,21 @@ pytest tests/test_endpoints.py::test_name -q   # single test
   into two lists in `server/pyproject.toml`'s `[tool.mypy]` overrides: the flat
   fallback names (`ignore_missing_imports`) and, if it has the try/except import
   fallback, the `no-redef` list. Its `from .x import` lines need no `type: ignore`.
+
+### Staff panel (`cd server/admin_web`)
+```bash
+npm ci
+npm run typecheck && npm run build   # writes server/admin_panel (committed)
+```
+- Building this panel locally is the exception to "don't build locally": the bundle in
+  `server/admin_panel/` is committed (the server image copies it, no Node at deploy), so
+  every source change is rebuilt and committed with its bundle. CI rebuilds and fails on
+  a diff; never edit `server/admin_panel/` by hand.
+- The page runs under the strict CSP in `routes_admin_panel.py` (no inline script or
+  style, self-hosted fonts). API paths are literals in `src/api/` and
+  `tests/test_admin_panel.py` matches them against the OpenAPI schema. The panel only
+  hides what roles do not allow (`src/lib/roles.ts` mirrors `account_roles.py`); the
+  server stays authoritative. Details: `server/admin_web/README.md`.
 
 ### Account server (`account-server/`, tests live in `server/tests/account/`)
 ```bash

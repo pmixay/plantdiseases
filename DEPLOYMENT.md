@@ -399,14 +399,18 @@ The public criteria, response targets, retention, and Russian operator summary
 are in
 [docs/COMMUNITY_RULES_AND_MODERATION.md](docs/COMMUNITY_RULES_AND_MODERATION.md).
 
-**Forum moderation on a computer: `/admin/`.** The app API serves a desktop
-panel (`server/admin_panel/`, `server/routes_admin_panel.py`) for everything
+**Staff panel on a computer: `/admin/`.** The app API serves a desktop panel
+("PD panel": built bundle in `server/admin_panel/`, React source in
+`server/admin_web/`, served by `server/routes_admin_panel.py`) for everything
 the `/api/community/admin/...` routes offer: the report, hidden, appeal,
 frozen-discount and label-review queues, post and answer actions, sanctions,
 profile-photo takedown, image bans, training exclusion, the audit log and
-roles. It is a client of the existing routes only, so the same role checks
-apply; a staff role is still granted with `manage_roles.py` (admin) or from
-the panel's Roles tab (expert, moderator).
+roles. Admins also get the operations pages over `/api/admin/...`: service
+status, app error reports, limits and training data. It is a client of the
+existing routes only, so the same role checks apply; a staff role is still
+granted with `manage_roles.py` (admin) or from the panel's Roles page (expert,
+moderator). The bundle is committed, so a deploy needs no Node: the image
+copies `admin_panel/` as it is.
 
 Staff sign in with Yandex ID in the browser. To turn it on, once:
 

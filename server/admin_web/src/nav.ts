@@ -1,0 +1,78 @@
+import {
+  Activity,
+  Bug,
+  Database,
+  Gauge,
+  Globe,
+  LayoutDashboard,
+  ListChecks,
+  MessagesSquare,
+  ScrollText,
+  ShieldCheck,
+  TrendingUp,
+  UserSearch,
+  type LucideIcon,
+} from "lucide-react";
+import type { Access } from "./lib/roles";
+
+export type PageKey =
+  | "overview"
+  | "usage"
+  | "community"
+  | "geo"
+  | "status"
+  | "errors"
+  | "limits"
+  | "training"
+  | "queues"
+  | "member"
+  | "audit"
+  | "roles";
+
+export interface NavItem {
+  key: PageKey;
+  label: string;
+  icon: LucideIcon;
+  allowed: (access: Access) => boolean;
+}
+
+export interface NavGroup {
+  label: string;
+  items: NavItem[];
+}
+
+const admin = (access: Access) => access.admin;
+
+export const NAV: NavGroup[] = [
+  {
+    label: "Insights",
+    items: [
+      { key: "overview", label: "Overview", icon: LayoutDashboard, allowed: admin },
+      { key: "usage", label: "Usage", icon: TrendingUp, allowed: admin },
+      { key: "community", label: "Community", icon: MessagesSquare, allowed: admin },
+      { key: "geo", label: "Geo", icon: Globe, allowed: admin },
+    ],
+  },
+  {
+    label: "Operations",
+    items: [
+      { key: "status", label: "Status", icon: Activity, allowed: admin },
+      { key: "errors", label: "Errors", icon: Bug, allowed: admin },
+      { key: "limits", label: "Limits", icon: Gauge, allowed: admin },
+      { key: "training", label: "Training data", icon: Database, allowed: admin },
+    ],
+  },
+  {
+    label: "Moderation",
+    items: [
+      { key: "queues", label: "Queues", icon: ListChecks, allowed: (access) => access.queues.length > 0 },
+      { key: "member", label: "Member", icon: UserSearch, allowed: (access) => access.moderator },
+      { key: "audit", label: "Audit log", icon: ScrollText, allowed: admin },
+      { key: "roles", label: "Roles", icon: ShieldCheck, allowed: admin },
+    ],
+  },
+];
+
+export function allowedPages(access: Access): PageKey[] {
+  return NAV.flatMap((group) => group.items.filter((item) => item.allowed(access)).map((item) => item.key));
+}
