@@ -9,6 +9,7 @@ import com.plantdiseases.app.data.repository.NotificationRepository
 import com.plantdiseases.app.data.repository.PlantRepository
 import com.plantdiseases.app.data.repository.SpeciesRepository
 import com.plantdiseases.app.util.AccountDisclosurePrefs
+import com.plantdiseases.app.util.usage.UsageReporter
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -62,6 +63,8 @@ interface AppEntryPoint {
     fun installationIdProvider(): InstallationIdProvider
 
     fun forumNotificationSync(): ForumNotificationSync
+
+    fun usageReporter(): UsageReporter
 }
 
 /** `EntryPointAccessors.fromApplication` against the given context's

@@ -43,6 +43,7 @@ import com.plantdiseases.app.util.LocaleHelper
 import com.plantdiseases.app.util.ModelFamily
 import com.plantdiseases.app.util.PrivacyConsentPrefs
 import com.plantdiseases.app.util.TelemetryReporter
+import com.plantdiseases.app.util.usage.UsageReporter
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -63,6 +64,10 @@ class AnalysisActivity : AppCompatActivity() {
 
     @Inject
     lateinit var privacyConsentPrefs: PrivacyConsentPrefs
+
+    @Inject
+    lateinit var usageReporter: UsageReporter
+
     private var imagePath: String = ""
 
     // When set (≥0), the resulting scan is auto-attached to this plant after
@@ -447,7 +452,7 @@ class AnalysisActivity : AppCompatActivity() {
             // later refusals are the not_a_plant head and the sidecar's
             // MaxLogit floor, neither of which judges sharpness.
             if (imageQualityRejected) {
-                return@withContext AquaInference.buildImageQualityAbstention()
+                return@withContext AquaInference.buildImageQualityAbstention().also { recordAquaScan(it) }
             }
             var classifier: AquaClassifier? = null
             try {
@@ -473,6 +478,7 @@ class AnalysisActivity : AppCompatActivity() {
                     TelemetryReporter.report("aqua_inference", "invalid_envelope", family = "aqua")
                     return@withContext null
                 }
+                recordAquaScan(response)
                 response
             } catch (_: OutOfMemoryError) {
                 // OutOfMemoryError is an Error, not an Exception — without this
@@ -489,6 +495,13 @@ class AnalysisActivity : AppCompatActivity() {
                 classifier?.close()
             }
         }
+
+    /** Count one on-device result for the anonymous daily usage report
+     *  (abstained, or the diagnosed class). Server scans are counted by the
+     *  server, so only the Aqua path calls this. Best-effort. */
+    private fun recordAquaScan(response: com.plantdiseases.app.data.model.AnalysisResponse) {
+        runCatching { usageReporter.recordAquaScan(response) }
+    }
 
     private fun showError(title: String, detail: String) {
         binding.loadingLayout.visibility = View.GONE
