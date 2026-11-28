@@ -1,12 +1,15 @@
 package com.plantdiseases.app.ui.account
 
 import com.google.common.truth.Truth.assertThat
+import com.plantdiseases.app.R
 import com.plantdiseases.app.auth.AuthState
+import com.plantdiseases.app.data.account.AccountApiException
 import com.plantdiseases.app.data.account.AccountProfile
 import com.plantdiseases.app.data.account.AuthProvider
 import com.plantdiseases.app.data.account.LinkedProvider
 import com.plantdiseases.app.data.account.ProviderProfile
 import org.junit.Test
+import java.io.IOException
 import java.time.Instant
 
 class AccountUiPolicyTest {
@@ -87,6 +90,83 @@ class AccountUiPolicyTest {
                 "registration_unavailable",
             ),
         ).isEqualTo(EmailAuthenticationError.REGISTRATION)
+    }
+
+    @Test
+    fun verificationCodeRequiresExactlySixAsciiDigits() {
+        assertThat(verificationCodeIsValid("012345")).isTrue()
+        assertThat(verificationCodeIsValid(" 123456 ")).isTrue()
+        assertThat(verificationCodeIsValid("12345")).isFalse()
+        assertThat(verificationCodeIsValid("1234567")).isFalse()
+        assertThat(verificationCodeIsValid("12345a")).isFalse()
+        assertThat(verificationCodeIsValid("١٢٣٤٥٦")).isFalse()
+    }
+
+    @Test
+    fun newPasswordPairEnforcesFifteenCharactersAndConfirmationMatch() {
+        assertThat(
+            validateNewPasswordPair("short password", "short password"),
+        ).isEqualTo(EmailNewPasswordIssue.INVALID_LENGTH)
+        assertThat(
+            validateNewPasswordPair("correct horse garden staple", "different garden staple"),
+        ).isEqualTo(EmailNewPasswordIssue.MISMATCH)
+        assertThat(
+            validateNewPasswordPair("correct horse garden staple", "correct horse garden staple"),
+        ).isNull()
+    }
+
+    @Test
+    fun emailAuthErrorMessageMapsServerAndTransportFailures() {
+        assertThat(emailAuthErrorMessage(IOException("offline"), EmailAuthFlowAction.SIGN_IN))
+            .isEqualTo(R.string.account_error_retry_online)
+        assertThat(
+            emailAuthErrorMessage(
+                AccountApiException(400, "invalid_code"),
+                EmailAuthFlowAction.VERIFY_SIGN_UP,
+            ),
+        ).isEqualTo(R.string.email_auth_error_invalid_code)
+        assertThat(
+            emailAuthErrorMessage(
+                AccountApiException(401, "pending_signup_expired"),
+                EmailAuthFlowAction.VERIFY_SIGN_UP,
+            ),
+        ).isEqualTo(R.string.email_auth_error_code_expired)
+        assertThat(
+            emailAuthErrorMessage(
+                AccountApiException(429, "rate_limited"),
+                EmailAuthFlowAction.RESET_REQUEST,
+            ),
+        ).isEqualTo(R.string.email_auth_error_rate_limited)
+        assertThat(
+            emailAuthErrorMessage(
+                AccountApiException(503, "email_auth_unavailable"),
+                EmailAuthFlowAction.SIGN_UP,
+            ),
+        ).isEqualTo(R.string.email_auth_error_unavailable)
+        assertThat(
+            emailAuthErrorMessage(
+                AccountApiException(409, "deletion_pending"),
+                EmailAuthFlowAction.SIGN_IN,
+            ),
+        ).isEqualTo(R.string.email_auth_error_deletion_pending)
+        assertThat(
+            emailAuthErrorMessage(
+                AccountApiException(401, "reauth_required"),
+                EmailAuthFlowAction.ADD_EMAIL,
+            ),
+        ).isEqualTo(R.string.email_auth_error_reauth_expired)
+        assertThat(
+            emailAuthErrorMessage(
+                AccountApiException(401, "invalid_credentials"),
+                EmailAuthFlowAction.SIGN_IN,
+            ),
+        ).isEqualTo(R.string.account_error_email_credentials)
+        assertThat(
+            emailAuthErrorMessage(
+                AccountApiException(409, "registration_unavailable"),
+                EmailAuthFlowAction.SIGN_UP,
+            ),
+        ).isEqualTo(R.string.account_error_email_registration)
     }
 
     @Test

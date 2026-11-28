@@ -134,6 +134,27 @@ data class NicknameResponse(
 data class DeletionResponse(val status: String)
 
 @Serializable
+data class EmailVerificationResponse(
+    val status: String,
+    val provider: String,
+    @SerialName("pending_signup_token") val pendingSignupToken: String,
+    @SerialName("expires_in") val expiresIn: Int,
+)
+
+@Serializable
+data class EmailCodeSentResponse(
+    val status: String,
+    val provider: String,
+    @SerialName("expires_in") val expiresIn: Int,
+)
+
+@Serializable
+data class PasswordResetRequestedResponse(
+    val status: String,
+    @SerialName("expires_in") val expiresIn: Int,
+)
+
+@Serializable
 internal data class ExchangeRequest(
     @SerialName("provider_access_token") val providerAccessToken: String,
     @SerialName("installation_id") val installationId: String,
@@ -144,6 +165,37 @@ internal data class EmailCredentialRequest(
     val email: String,
     val password: String,
     @SerialName("installation_id") val installationId: String,
+)
+
+@Serializable
+internal data class EmailVerifyRequest(
+    @SerialName("pending_signup_token") val pendingSignupToken: String,
+    val code: String,
+    @SerialName("installation_id") val installationId: String,
+)
+
+@Serializable
+internal data class PasswordResetRequest(
+    val email: String,
+)
+
+@Serializable
+internal data class PasswordResetConfirmRequest(
+    val email: String,
+    val code: String,
+    @SerialName("new_password") val newPassword: String,
+)
+
+@Serializable
+internal data class EmailAddRequest(
+    val email: String,
+    val password: String,
+    @SerialName("reauth_token") val reauthToken: String,
+)
+
+@Serializable
+internal data class EmailAddConfirmRequest(
+    val code: String,
 )
 
 @Serializable

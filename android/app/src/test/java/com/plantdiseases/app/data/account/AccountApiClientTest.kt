@@ -56,15 +56,15 @@ class AccountApiClientTest {
     }
 
     @Test
-    fun emailRegistrationUsesDedicatedEndpoint_andParsesOnlyEmailProfileFlow() = runBlocking {
+    fun emailRegistrationUsesDedicatedEndpoint_andParsesVerificationRequired() = runBlocking {
         server.enqueue(
             jsonResponse(
                 """
                 {
-                    "status":"profile_required",
+                    "status":"verification_required",
                     "provider":"email",
                     "pending_signup_token":"email-pending",
-                    "expires_in":600
+                    "expires_in":900
                 }
                 """.trimIndent(),
             ),
@@ -76,13 +76,61 @@ class AccountApiClientTest {
             FakeAccountApi.INSTALLATION_ID,
         )
 
-        assertThat(result.provider).isEqualTo(AuthProvider.EMAIL)
+        assertThat(result.status).isEqualTo("verification_required")
+        assertThat(result.provider).isEqualTo("email")
+        assertThat(result.pendingSignupToken).isEqualTo("email-pending")
+        assertThat(result.expiresIn).isEqualTo(900)
         val request = server.takeRequest()
         assertThat(request.path).isEqualTo("/id/v1/auth/email/register")
         assertThat(request.getHeader("Authorization")).isNull()
         assertThat(request.body.readUtf8()).isEqualTo(
             """{"email":"gardener@example.com","password":"correct horse garden staple","installation_id":"${FakeAccountApi.INSTALLATION_ID}"}""",
         )
+    }
+
+    @Test
+    fun emailVerificationPostsCodeAndParsesProfileRequired() = runBlocking {
+        server.enqueue(
+            jsonResponse(
+                """
+                {
+                    "status":"profile_required",
+                    "provider":"email",
+                    "pending_signup_token":"email-verified-pending",
+                    "expires_in":600
+                }
+                """.trimIndent(),
+            ),
+        )
+
+        val result = api.verifyEmail(
+            "email-pending",
+            "123456",
+            FakeAccountApi.INSTALLATION_ID,
+        )
+
+        assertThat(result.provider).isEqualTo(AuthProvider.EMAIL)
+        assertThat(result.pendingSignupToken).isEqualTo("email-verified-pending")
+        assertThat(result.expiresIn).isEqualTo(600)
+        val request = server.takeRequest()
+        assertThat(request.path).isEqualTo("/id/v1/auth/email/verify")
+        assertThat(request.getHeader("Authorization")).isNull()
+        assertThat(request.body.readUtf8()).isEqualTo(
+            """{"pending_signup_token":"email-pending","code":"123456","installation_id":"${FakeAccountApi.INSTALLATION_ID}"}""",
+        )
+    }
+
+    @Test
+    fun emailVerificationRejectsAuthenticatedResponseShape() = runBlocking {
+        server.enqueue(jsonResponse(authResponseBody("authenticated")))
+
+        val failure = runCatching {
+            api.verifyEmail("email-pending", "123456", FakeAccountApi.INSTALLATION_ID)
+        }.exceptionOrNull()
+
+        assertThat(failure).isInstanceOf(AccountApiException::class.java)
+        assertThat((failure as AccountApiException).errorCode)
+            .isEqualTo("invalid_email_verification_response")
     }
 
     @Test
@@ -99,6 +147,74 @@ class AccountApiClientTest {
         val request = server.takeRequest()
         assertThat(request.path).isEqualTo("/id/v1/auth/email/login")
         assertThat(request.getHeader("Authorization")).isNull()
+    }
+
+    @Test
+    fun passwordResetRequestAndConfirmUseDedicatedEndpoints() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(202)
+                .setHeader("Content-Type", "application/json")
+                .setBody("""{"status":"code_sent_if_registered","expires_in":900}"""),
+        )
+        server.enqueue(MockResponse().setResponseCode(204))
+
+        val requested = api.requestPasswordReset("gardener@example.com")
+        api.confirmPasswordReset(
+            "gardener@example.com",
+            "654321",
+            "brand new garden passphrase",
+        )
+
+        assertThat(requested.status).isEqualTo("code_sent_if_registered")
+        assertThat(requested.expiresIn).isEqualTo(900)
+        val requestCall = server.takeRequest()
+        assertThat(requestCall.path).isEqualTo("/id/v1/auth/email/password-reset/request")
+        assertThat(requestCall.getHeader("Authorization")).isNull()
+        assertThat(requestCall.body.readUtf8()).isEqualTo("""{"email":"gardener@example.com"}""")
+
+        val confirmCall = server.takeRequest()
+        assertThat(confirmCall.path).isEqualTo("/id/v1/auth/email/password-reset/confirm")
+        assertThat(confirmCall.getHeader("Authorization")).isNull()
+        assertThat(confirmCall.body.readUtf8()).isEqualTo(
+            """{"email":"gardener@example.com","code":"654321","new_password":"brand new garden passphrase"}""",
+        )
+    }
+
+    @Test
+    fun addEmailAndConfirmCarryAccountBearer() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(202)
+                .setHeader("Content-Type", "application/json")
+                .setBody("""{"status":"verification_required","provider":"email","expires_in":900}"""),
+        )
+        server.enqueue(jsonResponse("""{"status":"linked","provider":"email"}"""))
+
+        val codeSent = api.addEmail(
+            "account-access-token",
+            "gardener@example.com",
+            "correct horse garden staple",
+            "reauth-link-email",
+        )
+        val linked = api.confirmAddEmail("account-access-token", "112233")
+
+        assertThat(codeSent.status).isEqualTo("verification_required")
+        assertThat(codeSent.expiresIn).isEqualTo(900)
+        assertThat(linked.status).isEqualTo("linked")
+        assertThat(linked.provider).isEqualTo("email")
+
+        val addCall = server.takeRequest()
+        assertThat(addCall.path).isEqualTo("/id/v1/auth/email/add")
+        assertThat(addCall.getHeader("Authorization")).isEqualTo("Bearer account-access-token")
+        assertThat(addCall.body.readUtf8()).isEqualTo(
+            """{"email":"gardener@example.com","password":"correct horse garden staple","reauth_token":"reauth-link-email"}""",
+        )
+
+        val confirmCall = server.takeRequest()
+        assertThat(confirmCall.path).isEqualTo("/id/v1/auth/email/add/confirm")
+        assertThat(confirmCall.getHeader("Authorization")).isEqualTo("Bearer account-access-token")
+        assertThat(confirmCall.body.readUtf8()).isEqualTo("""{"code":"112233"}""")
     }
 
     @Test

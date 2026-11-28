@@ -43,6 +43,27 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session as OrmSession
 from sqlalchemy.orm import sessionmaker
 
+from tests import app_contract
+
+
+class _ContractTestClient(TestClient):
+    """Validates every 2xx JSON response on contracted routes against Android models."""
+
+    def request(self, method: str, url: str, **kwargs):
+        response = super().request(method, url, **kwargs)
+        path = str(url).split("?", 1)[0]
+        if (
+            200 <= response.status_code < 300
+            and "application/json" in response.headers.get("content-type", "")
+        ):
+            class_name = app_contract.class_for(method, path)
+            if class_name is not None:
+                problems = app_contract.violations(response.json(), class_name)
+                assert not problems, (
+                    f"{method} {path} would not decode in the app ({class_name}): {problems}"
+                )
+        return response
+
 
 class MutableClock:
     def __init__(self):
@@ -130,7 +151,7 @@ def api(db_engine: Engine) -> Iterator[ApiHarness]:
         database=database,
         account_service=service,
     )
-    with TestClient(application) as client:
+    with _ContractTestClient(application) as client:
         yield ApiHarness(
             client=client, service=service, engine=db_engine, clock=clock, mailer=mailer
         )

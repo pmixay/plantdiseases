@@ -1,5 +1,6 @@
 package com.plantdiseases.app.ui.account
 
+import android.app.Activity
 import android.content.Context
 import android.view.LayoutInflater
 import android.view.View
@@ -52,6 +53,7 @@ class QuickSignIn private constructor(
     private val hostContext: () -> Context,
     private val hostScope: () -> CoroutineScope,
     private val onSignedIn: () -> Unit,
+    private val emailAuthEnabled: Boolean = BuildConfig.EMAIL_PASSWORD_AUTH_ENABLED,
 ) {
     private var yandexSdk: YandexAuthSdk? = null
     private var sheet: BottomSheetDialog? = null
@@ -66,6 +68,17 @@ class QuickSignIn private constructor(
             is YandexAuthResult.Success -> exchange(parsed.token.value)
             is YandexAuthResult.Failure -> showError(null)
             YandexAuthResult.Cancelled -> setBusy(false)
+        }
+    }
+
+    private val emailLauncher = caller.registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            when (auth.state.value) {
+                is AuthState.Authenticated, is AuthState.ProfileRequired -> afterSignIn()
+                else -> Unit
+            }
         }
     }
 
@@ -102,6 +115,7 @@ class QuickSignIn private constructor(
         val error: TextView = root.findViewById(R.id.tv_quick_error)
         val progress: LinearProgressIndicator = root.findViewById(R.id.quick_progress)
         val yandex: MaterialButton = root.findViewById(R.id.btn_quick_yandex)
+        val email: MaterialButton = root.findViewById(R.id.btn_quick_email)
         val other: MaterialButton = root.findViewById(R.id.btn_quick_other)
         val create: MaterialButton = root.findViewById(R.id.btn_quick_create)
         val later: MaterialButton = root.findViewById(R.id.btn_quick_later)
@@ -121,8 +135,10 @@ class QuickSignIn private constructor(
         }
         val yandexAvailable = BuildConfig.SYNTHETIC_AUTH_ENABLED || BuildConfig.YANDEX_OAUTH_CONFIGURED
         v.yandex.isVisible = yandexAvailable
-        v.other.isVisible = !yandexAvailable
+        v.email.isVisible = emailAuthEnabled
+        v.other.isVisible = !yandexAvailable && !emailAuthEnabled
         v.yandex.setOnClickListener { startYandex() }
+        v.email.setOnClickListener { startEmail() }
         v.other.setOnClickListener {
             sheet?.dismiss()
             ctx.startActivity(AccountActivity.intent(ctx))
@@ -153,6 +169,7 @@ class QuickSignIn private constructor(
         v.benefits.isVisible = false
         v.nicknameGroup.isVisible = true
         v.yandex.isVisible = false
+        v.email.isVisible = false
         v.other.isVisible = false
         v.create.isVisible = true
         v.later.setText(R.string.account_cancel_signup)
@@ -188,6 +205,7 @@ class QuickSignIn private constructor(
         val v = views ?: return
         v.progress.isVisible = busy
         v.yandex.isEnabled = !busy
+        v.email.isEnabled = !busy
         v.other.isEnabled = !busy
         v.create.isEnabled = !busy
         v.later.isEnabled = !busy
@@ -225,6 +243,14 @@ class QuickSignIn private constructor(
             }
             setBusy(true)
             yandexLauncher.launch(sdk.contract.createIntent(ctx, YandexAuthLoginOptions()))
+        }
+    }
+
+    private fun startEmail() {
+        val ctx = context
+        withAccountDisclosure(ctx, appEntryPoint(ctx).accountDisclosurePrefs()) {
+            sheet?.dismiss()
+            emailLauncher.launch(EmailAuthActivity.signInIntent(ctx))
         }
     }
 

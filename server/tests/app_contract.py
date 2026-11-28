@@ -23,10 +23,14 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
-MODEL_FILES = (
+_ANDROID_DATA_DIR = (
     Path(__file__).resolve().parents[2]
-    / "android/app/src/main/java/com/plantdiseases/app/data/model"
-).glob("*.kt")
+    / "android/app/src/main/java/com/plantdiseases/app/data"
+)
+MODEL_FILES = (
+    *sorted((_ANDROID_DATA_DIR / "model").glob("*.kt")),
+    *sorted((_ANDROID_DATA_DIR / "account").glob("*.kt")),
+)
 
 # (method, route path template) -> the Kotlin class the app decodes it into.
 ROUTES: dict[tuple[str, str], str] = {
@@ -71,6 +75,13 @@ ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/api/community/admin/answers/{answer_id}/action"): "ModActionResult",
     ("POST", "/api/community/admin/actors/{author_token}/sanction"): "ModActionResult",
     ("GET", "/api/community/moderation/notices"): "ModNotices",
+    ("POST", "/v1/auth/email/register"): "EmailVerificationResponse",
+    ("POST", "/v1/auth/email/verify"): "AuthResponse",
+    ("POST", "/v1/auth/email/login"): "AuthResponse",
+    ("POST", "/v1/auth/email/password-reset/request"): "PasswordResetRequestedResponse",
+    ("POST", "/v1/auth/email/add"): "EmailCodeSentResponse",
+    ("POST", "/v1/auth/email/add/confirm"): "LinkResponse",
+    ("POST", "/v1/auth/email/reauth"): "ReauthResponse",
 }
 
 _ROUTE_PATTERNS = [
