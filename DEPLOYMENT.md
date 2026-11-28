@@ -282,13 +282,20 @@ warning that names the setting, never its value.
 | `SMTP_USER` | Login name. |
 | `SMTP_FROM` | Sender, such as `PlantDiseases <no-reply@example.com>`. |
 | `SMTP_PASSWORD_FILE` | Absolute path of an owner-only file (no group or other bits) readable by the service user. There is no direct-value form. |
+| `EMAIL_CODE_IP_HOURLY_LIMIT` | Maximum email-code sends per IP per hour across sign-up, password reset and add-email. Default `10`. |
+| `EMAIL_CODE_IP_DAILY_LIMIT` | Maximum email-code sends per IP per 24 hours. Default `30`. |
+| `EMAIL_CODE_ADDRESS_15M_LIMIT` | Maximum email-code sends per address per 15 minutes (`name+tag@domain` counts as `name@domain`). Default `3`. |
+| `EMAIL_CODE_ADDRESS_DAILY_LIMIT` | Maximum email-code sends per address per 24 hours (`name+tag@domain` counts as `name@domain`). Default `5`. |
+| `EMAIL_CODE_GLOBAL_DAILY_LIMIT` | Maximum email-code sends across all users combined per 24 hours. Default `200`; hitting it returns `429 rate_limited` and logs a warning with no addresses or IPs. |
 
-Production sends through Yandex Mail (owner's decision, 2026-11-28), and both
-privacy policies name it. A different provider needs both policies and
-`release-policy-gates.json` changed first. With your own sender domain, set up
-SPF, DKIM and DMARC so codes are not filed as spam. Passwords must be 8 to 128
-characters and not in the local list of 10,000 common passwords. The VDS steps
-are in `deploy/production-vds/README.md`.
+Send-limit counters are stored in PostgreSQL (`email_send_events`) as keyed
+HMAC-SHA256 fingerprints with timestamps so restarts do not reset them, and rows
+older than 24 hours are deleted automatically. Production sends through Yandex
+Mail (owner's decision, 2026-11-28), and both privacy policies name it. A
+different provider needs both policies and `release-policy-gates.json` changed
+first. With your own sender domain, set up SPF, DKIM and DMARC so codes are not
+filed as spam. Passwords must be 8 to 128 characters and not in the local list
+of 10,000 common passwords. The VDS steps are in `deploy/production-vds/README.md`.
 
 ### 4.1 GeoLite2 database (usage geo totals)
 

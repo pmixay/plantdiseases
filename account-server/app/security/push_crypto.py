@@ -51,6 +51,12 @@ class PushTokenProtector:
             hmac.digest(key, b"email-address-encryption-v1", "sha256")
         )
         self._email_code_key = hmac.digest(key, b"email-code-v1", "sha256")
+        self._email_limit_ip_key = hmac.digest(
+            key, b"email-send-limit-ip-v1", "sha256"
+        )
+        self._email_limit_address_key = hmac.digest(
+            key, b"email-send-limit-address-v1", "sha256"
+        )
 
     @classmethod
     def from_settings(cls, settings: Settings) -> PushTokenProtector:
@@ -75,6 +81,24 @@ class PushTokenProtector:
         return hmac.digest(
             self._email_lookup_key,
             normalized_email.encode("ascii"),
+            hashlib.sha256,
+        )
+
+    def email_send_ip_fingerprint(self, client_address: str) -> bytes:
+        """Keyed digest of a client IP for DB-backed email send rate limits."""
+
+        return hmac.digest(
+            self._email_limit_ip_key,
+            client_address.strip().lower().encode("utf-8"),
+            hashlib.sha256,
+        )
+
+    def email_send_address_fingerprint(self, canonical_email: str) -> bytes:
+        """Keyed digest of a canonical email for DB-backed email send rate limits."""
+
+        return hmac.digest(
+            self._email_limit_address_key,
+            canonical_email.encode("ascii"),
             hashlib.sha256,
         )
 

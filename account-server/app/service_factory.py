@@ -20,6 +20,7 @@ from app.rate_limit import InMemoryRateLimiter
 from app.security.push_crypto import PushTokenProtector
 from app.security.tokens import TokenService
 from app.services.accounts import AccountService
+from app.services.email_codes import EmailAbuseLimits, EmailSendLimits
 
 
 def build_account_service(
@@ -30,12 +31,14 @@ def build_account_service(
     internal_service_token: str | None,
     mail_sender: Callable[[MailMessage], None] | None = None,
 ) -> AccountService:
+    repository = AccountRepository(database_handle.session_factory)
+    push_protector = PushTokenProtector.from_settings(config)
     return AccountService(
         mail_sender=mail_sender,
-        repository=AccountRepository(database_handle.session_factory),
+        repository=repository,
         providers=providers,
         token_service=TokenService.from_settings(config),
-        push_protector=PushTokenProtector.from_settings(config),
+        push_protector=push_protector,
         limiter=InMemoryRateLimiter(
             requests=config.rate_limit_requests,
             window_seconds=config.rate_limit_window_seconds,
@@ -46,5 +49,10 @@ def build_account_service(
         ),
         nickname_dispatcher=build_community_nickname_dispatcher(
             config, service_token=internal_service_token
+        ),
+        email_limits=EmailAbuseLimits(
+            repository=repository,
+            protector=push_protector,
+            limits=EmailSendLimits.from_settings(config),
         ),
     )

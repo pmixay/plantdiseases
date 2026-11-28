@@ -167,6 +167,11 @@ class Settings:
     smtp_user: str | None = None
     smtp_from: str | None = None
     smtp_password_file: str | None = None
+    email_code_ip_hourly_limit: int = 10
+    email_code_ip_daily_limit: int = 30
+    email_code_address_15m_limit: int = 3
+    email_code_address_daily_limit: int = 5
+    email_code_global_daily_limit: int = 200
     provider_http_timeout_seconds: int = 5
     # ``rustore_billing_enabled`` is a deprecated read-only compatibility
     # mirror of checkout availability.  New deployments must use the two
@@ -277,6 +282,41 @@ class Settings:
             smtp_user=source.get("SMTP_USER", "").strip() or None,
             smtp_from=source.get("SMTP_FROM", "").strip() or None,
             smtp_password_file=source.get("SMTP_PASSWORD_FILE", "").strip() or None,
+            email_code_ip_hourly_limit=_bounded_int(
+                source,
+                "EMAIL_CODE_IP_HOURLY_LIMIT",
+                default=10,
+                minimum=1,
+                maximum=100_000,
+            ),
+            email_code_ip_daily_limit=_bounded_int(
+                source,
+                "EMAIL_CODE_IP_DAILY_LIMIT",
+                default=30,
+                minimum=1,
+                maximum=100_000,
+            ),
+            email_code_address_15m_limit=_bounded_int(
+                source,
+                "EMAIL_CODE_ADDRESS_15M_LIMIT",
+                default=3,
+                minimum=1,
+                maximum=100_000,
+            ),
+            email_code_address_daily_limit=_bounded_int(
+                source,
+                "EMAIL_CODE_ADDRESS_DAILY_LIMIT",
+                default=5,
+                minimum=1,
+                maximum=100_000,
+            ),
+            email_code_global_daily_limit=_bounded_int(
+                source,
+                "EMAIL_CODE_GLOBAL_DAILY_LIMIT",
+                default=200,
+                minimum=1,
+                maximum=1_000_000,
+            ),
             provider_http_timeout_seconds=_bounded_int(
                 source,
                 "PROVIDER_HTTP_TIMEOUT_SECONDS",

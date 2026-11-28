@@ -11,6 +11,7 @@ EXPECTED_TABLES = {
     "pending_signups",
     "pending_password_credentials",
     "email_codes",
+    "email_send_events",
     "signup_completions",
     "reauth_challenges",
     "account_deletion_jobs",
@@ -84,6 +85,14 @@ def test_password_tables_store_only_keyed_lookup_and_memory_hard_hashes():
     assert {"email_fingerprint", "password_hash"} <= pending
     assert "email" not in credentials | pending
     assert "password" not in credentials | pending
+
+    send_events = set(Base.metadata.tables["email_send_events"].columns.keys())
+    assert send_events == {
+        "id",
+        "ip_fingerprint",
+        "address_fingerprint",
+        "created_at",
+    }
 
 
 def test_billing_tables_use_opaque_bindings_and_minimal_provider_state():

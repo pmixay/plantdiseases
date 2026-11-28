@@ -4,33 +4,39 @@ Rules shared by every flow:
 
 - A code is six digits, works once, expires after 15 minutes and dies after
   five wrong guesses. Only a keyed digest of it is stored.
-- Sending and guessing are limited per client address (IP) and per email
-  address. The limits are checked before the database is asked whether the
-  address exists, so a refusal says nothing about it.
+- Sending is limited per client IP, per canonical email address (collapsing
+  ``name+tag@domain`` to ``name@domain``), and globally across all users.
+  Send counters are stored in the database as keyed HMAC fingerprints with
+  timestamps so limits survive restarts and records older than 24 hours are
+  deleted automatically. Limits are checked before the database is asked
+  whether the address exists, so a refusal says nothing about it.
+- Guessing is limited per client IP and per address in process memory, plus
+  the five-guess limit per code in the database.
 - A request about an address that cannot be used answers exactly like one that
   can. Where a row must exist for later steps to look the same, it holds a
   random digest that no code matches.
-
-The limiters live in process memory, like the service's other limits: they
-assume one replica and start empty after a restart. The five-guess limit on
-each code is stored in the database.
 """
 
 from __future__ import annotations
 
+import hashlib
 import hmac
+import logging
 import secrets
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.api.errors import AccountAPIError
 from app.db.models import (
     Account,
     EmailCode,
+    EmailSendEvent,
     PasswordCredential,
     PendingPasswordCredential,
     PendingSignup,
@@ -39,17 +45,38 @@ from app.db.models import (
 from app.db.models import (
     Session as AccountSession,
 )
+from app.db.repository import AccountRepository
 from app.mail import MailMessage
 from app.mail_texts import already_registered_message, code_message
 from app.rate_limit import InMemoryRateLimiter
-from app.security.passwords import normalize_email, validate_new_password
-from app.security.tokens import hash_opaque_token
+from app.security.passwords import (
+    canonical_rate_limit_email,
+    normalize_email,
+    validate_new_password,
+)
+from app.security.push_crypto import PushTokenProtector
+from app.security.tokens import hash_opaque_token, utc_now
+
+if TYPE_CHECKING:
+    from app.config import Settings
+
+logger = logging.getLogger("plantdiseases.account")
 
 # How long a verified or OAuth-proven sign-up has to pick a nickname.
 PENDING_SIGNUP_TTL = timedelta(minutes=10)
 EMAIL_CODE_TTL = timedelta(minutes=15)
 EMAIL_CODE_MAX_ATTEMPTS = 5
 _EMAIL_CODE_MINUTES = int(EMAIL_CODE_TTL.total_seconds() // 60)
+
+EMAIL_SEND_EVENT_TTL = timedelta(hours=24)
+_IP_HOURLY_WINDOW = timedelta(hours=1)
+_ADDRESS_SHORT_WINDOW = timedelta(minutes=15)
+_DAILY_WINDOW = EMAIL_SEND_EVENT_TTL
+_GLOBAL_SEND_LOCK_KEY = int.from_bytes(
+    hashlib.sha256(b"email-send-limit-v1").digest()[:8],
+    byteorder="big",
+    signed=True,
+)
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -58,10 +85,44 @@ def _as_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-class EmailAbuseLimits:
-    """Sliding-window limits on sending codes and on guessing them."""
+@dataclass(frozen=True, slots=True)
+class EmailSendLimits:
+    """Configurable sliding-window limits on sending email verification codes."""
 
-    def __init__(self, *, monotonic: Callable[[], float] | None = None):
+    ip_per_hour: int = 10
+    ip_per_day: int = 30
+    address_per_15m: int = 3
+    address_per_day: int = 5
+    global_per_day: int = 200
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> EmailSendLimits:
+        return cls(
+            ip_per_hour=settings.email_code_ip_hourly_limit,
+            ip_per_day=settings.email_code_ip_daily_limit,
+            address_per_15m=settings.email_code_address_15m_limit,
+            address_per_day=settings.email_code_address_daily_limit,
+            global_per_day=settings.email_code_global_daily_limit,
+        )
+
+
+class EmailAbuseLimits:
+    """Database-backed send limits plus in-memory sliding-window guess limits."""
+
+    def __init__(
+        self,
+        *,
+        repository: AccountRepository,
+        protector: PushTokenProtector,
+        limits: EmailSendLimits | None = None,
+        clock: Callable[[], datetime] = utc_now,
+        monotonic: Callable[[], float] | None = None,
+    ):
+        self._repository = repository
+        self._protector = protector
+        self._limits = limits or EmailSendLimits()
+        self._clock = clock
+
         def limiter(requests: int, window_seconds: int) -> InMemoryRateLimiter:
             options = {} if monotonic is None else {"monotonic": monotonic}
             return InMemoryRateLimiter(
@@ -71,17 +132,99 @@ class EmailAbuseLimits:
                 **options,
             )
 
-        self._send_address = limiter(3, 15 * 60)
-        self._send_address_day = limiter(10, 24 * 60 * 60)
-        self._send_ip = limiter(20, 60 * 60)
         self._guess_address = limiter(10, 15 * 60)
         self._guess_ip = limiter(30, 15 * 60)
 
-    def check_send(self, *, address_key: str, client_address: str) -> None:
-        # IP first: a client over its own limit must not use up an address's.
-        self._send_ip.check("email-send-ip", client_address)
-        self._send_address.check("email-send", address_key)
-        self._send_address_day.check("email-send-day", address_key)
+    def check_send(self, *, normalized_email: str, client_address: str) -> None:
+        canonical_address = canonical_rate_limit_email(normalized_email)
+        ip_fingerprint = self._protector.email_send_ip_fingerprint(client_address)
+        address_fingerprint = self._protector.email_send_address_fingerprint(
+            canonical_address
+        )
+        now = _as_utc(self._clock())
+        day_cutoff = now - _DAILY_WINDOW
+        hour_cutoff = now - _IP_HOURLY_WINDOW
+        short_cutoff = now - _ADDRESS_SHORT_WINDOW
+
+        with self._repository.transaction() as transaction:
+            bind = transaction.get_bind()
+            if bind.dialect.name == "postgresql":
+                transaction.execute(
+                    select(func.pg_advisory_xact_lock(_GLOBAL_SEND_LOCK_KEY))
+                )
+            transaction.execute(
+                delete(EmailSendEvent).where(EmailSendEvent.created_at <= day_cutoff)
+            )
+            ip_hourly = (
+                transaction.scalar(
+                    select(func.count(EmailSendEvent.id)).where(
+                        EmailSendEvent.ip_fingerprint == ip_fingerprint,
+                        EmailSendEvent.created_at > hour_cutoff,
+                    )
+                )
+                or 0
+            )
+            if ip_hourly >= self._limits.ip_per_hour:
+                raise AccountAPIError("rate_limited", status_code=429)
+
+            ip_daily = (
+                transaction.scalar(
+                    select(func.count(EmailSendEvent.id)).where(
+                        EmailSendEvent.ip_fingerprint == ip_fingerprint,
+                        EmailSendEvent.created_at > day_cutoff,
+                    )
+                )
+                or 0
+            )
+            if ip_daily >= self._limits.ip_per_day:
+                raise AccountAPIError("rate_limited", status_code=429)
+
+            address_short = (
+                transaction.scalar(
+                    select(func.count(EmailSendEvent.id)).where(
+                        EmailSendEvent.address_fingerprint == address_fingerprint,
+                        EmailSendEvent.created_at > short_cutoff,
+                    )
+                )
+                or 0
+            )
+            if address_short >= self._limits.address_per_15m:
+                raise AccountAPIError("rate_limited", status_code=429)
+
+            address_daily = (
+                transaction.scalar(
+                    select(func.count(EmailSendEvent.id)).where(
+                        EmailSendEvent.address_fingerprint == address_fingerprint,
+                        EmailSendEvent.created_at > day_cutoff,
+                    )
+                )
+                or 0
+            )
+            if address_daily >= self._limits.address_per_day:
+                raise AccountAPIError("rate_limited", status_code=429)
+
+            global_daily = (
+                transaction.scalar(
+                    select(func.count(EmailSendEvent.id)).where(
+                        EmailSendEvent.created_at > day_cutoff,
+                    )
+                )
+                or 0
+            )
+            if global_daily >= self._limits.global_per_day:
+                logger.warning(
+                    "Global email code sending limit reached (%d in 24h)",
+                    self._limits.global_per_day,
+                )
+                raise AccountAPIError("rate_limited", status_code=429)
+
+            transaction.add(
+                EmailSendEvent(
+                    ip_fingerprint=ip_fingerprint,
+                    address_fingerprint=address_fingerprint,
+                    created_at=now,
+                )
+            )
 
     def check_guess(self, *, address_key: str, client_address: str) -> None:
         self._guess_ip.check("email-guess-ip", client_address)
@@ -272,7 +415,7 @@ class EmailCodeFlows:
             raise AccountAPIError("invalid_email", status_code=400) from None
         fingerprint = self.push_protector.email_fingerprint(address)
         self.email_limits.check_send(
-            address_key=fingerprint.hex(), client_address=client_address
+            normalized_email=address, client_address=client_address
         )
         now = self.clock()
         message: MailMessage | None = None
@@ -407,7 +550,7 @@ class EmailCodeFlows:
             raise AccountAPIError("invalid_registration", status_code=400) from None
         fingerprint = self.push_protector.email_fingerprint(address)
         self.email_limits.check_send(
-            address_key=fingerprint.hex(), client_address=client_address
+            normalized_email=address, client_address=client_address
         )
         password_hash = self.password_hash_service.hash_new(password)
 

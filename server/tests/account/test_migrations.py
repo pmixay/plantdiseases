@@ -147,7 +147,7 @@ def _load_billing_lifecycle_migration() -> ModuleType:
 def test_single_linear_migration_head():
     config = Config(str(ACCOUNT_SERVER_DIR / "alembic.ini"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["0012_email_verification"]
+    assert scripts.get_heads() == ["0013_email_send_events"]
 
 
 def test_long_signup_revision_widens_alembic_version_and_freezes_check_name():
@@ -199,6 +199,7 @@ def test_migration_upgrade_matches_model_columns_and_downgrades_cleanly():
                 "password_credentials",
                 "pending_password_credentials",
                 "email_codes",
+                "email_send_events",
                 "billing_customers",
                 "billing_purchase_fetches",
                 "subscriptions",
@@ -717,3 +718,28 @@ def test_email_verification_migration_matches_models_and_downgrades_in_postgres_
     for table in ("password_credentials", "pending_password_credentials"):
         for column in ("email_ciphertext", "email_verified_at"):
             assert f"ALTER TABLE {table} DROP COLUMN {column}" in downgrade
+
+
+def test_email_send_events_migration_matches_models_and_downgrades_in_postgres_sql():
+    config = Config(str(ACCOUNT_SERVER_DIR / "alembic.ini"))
+
+    def render(direction, revisions: str) -> str:
+        output = io.StringIO()
+        config.output_buffer = output
+        direction(config, revisions, sql=True)
+        return " ".join(output.getvalue().split())
+
+    upgrade = render(command.upgrade, "0012_email_verification:0013_email_send_events")
+    created = upgrade.split("CREATE TABLE email_send_events (", maxsplit=1)[1]
+    created = created.split(");", maxsplit=1)[0]
+    for column in Base.metadata.tables["email_send_events"].columns:
+        assert f"{column.name} " in created, column.name
+    for constraint in Base.metadata.tables["email_send_events"].constraints:
+        assert f"CONSTRAINT {constraint.name} " in created, constraint.name
+    for index in Base.metadata.tables["email_send_events"].indexes:
+        assert f"CREATE INDEX {index.name} ON email_send_events" in upgrade
+
+    downgrade = render(
+        command.downgrade, "0013_email_send_events:0012_email_verification"
+    )
+    assert "DROP TABLE email_send_events" in downgrade

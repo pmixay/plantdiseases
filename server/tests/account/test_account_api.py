@@ -20,6 +20,7 @@ from app.db.models import (
     AccountNicknameJob,
     AccountSecurityEvent,
     EmailCode,
+    EmailSendEvent,
     PasswordCredential,
     PendingPasswordCredential,
     PendingSignup,
@@ -2389,6 +2390,16 @@ def test_private_state_pruning_respects_expiry_and_refresh_family_lifetime(api: 
                     created_at=api.clock.now - timedelta(minutes=16),
                     expires_at=api.clock.now - timedelta(minutes=1),
                 ),
+                EmailSendEvent(
+                    ip_fingerprint=b"i" * 32,
+                    address_fingerprint=b"a" * 32,
+                    created_at=api.clock.now - timedelta(hours=25),
+                ),
+                EmailSendEvent(
+                    ip_fingerprint=b"j" * 32,
+                    address_fingerprint=b"b" * 32,
+                    created_at=api.clock.now - timedelta(hours=23),
+                ),
                 AccountDeletionJob(
                     account_id=None,
                     community_actor_id=None,
@@ -2409,6 +2420,7 @@ def test_private_state_pruning_respects_expiry_and_refresh_family_lifetime(api: 
         "pending_signups": 2,
         "reauth_challenges": 1,
         "email_codes": 1,
+        "email_send_events": 1,
         "security_events": 1,
         "completed_deletion_jobs": 1,
         "sessions": 1,

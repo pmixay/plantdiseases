@@ -22,6 +22,7 @@ from app.db.models import (
     AccountNicknameJob,
     AccountSecurityEvent,
     EmailCode,
+    EmailSendEvent,
     PasswordCredential,
     PendingPasswordCredential,
     PendingSignup,
@@ -58,6 +59,7 @@ from app.security.tokens import (
 )
 from app.services.email_codes import (
     EMAIL_CODE_TTL,
+    EMAIL_SEND_EVENT_TTL,
     PENDING_SIGNUP_TTL,
     EmailAbuseLimits,
     EmailCodeFlows,
@@ -139,7 +141,11 @@ class AccountService(EmailCodeFlows):
         self.clock = clock
         # No sender means email sign-in is unavailable, like push below.
         self.mail_sender = mail_sender
-        self.email_limits = email_limits or EmailAbuseLimits()
+        self.email_limits = email_limits or EmailAbuseLimits(
+            repository=self.repository,
+            protector=self.push_protector,
+            clock=self.clock,
+        )
         # A missing sink means push is unavailable. Silently accepting device
         # registrations made the production API claim a delivery capability it
         # did not have and accumulated credentials that could never be used.
@@ -336,7 +342,7 @@ class AccountService(EmailCodeFlows):
             raise AccountAPIError("invalid_registration", status_code=400) from None
         email_fingerprint = self.push_protector.email_fingerprint(normalized_email)
         self.email_limits.check_send(
-            address_key=email_fingerprint.hex(), client_address=client_address
+            normalized_email=normalized_email, client_address=client_address
         )
         try:
             password_hash = self.password_hash_service.hash_new(password)
@@ -1938,6 +1944,11 @@ class AccountService(EmailCodeFlows):
             email_codes = transaction.execute(
                 delete(EmailCode).where(EmailCode.expires_at <= now)
             ).rowcount
+            email_send_events = transaction.execute(
+                delete(EmailSendEvent).where(
+                    EmailSendEvent.created_at <= now - EMAIL_SEND_EVENT_TTL
+                )
+            ).rowcount
             security_events = transaction.execute(
                 delete(AccountSecurityEvent).where(AccountSecurityEvent.expires_at <= now)
             ).rowcount
@@ -1996,6 +2007,7 @@ class AccountService(EmailCodeFlows):
             "pending_signups": pending,
             "reauth_challenges": reauth,
             "email_codes": email_codes,
+            "email_send_events": email_send_events,
             "security_events": security_events,
             "completed_deletion_jobs": completed_deletion_jobs,
             "sessions": sessions,

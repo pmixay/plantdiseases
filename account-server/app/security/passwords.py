@@ -69,6 +69,16 @@ def normalize_email(value: str) -> str:
     return normalized
 
 
+def canonical_rate_limit_email(normalized_email: str) -> str:
+    """Collapse ``name+tag@domain`` to ``name@domain`` for per-address limits."""
+
+    local, domain = normalized_email.rsplit("@", 1)
+    base = local.split("+", 1)[0]
+    if not base:
+        return normalized_email
+    return f"{base}@{domain}"
+
+
 def validate_new_password(password: str) -> None:
     """Reject passwords outside length bounds or on the common-password list."""
 

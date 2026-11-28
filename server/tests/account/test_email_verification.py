@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import smtplib
 import ssl
@@ -11,19 +12,23 @@ from pathlib import Path
 
 import app.mail as mail_module
 import pytest
+from app.api.errors import AccountAPIError
 from app.config import Settings
 from app.db.models import (
     Account,
     EmailCode,
+    EmailSendEvent,
     PasswordCredential,
     PendingPasswordCredential,
     PendingSignup,
 )
+from app.db.repository import AccountRepository
 from app.mail import MailMessage, MailQueue, MockMailer, SmtpMailer, build_mailer
 from app.mail_texts import already_registered_message, code_message
 from app.main import create_app
+from app.security.passwords import canonical_rate_limit_email
 from app.security.push_crypto import PushTokenProtector
-from app.services.email_codes import EmailAbuseLimits
+from app.services.email_codes import EmailAbuseLimits, EmailSendLimits
 from cryptography.exceptions import InvalidTag
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -533,7 +538,7 @@ def test_an_unverified_stored_credential_signs_in_only_after_a_reset(api):
 
 def test_sending_is_limited_per_address_alike_for_known_and_unknown(api):
     harness._email_signup(api, email="busy@example.com")
-    api.service.email_limits = EmailAbuseLimits()
+    api.clock.advance(timedelta(hours=24, seconds=1))
 
     for email in ("busy@example.com", "ghost@example.com"):
         outcomes = [_outcome(_reset_request(api, email)) for _ in range(4)]
@@ -553,21 +558,187 @@ def test_refused_passwords_do_not_use_up_an_address_limit(api):
     assert _outcome(_reset_confirm(api, "typo@example.com", "000000")) == (400, "invalid_code")
 
 
-def test_sending_is_limited_per_address_per_day():
-    now = [0.0]
-    limits = EmailAbuseLimits(monotonic=lambda: now[0])
-    for number in range(10):
-        limits.check_send(address_key="a", client_address=f"ip-{number}")
-        now[0] += 16 * 60
-    with pytest.raises(Exception, match="rate_limited"):
-        limits.check_send(address_key="a", client_address="ip-last")
+def test_sending_is_limited_per_address_per_15m_and_24h(api):
+    limits = api.service.email_limits
+    for number in range(3):
+        limits.check_send(normalized_email="a@example.com", client_address=f"10.0.0.{number}")
+    with pytest.raises(AccountAPIError, match="rate_limited"):
+        limits.check_send(normalized_email="a@example.com", client_address="10.0.0.99")
+
+    api.clock.advance(timedelta(minutes=15, seconds=1))
+    for number in range(2):
+        limits.check_send(
+            normalized_email="a@example.com", client_address=f"10.0.1.{number}"
+        )
+    # 5 sends reached in 24h; waiting 15 minutes does not lift the 24h cap.
+    api.clock.advance(timedelta(minutes=16))
+    with pytest.raises(AccountAPIError, match="rate_limited"):
+        limits.check_send(normalized_email="a@example.com", client_address="10.0.1.99")
+
+    # After 24h from the first 3 sends, those slots expire and are deleted.
+    api.clock.advance(timedelta(hours=24))
+    limits.check_send(normalized_email="a@example.com", client_address="10.0.2.1")
 
 
-def test_sending_is_limited_per_ip_across_addresses(api):
+def test_sending_is_limited_per_ip_per_hour_and_24h(api):
     outcomes = [
-        _outcome(_reset_request(api, f"member{number}@example.com")) for number in range(21)
+        _outcome(_reset_request(api, f"member{number}@example.com")) for number in range(11)
     ]
-    assert outcomes == [(202, None)] * 20 + [(429, "rate_limited")]
+    assert outcomes == [(202, None)] * 10 + [(429, "rate_limited")]
+
+    # After 1 hour the hourly cap resets, up to 30 total per 24 hours.
+    api.clock.advance(timedelta(hours=1, seconds=1))
+    second_hour = [
+        _outcome(_reset_request(api, f"hour2_{number}@example.com")) for number in range(10)
+    ]
+    assert second_hour == [(202, None)] * 10
+
+    api.clock.advance(timedelta(hours=1, seconds=1))
+    third_hour = [
+        _outcome(_reset_request(api, f"hour3_{number}@example.com")) for number in range(10)
+    ]
+    assert third_hour == [(202, None)] * 10
+
+    # 30 sends reached in 24h; advancing another hour does not lift the 24h cap.
+    api.clock.advance(timedelta(hours=1, seconds=1))
+    assert _outcome(_reset_request(api, "hour4_0@example.com")) == (429, "rate_limited")
+
+    # Once the first batch ages past 24h, sending works again.
+    api.clock.advance(timedelta(hours=21))
+    assert _outcome(_reset_request(api, "nextday@example.com")) == (202, None)
+
+
+def test_plus_tags_share_the_same_per_address_sending_limit(api):
+    assert canonical_rate_limit_email("alice+news@example.com") == "alice@example.com"
+    assert canonical_rate_limit_email("alice+a+b@example.com") == "alice@example.com"
+    assert canonical_rate_limit_email("+lead@example.com") == "+lead@example.com"
+
+    assert _outcome(_reset_request(api, "alice@example.com")) == (202, None)
+    assert _outcome(_reset_request(api, "alice+one@example.com")) == (202, None)
+    assert _outcome(_reset_request(api, "ALICE+two@EXAMPLE.COM")) == (202, None)
+    assert _outcome(_reset_request(api, "alice+three@example.com")) == (429, "rate_limited")
+
+    # After 15 minutes, 2 more tagged sends finish the 5/24h quota.
+    api.clock.advance(timedelta(minutes=15, seconds=1))
+    assert _outcome(_reset_request(api, "alice+four@example.com")) == (202, None)
+    assert _outcome(_reset_request(api, "alice+five@example.com")) == (202, None)
+    api.clock.advance(timedelta(minutes=16))
+    assert _outcome(_reset_request(api, "alice+six@example.com")) == (429, "rate_limited")
+
+
+def test_signup_reset_and_add_email_count_together(api):
+    access = harness._signup(api)["access_token"]
+    reauth_token = _link_email_token(api, access)
+
+    # 1: sign-up
+    reg_response, _ = _register(api, "combined@example.com")
+    assert reg_response.status_code == 200
+    # 2: password reset (with +tag)
+    assert _outcome(_reset_request(api, "combined+reset@example.com")) == (202, None)
+    # 3: add-email
+    assert _add_email(api, access, "combined+add@example.com", reauth_token).status_code == 202
+    # 4th within 15 minutes across any flow is refused.
+    assert _outcome(_reset_request(api, "combined@example.com")) == (429, "rate_limited")
+    assert _outcome(_register(api, "combined@example.com")[0]) == (429, "rate_limited")
+
+
+def test_global_daily_cap_returns_rate_limited_and_logs_warning_without_pii(
+    api, caplog: pytest.LogCaptureFixture
+):
+    limits = EmailAbuseLimits(
+        repository=api.service.repository,
+        protector=api.service.push_protector,
+        limits=EmailSendLimits(
+            ip_per_hour=50,
+            ip_per_day=50,
+            address_per_15m=10,
+            address_per_day=10,
+            global_per_day=4,
+        ),
+        clock=api.clock,
+    )
+    api.service.email_limits = limits
+
+    with caplog.at_level(logging.WARNING, logger="app.services.email_codes"):
+        for number in range(4):
+            limits.check_send(
+                normalized_email=f"secret-user-{number}@example.com",
+                client_address=f"203.0.113.{number}",
+            )
+        assert _outcome(_reset_request(api, "blocked-victim@example.com")) == (
+            429,
+            "rate_limited",
+        )
+
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+    ]
+    assert any("Global email code sending limit reached" in message for message in warnings)
+    combined_logs = "\n".join(warnings)
+    assert "blocked-victim@example.com" not in combined_logs
+    assert "secret-user" not in combined_logs
+    assert "203.0.113" not in combined_logs
+    assert "testclient" not in combined_logs
+
+
+def test_send_limits_survive_restart_and_store_only_keyed_fingerprints(api):
+    target = "persist@example.com"
+    for _ in range(3):
+        assert _outcome(_reset_request(api, target)) == (202, None)
+
+    # Simulate a process restart: brand-new repository and EmailAbuseLimits
+    # pointing at the same database engine and encryption key.
+    fresh_factory = sessionmaker(bind=api.engine, expire_on_commit=False)
+    fresh_limits = EmailAbuseLimits(
+        repository=AccountRepository(fresh_factory),
+        protector=PushTokenProtector(b"p" * 32),
+        clock=api.clock,
+    )
+    api.service.email_limits = fresh_limits
+
+    assert _outcome(_reset_request(api, target)) == (429, "rate_limited")
+
+    # Verify rows store only 32-byte keyed fingerprints, never raw email or IP.
+    with api.service.repository.transaction() as transaction:
+        rows = list(transaction.scalars(select(EmailSendEvent)))
+        assert len(rows) == 3
+        for row in rows:
+            assert len(row.ip_fingerprint) == 32
+            assert len(row.address_fingerprint) == 32
+            assert b"persist" not in row.address_fingerprint
+            assert b"example.com" not in row.address_fingerprint
+            assert b"testclient" not in row.ip_fingerprint
+
+    # Records older than 24h are deleted automatically on the next send.
+    api.clock.advance(timedelta(hours=24, seconds=1))
+    assert _outcome(_reset_request(api, "fresh@example.com")) == (202, None)
+    with api.service.repository.transaction() as transaction:
+        remaining = list(transaction.scalars(select(EmailSendEvent)))
+        assert len(remaining) == 1
+        assert remaining[0].address_fingerprint == (
+            api.service.push_protector.email_send_address_fingerprint("fresh@example.com")
+        )
+
+
+def test_default_global_daily_cap_of_200_is_enforced(api, caplog: pytest.LogCaptureFixture):
+    limits = api.service.email_limits
+    for number in range(200):
+        limits.check_send(
+            normalized_email=f"bulk{number}@example.com",
+            client_address=f"198.51.100.{number % 250}-{number // 250}",
+        )
+    with caplog.at_level(logging.WARNING, logger="app.services.email_codes"):
+        with pytest.raises(AccountAPIError, match="rate_limited"):
+            limits.check_send(
+                normalized_email="bulk200@example.com",
+                client_address="198.51.100.251",
+            )
+    assert any(
+        "Global email code sending limit reached (200 in 24h)" in record.getMessage()
+        for record in caplog.records
+    )
 
 
 def test_guessing_is_limited_per_address_and_per_ip(api):
