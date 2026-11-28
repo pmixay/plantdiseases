@@ -508,6 +508,24 @@ Rate-limiter exemptions are `/api/health`, `/api/capabilities`, and GET/HEAD on
 
 There is no metrics or Prometheus endpoint, and no `/docs`, `/redoc` or
 `/openapi.json`: the API contract is the committed `server/openapi.json`.
+
+Staff operations endpoints live under `/api/admin/` and are **not public**:
+each needs an account access token whose holder has the `admin` community role
+(401 without a token, 403 `admin_required` for other roles, 503
+`roles_unavailable` when the account service cannot be asked), and answers
+`Cache-Control: no-store`. They feed the operations side of the `/admin/`
+panel (§5.1). `training`, `limits` and `subscriptions` read the account
+service's internal `GET /v1/internal/ops/summary` (service token, 3 s timeout,
+cached 30 s); without it their account sections report unavailable:
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/admin/status` | Per-component `up` / `degraded` / `down` / `disabled` for models, integrations, accounts, SQLite stores and disk, and runtime (admission, rate limiter, telemetry, training capture, prune loop). In-process state only, plus the account service's `GET /ready` (cached 20 s) and a read-only `PRAGMA quick_check` per store (cached 10 min). It never calls PlantNet, the entitlement service or the LLM, and shows no keys, URLs or addresses. |
+| `GET /api/admin/errors/summary` · `groups` · `reports` · `filters` | The de-identified client error telemetry (`days` 1-30, filters by stage, kind, family, app version, Android API bucket, fatal). |
+| `GET /api/admin/training` | Aggregate counts from the de-identified training store (`days` 1-90, default 30): totals by source, review and export status, per-day captures (zero-filled), class, model family and version, blur and severity breakdowns, feedback outcomes and correction pairs, live receipt states, plus the capture settings. Counts only: no sample, image, receipt or correction text. |
+| `GET /api/admin/limits` | Every limit, quota, budget and cap as one list (`key`, `kind`, `window`, `limit`, `used`, `remaining`, `state`, `source`, `details`): the PlantNet budget and per-plan feature quotas with today's aggregate use from the account service, the LLM backend's rate-limit headers as last seen on replies already made (no extra request), the per-IP daily quotas, rate limiter and bans, inference admission, write caps, guest allowances and chat-session caps. Per-client counters report only how many clients are tracked. |
+| `GET /api/admin/subscriptions` | Subscription counts by state and plan and new ones per day, from the account service (`available: false` when it is not configured or not reachable). Staff only; nothing user-facing. |
+
 Watch the logs instead (§5): every request is logged with its status and
 duration, and a rejected care-plan polish logs `Care-plan polish rejected by
 the dosage guard` (users still get the deterministic summary, so nothing else

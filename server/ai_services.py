@@ -593,6 +593,109 @@ def _usage_counts(usage: dict) -> tuple[int, int, dict]:
     return tin, tout, cache_stats
 
 
+# ── Passive upstream rate-limit snapshot (staff admin panel) ─────────
+# Whatever rate-limit headers the chat backend already sends on the replies
+# ``_call_llm`` receives are copied here, with the time they were seen. Nothing
+# extra is ever requested. Only numbers and durations are kept: no body, no
+# key, no URL.
+_UPSTREAM_LIMIT_HEADERS = {
+    "x-ratelimit-limit-requests": "limit_requests",
+    "x-ratelimit-remaining-requests": "remaining_requests",
+    "x-ratelimit-reset-requests": "reset_requests",
+    "x-ratelimit-limit-tokens": "limit_tokens",
+    "x-ratelimit-remaining-tokens": "remaining_tokens",
+    "x-ratelimit-reset-tokens": "reset_tokens",
+    "retry-after": "retry_after",
+}
+_upstream_limits_lock = threading.Lock()
+_upstream_limits: dict[str, Any] = {}
+
+
+def _duration_seconds(value: str) -> float | None:
+    """``"1s"``, ``"6m0s"``, ``"250ms"``, ``"1h2m"`` or a bare number, in seconds."""
+    text = value.strip().lower()
+    if not text or len(text) > 32:
+        return None
+    try:
+        return max(0.0, float(text))
+    except ValueError:
+        pass
+    total = 0.0
+    number = ""
+    index = 0
+    units = (("ms", 0.001), ("h", 3600.0), ("m", 60.0), ("s", 1.0))
+    while index < len(text):
+        char = text[index]
+        if char.isdigit() or char == ".":
+            number += char
+            index += 1
+            continue
+        for unit, scale in units:
+            if text.startswith(unit, index) and number:
+                try:
+                    total += float(number) * scale
+                except ValueError:
+                    return None
+                number = ""
+                index += len(unit)
+                break
+        else:
+            return None
+    return None if number else total
+
+
+def _record_upstream_limits(response: Any) -> None:
+    """Copy the rate-limit headers of one backend reply into the snapshot.
+
+    Never raises: a reply without headers (a test double) or with junk values
+    simply records less.
+    """
+    try:
+        headers = getattr(response, "headers", None) or {}
+        status = int(getattr(response, "status_code", 0) or 0)
+        now = time.time()
+        seen: dict[str, Any] = {}
+        for header, field in _UPSTREAM_LIMIT_HEADERS.items():
+            raw = headers.get(header)
+            if raw is None:
+                continue
+            text = str(raw).strip()[:32]
+            if field.startswith(("limit_", "remaining_")):
+                try:
+                    seen[field] = max(0, int(float(text)))
+                except ValueError:
+                    continue
+            else:
+                seconds = _duration_seconds(text)
+                if seconds is not None:
+                    seen[field] = round(seconds, 3)
+        with _upstream_limits_lock:
+            if seen:
+                _upstream_limits["headers"] = seen
+                _upstream_limits["headers_at"] = now
+            _upstream_limits["last_status"] = status
+            _upstream_limits["last_response_at"] = now
+            if status == 429:
+                _upstream_limits["last_429_at"] = now
+                _upstream_limits["count_429"] = int(_upstream_limits.get("count_429", 0)) + 1
+    except Exception:  # noqa: BLE001 - bookkeeping must never fail a call
+        return
+
+
+def upstream_limits_snapshot() -> dict[str, Any]:
+    """A copy of what the backend's replies said about its rate limits.
+
+    ``{}`` until the first reply. Keys: ``headers`` (parsed values),
+    ``headers_at``, ``last_status``, ``last_response_at``, ``last_429_at``,
+    ``count_429`` (since process start).
+    """
+    with _upstream_limits_lock:
+        snapshot = dict(_upstream_limits)
+        if "headers" in snapshot:
+            snapshot["headers"] = dict(snapshot["headers"])
+        return snapshot
+
+
 def _call_llm(
     system_text: str, history: list[dict],
     *, max_tokens: int | None = None, require_complete: bool = False,
@@ -701,6 +804,7 @@ def _call_llm(
             _sleep_for_retry(attempt, retry_after=None)
             continue
 
+        _record_upstream_limits(r)
         if r.status_code in _LLM_TRANSIENT_STATUSES:
             if attempt + 1 == _LLM_MAX_RETRIES:
                 r.raise_for_status()  # last-ditch — caller handles

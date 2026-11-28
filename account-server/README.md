@@ -88,6 +88,19 @@ The application API validates JWT signatures locally and then calls the hidden
 `/v1/internal/auth/verify` route with a separate service credential to confirm
 the current session and authorization version.
 
+The staff admin panel's operations pages read the hidden
+`GET /v1/internal/ops/summary` with the same service credential (401
+`auth_required` without it). It is read-only and returns aggregates only:
+subscription counts by state and plan with new ones per day (30 days,
+zero-filled; empty while billing is off), the PlantNet budget ledger for today
+and the last 30 days with its configured ceilings, the per-plan daily feature
+limits from the quota policy, and today's per-feature usage (units used,
+distinct accounts, denials). No account, actor, purchase, order or request
+identifier leaves it, and it reserves or consumes nothing. `/ready` also
+reports `mail_delivery`: `configured`, `disabled` (email sign-in off) or
+`unavailable` (switched on but the mail settings were rejected at startup),
+from configuration only, without connecting to SMTP.
+
 Errors have one non-reflective shape:
 
 ```json

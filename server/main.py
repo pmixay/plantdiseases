@@ -90,6 +90,8 @@ try:
         popular_bundle,
         popular_plants,
         progression,
+        routes_admin_insights,
+        routes_admin_ops,
         routes_admin_panel,
         routes_assistant,
         routes_community,
@@ -137,6 +139,8 @@ except ImportError:
     import popular_bundle
     import popular_plants
     import progression  # noqa: F401 - the routes reach it as m.progression
+    import routes_admin_insights
+    import routes_admin_ops
     import routes_admin_panel
     import routes_assistant
     import routes_community
@@ -1346,6 +1350,16 @@ async def _inference_slot(request: Request):
 # Set by the lifespan; /api/health reports uptime from it.
 SERVER_START_TIME: float = 0.0
 
+# The lifespan's background tasks and the prune loop's last pass (epoch
+# seconds), read by the admin status page (routes_admin_ops.py).
+_prune_task: "asyncio.Task[None] | None" = None
+_warm_task: "asyncio.Task[None] | None" = None
+_prune_last: dict[str, float | None] = {
+    "started_at": None,
+    "finished_at": None,
+    "failed_at": None,
+}
+
 
 pipeline: pipeline_module.PlantDiseasePipeline | synthetic_pipeline.SyntheticPipeline | None = None
 # Optional second pipeline for the frontier family. Stays ``None`` unless
@@ -1508,8 +1522,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "/api/internal/account-deletions",
             "/api/internal/account-nicknames",
         }
+        # The staff operations routes (``/api/admin/``) take the account JWT
+        # in Authorization too, so it must not be read as a legacy API key.
         protected_account_path = bool(
-            path.startswith("/api/community/") and not public_community_read
+            (path.startswith("/api/community/") and not public_community_read)
+            or path.startswith("/api/admin/")
         )
         metered_account_path = path in {
             "/api/analyze",
@@ -1813,6 +1830,7 @@ async def lifespan(app: FastAPI):
     notice bad diagnoses.
     """
     global pipeline, pipeline_frontier, SERVER_START_TIME, _inference_executor, _net_executor
+    global _prune_task, _warm_task
     SERVER_START_TIME = time.time()
     _inference_executor = _get_inference_executor()
     _net_executor = _get_net_executor()
@@ -1867,10 +1885,12 @@ async def lifespan(app: FastAPI):
     # I/O-bound (a single DELETE per table); no thread pool needed.
     # Cancelled cleanly on shutdown so the lifespan exit doesn't
     # leak the task.
-    prune_task = asyncio.create_task(_prune_loop())
+    prune_task = _prune_task = asyncio.create_task(_prune_loop())
     # Warm the curated placeholder plants' lead images so a fresh country
     # (no community scans yet) paints its popular carousel without a wait.
-    warm_task = asyncio.create_task(_warm_placeholder_images()) if POPULAR_WARM_ENABLED else None
+    warm_task = _warm_task = (
+        asyncio.create_task(_warm_placeholder_images()) if POPULAR_WARM_ENABLED else None
+    )
     try:
         yield
     finally:
@@ -1904,6 +1924,7 @@ async def _prune_loop() -> None:
     immediately so a restart catches up on stale rows.
     """
     while True:
+        _prune_last["started_at"] = time.time()
         try:
             training_pruned = await asyncio.get_running_loop().run_in_executor(
                 None,
@@ -1940,9 +1961,11 @@ async def _prune_loop() -> None:
                     cleanup["completed"], cleanup["retried"],
                     forum,
                 )
+            _prune_last["finished_at"] = time.time()
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001
+            _prune_last["failed_at"] = time.time()
             logger.warning("Prune pass failed; it will retry")
         try:
             await asyncio.sleep(PRUNE_INTERVAL_SECONDS)
@@ -2309,6 +2332,8 @@ for _routes in (
     routes_moderation,
     routes_content,
     routes_legacy_app,
+    routes_admin_ops,
+    routes_admin_insights,
 ):
     _registered = len(api_router.routes)
     _routes.register(api_router, sys.modules[__name__])

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 from app.config import Settings
 from app.main import create_app
 from app.providers.registry import build_provider_registry
@@ -52,8 +53,68 @@ def test_health_and_readiness_contracts():
             "providers": ["vk", "yandex"],
             "database": "ok",
             "push_delivery": "disabled",
+            "mail_delivery": "disabled",
         }
     assert database.closed is True
+
+
+def _mail_settings(tmp_path, **overrides: str) -> Settings:
+    secret = tmp_path / "smtp-password"
+    secret.write_text("synthetic-smtp-password\n", encoding="utf-8")
+    secret.chmod(0o400)
+    env = {
+        "ENVIRONMENT": "test",
+        "AUTH_PROVIDER_MODE": "mock",
+        "ACCOUNT_ISSUER": "http://beta-account-api:8000",
+        "ACCOUNT_AUDIENCE": "plantdiseases-app",
+        "ACCOUNT_DATABASE_URL": (
+            "postgresql+psycopg://beta:synthetic-test-only@beta-postgres/plantdisease_beta"
+        ),
+        "ACCOUNT_ALLOW_EPHEMERAL_KEYS": "true",
+        "EMAIL_PASSWORD_AUTH_ENABLED": "true",
+        "SMTP_HOST": "smtp-private-host.invalid",
+        "SMTP_PORT": "587",
+        "SMTP_USER": "mailer@example.com",
+        "SMTP_FROM": "PlantDiseases <mailer@example.com>",
+        "SMTP_PASSWORD_FILE": str(secret),
+    }
+    env.update(overrides)
+    return Settings.from_env(env)
+
+
+class _SessionDatabase(_FakeDatabase):
+    def __init__(self, engine):
+        super().__init__()
+        from sqlalchemy.orm import Session, sessionmaker
+
+        self.session_factory = sessionmaker(bind=engine, class_=Session)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({}, "configured"),
+        ({"SMTP_PORT": "not-a-port"}, "unavailable"),
+        ({"EMAIL_PASSWORD_AUTH_ENABLED": "false"}, "disabled"),
+    ],
+)
+def test_readiness_reports_mail_configuration_without_connecting(
+    tmp_path, db_engine, monkeypatch, overrides, expected
+):
+    import smtplib
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("/ready must not open an SMTP connection")
+
+    monkeypatch.setattr(smtplib, "SMTP", refuse)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", refuse)
+    settings = _mail_settings(tmp_path, **overrides)
+    with TestClient(create_app(settings, database=_SessionDatabase(db_engine))) as client:
+        ready = client.get("/ready")
+    assert ready.status_code == 200
+    assert ready.json()["mail_delivery"] == expected
+    assert "smtp-private-host" not in ready.text
+    assert "mailer@example.com" not in ready.text
 
 
 def test_every_response_gets_fresh_server_owned_request_id_and_safety_headers():

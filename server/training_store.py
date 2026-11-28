@@ -809,6 +809,123 @@ def training_counts() -> dict:
     return {"total": total, "by_source": sources, "by_review_status": statuses}
 
 
+def _grouped(
+    connection: sqlite3.Connection, column: str, key: str, *, since: str | None = None
+) -> list[dict]:
+    # ``column`` is always one of this module's own column names, never input.
+    where = "WHERE created_day >= ? " if since is not None else ""
+    rows = connection.execute(
+        f"SELECT COALESCE({column}, 'unknown') AS value, COUNT(*) AS n "
+        f"FROM training_samples {where}GROUP BY value ORDER BY n DESC, value",
+        (since,) if since is not None else (),
+    )
+    return [{key: str(row["value"]), "n": int(row["n"])} for row in rows]
+
+
+def _image_file_count() -> int:
+    """Stored image files, by directory entry only (contents are never read)."""
+    try:
+        with os.scandir(TRAINING_IMAGE_DIR) as entries:
+            return sum(
+                1
+                for entry in entries
+                if not entry.name.startswith(".") and entry.is_file(follow_symlinks=False)
+            )
+    except OSError:
+        return 0
+
+
+def admin_overview(days: int = 30, *, now: int | None = None) -> dict:
+    """Aggregate counts for the staff admin panel. Read-only.
+
+    Only counts over the structured columns leave here: no sample id, image
+    key, hash, receipt or correction text. ``totals`` and ``receipts`` cover
+    the whole store; ``by_day`` (zero-filled, oldest first), the ``by_*``
+    breakdowns and ``feedback`` cover the last ``days`` UTC days by
+    ``created_day``.
+    """
+    init_db()
+    window = max(1, min(int(days), 366))
+    timestamp = int(time.time() if now is None else now)
+    day_list = [_day(timestamp - offset * 86_400) for offset in range(window - 1, -1, -1)]
+    since = day_list[0]
+    with _connect(read_only=True) as connection:
+        total = int(connection.execute("SELECT COUNT(*) FROM training_samples").fetchone()[0])
+        totals = {
+            "samples": total,
+            "images": _image_file_count(),
+            "by_source": _grouped(connection, "source", "source"),
+            "by_review_status": _grouped(connection, "review_status", "status"),
+            "by_export_status": _grouped(connection, "export_status", "status"),
+        }
+        per_day: dict[str, dict[str, int]] = {}
+        for row in connection.execute(
+            "SELECT created_day, source, COUNT(*) AS n FROM training_samples "
+            "WHERE created_day >= ? GROUP BY created_day, source",
+            (since,),
+        ):
+            per_day.setdefault(str(row["created_day"]), {})[str(row["source"])] = int(row["n"])
+        feedback_row = connection.execute(
+            "SELECT "
+            "COALESCE(SUM(CASE WHEN user_correct = 1 THEN 1 ELSE 0 END), 0) AS correct, "
+            "COALESCE(SUM(CASE WHEN user_correct = 0 THEN 1 ELSE 0 END), 0) AS incorrect, "
+            "COALESCE(SUM(CASE WHEN out_of_head = 1 THEN 1 ELSE 0 END), 0) AS out_of_head "
+            "FROM training_samples WHERE created_day >= ?",
+            (since,),
+        ).fetchone()
+        corrections = [
+            {
+                "predicted_class": str(row["predicted"]),
+                "corrected_class": str(row["corrected"]),
+                "n": int(row["n"]),
+            }
+            for row in connection.execute(
+                "SELECT COALESCE(predicted_class, 'unknown') AS predicted, "
+                "corrected_class AS corrected, COUNT(*) AS n FROM training_samples "
+                "WHERE created_day >= ? AND user_correct = 0 AND corrected_class IS NOT NULL "
+                "GROUP BY predicted, corrected ORDER BY n DESC, predicted, corrected LIMIT 200",
+                (since,),
+            )
+        ]
+        receipt_counts = {
+            str(row["state"]): int(row["n"])
+            for row in connection.execute(
+                "SELECT state, COUNT(*) AS n FROM feedback_receipts WHERE expires_at > ? "
+                "GROUP BY state",
+                (timestamp,),
+            )
+        }
+        result = {
+            "totals": totals,
+            "by_day": [
+                {
+                    "day": day,
+                    "consented_scan": per_day.get(day, {}).get("consented_scan", 0),
+                    "feedback_upload": per_day.get(day, {}).get("feedback_upload", 0),
+                }
+                for day in day_list
+            ],
+            "by_class": _grouped(connection, "predicted_class", "predicted_class", since=since),
+            "by_family": _grouped(connection, "model_family", "model_family", since=since),
+            "by_model_version": _grouped(
+                connection, "model_version", "model_version", since=since
+            ),
+            "by_blur": _grouped(connection, "blur_bucket", "bucket", since=since),
+            "by_severity": _grouped(connection, "severity", "severity", since=since),
+            "feedback": {
+                "correct": int(feedback_row["correct"]),
+                "incorrect": int(feedback_row["incorrect"]),
+                "out_of_head": int(feedback_row["out_of_head"]),
+                "corrections": corrections,
+            },
+            "receipts": {
+                state: receipt_counts.get(state, 0)
+                for state in ("pending", "available", "no_sample", "updated", "consumed")
+            },
+        }
+    return result
+
+
 def prune_training_data(
     retention_days: int,
     max_images: int,
@@ -914,6 +1031,7 @@ __all__ = [
     "TRAINING_DB_PATH",
     "TRAINING_IMAGE_DIR",
     "TrainingStoreError",
+    "admin_overview",
     "apply_feedback",
     "blur_score_bucket",
     "complete_receipt_without_sample",

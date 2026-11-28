@@ -36,6 +36,7 @@ from app.providers.base import ProviderName
 from app.services.accounts import AccountService, CurrentAccount
 from app.services.community_roles import CommunityRoleError, CommunityRoleService
 from app.services.entitlements import EntitlementService
+from app.services.ops_summary import OpsSummaryService, OpsSummaryUnavailable
 from app.services.vendor_budgets import VendorBudgetService, VendorBudgetUnavailable
 
 router = APIRouter(
@@ -226,6 +227,13 @@ def _entitlements(request: Request) -> EntitlementService:
 
 def _vendor_budgets(request: Request) -> VendorBudgetService:
     service = getattr(request.app.state, "vendor_budget_service", None)
+    if service is None:
+        raise AccountAPIError("service_unavailable", status_code=503)
+    return service
+
+
+def _ops_summary(request: Request) -> OpsSummaryService:
+    service = getattr(request.app.state, "ops_summary_service", None)
     if service is None:
         raise AccountAPIError("service_unavailable", status_code=503)
     return service
@@ -938,6 +946,22 @@ def reserve_internal_plantnet_budget(
         return service.reserve_plantnet_attempt(request_id=body.request_id)
     except VendorBudgetUnavailable:
         raise AccountAPIError("vendor_budget_unavailable", status_code=503) from None
+
+
+@router.get("/v1/internal/ops/summary", include_in_schema=False)
+def internal_ops_summary(request: Request) -> dict:
+    """Aggregate counts and configured limits for the staff admin panel.
+
+    Read-only: it reserves, consumes and writes nothing. Only counts, plan and
+    state names, feature names, days and limits leave the service; no account,
+    actor, purchase, order or request identifier.
+    """
+    _require_internal_service(request)
+    service = _ops_summary(request)
+    try:
+        return service.summary()
+    except OpsSummaryUnavailable:
+        raise AccountAPIError("service_unavailable", status_code=503) from None
 
 
 @router.post("/v1/internal/community/roles/lookup", include_in_schema=False)

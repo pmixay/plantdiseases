@@ -247,6 +247,18 @@ class RemoteAccountAuthenticator:
             # but every protected operation stays closed.
             return UnconfiguredAccountAuthenticator()
 
+    def cache_status(self) -> dict:
+        """Counts and ages of the JWKS cache only (never a key or a URL)."""
+        with self._refresh_lock:
+            now = time.monotonic()
+            loaded_at = self._keys_loaded_at
+            return {
+                "key_count": len(self._keys),
+                "age_seconds": round(now - loaded_at, 1) if loaded_at > 0 else None,
+                "ttl_seconds": self.jwks_ttl_seconds,
+                "refresh_backoff": now < self._refresh_failed_until,
+            }
+
     def authenticate(self, token: str) -> AccountPrincipal:
         if not token or len(token.encode("utf-8")) > _MAX_TOKEN_BYTES:
             raise AccountAuthenticationError

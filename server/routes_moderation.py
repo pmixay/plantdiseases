@@ -118,15 +118,7 @@ def register(router: APIRouter, m) -> None:
             raise HTTPException(status_code=exc.status, detail=exc.code) from None
 
     async def roles_of(actor_id: str):
-        client = m.community_roles
-        if client is None:
-            raise HTTPException(status_code=503, detail="roles_unavailable")
-        try:
-            return await asyncio.get_running_loop().run_in_executor(
-                m._get_net_executor(), client.roles_for, actor_id
-            )
-        except m.account_roles.RolesUnavailable:
-            raise HTTPException(status_code=503, detail="roles_unavailable") from None
+        return await m.deps.community_roles_of(m, actor_id)
 
     async def staff(request: Request, allowed: set[str], *, space: str | None = None):
         principal = await m._require_account(request)
@@ -136,11 +128,7 @@ def register(router: APIRouter, m) -> None:
         return principal, roles
 
     async def admin(request: Request):
-        principal = await m._require_account(request)
-        roles = await roles_of(principal.actor_id)
-        if not any(role.role == "admin" for role in roles):
-            raise HTTPException(status_code=403, detail="admin_required")
-        return principal
+        return await m.deps.require_admin(m, request)
 
     async def global_moderator(request: Request):
         principal, roles = await staff(request, _MODERATORS)

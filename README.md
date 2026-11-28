@@ -232,6 +232,7 @@ authoritative list.
 | `GET`  | `/api/community/helpers/{author_token}` · `/api/community/me/achievements` | Level, achievements and helper stats (own view adds the achievement discount) |
 | `*`    | `/api/community/admin/…` · `/api/community/moderation/…` | Staff tools (queue, remove/restore, lock, sanctions, appeals, roles, audit) and members' notices and appeals |
 | `GET`  | `/admin/` | Desktop moderation panel over the staff routes; Yandex ID sign-in in the browser (`DEPLOYMENT.md` §5.1) |
+| `GET`  | `/api/admin/status` · `/api/admin/errors/…` | Admin-only operations: service status and client error reports (not public; `DEPLOYMENT.md` §7) |
 
 Response shapes and validation rules are documented inline in
 [`server/main.py`](server/main.py).

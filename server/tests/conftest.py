@@ -158,6 +158,10 @@ def _reset_abuse_counters():
     with server_main._admission_lock:
         server_main._inference_inflight = 0
         server_main._inference_inflight_by_ip.clear()
+    # The prune loop's last-pass times outlive a TestClient; a stale
+    # ``failed_at`` from an earlier test would mark background jobs degraded.
+    for key in server_main._prune_last:
+        server_main._prune_last[key] = None
     yield
 
 
