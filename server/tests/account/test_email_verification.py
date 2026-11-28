@@ -301,6 +301,24 @@ def test_port_465_uses_tls_from_the_first_byte(fake_smtp):
     _assert_verifying(fake_smtp.calls[0][3])
 
 
+@pytest.mark.parametrize(
+    ("port", "steps"),
+    [
+        ("465", ["_FakeImplicitTlsSmtp", "login", "send"]),
+        ("587", ["_FakeSmtp", "starttls", "login", "send"]),
+    ],
+)
+def test_the_smtp_port_setting_chooses_the_tls_mode(
+    tmp_path: Path, fake_smtp, port: str, steps: list[str]
+):
+    mailer = build_mailer(Settings.from_env(_mail_env(tmp_path) | {"SMTP_PORT": port}))
+
+    mailer.send(MailMessage(to="b@example.com", subject="s", body="b"))
+
+    assert [call[0] for call in fake_smtp.calls] == steps
+    assert fake_smtp.calls[0][2] == int(port)
+
+
 def test_a_server_without_starttls_never_receives_the_password(fake_smtp):
     fake_smtp.offers_starttls = False
 
