@@ -233,6 +233,7 @@
             "writeOnly": true
           },
           "password": {
+            "description": "New password: 8 to 128 characters, not a common password.",
             "format": "password",
             "maxLength": 128,
             "minLength": 1,
@@ -301,6 +302,7 @@
             "type": "string"
           },
           "password": {
+            "description": "Password. New passwords must be 8 to 128 characters and not a common password.",
             "format": "password",
             "maxLength": 128,
             "minLength": 1,
@@ -866,6 +868,7 @@
             "writeOnly": true
           },
           "new_password": {
+            "description": "New password: 8 to 128 characters, not a common password.",
             "format": "password",
             "maxLength": 128,
             "minLength": 1,

@@ -42,16 +42,28 @@ still starts and Yandex is unaffected. Production settings: `DEPLOYMENT.md` §4.
 | Add email to a Yandex account | `/v1/auth/reauth` with scope `link_email`, then `/v1/auth/email/add` and `/v1/auth/email/add/confirm` from the same session. |
 | Add Yandex to an email account | `/v1/auth/email/reauth` with scope `link_yandex`, then `/v1/auth/yandex/link`. |
 
+- **Passwords** must be 8 to 128 characters long (at most 1024 UTF-8 bytes) and
+  not in the local list of 10,000 common passwords (`app/security/common_passwords.txt`,
+  compared case-insensitively). Length and common-password checks run before
+  per-address rate limits and Argon2id hashing.
 - **Storage.** Accounts are found by a keyed fingerprint of the normalized
   address. The address is also stored encrypted (AES-256-GCM, bound to that
   fingerprint) with a key derived from `ACCOUNT_ENCRYPTION_KEY_FILE`. A deletion
   request erases it at once, before community cleanup finishes.
 - **Codes** work once, expire after 15 minutes and die after five wrong
   guesses. Only a keyed digest is stored; asking again retires the previous one.
-- **Limits** per address: 3 messages per 15 minutes and 10 per day, 10 guesses
-  per 15 minutes. Per IP: 20 messages per hour, 30 guesses per 15 minutes. Like
-  the other limits here they live in memory, so they assume one replica and reset
-  on restart. The five-guess limit per code is in the database.
+- **Limits.** Code sending (sign-up, password reset and add-email combined) is
+  tracked in PostgreSQL (`email_send_events`) so counters survive restarts.
+  Rows store only keyed HMAC-SHA256 fingerprints of the IP address and email
+  address with a timestamp, and records older than 24 hours are deleted
+  automatically. Defaults (all configurable via `EMAIL_CODE_*` env vars, see
+  `DEPLOYMENT.md` §4): 3 per 15 minutes and 5 per 24 hours per address
+  (`name+tag@domain` counts as `name@domain`), 10 per hour and 30 per 24 hours
+  per IP, and 200 per 24 hours across all users combined (reaching the global
+  cap returns `429 rate_limited` and logs a warning without addresses or IPs).
+  Code-guessing limits (10 guesses per 15 minutes per address, 30 per 15
+  minutes per IP) live in memory, and the five-guess limit per code is in the
+  database.
 - **No account enumeration.** Registering, adding or resetting an address answers
   the same whether or not it is in use. An address that is in use gets a notice
   instead of a sign-up or add code, and the stored code matches nothing. Mail is

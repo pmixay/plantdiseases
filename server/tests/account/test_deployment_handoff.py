@@ -28,7 +28,7 @@ PRODUCTION_COMPOSE = (
     REPOSITORY_ROOT / "deploy" / "production-vds" / "compose.production.yml"
 )
 
-ACCOUNT_SCHEMA_HEAD = "0012_email_verification"
+ACCOUNT_SCHEMA_HEAD = "0013_email_send_events"
 ACCOUNT_TABLES = {
     "account_consents",
     "account_deletion_jobs",
@@ -58,6 +58,7 @@ ACCOUNT_TABLES = {
     "community_roles",
     "community_rewards",
     "email_codes",
+    "email_send_events",
 }
 
 
@@ -526,6 +527,18 @@ def test_privacy_policy_matches_account_release():
         assert "We then store your email address encrypted" in policy
         assert "erases the email address stored by the account service at once" in policy
         assert "сразу стирает адрес электронной почты, сохранённый в сервисе аккаунтов" in policy
+        assert "counted in server memory only" not in policy
+        assert "только в памяти сервера" not in policy
+        assert (
+            "To limit abuse, we store keyed fingerprints of your IP address and email "
+            "address with the time of each request. These records are deleted after "
+            "about 24 hours."
+        ) in policy
+        assert (
+            "Для защиты от злоупотреблений мы сохраняем ключевые отпечатки IP-адреса и "
+            "адреса электронной почты вместе со временем каждого запроса. Эти записи "
+            "удаляются примерно через 24 часа."
+        ) in policy
     gate_texts = json.loads(RELEASE_POLICY_GATES.read_text(encoding="utf-8"))
     for key in ("disclosure_en", "disclosure_ru"):
         disclosure = gate_texts["deleted_actor_tombstone"][key]
@@ -614,9 +627,9 @@ def test_android_gradle_keeps_distribution_channel_contract():
     assert 'buildConfigField("String", "VKID_CLIENT_ID_SHA256"' in gradle
     assert 'buildConfigField("String", "VKID_CLIENT_SECRET_SHA256"' in gradle
     assert 'configuredValue("EMAIL_PASSWORD_AUTH_ENABLED")' in gradle
-    assert 'distributionChannel == "production" && emailPasswordAuthOverride == true' in gradle
-    assert '"production", "recovery-production" -> false' in gradle
-    assert "else -> emailPasswordAuthOverride ?: false" in gradle
+    assert 'distributionChannel == "production" && emailPasswordAuthOverride == true' not in gradle
+    assert '"recovery-production" -> false' in gradle
+    assert "else -> emailPasswordAuthOverride ?: true" in gradle
 
 
 def test_fresh_android_checkout_defaults_to_production_with_real_oauth():

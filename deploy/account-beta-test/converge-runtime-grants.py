@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import NullPool
 
-SCHEMA_HEAD = "0012_email_verification"
+SCHEMA_HEAD = "0013_email_send_events"
 APPLICATION_TABLES = (
     "account_consents",
     "account_deletion_jobs",
@@ -39,6 +39,7 @@ APPLICATION_TABLES = (
     "community_roles",
     "community_rewards",
     "email_codes",
+    "email_send_events",
 )
 DATABASE_TABLES = frozenset((*APPLICATION_TABLES, "alembic_version"))
 

@@ -65,7 +65,11 @@ class ExchangeRequest(StrictRequest):
 
 class EmailCredentialRequest(StrictRequest):
     email: SecretStr = Field(min_length=3, max_length=254)
-    password: SecretStr = Field(min_length=1, max_length=128)
+    password: SecretStr = Field(
+        min_length=1,
+        max_length=128,
+        description="Password. New passwords must be 8 to 128 characters and not a common password.",
+    )
     installation_id: uuid.UUID
 
 
@@ -82,12 +86,20 @@ class PasswordResetRequest(StrictRequest):
 class PasswordResetConfirmRequest(StrictRequest):
     email: SecretStr = Field(min_length=3, max_length=254)
     code: SecretStr = Field(min_length=6, max_length=6)
-    new_password: SecretStr = Field(min_length=1, max_length=128)
+    new_password: SecretStr = Field(
+        min_length=1,
+        max_length=128,
+        description="New password: 8 to 128 characters, not a common password.",
+    )
 
 
 class EmailAddRequest(StrictRequest):
     email: SecretStr = Field(min_length=3, max_length=254)
-    password: SecretStr = Field(min_length=1, max_length=128)
+    password: SecretStr = Field(
+        min_length=1,
+        max_length=128,
+        description="New password: 8 to 128 characters, not a common password.",
+    )
     reauth_token: SecretStr = Field(min_length=1, max_length=256)
 
 

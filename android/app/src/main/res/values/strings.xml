@@ -21,10 +21,10 @@
     <string name="account_continue_vk">Continue with VK ID</string>
     <string name="account_email">Email address</string>
     <string name="account_password">Password</string>
-    <string name="account_password_requirements">At least 15 characters (up to 128). Use a unique passphrase.</string>
+    <string name="account_password_requirements">At least 8 characters, not a common password.</string>
     <string name="account_email_sign_in">Sign in with email</string>
     <string name="account_email_invalid">Enter a valid email address.</string>
-    <string name="account_password_invalid">Use a password between 15 and 128 characters.</string>
+    <string name="account_password_invalid">Use at least 8 characters, not a common password.</string>
     <string name="account_email_reauth_title">Confirm with your password</string>
     <string name="account_email_reauth_body">Enter your PlantDiseases password. It is sent only for this confirmation and is not saved by the app.</string>
     <string name="account_email_reauth_confirm">Confirm</string>

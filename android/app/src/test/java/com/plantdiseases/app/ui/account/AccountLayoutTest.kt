@@ -74,7 +74,7 @@ class AccountLayoutTest {
     }
 
     @Test
-    fun emailAuthLayoutDisablesPasswordStateSavingAndShowsFifteenCharacterHint() {
+    fun emailAuthLayoutDisablesPasswordStateSavingAndShowsEightCharacterHint() {
         val root = LayoutInflater.from(context).inflate(R.layout.activity_email_auth, null)
 
         val passwordFields = listOf(
@@ -92,11 +92,11 @@ class AccountLayoutTest {
         assertThat(root.findViewById<MaterialToolbar>(R.id.toolbar).title.toString())
             .isEqualTo(context.getString(R.string.email_auth_sign_in_title))
         assertThat(root.findViewById<TextView>(R.id.tv_sign_up_password_hint).text.toString())
-            .contains("15")
+            .contains("8")
         assertThat(root.findViewById<TextView>(R.id.tv_reset_password_hint).text.toString())
-            .contains("15")
+            .contains("8")
         assertThat(root.findViewById<TextView>(R.id.tv_add_password_hint).text.toString())
-            .contains("15")
+            .contains("8")
     }
 
     @Test

@@ -271,6 +271,33 @@ class EmailCode(Base):
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class EmailSendEvent(Base):
+    """Keyed fingerprints and timestamps for persistent email send limits."""
+
+    __tablename__ = "email_send_events"
+    __table_args__ = (
+        CheckConstraint("length(ip_fingerprint) = 32", name="ip_fingerprint_sha256"),
+        CheckConstraint(
+            "length(address_fingerprint) = 32", name="address_fingerprint_sha256"
+        ),
+        Index("ix_email_send_events_ip_created", "ip_fingerprint", "created_at"),
+        Index(
+            "ix_email_send_events_address_created",
+            "address_fingerprint",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    ip_fingerprint: Mapped[bytes] = mapped_column(LargeBinary(32), nullable=False)
+    address_fingerprint: Mapped[bytes] = mapped_column(LargeBinary(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
+
+
 class SignupCompletion(Base):
     """Recoverable, two-phase signup completion without recoverable bearers."""
 

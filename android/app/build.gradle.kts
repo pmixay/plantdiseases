@@ -114,18 +114,13 @@ val emailPasswordAuthOverride = when (
     "false" -> false
     else -> throw GradleException("EMAIL_PASSWORD_AUTH_ENABLED must be true or false")
 }
-// Email/password is off unless a local mock-stack build opts in with
-// EMAIL_PASSWORD_AUTH_ENABLED=true: every ordinary build talks to the
-// production account service, which rejects it. A production distribution
-// cannot opt in at all.
-if (distributionChannel == "production" && emailPasswordAuthOverride == true) {
-    throw GradleException(
-        "EMAIL_PASSWORD_AUTH_ENABLED is blocked for production until release gates close",
-    )
-}
+// Email/password sign-in is live on the production account service and enabled
+// by default for production and ordinary builds. Pass
+// EMAIL_PASSWORD_AUTH_ENABLED=false to turn it off. Recovery builds keep all
+// account flows off.
 val emailPasswordAuthEnabled = when (distributionChannel) {
-    "production", "recovery-production" -> false
-    else -> emailPasswordAuthOverride ?: false
+    "recovery-production" -> false
+    else -> emailPasswordAuthOverride ?: true
 }
 
 fun validateHttpsEndpoint(name: String, raw: String): URI {

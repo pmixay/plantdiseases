@@ -20,6 +20,7 @@ from app.db.models import (
     AccountNicknameJob,
     AccountSecurityEvent,
     EmailCode,
+    EmailSendEvent,
     PasswordCredential,
     PendingPasswordCredential,
     PendingSignup,
@@ -550,12 +551,40 @@ def test_email_registration_validation_and_duplicate_errors_do_not_name_address_
         "/v1/auth/email/register",
         json={
             "email": "new@example.com",
-            "password": "too-short",
+            "password": "short7!",
             "installation_id": str(uuid.uuid4()),
         },
     )
-    assert invalid_email.status_code == short_password.status_code == 400
-    assert _error(invalid_email) == _error(short_password) == "invalid_registration"
+    common_password = api.client.post(
+        "/v1/auth/email/register",
+        json={
+            "email": "new@example.com",
+            "password": "password1",
+            "installation_id": str(uuid.uuid4()),
+        },
+    )
+    assert (
+        invalid_email.status_code
+        == short_password.status_code
+        == common_password.status_code
+        == 400
+    )
+    assert (
+        _error(invalid_email)
+        == _error(short_password)
+        == _error(common_password)
+        == "invalid_registration"
+    )
+
+    eight_char = api.client.post(
+        "/v1/auth/email/register",
+        json={
+            "email": "eight@example.com",
+            "password": "fern8!px",
+            "installation_id": str(uuid.uuid4()),
+        },
+    )
+    assert eight_char.status_code == 200
 
     _email_signup(api, email="taken@example.com")
     duplicate = api.client.post(
@@ -2361,6 +2390,16 @@ def test_private_state_pruning_respects_expiry_and_refresh_family_lifetime(api: 
                     created_at=api.clock.now - timedelta(minutes=16),
                     expires_at=api.clock.now - timedelta(minutes=1),
                 ),
+                EmailSendEvent(
+                    ip_fingerprint=b"i" * 32,
+                    address_fingerprint=b"a" * 32,
+                    created_at=api.clock.now - timedelta(hours=25),
+                ),
+                EmailSendEvent(
+                    ip_fingerprint=b"j" * 32,
+                    address_fingerprint=b"b" * 32,
+                    created_at=api.clock.now - timedelta(hours=23),
+                ),
                 AccountDeletionJob(
                     account_id=None,
                     community_actor_id=None,
@@ -2381,6 +2420,7 @@ def test_private_state_pruning_respects_expiry_and_refresh_family_lifetime(api: 
         "pending_signups": 2,
         "reauth_challenges": 1,
         "email_codes": 1,
+        "email_send_events": 1,
         "security_events": 1,
         "completed_deletion_jobs": 1,
         "sessions": 1,

@@ -21,10 +21,10 @@
     <string name="account_continue_vk">Продолжить с VK ID</string>
     <string name="account_email">Адрес электронной почты</string>
     <string name="account_password">Пароль</string>
-    <string name="account_password_requirements">Не менее 15 символов (до 128). Используйте уникальный пароль.</string>
+    <string name="account_password_requirements">Не менее 8 символов, не распространённый пароль.</string>
     <string name="account_email_sign_in">Войти по почте</string>
     <string name="account_email_invalid">Введите корректный адрес электронной почты.</string>
-    <string name="account_password_invalid">Используйте пароль длиной от 15 до 128 символов.</string>
+    <string name="account_password_invalid">Введите не менее 8 символов, не распространённый пароль.</string>
     <string name="account_email_reauth_title">Подтвердите паролем</string>
     <string name="account_email_reauth_body">Введите пароль PlantDiseases. Приложение отправит его только для этого подтверждения и не сохранит.</string>
     <string name="account_email_reauth_confirm">Подтвердить</string>

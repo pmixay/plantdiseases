@@ -14,5 +14,6 @@ class RecoveryBuildIdentityTest {
         assertThat(BuildConfig.ACCOUNT_API_BASE_URL).isEqualTo("https://pdis.arbuz.lol/id/")
         assertThat(BuildConfig.ACCOUNT_UI_ENABLED).isFalse()
         assertThat(BuildConfig.SYNTHETIC_AUTH_ENABLED).isFalse()
+        assertThat(BuildConfig.EMAIL_PASSWORD_AUTH_ENABLED).isFalse()
     }
 }

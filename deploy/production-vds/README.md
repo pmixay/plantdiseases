@@ -82,11 +82,12 @@ The code is ready; nothing below has been done on the host. The variables go in 
 2. Add to the env file: `EMAIL_PASSWORD_AUTH_ENABLED=true`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_FROM` and
    `SMTP_PASSWORD_FILE=/run/mail-secrets/smtp-password`. `PROD_MAIL_SECRETS_DIR` is needed only for another directory.
    Check that the host can reach the SMTP port; some providers block outgoing mail ports.
-3. **Update the installed copies** under `/opt/pd-account-prod/deploy/`: `compose.production.yml` (new `SMTP_*` lines
-   and the `/run/mail-secrets` mount) and `postgres-init/10-account-roles.sh` (grants on `email_codes`). Diff first:
-   the installed files differ from this directory, so merge the changes rather than overwriting.
+3. **Update the installed copies** under `/opt/pd-account-prod/deploy/`: `compose.production.yml` (new `SMTP_*` and
+   `EMAIL_CODE_*` lines and the `/run/mail-secrets` mount) and `postgres-init/10-account-roles.sh` (grants on
+   `email_codes` and `email_send_events`). Diff first: the installed files differ from this directory, so merge the
+   changes rather than overwriting.
 4. Build the account image from the new release, update `RELEASE_SHA`, then run role provisioning, the migrate service
-   (revision `0012_email_verification`, then grant convergence from the release checkout) and the account API.
+   (revision `0013_email_send_events`, then grant convergence from the release checkout) and the account API.
 5. Verify: the account API log has no `Email sign-in is off` line, and a sign-up with your own address delivers a code.
    A `202` from the password-reset request alone does not prove delivery.
 6. Re-copy `privacy.html` to the web root.

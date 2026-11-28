@@ -218,6 +218,43 @@ def test_email_password_auth_needs_the_switch_and_a_mailer(tmp_path: Path):
     assert Settings.from_env(production).email_password_auth_enabled is True
 
 
+def test_email_code_sending_limits_have_expected_defaults_and_env_overrides():
+    defaults = Settings.from_env(_base_env())
+    assert defaults.email_code_ip_hourly_limit == 10
+    assert defaults.email_code_ip_daily_limit == 30
+    assert defaults.email_code_address_15m_limit == 3
+    assert defaults.email_code_address_daily_limit == 5
+    assert defaults.email_code_global_daily_limit == 200
+
+    custom = Settings.from_env(
+        _base_env()
+        | {
+            "EMAIL_CODE_IP_HOURLY_LIMIT": "4",
+            "EMAIL_CODE_IP_DAILY_LIMIT": "12",
+            "EMAIL_CODE_ADDRESS_15M_LIMIT": "2",
+            "EMAIL_CODE_ADDRESS_DAILY_LIMIT": "4",
+            "EMAIL_CODE_GLOBAL_DAILY_LIMIT": "50",
+        }
+    )
+    assert custom.email_code_ip_hourly_limit == 4
+    assert custom.email_code_ip_daily_limit == 12
+    assert custom.email_code_address_15m_limit == 2
+    assert custom.email_code_address_daily_limit == 4
+    assert custom.email_code_global_daily_limit == 50
+
+    for var in (
+        "EMAIL_CODE_IP_HOURLY_LIMIT",
+        "EMAIL_CODE_IP_DAILY_LIMIT",
+        "EMAIL_CODE_ADDRESS_15M_LIMIT",
+        "EMAIL_CODE_ADDRESS_DAILY_LIMIT",
+        "EMAIL_CODE_GLOBAL_DAILY_LIMIT",
+    ):
+        with pytest.raises(SettingsError, match=var):
+            Settings.from_env(_base_env() | {var: "0"})
+        with pytest.raises(SettingsError, match=var):
+            Settings.from_env(_base_env() | {var: "abc"})
+
+
 def test_remote_provider_mode_accepts_each_public_application_id_independently():
     remote = _base_env() | {"AUTH_PROVIDER_MODE": "remote"}
     with pytest.raises(SettingsError, match="YANDEX_CLIENT_ID or VKID_CLIENT_ID"):

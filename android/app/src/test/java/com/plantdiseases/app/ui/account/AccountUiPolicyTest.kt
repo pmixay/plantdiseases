@@ -55,6 +55,12 @@ class AccountUiPolicyTest {
         assertThat(
             validateEmailCredential(
                 "gardener@xn--e1afmkfd.xn--p1ai",
+                "fern8!px",
+            ),
+        ).isNull()
+        assertThat(
+            validateEmailCredential(
+                "gardener@xn--e1afmkfd.xn--p1ai",
                 "correct horse garden staple",
             ),
         ).isNull()
@@ -62,7 +68,7 @@ class AccountUiPolicyTest {
             validateEmailCredential("not-an-address", "correct horse garden staple"),
         ).isEqualTo(EmailCredentialIssue.INVALID_EMAIL)
         assertThat(
-            validateEmailCredential("gardener@example.com", "too short"),
+            validateEmailCredential("gardener@example.com", "short7!"),
         ).isEqualTo(EmailCredentialIssue.INVALID_PASSWORD_LENGTH)
     }
 
@@ -70,8 +76,10 @@ class AccountUiPolicyTest {
     fun passwordLengthUsesUnicodeCodePointsLikeTheAccountServer() {
         val leaf = "🌿"
 
-        assertThat(passwordLengthIsValid(leaf.repeat(14))).isFalse()
-        assertThat(passwordLengthIsValid(leaf.repeat(15))).isTrue()
+        assertThat(passwordLengthIsValid("short7!")).isFalse()
+        assertThat(passwordLengthIsValid("fern8!px")).isTrue()
+        assertThat(passwordLengthIsValid(leaf.repeat(7))).isFalse()
+        assertThat(passwordLengthIsValid(leaf.repeat(8))).isTrue()
         assertThat(passwordLengthIsValid(leaf.repeat(128))).isTrue()
         assertThat(passwordLengthIsValid(leaf.repeat(129))).isFalse()
     }
@@ -103,10 +111,13 @@ class AccountUiPolicyTest {
     }
 
     @Test
-    fun newPasswordPairEnforcesFifteenCharactersAndConfirmationMatch() {
+    fun newPasswordPairEnforcesEightCharactersAndConfirmationMatch() {
         assertThat(
-            validateNewPasswordPair("short password", "short password"),
+            validateNewPasswordPair("short7!", "short7!"),
         ).isEqualTo(EmailNewPasswordIssue.INVALID_LENGTH)
+        assertThat(
+            validateNewPasswordPair("fern8!px", "fern8!px"),
+        ).isNull()
         assertThat(
             validateNewPasswordPair("correct horse garden staple", "different garden staple"),
         ).isEqualTo(EmailNewPasswordIssue.MISMATCH)
