@@ -41,7 +41,7 @@ Android release gates. It does not replace `deploy/account-beta-test/`.
 Order used: `compose.sh build-images`, write the env file, `compose.sh run --rm --no-deps prod-keys-provision`,
 `compose.sh up -d --no-build`, verify, `nginx/switch.sh`.
 
-Decisions baked in: Yandex is the only external sign-in; email/password is off until it is deployed (below); VK, RuStore and PlantNet budget off; `/id/` is public behind its rate
+Decisions baked in: Yandex is the only external sign-in; email/password is off until it is deployed (below); VK and RuStore off; PlantNet on (500 identifications a day, key file `PROD_PLANTNET_KEY_FILE`); `/id/` is public behind its rate
 limit; legacy feedback/labeling/telemetry data is not migrated (the new code has no feedback or labeling store, and its
 telemetry store is the new minimized one). Consented error reports are enabled: on this host the app API's
 `config.json` sets `telemetry_enabled` to true. The file wins over the environment, so it must not set it to false.

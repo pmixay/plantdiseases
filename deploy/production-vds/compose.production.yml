@@ -59,13 +59,15 @@ x-account-environment: &account-environment
   ENTITLEMENT_FREE_DAILY_LIMITS: gamma_analysis=15,frontier_analysis=5,plant_identification=30,ai_doctor=15,care_plan=30
   ENTITLEMENT_PRO_DAILY_LIMITS: gamma_analysis=50,frontier_analysis=10,plant_identification=50,ai_doctor=30,care_plan=50
   ENTITLEMENT_PLUS_DAILY_LIMITS: gamma_analysis=20,frontier_analysis=5,plant_identification=30,ai_doctor=15,care_plan=30
-  # PlantNet stays denied until the owner approves a cohort budget (disabled = every
-  # uncached PlantNet call is refused by the account-side budget authority).
-  PLANTNET_BUDGET_ENABLED: "false"
-  PLANTNET_BUDGET_POLICY_VERSION: launch-hold-v1
-  PLANTNET_DAILY_ATTEMPT_LIMIT: "0"
-  PLANTNET_ATTEMPT_COST_MICROS: "0"
-  PLANTNET_DAILY_COST_LIMIT_MICROS: "0"
+  # PlantNet is on (owner decision, 2026-11-29). The shared daily ceiling is the
+  # PlantNet free tier's 500 identifications; cost is counted as one unit per
+  # attempt, so the attempt limit is the binding cap. Raise both together for a
+  # paid plan.
+  PLANTNET_BUDGET_ENABLED: "true"
+  PLANTNET_BUDGET_POLICY_VERSION: launch-2026-11-v1
+  PLANTNET_DAILY_ATTEMPT_LIMIT: "500"
+  PLANTNET_ATTEMPT_COST_MICROS: "1"
+  PLANTNET_DAILY_COST_LIMIT_MICROS: "500"
   COMMUNITY_DELETION_URL: http://prod-app-api:8000/api/internal/account-deletions
   CORS_ORIGINS: ""
 
@@ -273,7 +275,9 @@ services:
       PLANT_PHOTO_CACHE_DIR: /data/app-cache/plant-photos
       AI_CACHE_DIR: /data/app-cache/ai
       # Credentials are mode-0400 files owned by the app uid; never environment values.
-      PLANTNET_API_KEY_FILE: ""
+      # PlantNet key file (e.g. /run/app-secrets/plantnet.key, from PROD_APP_SECRETS_DIR);
+      # blank keeps species identification off.
+      PLANTNET_API_KEY_FILE: ${PROD_PLANTNET_KEY_FILE:-}
       # OpenAI-compatible chat backend for the AI features (a codex-lb gateway).
       # Blank base URL leaves them off; the key file sits in /run/app-secrets.
       LLM_BASE_URL: ${PROD_LLM_BASE_URL:-}

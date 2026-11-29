@@ -208,11 +208,12 @@ def test_free_quota_is_atomic_in_shape_and_idempotent_for_retries(db_engine):
     assert first["remaining"] == gamma_limit - 1
     assert denied["allowed"] is False
     assert denied["reason"] == "quota_exhausted"
-    # Free has no frontier analysis: it is a paid feature.
-    assert frontier_denied["allowed"] is False
-    assert frontier_denied["reason"] == "pro_required"
+    # Frontier has its own allowance: an exhausted gamma quota does not touch it.
+    # (A zero allowance answering pro_required is covered separately below.)
+    assert frontier_denied["allowed"] is True
+    assert frontier_denied["remaining"] == DEFAULT_FREE_LIMITS["frontier_analysis"] - 1
     with repository.transaction() as transaction:
-        assert transaction.scalar(select(func.sum(FeatureUsage.used))) == gamma_limit
+        assert transaction.scalar(select(func.sum(FeatureUsage.used))) == gamma_limit + 1
         assert transaction.scalar(select(func.count(FeatureUsageReceipt.id))) == gamma_limit + 2
 
 

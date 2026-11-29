@@ -46,12 +46,13 @@ FEATURE_ORDER = (
     "ai_doctor",
     "care_plan",
 )
+# Same values as production; Free stays above the guest allowance.
 DEFAULT_FREE_LIMITS: Mapping[str, int] = {
-    "gamma_analysis": 2,
-    "frontier_analysis": 0,
-    "plant_identification": 1,
-    "ai_doctor": 1,
-    "care_plan": 1,
+    "gamma_analysis": 15,
+    "frontier_analysis": 5,
+    "plant_identification": 30,
+    "ai_doctor": 15,
+    "care_plan": 30,
 }
 DEFAULT_PRO_LIMITS: Mapping[str, int] = {
     "gamma_analysis": 50,
@@ -60,7 +61,7 @@ DEFAULT_PRO_LIMITS: Mapping[str, int] = {
     "ai_doctor": 30,
     "care_plan": 50,
 }
-# Plus keeps the generous limits Free had before paid plans; Pro sits above.
+# Plus sits just above Free; Pro above both.
 DEFAULT_PLUS_LIMITS: Mapping[str, int] = {
     "gamma_analysis": 20,
     "frontier_analysis": 5,
