@@ -117,6 +117,7 @@ internal fun emailAuthErrorMessage(
         "invalid_code" -> R.string.email_auth_error_invalid_code
         "pending_signup_expired", "pending_signup_replayed" ->
             R.string.email_auth_error_code_expired
+        "email_already_registered" -> R.string.email_auth_error_already_registered
         "invalid_password" -> R.string.account_password_invalid
         "invalid_email" -> R.string.account_email_invalid
         "invalid_credentials" -> if (action == EmailAuthFlowAction.SIGN_IN) {

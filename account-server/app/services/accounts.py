@@ -329,8 +329,9 @@ class AccountService(EmailCodeFlows):
     ) -> dict:
         """Begin the two-phase signup and mail the code that proves the address.
 
-        An address that already signs in gets the same answer. Its pending row
-        carries a code nothing can match, and its owner gets a notice instead.
+        An address that already signs in is refused with
+        ``email_already_registered`` before any mail or limit is spent. Only a
+        sign-up racing a concurrent one still gets the unusable-code notice.
         """
 
         send = self._require_mail()
@@ -341,6 +342,7 @@ class AccountService(EmailCodeFlows):
         except ValueError:
             raise AccountAPIError("invalid_registration", status_code=400) from None
         email_fingerprint = self.push_protector.email_fingerprint(normalized_email)
+        self._refuse_taken_email(email_fingerprint)
         self.email_limits.check_send(
             normalized_email=normalized_email, client_address=client_address
         )

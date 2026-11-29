@@ -531,6 +531,24 @@ class EmailCodeFlows:
         if not changed:
             raise AccountAPIError("invalid_code", status_code=400)
 
+    def _refuse_taken_email(self, fingerprint: bytes) -> None:
+        """Say plainly that an address already signs in, before any mail limit.
+
+        The owner chose a clear answer over hiding which addresses have
+        accounts: a sign-up for a taken address mails nothing and so spends
+        none of the shared send budget. A race with a concurrent sign-up is
+        still caught under the row lock, where the unusable-code notice remains.
+        """
+
+        with self.repository.transaction() as transaction:
+            taken = transaction.scalar(
+                select(PasswordCredential.id).where(
+                    PasswordCredential.email_fingerprint == fingerprint
+                )
+            )
+        if taken is not None:
+            raise AccountAPIError("email_already_registered", status_code=409)
+
     def request_email_link(
         self,
         current,
@@ -549,6 +567,7 @@ class EmailCodeFlows:
         except ValueError:
             raise AccountAPIError("invalid_registration", status_code=400) from None
         fingerprint = self.push_protector.email_fingerprint(address)
+        self._refuse_taken_email(fingerprint)
         self.email_limits.check_send(
             normalized_email=address, client_address=client_address
         )

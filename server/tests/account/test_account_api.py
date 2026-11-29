@@ -536,7 +536,7 @@ def test_disabling_email_auth_does_not_block_oauth_signup_continuation(api: ApiH
     assert confirmed.status_code == 204
 
 
-def test_email_registration_validation_and_duplicate_errors_do_not_name_address_state(
+def test_email_registration_validation_and_duplicate_errors(
     api: ApiHarness,
 ):
     invalid_email = api.client.post(
@@ -587,6 +587,7 @@ def test_email_registration_validation_and_duplicate_errors_do_not_name_address_
     assert eight_char.status_code == 200
 
     _email_signup(api, email="taken@example.com")
+    sent_before = len(api.mailer.outbox)
     duplicate = api.client.post(
         "/v1/auth/email/register",
         json={
@@ -595,21 +596,10 @@ def test_email_registration_validation_and_duplicate_errors_do_not_name_address_
             "installation_id": str(uuid.uuid4()),
         },
     )
-    free = api.client.post(
-        "/v1/auth/email/register",
-        json={
-            "email": "free@example.com",
-            "password": "another correct garden passphrase",
-            "installation_id": str(uuid.uuid4()),
-        },
-    )
-    assert duplicate.status_code == free.status_code == 200
-    assert set(duplicate.json()) == set(free.json())
-    for key in ("status", "provider", "expires_in"):
-        assert duplicate.json()[key] == free.json()[key]
+    assert duplicate.status_code == 409
+    assert _error(duplicate) == "email_already_registered"
     assert "taken@example.com" not in duplicate.text.lower()
-    notice = next(m for m in reversed(api.mailer.outbox) if m.to == "taken@example.com")
-    assert re.search(r"\b[0-9]{6}\b", notice.body) is None
+    assert len(api.mailer.outbox) == sent_before
 
 
 def test_email_login_recovers_an_unconfirmed_signup_on_a_new_installation(api: ApiHarness):

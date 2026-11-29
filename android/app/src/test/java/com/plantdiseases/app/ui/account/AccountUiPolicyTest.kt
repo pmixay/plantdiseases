@@ -178,6 +178,18 @@ class AccountUiPolicyTest {
                 EmailAuthFlowAction.SIGN_UP,
             ),
         ).isEqualTo(R.string.account_error_email_registration)
+        assertThat(
+            emailAuthErrorMessage(
+                AccountApiException(409, "email_already_registered"),
+                EmailAuthFlowAction.SIGN_UP,
+            ),
+        ).isEqualTo(R.string.email_auth_error_already_registered)
+        assertThat(
+            emailAuthErrorMessage(
+                AccountApiException(409, "email_already_registered"),
+                EmailAuthFlowAction.ADD_EMAIL,
+            ),
+        ).isEqualTo(R.string.email_auth_error_already_registered)
     }
 
     @Test

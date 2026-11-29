@@ -433,16 +433,19 @@ def test_a_new_signup_retires_the_previous_code(api):
     assert _verify(api, new_token, second_installation, new_code).status_code == 200
 
 
-def test_a_registered_address_gets_a_signup_nothing_can_verify(api):
+def test_a_registered_address_is_refused_without_mail_or_limit_use(api):
     harness._email_signup(api, email="taken@example.com")
-    registration, installation = _register(api, "taken@example.com")
-    token = registration.json()["pending_signup_token"]
-    notice = api.mailer.outbox[-1]
+    sent_before = len(api.mailer.outbox)
 
-    assert notice.to == "taken@example.com" and re.search(r"[0-9]{6}", notice.body) is None
-    for guess in ("000000", "123456"):
-        assert _outcome(_verify(api, token, installation, guess)) == (400, "invalid_code")
-    assert _outcome(_complete(api, token, installation)) == (409, "email_verification_required")
+    for _ in range(12):
+        registration, _installation = _register(api, "taken@example.com")
+        assert _outcome(registration) == (409, "email_already_registered")
+
+    assert len(api.mailer.outbox) == sent_before
+    # Twelve refusals spent nothing: a new address from the same IP still mails.
+    fresh, _installation = _register(api, "fresh@example.com")
+    assert fresh.status_code == 200
+    assert api.mailer.outbox[-1].to == "fresh@example.com"
 
 
 def test_cancelling_a_signup_erases_the_staged_address(api):
@@ -818,21 +821,15 @@ def test_a_yandex_member_adds_email_and_password(api):
     assert _outcome(again) == (409, "identity_already_linked")
 
 
-def test_adding_another_members_address_looks_the_same_and_links_nothing(api):
+def test_adding_another_members_address_is_refused_without_mail(api):
     harness._email_signup(api, email="owner@example.com", nickname="OwnerLeaf")
     access = harness._signup(api)["access_token"]
+    sent_before = len(api.mailer.outbox)
 
     requested = _add_email(api, access, "owner@example.com", _link_email_token(api, access))
 
-    assert requested.status_code == 202
-    assert requested.json() == {
-        "status": "verification_required",
-        "provider": "email",
-        "expires_in": 900,
-    }
-    assert re.search(r"[0-9]{6}", api.mailer.outbox[-1].body) is None
-    refused = _post(api, "/v1/auth/email/add/confirm", {"code": "000000"}, access)
-    assert _outcome(refused) == (400, "invalid_code")
+    assert _outcome(requested) == (409, "email_already_registered")
+    assert len(api.mailer.outbox) == sent_before
     with api.service.repository.transaction() as transaction:
         assert len(list(transaction.scalars(select(PasswordCredential)))) == 1
 
