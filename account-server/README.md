@@ -172,9 +172,12 @@ applies immediately.
 Feature quotas come from exact Free, Plus and Pro operator maps
 (`ENTITLEMENT_FREE_DAILY_LIMITS`, `ENTITLEMENT_PLUS_DAILY_LIMITS`,
 `ENTITLEMENT_PRO_DAILY_LIMITS`) and a validated policy version that is frozen into
-every retry-safe decision receipt. A zero limit answers `pro_required` (Plus has
-no frontier analysis). The Free map stays as it is until paid plans launch; the
-launch values are set in the environment together with a new policy version. The hidden
+every retry-safe decision receipt. A zero limit answers `pro_required` (Free has
+no frontier analysis). Plus keeps the generous limits Free had before paid plans,
+and Pro sits above it. The deployment files keep Free at those old limits until
+paid plans launch: on launch day the operator switches
+`ENTITLEMENT_FREE_DAILY_LIMITS` to the low defaults together with a new
+`ENTITLEMENT_QUOTA_POLICY_VERSION`. The hidden
 release route refunds an allowed reservation exactly once only when the trusted
 application service proves no cost-bearing work began.
 

@@ -47,10 +47,11 @@ _ENTITLEMENT_FEATURES = (
     "ai_doctor",
     "care_plan",
 )
-_DEFAULT_FREE_DAILY_LIMITS = (15, 5, 30, 15, 30)
-_DEFAULT_PRO_DAILY_LIMITS = (50, 5, 10, 10, 30)
-# Plus has no frontier analysis: a zero limit answers pro_required.
-_DEFAULT_PLUS_DAILY_LIMITS = (20, 0, 3, 3, 15)
+_DEFAULT_FREE_DAILY_LIMITS = (2, 0, 1, 1, 1)
+_DEFAULT_PRO_DAILY_LIMITS = (50, 10, 50, 30, 50)
+# Plus keeps the generous limits Free had before paid plans; Free gets a
+# small taste (no frontier analysis: a zero limit answers pro_required).
+_DEFAULT_PLUS_DAILY_LIMITS = (20, 5, 30, 15, 30)
 _DEFAULT_QUOTA_POLICY_VERSION = "launch-2026-11-v2"
 
 

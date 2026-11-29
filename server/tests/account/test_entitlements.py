@@ -25,6 +25,7 @@ from app.db.models import (
 from app.db.repository import AccountRepository
 from app.services.accounts import CurrentAccount
 from app.services.entitlements import (
+    DEFAULT_FREE_LIMITS,
     DEFAULT_PLUS_LIMITS,
     DEFAULT_PRO_LIMITS,
     EntitlementService,
@@ -163,13 +164,7 @@ def test_free_entitlements_create_only_an_opaque_billing_identity(db_engine):
     assert result["products"] == []
     assert isinstance(result["billing_external_id"], uuid.UUID)
     limits = {item["feature"]: item["daily_limit"] for item in result["quotas"]}
-    assert limits == {
-        "gamma_analysis": 15,
-        "frontier_analysis": 5,
-        "plant_identification": 30,
-        "ai_doctor": 15,
-        "care_plan": 30,
-    }
+    assert limits == dict(DEFAULT_FREE_LIMITS)
     assert result["quota_policy_version"] == "launch-2026-11-v2"
 
 
@@ -178,6 +173,7 @@ def test_free_quota_is_atomic_in_shape_and_idempotent_for_retries(db_engine):
     repository, service = _service(db_engine, now=now)
     current = _account(repository, "QuotaFern")
     request_id = uuid.uuid4()
+    gamma_limit = DEFAULT_FREE_LIMITS["gamma_analysis"]
 
     first = service.consume(
         actor_id=current.community_actor_id,
@@ -189,7 +185,7 @@ def test_free_quota_is_atomic_in_shape_and_idempotent_for_retries(db_engine):
         feature="gamma_analysis",
         request_id=request_id,
     )
-    for _ in range(14):
+    for _ in range(gamma_limit - 1):
         service.consume(
             actor_id=current.community_actor_id,
             feature="gamma_analysis",
@@ -200,14 +196,6 @@ def test_free_quota_is_atomic_in_shape_and_idempotent_for_retries(db_engine):
         feature="gamma_analysis",
         request_id=uuid.uuid4(),
     )
-    frontier = [
-        service.consume(
-            actor_id=current.community_actor_id,
-            feature="frontier_analysis",
-            request_id=uuid.uuid4(),
-        )
-        for _ in range(5)
-    ]
     frontier_denied = service.consume(
         actor_id=current.community_actor_id,
         feature="frontier_analysis",
@@ -217,16 +205,15 @@ def test_free_quota_is_atomic_in_shape_and_idempotent_for_retries(db_engine):
     assert first["replayed"] is False
     assert retry["replayed"] is True
     assert {**first, "replayed": True} == retry
-    assert first["remaining"] == 14
+    assert first["remaining"] == gamma_limit - 1
     assert denied["allowed"] is False
     assert denied["reason"] == "quota_exhausted"
-    # Signed-in accounts get five frontier analyses a day, then the limit.
-    assert all(item["allowed"] for item in frontier)
+    # Free has no frontier analysis: it is a paid feature.
     assert frontier_denied["allowed"] is False
-    assert frontier_denied["reason"] == "quota_exhausted"
+    assert frontier_denied["reason"] == "pro_required"
     with repository.transaction() as transaction:
-        assert transaction.scalar(select(func.sum(FeatureUsage.used))) == 20
-        assert transaction.scalar(select(func.count(FeatureUsageReceipt.id))) == 22
+        assert transaction.scalar(select(func.sum(FeatureUsage.used))) == gamma_limit
+        assert transaction.scalar(select(func.count(FeatureUsageReceipt.id))) == gamma_limit + 2
 
 
 def test_purchase_requires_exact_server_issued_external_account_id(db_engine):
@@ -1585,7 +1572,7 @@ def _buy(service, rustore, current, *, now: datetime, product_id: str) -> dict:
     )
 
 
-def test_plus_purchase_grants_plus_limits_and_no_frontier(db_engine):
+def test_plus_purchase_grants_plus_limits(db_engine):
     now = datetime(2026, 8, 26, 12, tzinfo=UTC)
     rustore = _RuStore()
     repository, service = _service(db_engine, now=now, rustore=rustore)
@@ -1602,9 +1589,8 @@ def test_plus_purchase_grants_plus_limits_and_no_frontier(db_engine):
         feature="frontier_analysis",
         request_id=uuid.uuid4(),
     )
-    assert frontier["allowed"] is False
+    assert frontier["allowed"] is True
     assert frontier["plan"] == "plus"
-    assert frontier["reason"] == "pro_required"
     scan = service.consume(
         actor_id=current.community_actor_id,
         feature="gamma_analysis",

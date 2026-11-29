@@ -370,8 +370,8 @@ def test_default_wiring_reports_disabled_budget_and_empty_billing(db_engine: Eng
         if item["plan"] == "free"
     }
     assert free == {
-        "gamma_analysis": 15, "frontier_analysis": 5, "plant_identification": 30,
-        "ai_doctor": 15, "care_plan": 30,
+        "gamma_analysis": 2, "frontier_analysis": 0, "plant_identification": 1,
+        "ai_doctor": 1, "care_plan": 1,
     }
     assert [item["feature"] for item in body["feature_usage_today"]] == [
         "gamma_analysis", "frontier_analysis", "plant_identification", "ai_doctor", "care_plan",
