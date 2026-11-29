@@ -197,10 +197,10 @@ private fun proMeteredDialogPolicy(error: Throwable): MeteredDialogPolicy? = whe
         val proPlan = error.plan.isProPlan()
         MeteredDialogPolicy(
             title = R.string.metered_quota_title,
-            message = if (proPlan) {
-                R.string.metered_quota_pro_body
-            } else {
-                R.string.metered_quota_free_body
+            message = when {
+                proPlan -> R.string.metered_quota_pro_body
+                error.plan.isPlusPlan() -> R.string.metered_quota_plus_body
+                else -> R.string.metered_quota_free_body
             },
             offerPro = !proPlan,
             remaining = error.remaining.takeIf { it >= 0 },
@@ -248,3 +248,5 @@ internal fun formatMeteredResetLine(
 }
 
 private fun String?.isProPlan(): Boolean = this?.trim().equals("pro", ignoreCase = true)
+
+private fun String?.isPlusPlan(): Boolean = this?.trim().equals("plus", ignoreCase = true)

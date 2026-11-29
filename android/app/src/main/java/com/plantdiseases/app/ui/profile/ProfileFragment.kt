@@ -263,6 +263,7 @@ class ProfileFragment : Fragment() {
         binding.proStatus.setText(
             when {
                 EntitlementPolicy.isActivePro(state) -> R.string.pro_status_active
+                EntitlementPolicy.isActivePaid(state) -> R.string.plan_status_plus_active
                 state is EntitlementState.Checking -> R.string.pro_status_checking
                 state is EntitlementState.Unavailable -> R.string.pro_status_unavailable
                 else -> R.string.pro_profile_body

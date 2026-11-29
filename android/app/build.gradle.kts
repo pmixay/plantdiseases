@@ -42,6 +42,8 @@ val vkClientSecret = configuredValue("VKID_CLIENT_SECRET")
 val rustoreConsoleAppId = configuredValue("RUSTORE_CONSOLE_APP_ID")
 val rustoreProMonthlyProductId = configuredValue("RUSTORE_PRO_MONTHLY_PRODUCT_ID")
 val rustoreProYearlyProductId = configuredValue("RUSTORE_PRO_YEARLY_PRODUCT_ID")
+val rustorePlusMonthlyProductId = configuredValue("RUSTORE_PLUS_MONTHLY_PRODUCT_ID")
+val rustorePlusYearlyProductId = configuredValue("RUSTORE_PLUS_YEARLY_PRODUCT_ID")
 val rustoreConsoleAppIdValid = rustoreConsoleAppId.isNotBlank() &&
     rustoreConsoleAppId.all { it in '0'..'9' } &&
     rustoreConsoleAppId.any { it in '1'..'9' }
@@ -89,6 +91,8 @@ if (distributionChannel == "production") {
         if (rustoreConsoleAppId.isBlank()) add("RUSTORE_CONSOLE_APP_ID")
         if (rustoreProMonthlyProductId.isBlank()) add("RUSTORE_PRO_MONTHLY_PRODUCT_ID")
         if (rustoreProYearlyProductId.isBlank()) add("RUSTORE_PRO_YEARLY_PRODUCT_ID")
+        if (rustorePlusMonthlyProductId.isBlank()) add("RUSTORE_PLUS_MONTHLY_PRODUCT_ID")
+        if (rustorePlusYearlyProductId.isBlank()) add("RUSTORE_PLUS_YEARLY_PRODUCT_ID")
     }
     if (missingRuStoreValues.isNotEmpty()) {
         throw GradleException(
@@ -99,7 +103,9 @@ if (distributionChannel == "production") {
         throw GradleException("RUSTORE_CONSOLE_APP_ID must be a non-zero decimal RuStore application ID")
     }
     if (rustoreProMonthlyProductId != "plantdiseases_pro_monthly" ||
-        rustoreProYearlyProductId != "plantdiseases_pro_yearly"
+        rustoreProYearlyProductId != "plantdiseases_pro_yearly" ||
+        rustorePlusMonthlyProductId != "plantdiseases_plus_monthly" ||
+        rustorePlusYearlyProductId != "plantdiseases_plus_yearly"
     ) {
         throw GradleException(
             "RuStore PRO product IDs must match the account-server allowlist",
@@ -251,6 +257,16 @@ android {
             "String",
             "RUSTORE_PRO_YEARLY_PRODUCT_ID",
             quotedPublicIdentifier(rustoreProYearlyProductId),
+        )
+        buildConfigField(
+            "String",
+            "RUSTORE_PLUS_MONTHLY_PRODUCT_ID",
+            quotedPublicIdentifier(rustorePlusMonthlyProductId),
+        )
+        buildConfigField(
+            "String",
+            "RUSTORE_PLUS_YEARLY_PRODUCT_ID",
+            quotedPublicIdentifier(rustorePlusYearlyProductId),
         )
         buildConfigField("boolean", "RUSTORE_PAY_CONFIGURED", rustorePayConfigured.toString())
         manifestPlaceholders += mapOf(

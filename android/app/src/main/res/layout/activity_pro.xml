@@ -93,95 +93,53 @@
                     android:textSize="@dimen/text_body_sm" />
             </LinearLayout>
 
-            <com.google.android.material.card.MaterialCardView
-                style="@style/App.GlassCard"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/space_lg">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="@string/pro_benefits_title"
-                        android:textAppearance="@style/TextAppearance.App.Title" />
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="@dimen/space_md"
-                        android:drawablePadding="@dimen/space_sm"
-                        android:fontFamily="sans-serif-medium"
-                        android:text="@string/pro_benefit_lunar"
-                        android:textColor="@color/on_surface"
-                        app:drawableStartCompat="@drawable/ic_check"
-                        app:drawableTint="@color/primary" />
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="32dp"
-                        android:layout_marginTop="@dimen/space_xs"
-                        android:text="@string/pro_benefit_lunar_body"
-                        android:textColor="@color/on_surface"
-                        android:textSize="@dimen/text_body_sm" />
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="@dimen/space_md"
-                        android:drawablePadding="@dimen/space_sm"
-                        android:fontFamily="sans-serif-medium"
-                        android:text="@string/pro_benefit_models"
-                        android:textColor="@color/on_surface"
-                        app:drawableStartCompat="@drawable/ic_check"
-                        app:drawableTint="@color/primary" />
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="32dp"
-                        android:layout_marginTop="@dimen/space_xs"
-                        android:text="@string/pro_benefit_models_body"
-                        android:textColor="@color/on_surface"
-                        android:textSize="@dimen/text_body_sm" />
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="@dimen/space_md"
-                        android:drawablePadding="@dimen/space_sm"
-                        android:fontFamily="sans-serif-medium"
-                        android:text="@string/pro_benefit_care"
-                        android:textColor="@color/on_surface"
-                        app:drawableStartCompat="@drawable/ic_check"
-                        app:drawableTint="@color/primary" />
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="32dp"
-                        android:layout_marginTop="@dimen/space_xs"
-                        android:text="@string/pro_benefit_care_body"
-                        android:textColor="@color/on_surface"
-                        android:textSize="@dimen/text_body_sm" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-
             <TextView
                 android:id="@+id/tv_choose_plan"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/space_xl"
+                android:layout_marginTop="@dimen/space_lg"
                 android:text="@string/pro_choose_plan"
                 android:textAppearance="@style/TextAppearance.App.Headline" />
 
+            <com.google.android.material.button.MaterialButtonToggleGroup
+                android:id="@+id/toggle_period"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_md"
+                app:checkedButton="@id/btn_period_yearly"
+                app:selectionRequired="true"
+                app:singleSelection="true">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_period_monthly"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/pro_monthly" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_period_yearly"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/pro_yearly" />
+            </com.google.android.material.button.MaterialButtonToggleGroup>
+
+            <TextView
+                android:id="@+id/tv_period_hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_sm"
+                android:fontFamily="sans-serif-medium"
+                android:text="@string/pro_yearly_hint"
+                android:textColor="@color/on_surface"
+                android:textSize="@dimen/text_caption"
+                android:textStyle="bold" />
+
             <com.google.android.material.card.MaterialCardView
-                android:id="@+id/card_monthly"
+                android:id="@+id/card_plus"
                 style="@style/App.GlassCard"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -194,19 +152,76 @@
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="@string/pro_monthly"
-                        android:textAppearance="@style/TextAppearance.App.Title" />
+                        android:text="@string/plan_plus_title"
+                        android:textAppearance="@style/TextAppearance.App.Headline" />
                     <TextView
-                        android:id="@+id/tv_monthly_description"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="@dimen/space_xs"
+                        android:text="@string/plan_plus_tagline"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body_sm" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_md"
+                        android:drawablePadding="@dimen/space_sm"
+                        android:text="@string/plan_plus_benefit_lunar"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body_sm"
+                        app:drawableStartCompat="@drawable/ic_check"
+                        app:drawableTint="@color/primary" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_sm"
+                        android:drawablePadding="@dimen/space_sm"
+                        android:text="@string/plan_plus_benefit_scans"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body_sm"
+                        app:drawableStartCompat="@drawable/ic_check"
+                        app:drawableTint="@color/primary" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_sm"
+                        android:drawablePadding="@dimen/space_sm"
+                        android:text="@string/plan_plus_benefit_doctor"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body_sm"
+                        app:drawableStartCompat="@drawable/ic_check"
+                        app:drawableTint="@color/primary" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_sm"
+                        android:drawablePadding="@dimen/space_sm"
+                        android:text="@string/plan_plus_benefit_identify"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body_sm"
+                        app:drawableStartCompat="@drawable/ic_check"
+                        app:drawableTint="@color/primary" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_sm"
+                        android:drawablePadding="@dimen/space_sm"
+                        android:text="@string/plan_plus_benefit_frontier"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body_sm"
+                        app:drawableStartCompat="@drawable/ic_check"
+                        app:drawableTint="@color/primary" />
+                    <TextView
+                        android:id="@+id/tv_plus_description"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_md"
                         android:textColor="@color/on_surface"
                         android:textSize="@dimen/text_body_sm"
                         android:visibility="gone"
-                        tools:text="Monthly subscription" />
+                        tools:text="Subscription" />
                     <TextView
-                        android:id="@+id/tv_monthly_price"
+                        android:id="@+id/tv_plus_price"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="@dimen/space_md"
@@ -215,7 +230,7 @@
                         android:textColor="@color/primary"
                         android:textSize="24sp" />
                     <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btn_monthly"
+                        android:id="@+id/btn_plus"
                         style="@style/App.Button.Filled"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -226,7 +241,7 @@
             </com.google.android.material.card.MaterialCardView>
 
             <com.google.android.material.card.MaterialCardView
-                android:id="@+id/card_yearly"
+                android:id="@+id/card_pro"
                 style="@style/App.GlassCard"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -239,19 +254,76 @@
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="@string/pro_yearly"
-                        android:textAppearance="@style/TextAppearance.App.Title" />
+                        android:text="@string/plan_pro_title"
+                        android:textAppearance="@style/TextAppearance.App.Headline" />
                     <TextView
-                        android:id="@+id/tv_yearly_description"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="@dimen/space_xs"
+                        android:text="@string/plan_pro_tagline"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body_sm" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_md"
+                        android:drawablePadding="@dimen/space_sm"
+                        android:text="@string/plan_pro_benefit_everything"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body_sm"
+                        app:drawableStartCompat="@drawable/ic_check"
+                        app:drawableTint="@color/primary" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_sm"
+                        android:drawablePadding="@dimen/space_sm"
+                        android:text="@string/plan_pro_benefit_scans"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body_sm"
+                        app:drawableStartCompat="@drawable/ic_check"
+                        app:drawableTint="@color/primary" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_sm"
+                        android:drawablePadding="@dimen/space_sm"
+                        android:text="@string/plan_pro_benefit_doctor"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body_sm"
+                        app:drawableStartCompat="@drawable/ic_check"
+                        app:drawableTint="@color/primary" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_sm"
+                        android:drawablePadding="@dimen/space_sm"
+                        android:text="@string/plan_pro_benefit_identify"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body_sm"
+                        app:drawableStartCompat="@drawable/ic_check"
+                        app:drawableTint="@color/primary" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_sm"
+                        android:drawablePadding="@dimen/space_sm"
+                        android:text="@string/plan_pro_benefit_frontier"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body_sm"
+                        app:drawableStartCompat="@drawable/ic_check"
+                        app:drawableTint="@color/primary" />
+                    <TextView
+                        android:id="@+id/tv_pro_description"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_md"
                         android:textColor="@color/on_surface"
                         android:textSize="@dimen/text_body_sm"
                         android:visibility="gone"
-                        tools:text="Annual subscription" />
+                        tools:text="Subscription" />
                     <TextView
-                        android:id="@+id/tv_yearly_price"
+                        android:id="@+id/tv_pro_price"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="@dimen/space_md"
@@ -260,7 +332,7 @@
                         android:textColor="@color/primary"
                         android:textSize="24sp" />
                     <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btn_yearly"
+                        android:id="@+id/btn_pro"
                         style="@style/App.Button.Filled"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"

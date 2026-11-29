@@ -7,9 +7,27 @@ data class RuStorePayConfiguration(
     val monthlyProductId: String,
     val yearlyProductId: String,
     val enabled: Boolean,
+    val plusMonthlyProductId: String = "",
+    val plusYearlyProductId: String = "",
 ) {
     val productIds: List<String>
-        get() = listOf(monthlyProductId, yearlyProductId).filter(String::isNotBlank).distinct()
+        get() = listOf(plusMonthlyProductId, plusYearlyProductId, monthlyProductId, yearlyProductId)
+            .filter(String::isNotBlank)
+            .distinct()
+
+    /** The RuStore product for one paid tier and billing period; blank when not configured. */
+    fun productId(tier: SubscriptionTier, yearly: Boolean): String = when (tier) {
+        SubscriptionTier.PLUS -> if (yearly) plusYearlyProductId else plusMonthlyProductId
+        SubscriptionTier.PRO -> if (yearly) yearlyProductId else monthlyProductId
+        SubscriptionTier.FREE -> ""
+    }
+
+    fun tierOf(productId: String): SubscriptionTier? = when (productId) {
+        "" -> null
+        plusMonthlyProductId, plusYearlyProductId -> SubscriptionTier.PLUS
+        monthlyProductId, yearlyProductId -> SubscriptionTier.PRO
+        else -> null
+    }
 
     val isComplete: Boolean
         get() = enabled && consoleAppId.isNotBlank() && productIds.isNotEmpty()

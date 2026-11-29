@@ -28,6 +28,7 @@ import com.plantdiseases.app.billing.ProPaymentClient
 import com.plantdiseases.app.billing.ProStoreProduct
 import com.plantdiseases.app.billing.ProStorePurchase
 import com.plantdiseases.app.billing.ProUi
+import com.plantdiseases.app.billing.SubscriptionTier
 import com.plantdiseases.app.databinding.ActivityProBinding
 import com.plantdiseases.app.ui.account.AccountActivity
 import com.plantdiseases.app.util.LocaleHelper
@@ -58,6 +59,9 @@ class ProActivity : AppCompatActivity() {
     private var entitlementState: EntitlementState = EntitlementState.Checking()
     private var busy = false
 
+    /** The billing period the plan cards show; yearly is the default offer. */
+    private var yearly = true
+
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(LocaleHelper.applyLocale(newBase))
     }
@@ -80,12 +84,19 @@ class ProActivity : AppCompatActivity() {
         }
         binding.toolbar.setNavigationOnClickListener { finish() }
         binding.btnSignIn.setOnClickListener { startActivity(AccountActivity.intent(this)) }
-        binding.btnMonthly.setOnClickListener {
-            startPurchase(paymentClient.configuration.monthlyProductId)
+        yearly = savedInstanceState?.getBoolean(STATE_YEARLY, true) ?: true
+        binding.togglePeriod.check(
+            if (yearly) R.id.btn_period_yearly else R.id.btn_period_monthly,
+        )
+        binding.togglePeriod.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked) return@addOnButtonCheckedListener
+            yearly = checkedId == R.id.btn_period_yearly
+            bindPlanPrices()
+            renderProductChoices()
+            updateActions()
         }
-        binding.btnYearly.setOnClickListener {
-            startPurchase(paymentClient.configuration.yearlyProductId)
-        }
+        binding.btnPlus.setOnClickListener { startPurchase(productFor(SubscriptionTier.PLUS)) }
+        binding.btnPro.setOnClickListener { startPurchase(productFor(SubscriptionTier.PRO)) }
         binding.btnRestore.setOnClickListener { restorePurchase() }
         binding.btnRefresh.setOnClickListener { refreshEntitlement() }
         binding.btnManageSubscription.setOnClickListener { openSubscriptionManagement() }
@@ -101,6 +112,16 @@ class ProActivity : AppCompatActivity() {
         }
         if (savedInstanceState == null) paymentClient.proceedIntent(intent, payTheme())
     }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_YEARLY, yearly)
+    }
+
+    private fun productFor(tier: SubscriptionTier): String =
+        paymentClient.configuration.productId(tier, yearly)
+
+    private fun currentTier(): SubscriptionTier = EntitlementPolicy.tier(entitlementState)
 
     override fun onResume() {
         super.onResume()
@@ -142,16 +163,7 @@ class ProActivity : AppCompatActivity() {
                         }
                         .associateBy(ProStoreProduct::productId)
                     resolvedCatalogFor = allowedProductIds
-                    bindProduct(
-                        paymentClient.configuration.monthlyProductId,
-                        binding.tvMonthlyDescription,
-                        binding.tvMonthlyPrice,
-                    )
-                    bindProduct(
-                        paymentClient.configuration.yearlyProductId,
-                        binding.tvYearlyDescription,
-                        binding.tvYearlyPrice,
-                    )
+                    bindPlanPrices()
                     renderProductChoices()
                     if (products.isEmpty()) {
                         showProductFailure(R.string.pro_pay_unavailable, allowedProductIds)
@@ -165,6 +177,12 @@ class ProActivity : AppCompatActivity() {
         }
     }
 
+    private fun bindPlanPrices() {
+        if (resolvedCatalogFor == null) return
+        bindProduct(productFor(SubscriptionTier.PLUS), binding.tvPlusDescription, binding.tvPlusPrice)
+        bindProduct(productFor(SubscriptionTier.PRO), binding.tvProDescription, binding.tvProPrice)
+    }
+
     private fun bindProduct(productId: String, description: TextView, price: TextView) {
         val product = products[productId]
         description.text = product?.description.orEmpty()
@@ -175,7 +193,9 @@ class ProActivity : AppCompatActivity() {
     }
 
     private fun startPurchase(productId: String) {
-        if (busy || EntitlementPolicy.isActivePro(entitlementRepository.state.value)) return
+        val target = paymentClient.configuration.tierOf(productId) ?: return
+        // Only a step up the ladder can be bought: Plus to Pro, never down.
+        if (busy || EntitlementPolicy.tier(entitlementRepository.state.value).includes(target)) return
         val authenticated = authRepository.state.value as? AuthState.Authenticated
         if (authenticated == null) {
             showMessage(R.string.pro_sign_in_required)
@@ -213,7 +233,7 @@ class ProActivity : AppCompatActivity() {
                 sandbox = purchase.sandbox,
             ).onSuccess { snapshot ->
                 showMessage(
-                    if (EntitlementPolicy.isActivePro(EntitlementState.Ready(snapshot))) {
+                    if (EntitlementPolicy.isActivePaid(EntitlementState.Ready(snapshot))) {
                         R.string.pro_purchase_verified
                     } else {
                         R.string.pro_purchase_pending
@@ -272,7 +292,7 @@ class ProActivity : AppCompatActivity() {
                     sandbox = purchase.sandbox,
                 ).getOrNull()
                 snapshot != null &&
-                    EntitlementPolicy.isActivePro(EntitlementState.Ready(snapshot))
+                    EntitlementPolicy.isActivePaid(EntitlementState.Ready(snapshot))
             }
             setBusy(false)
             showMessage(if (restored) R.string.pro_restore_success else R.string.pro_restore_failed)
@@ -298,43 +318,54 @@ class ProActivity : AppCompatActivity() {
     }
 
     private fun renderEntitlement() {
-        val active = EntitlementPolicy.isActivePro(entitlementState)
+        val tier = currentTier()
         val snapshot = EntitlementPolicy.snapshot(entitlementState)
+        val (activeRes, untilRes) = when (tier) {
+            SubscriptionTier.PRO -> R.string.pro_status_active to R.string.pro_status_active_until
+            else -> R.string.plan_status_plus_active to R.string.plan_status_plus_active_until
+        }
         binding.tvPlanStatus.text = when {
-            active && snapshot?.validUntil != null -> formatActiveUntil(snapshot.validUntil)
-            active -> getString(R.string.pro_status_active)
+            tier != SubscriptionTier.FREE && snapshot?.validUntil != null ->
+                formatActiveUntil(snapshot.validUntil, activeRes, untilRes)
+            tier != SubscriptionTier.FREE -> getString(activeRes)
             entitlementState is EntitlementState.Checking -> getString(R.string.pro_status_checking)
             entitlementState is EntitlementState.Unavailable -> getString(R.string.pro_status_unavailable)
             else -> getString(R.string.pro_status_free)
         }
-        renderProductChoices(active)
+        renderProductChoices()
         binding.btnManageSubscription.isVisible = snapshot?.let { entitlement ->
-            entitlement.plan.equals("pro", ignoreCase = true) &&
+            SubscriptionTier.fromPlan(entitlement.plan) != SubscriptionTier.FREE &&
                 entitlement.status.lowercase() !in setOf("none", "pending")
         } == true
         updateActions()
     }
 
-    private fun formatActiveUntil(raw: String): String = runCatching {
+    private fun formatActiveUntil(raw: String, activeRes: Int, untilRes: Int): String = runCatching {
         val formatted = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date.from(Instant.parse(raw)))
-        getString(R.string.pro_status_active_until, formatted)
-    }.getOrDefault(getString(R.string.pro_status_active))
+        getString(untilRes, formatted)
+    }.getOrDefault(getString(activeRes))
 
     private fun updateActions() {
-        val active = EntitlementPolicy.isActivePro(entitlementState)
+        val tier = currentTier()
+        val active = tier == SubscriptionTier.PRO
         val signedIn = authRepository.state.value is AuthState.Authenticated
         val snapshot = billingReadySnapshot()
         val allowedProducts = snapshot?.let(::allowedProductIds).orEmpty()
         val serverReady = snapshot != null && allowedProducts.isNotEmpty()
-        fun canBuy(productId: String): Boolean =
-            !busy &&
-                !active &&
+        fun canBuy(target: SubscriptionTier): Boolean {
+            val productId = productFor(target)
+            return !busy &&
+                !tier.includes(target) &&
                 signedIn &&
                 serverReady &&
                 productId in products &&
                 productId in allowedProducts
-        binding.btnMonthly.isEnabled = canBuy(paymentClient.configuration.monthlyProductId)
-        binding.btnYearly.isEnabled = canBuy(paymentClient.configuration.yearlyProductId)
+        }
+        binding.btnPlus.isEnabled = canBuy(SubscriptionTier.PLUS)
+        binding.btnPro.isEnabled = canBuy(SubscriptionTier.PRO)
+        binding.btnPro.setText(
+            if (tier == SubscriptionTier.PLUS) R.string.plan_upgrade_to_pro else R.string.pro_subscribe,
+        )
         binding.btnRestore.isEnabled =
             !busy &&
             signedIn &&
@@ -355,29 +386,27 @@ class ProActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderProductChoices(
-        active: Boolean = EntitlementPolicy.isActivePro(entitlementState),
-    ) {
+    private fun renderProductChoices() {
+        val tier = currentTier()
         val allowedProducts = billingReadySnapshot()?.let(::allowedProductIds).orEmpty()
         val catalogResolved = resolvedCatalogFor == allowedProducts
         val loadedProducts = products.keys
-        val monthlyVisible = shouldShowProProductCard(
-            activePro = active,
-            productId = paymentClient.configuration.monthlyProductId,
+        fun visible(cardTier: SubscriptionTier) = shouldShowProProductCard(
+            // A card for a plan the account already has (or exceeds) never shows.
+            activePro = tier.includes(cardTier),
+            productId = productFor(cardTier),
             allowedProductIds = allowedProducts,
             catalogResolved = catalogResolved,
             loadedProductIds = loadedProducts,
         )
-        val yearlyVisible = shouldShowProProductCard(
-            activePro = active,
-            productId = paymentClient.configuration.yearlyProductId,
-            allowedProductIds = allowedProducts,
-            catalogResolved = catalogResolved,
-            loadedProductIds = loadedProducts,
-        )
-        binding.cardMonthly.isVisible = monthlyVisible
-        binding.cardYearly.isVisible = yearlyVisible
-        binding.tvChoosePlan.isVisible = monthlyVisible || yearlyVisible
+        val plusVisible = visible(SubscriptionTier.PLUS)
+        val proVisible = visible(SubscriptionTier.PRO)
+        binding.cardPlus.isVisible = plusVisible
+        binding.cardPro.isVisible = proVisible
+        val anyVisible = plusVisible || proVisible
+        binding.tvChoosePlan.isVisible = anyVisible
+        binding.togglePeriod.isVisible = anyVisible
+        binding.tvPeriodHint.isVisible = anyVisible && yearly
     }
 
     /** Only a fresh, canonical response may authorize a charge or restore. */
@@ -394,19 +423,19 @@ class ProActivity : AppCompatActivity() {
     private fun invalidateProductCatalog() {
         products = emptyMap()
         resolvedCatalogFor = null
-        binding.tvMonthlyDescription.text = ""
-        binding.tvMonthlyDescription.isVisible = false
-        binding.tvYearlyDescription.text = ""
-        binding.tvYearlyDescription.isVisible = false
-        binding.tvMonthlyPrice.setText(R.string.pro_price_loading)
-        binding.tvYearlyPrice.setText(R.string.pro_price_loading)
+        binding.tvPlusDescription.text = ""
+        binding.tvPlusDescription.isVisible = false
+        binding.tvProDescription.text = ""
+        binding.tvProDescription.isVisible = false
+        binding.tvPlusPrice.setText(R.string.pro_price_loading)
+        binding.tvProPrice.setText(R.string.pro_price_loading)
     }
 
     private fun showProductFailure(message: Int, attemptedProductIds: Set<String>) {
         products = emptyMap()
         resolvedCatalogFor = attemptedProductIds
-        binding.tvMonthlyPrice.setText(R.string.pro_price_unavailable)
-        binding.tvYearlyPrice.setText(R.string.pro_price_unavailable)
+        binding.tvPlusPrice.setText(R.string.pro_price_unavailable)
+        binding.tvProPrice.setText(R.string.pro_price_unavailable)
         renderProductChoices()
         setBusy(false)
         showBillingMessage(message)
@@ -469,6 +498,8 @@ class ProActivity : AppCompatActivity() {
     }
 
     companion object {
+        private const val STATE_YEARLY = "pro.yearly"
+
         fun intent(context: Context): Intent = Intent(context, ProActivity::class.java)
     }
 }

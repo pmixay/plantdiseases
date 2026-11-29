@@ -36,6 +36,24 @@ class MeteredAccessUiTest {
     }
 
     @Test
+    fun `plus quota exhaustion offers the step up to pro`() {
+        val policy = requireNotNull(
+            meteredDialogPolicy(
+                QuotaExhaustedException(
+                    plan = "plus",
+                    limit = 20,
+                    remaining = 0,
+                    resetAt = "2026-09-01T00:00:00Z",
+                ),
+                proOffered = true,
+            ),
+        )
+
+        assertTrue(policy.offerPro)
+        assertEquals(R.string.metered_quota_plus_body, policy.message)
+    }
+
+    @Test
     fun `pro quota exhaustion never offers another upgrade`() {
         val policy = requireNotNull(
             meteredDialogPolicy(

@@ -89,6 +89,8 @@ object AppModule {
             monthlyProductId = BuildConfig.RUSTORE_PRO_MONTHLY_PRODUCT_ID,
             yearlyProductId = BuildConfig.RUSTORE_PRO_YEARLY_PRODUCT_ID,
             enabled = BuildConfig.RUSTORE_PAY_CONFIGURED,
+            plusMonthlyProductId = BuildConfig.RUSTORE_PLUS_MONTHLY_PRODUCT_ID,
+            plusYearlyProductId = BuildConfig.RUSTORE_PLUS_YEARLY_PRODUCT_ID,
         ),
     )
 
