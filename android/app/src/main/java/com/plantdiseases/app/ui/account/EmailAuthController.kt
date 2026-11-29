@@ -5,8 +5,13 @@ import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.widget.TextView
 import androidx.annotation.StringRes
+import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
+import androidx.core.widget.doAfterTextChanged
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import com.plantdiseases.app.R
 import com.plantdiseases.app.auth.AuthRepository
 import com.plantdiseases.app.auth.AuthState
@@ -110,6 +115,21 @@ internal class EmailAuthController(
     }
 
     private fun bindListeners() {
+        binding.tabSignIn.setOnClickListener {
+            if (currentStep != Step.SIGN_IN) {
+                val email = binding.etSignUpEmail.text?.toString()?.trim().orEmpty()
+                if (email.isNotEmpty()) binding.etSignInEmail.setText(email)
+                showStep(Step.SIGN_IN)
+            }
+        }
+        binding.tabSignUp.setOnClickListener {
+            if (currentStep != Step.SIGN_UP) {
+                val email = binding.etSignInEmail.text?.toString()?.trim().orEmpty()
+                if (email.isNotEmpty()) binding.etSignUpEmail.setText(email)
+                showStep(Step.SIGN_UP)
+            }
+        }
+
         binding.btnSignInSubmit.setOnClickListener { submitSignIn() }
         binding.etSignInPassword.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_DONE) {
@@ -124,11 +144,6 @@ internal class EmailAuthController(
             if (email.isNotEmpty()) binding.etResetEmail.setText(email)
             showStep(Step.FORGOT_PASSWORD_REQUEST)
         }
-        binding.btnGoToSignUp.setOnClickListener {
-            val email = binding.etSignInEmail.text?.toString()?.trim().orEmpty()
-            if (email.isNotEmpty()) binding.etSignUpEmail.setText(email)
-            showStep(Step.SIGN_UP)
-        }
 
         binding.btnSignUpSubmit.setOnClickListener { submitSignUp() }
         binding.etSignUpPasswordConfirm.setOnEditorActionListener { _, actionId, _ ->
@@ -138,11 +153,6 @@ internal class EmailAuthController(
             } else {
                 false
             }
-        }
-        binding.btnGoToSignIn.setOnClickListener {
-            val email = binding.etSignUpEmail.text?.toString()?.trim().orEmpty()
-            if (email.isNotEmpty()) binding.etSignInEmail.setText(email)
-            showStep(Step.SIGN_IN)
         }
 
         binding.btnCodeSubmit.setOnClickListener { submitVerificationCode() }
@@ -193,6 +203,36 @@ internal class EmailAuthController(
                 false
             }
         }
+
+        bindErrorClearing()
+    }
+
+    private fun bindErrorClearing() {
+        clearErrorOnEdit(binding.etSignInEmail, binding.tilSignInEmail)
+        clearErrorOnEdit(binding.etSignInPassword, binding.tilSignInPassword)
+        clearErrorOnEdit(binding.etSignUpEmail, binding.tilSignUpEmail)
+        clearErrorOnEdit(binding.etSignUpPassword, binding.tilSignUpPassword)
+        clearErrorOnEdit(binding.etSignUpPasswordConfirm, binding.tilSignUpPasswordConfirm)
+        clearErrorOnEdit(binding.etCode, binding.tilCode)
+        clearErrorOnEdit(binding.etResetEmail, binding.tilResetEmail)
+        clearErrorOnEdit(binding.etResetCode, binding.tilResetCode)
+        clearErrorOnEdit(binding.etResetPassword, binding.tilResetPassword)
+        clearErrorOnEdit(binding.etResetPasswordConfirm, binding.tilResetPasswordConfirm)
+        clearErrorOnEdit(binding.etAddEmail, binding.tilAddEmail)
+        clearErrorOnEdit(binding.etAddPassword, binding.tilAddPassword)
+        clearErrorOnEdit(binding.etAddPasswordConfirm, binding.tilAddPasswordConfirm)
+    }
+
+    private fun clearErrorOnEdit(input: TextInputEditText, layout: TextInputLayout) {
+        input.doAfterTextChanged {
+            if (layout.error != null) {
+                layout.error = null
+            }
+            if (binding.tvError.isVisible) {
+                binding.tvError.isVisible = false
+                binding.tvError.text = ""
+            }
+        }
     }
 
     private fun showStep(step: Step) {
@@ -203,6 +243,21 @@ internal class EmailAuthController(
     }
 
     private fun renderStep() {
+        val showModeTabs = currentStep == Step.SIGN_IN || currentStep == Step.SIGN_UP
+        binding.authModeTabs.isVisible = showModeTabs
+        if (showModeTabs) {
+            styleModeTab(
+                tab = binding.tabSignIn,
+                label = binding.tvTabSignIn,
+                active = currentStep == Step.SIGN_IN,
+            )
+            styleModeTab(
+                tab = binding.tabSignUp,
+                label = binding.tvTabSignUp,
+                active = currentStep == Step.SIGN_UP,
+            )
+        }
+
         binding.groupSignIn.isVisible = currentStep == Step.SIGN_IN
         binding.groupSignUp.isVisible = currentStep == Step.SIGN_UP
         binding.groupVerifyCode.isVisible = currentStep == Step.VERIFY_CODE
@@ -237,6 +292,17 @@ internal class EmailAuthController(
             Step.ADD_EMAIL -> context.getString(R.string.email_auth_add_subtitle)
         }
         binding.btnCodeBack.isVisible = codeMode == CodeMode.SIGN_UP
+    }
+
+    private fun styleModeTab(tab: View, label: TextView, active: Boolean) {
+        tab.isSelected = active
+        tab.setBackgroundResource(if (active) R.drawable.bg_segment_active else 0)
+        label.setTextColor(
+            ContextCompat.getColor(
+                context,
+                if (active) R.color.on_primary else R.color.on_surface,
+            ),
+        )
     }
 
     private fun submitSignIn() {
@@ -511,6 +577,7 @@ internal class EmailAuthController(
     private fun showBannerError(@StringRes messageRes: Int) {
         binding.tvError.setText(messageRes)
         binding.tvError.isVisible = true
+        binding.emailAuthScroll.scrollTo(0, 0)
     }
 
     private fun expiresInMinutes(expiresInSeconds: Int): Int =

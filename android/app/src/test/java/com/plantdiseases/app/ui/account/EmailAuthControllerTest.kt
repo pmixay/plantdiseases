@@ -107,9 +107,16 @@ class EmailAuthControllerTest {
             onFinished = { completed, authenticated -> finished = completed to authenticated },
         )
 
+        assertThat(binding.authModeTabs.isVisible).isTrue()
+        assertThat(binding.tabSignIn.isSelected).isTrue()
+        assertThat(binding.tabSignUp.isSelected).isFalse()
+
         binding.etSignInEmail.setText("new@example.com")
-        binding.btnGoToSignUp.performClick()
+        binding.tabSignUp.performClick()
         assertThat(controller.currentStep).isEqualTo(EmailAuthController.Step.SIGN_UP)
+        assertThat(binding.authModeTabs.isVisible).isTrue()
+        assertThat(binding.tabSignIn.isSelected).isFalse()
+        assertThat(binding.tabSignUp.isSelected).isTrue()
         assertThat(binding.etSignUpEmail.text?.toString()).isEqualTo("new@example.com")
 
         binding.etSignUpPassword.setText("correct horse garden staple")
@@ -121,10 +128,12 @@ class EmailAuthControllerTest {
 
         binding.etSignUpPassword.setText("correct horse garden staple")
         binding.etSignUpPasswordConfirm.setText("correct horse garden staple")
+        assertThat(binding.tilSignUpPasswordConfirm.error).isNull()
         binding.btnSignUpSubmit.performClick()
 
         assertThat(api.emailRegistrationCalls).isEqualTo(1)
         assertThat(controller.currentStep).isEqualTo(EmailAuthController.Step.VERIFY_CODE)
+        assertThat(binding.authModeTabs.isVisible).isFalse()
         assertThat(binding.groupVerifyCode.isVisible).isTrue()
         assertThat(binding.tvSubtitle.text.toString()).contains("new@example.com")
         assertThat(binding.btnCodeBack.isVisible).isTrue()
@@ -235,6 +244,9 @@ class EmailAuthControllerTest {
         assertThat(binding.tvError.isVisible).isTrue()
         assertThat(binding.tvError.text.toString())
             .isEqualTo(themedContext.getString(R.string.account_error_email_credentials))
+
+        binding.etSignInPassword.setText("n")
+        assertThat(binding.tvError.isVisible).isFalse()
     }
 
     @Test
@@ -243,13 +255,18 @@ class EmailAuthControllerTest {
         val binding = inflateBinding()
         val controller = createController(binding, api)
 
-        binding.btnGoToSignUp.performClick()
+        binding.tabSignUp.performClick()
         assertThat(controller.handleBack()).isTrue()
         assertThat(controller.currentStep).isEqualTo(EmailAuthController.Step.SIGN_IN)
         assertThat(controller.handleBack()).isFalse()
 
-        binding.btnGoToSignUp.performClick()
+        binding.tabSignUp.performClick()
         binding.etSignUpEmail.setText("restore@example.com")
+        binding.tabSignIn.performClick()
+        assertThat(controller.currentStep).isEqualTo(EmailAuthController.Step.SIGN_IN)
+        assertThat(binding.etSignInEmail.text?.toString()).isEqualTo("restore@example.com")
+
+        binding.tabSignUp.performClick()
         binding.etSignUpPassword.setText("correct horse garden staple")
         binding.etSignUpPasswordConfirm.setText("correct horse garden staple")
         binding.btnSignUpSubmit.performClick()

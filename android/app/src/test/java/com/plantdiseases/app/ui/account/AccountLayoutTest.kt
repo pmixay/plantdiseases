@@ -91,6 +91,12 @@ class AccountLayoutTest {
         }
         assertThat(root.findViewById<MaterialToolbar>(R.id.toolbar).title.toString())
             .isEqualTo(context.getString(R.string.email_auth_sign_in_title))
+        assertThat(root.findViewById<View>(R.id.email_auth_card)).isNotNull()
+        assertThat(root.findViewById<View>(R.id.auth_mode_tabs).visibility).isEqualTo(View.VISIBLE)
+        assertThat(root.findViewById<TextView>(R.id.tv_tab_sign_in).text.toString())
+            .isEqualTo(context.getString(R.string.email_auth_tab_sign_in))
+        assertThat(root.findViewById<TextView>(R.id.tv_tab_sign_up).text.toString())
+            .isEqualTo(context.getString(R.string.email_auth_tab_sign_up))
         assertThat(root.findViewById<TextView>(R.id.tv_sign_up_password_hint).text.toString())
             .contains("8")
         assertThat(root.findViewById<TextView>(R.id.tv_reset_password_hint).text.toString())
