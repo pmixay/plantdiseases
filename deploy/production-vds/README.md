@@ -87,7 +87,7 @@ The code is ready; nothing below has been done on the host. The variables go in 
    `email_codes` and `email_send_events`). Diff first: the installed files differ from this directory, so merge the
    changes rather than overwriting.
 4. Build the account image from the new release, update `RELEASE_SHA`, then run role provisioning, the migrate service
-   (revision `0013_email_send_events`, then grant convergence from the release checkout) and the account API.
+   (revision `0014_plus_plan`, then grant convergence from the release checkout) and the account API.
 5. Verify: the account API log has no `Email sign-in is off` line, and a sign-up with your own address delivers a code.
    A `202` from the password-reset request alone does not prove delivery.
 6. Re-copy `privacy.html` to the web root.

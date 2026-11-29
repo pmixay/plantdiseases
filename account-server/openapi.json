@@ -468,6 +468,7 @@
           "plan": {
             "enum": [
               "free",
+              "plus",
               "pro"
             ],
             "title": "Plan",

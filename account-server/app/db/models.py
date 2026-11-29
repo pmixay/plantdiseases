@@ -775,7 +775,7 @@ class FeatureUsageReceipt(Base):
             "'plant_identification', 'ai_doctor', 'care_plan')",
             name="feature_allowed",
         ),
-        CheckConstraint("plan IN ('free', 'pro')", name="plan_allowed"),
+        CheckConstraint("plan IN ('free', 'plus', 'pro')", name="plan_allowed"),
         CheckConstraint(
             "length(policy_version) BETWEEN 1 AND 64",
             name="policy_version_length",
@@ -789,7 +789,7 @@ class FeatureUsageReceipt(Base):
             "(allowed AND reason IS NULL AND daily_limit > 0 AND "
             "remaining < daily_limit) OR "
             "(NOT allowed AND remaining = 0 AND "
-            "((reason = 'pro_required' AND plan = 'free' AND daily_limit = 0) OR "
+            "((reason = 'pro_required' AND plan IN ('free', 'plus') AND daily_limit = 0) OR "
             "(reason = 'quota_exhausted' AND daily_limit > 0)))",
             name="decision_consistent",
         ),

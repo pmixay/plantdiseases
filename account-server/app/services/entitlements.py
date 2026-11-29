@@ -6,7 +6,7 @@ import logging
 import re
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
 from typing import Literal
 
@@ -54,12 +54,21 @@ DEFAULT_FREE_LIMITS: Mapping[str, int] = {
     "care_plan": 30,
 }
 DEFAULT_PRO_LIMITS: Mapping[str, int] = {
-    "gamma_analysis": 30,
-    "frontier_analysis": 3,
-    "plant_identification": 3,
-    "ai_doctor": 15,
-    "care_plan": 20,
+    "gamma_analysis": 50,
+    "frontier_analysis": 5,
+    "plant_identification": 10,
+    "ai_doctor": 10,
+    "care_plan": 30,
 }
+# Plus sits between Free and Pro; frontier analysis stays a Pro feature.
+DEFAULT_PLUS_LIMITS: Mapping[str, int] = {
+    "gamma_analysis": 20,
+    "frontier_analysis": 0,
+    "plant_identification": 3,
+    "ai_doctor": 3,
+    "care_plan": 15,
+}
+PLANS = ("free", "plus", "pro")
 ACCESS_STATUSES = frozenset({"trial", "active", "grace"})
 _MAX_GRACE = timedelta(days=7)
 _PROVIDER_CLOCK_SKEW = timedelta(minutes=5)
@@ -78,12 +87,13 @@ class QuotaPolicy:
     version: str
     free: Mapping[str, int]
     pro: Mapping[str, int]
+    plus: Mapping[str, int] = field(default_factory=lambda: dict(DEFAULT_PLUS_LIMITS))
 
     def __post_init__(self) -> None:
         expected = set(FEATURE_ORDER)
         if _POLICY_VERSION.fullmatch(self.version) is None:
             raise ValueError("invalid entitlement quota policy version")
-        for name, limits in (("free", self.free), ("pro", self.pro)):
+        for name, limits in (("free", self.free), ("plus", self.plus), ("pro", self.pro)):
             if set(limits) != expected or any(
                 type(value) is not int or not 0 <= value <= 10_000
                 for value in limits.values()
@@ -96,7 +106,15 @@ class QuotaPolicy:
             version="launch-2026-11-v2",
             free=dict(DEFAULT_FREE_LIMITS),
             pro=dict(DEFAULT_PRO_LIMITS),
+            plus=dict(DEFAULT_PLUS_LIMITS),
         )
+
+    def limits_for(self, plan: str) -> Mapping[str, int]:
+        if plan == "pro":
+            return self.pro
+        if plan == "plus":
+            return self.plus
+        return self.free
 
     @classmethod
     def from_settings(cls, settings) -> QuotaPolicy:
@@ -113,6 +131,13 @@ class QuotaPolicy:
                 zip(
                     FEATURE_ORDER,
                     settings.entitlement_pro_daily_limits,
+                    strict=True,
+                )
+            ),
+            plus=dict(
+                zip(
+                    FEATURE_ORDER,
+                    settings.entitlement_plus_daily_limits,
                     strict=True,
                 )
             ),
@@ -140,6 +165,7 @@ class EntitlementService:
         notification_decoder: RuStoreNotificationDecoder | None,
         allowed_products: tuple[str, ...],
         allow_sandbox: bool,
+        plus_products: tuple[str, ...] = (),
         checkout_enabled: bool | None = None,
         quota_policy: QuotaPolicy | None = None,
         notification_max_attempts: int = 8,
@@ -151,7 +177,10 @@ class EntitlementService:
         self.repository = repository
         self.rustore_client = rustore_client
         self.notification_decoder = notification_decoder
+        if set(plus_products) - set(allowed_products):
+            raise ValueError("Plus products must be among the allowed products")
         self.allowed_products = allowed_products
+        self.plus_products = frozenset(plus_products)
         self.allow_sandbox = allow_sandbox
         self.checkout_enabled = (
             rustore_client is not None and notification_decoder is not None
@@ -315,9 +344,7 @@ class EntitlementService:
                 else []
             )
             plan, _status, _selected = self._access(subscriptions, now=now)
-            daily_limit = (
-                self.quota_policy.pro if plan == "pro" else self.quota_policy.free
-            )[feature]
+            daily_limit = self.quota_policy.limits_for(plan)[feature]
             usage = transaction.scalar(
                 select(FeatureUsage).where(
                     FeatureUsage.account_id == account.id,
@@ -1569,6 +1596,11 @@ class EntitlementService:
             return "pending"
         return subscription.status
 
+    def _plan_for_product(self, product_id: str | None) -> str:
+        """Every allowed product grants Pro unless it is listed as a Plus product."""
+
+        return "plus" if product_id in self.plus_products else "pro"
+
     def _access(
         self,
         subscriptions: list[Subscription],
@@ -1586,8 +1618,19 @@ class EntitlementService:
             if self._effective_status(item, now=now) in ACCESS_STATUSES
         ]
         if granting:
-            selected = max(granting, key=lambda item: _as_utc(item.expires_at))
-            return "pro", self._effective_status(selected, now=now), selected
+            # A Pro purchase outranks a Plus one, so an upgrade takes effect at once.
+            selected = max(
+                granting,
+                key=lambda item: (
+                    self._plan_for_product(item.product_id) == "pro",
+                    _as_utc(item.expires_at),
+                ),
+            )
+            return (
+                self._plan_for_product(selected.product_id),
+                self._effective_status(selected, now=now),
+                selected,
+            )
         pending = [
             item
             for item in eligible
@@ -1619,7 +1662,7 @@ class EntitlementService:
                 )
             )
         }
-        limits = self.quota_policy.pro if plan == "pro" else self.quota_policy.free
+        limits = self.quota_policy.limits_for(plan)
         reset_at = _reset_at(now)
         return {
             "plan": plan,
@@ -1666,7 +1709,9 @@ __all__ = [
     "ACCESS_STATUSES",
     "FEATURE_ORDER",
     "DEFAULT_FREE_LIMITS",
+    "DEFAULT_PLUS_LIMITS",
     "DEFAULT_PRO_LIMITS",
+    "PLANS",
     "EntitlementService",
     "QuotaPolicy",
 ]

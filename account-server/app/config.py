@@ -36,6 +36,10 @@ _DEFAULT_PRO_PRODUCTS = (
     "plantdiseases_pro_monthly",
     "plantdiseases_pro_yearly",
 )
+_DEFAULT_PLUS_PRODUCTS = (
+    "plantdiseases_plus_monthly",
+    "plantdiseases_plus_yearly",
+)
 _ENTITLEMENT_FEATURES = (
     "gamma_analysis",
     "frontier_analysis",
@@ -44,7 +48,9 @@ _ENTITLEMENT_FEATURES = (
     "care_plan",
 )
 _DEFAULT_FREE_DAILY_LIMITS = (15, 5, 30, 15, 30)
-_DEFAULT_PRO_DAILY_LIMITS = (30, 3, 3, 15, 20)
+_DEFAULT_PRO_DAILY_LIMITS = (50, 5, 10, 10, 30)
+# Plus has no frontier analysis: a zero limit answers pro_required.
+_DEFAULT_PLUS_DAILY_LIMITS = (20, 0, 3, 3, 15)
 _DEFAULT_QUOTA_POLICY_VERSION = "launch-2026-11-v2"
 
 
@@ -185,6 +191,7 @@ class Settings:
     rustore_notification_key_file: Path | None = None
     rustore_package_name: str = _RUSTORE_PACKAGE_NAME
     rustore_products: tuple[str, ...] = _DEFAULT_PRO_PRODUCTS
+    rustore_plus_products: tuple[str, ...] = _DEFAULT_PLUS_PRODUCTS
     rustore_allow_sandbox: bool = False
     rustore_notification_key_epoch: str = "legacy-v1"
     rustore_notification_max_attempts: int = 8
@@ -192,6 +199,7 @@ class Settings:
     entitlement_quota_policy_version: str = _DEFAULT_QUOTA_POLICY_VERSION
     entitlement_free_daily_limits: tuple[int, ...] = _DEFAULT_FREE_DAILY_LIMITS
     entitlement_pro_daily_limits: tuple[int, ...] = _DEFAULT_PRO_DAILY_LIMITS
+    entitlement_plus_daily_limits: tuple[int, ...] = _DEFAULT_PLUS_DAILY_LIMITS
     plantnet_budget_enabled: bool = False
     plantnet_budget_policy_version: str | None = None
     plantnet_daily_attempt_limit: int = 0
@@ -343,6 +351,10 @@ class Settings:
                 _csv(source, "RUSTORE_SUBSCRIPTION_PRODUCTS")
                 or _DEFAULT_PRO_PRODUCTS
             ),
+            rustore_plus_products=(
+                _csv(source, "RUSTORE_PLUS_SUBSCRIPTION_PRODUCTS")
+                or _DEFAULT_PLUS_PRODUCTS
+            ),
             rustore_allow_sandbox=_boolean(source, "RUSTORE_ALLOW_SANDBOX"),
             rustore_notification_key_epoch=(
                 source.get("RUSTORE_NOTIFICATION_KEY_EPOCH", "").strip()
@@ -375,6 +387,11 @@ class Settings:
                 source,
                 "ENTITLEMENT_PRO_DAILY_LIMITS",
                 defaults=_DEFAULT_PRO_DAILY_LIMITS,
+            ),
+            entitlement_plus_daily_limits=_daily_limits(
+                source,
+                "ENTITLEMENT_PLUS_DAILY_LIMITS",
+                defaults=_DEFAULT_PLUS_DAILY_LIMITS,
             ),
             plantnet_budget_enabled=_boolean(source, "PLANTNET_BUDGET_ENABLED"),
             plantnet_budget_policy_version=(
@@ -431,6 +448,16 @@ class Settings:
             or any(_RUSTORE_PRODUCT_ID.fullmatch(item) is None for item in self.rustore_products)
         ):
             raise SettingsError("RUSTORE_SUBSCRIPTION_PRODUCTS is invalid")
+        if (
+            not self.rustore_plus_products
+            or len(set(self.rustore_plus_products)) != len(self.rustore_plus_products)
+            or any(
+                _RUSTORE_PRODUCT_ID.fullmatch(item) is None
+                for item in self.rustore_plus_products
+            )
+            or set(self.rustore_plus_products) & set(self.rustore_products)
+        ):
+            raise SettingsError("RUSTORE_PLUS_SUBSCRIPTION_PRODUCTS is invalid")
         if self.rustore_allow_sandbox and self.is_production:
             raise SettingsError("RUSTORE_ALLOW_SANDBOX is forbidden in production")
         if self.plantnet_budget_enabled:
@@ -470,6 +497,8 @@ class Settings:
             raise SettingsError("ENTITLEMENT_FREE_DAILY_LIMITS is incomplete")
         if len(self.entitlement_pro_daily_limits) != len(_ENTITLEMENT_FEATURES):
             raise SettingsError("ENTITLEMENT_PRO_DAILY_LIMITS is incomplete")
+        if len(self.entitlement_plus_daily_limits) != len(_ENTITLEMENT_FEATURES):
+            raise SettingsError("ENTITLEMENT_PLUS_DAILY_LIMITS is incomplete")
         if self.rustore_lifecycle_enabled:
             if _POLICY_VERSION.fullmatch(self.rustore_notification_key_epoch) is None:
                 raise SettingsError("RUSTORE_NOTIFICATION_KEY_EPOCH is invalid")

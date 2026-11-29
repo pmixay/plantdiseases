@@ -17,7 +17,8 @@ x-account-environment: &account-environment
   RUSTORE_CHECKOUT_ENABLED: "false"
   ENTITLEMENT_QUOTA_POLICY_VERSION: launch-2026-11-v2
   ENTITLEMENT_FREE_DAILY_LIMITS: gamma_analysis=15,frontier_analysis=5,plant_identification=30,ai_doctor=15,care_plan=30
-  ENTITLEMENT_PRO_DAILY_LIMITS: gamma_analysis=30,frontier_analysis=3,plant_identification=3,ai_doctor=15,care_plan=20
+  ENTITLEMENT_PRO_DAILY_LIMITS: gamma_analysis=50,frontier_analysis=5,plant_identification=10,ai_doctor=10,care_plan=30
+  ENTITLEMENT_PLUS_DAILY_LIMITS: gamma_analysis=20,frontier_analysis=0,plant_identification=3,ai_doctor=3,care_plan=15
   EMAIL_PASSWORD_AUTH_ENABLED: "true"
   RUSTORE_ALLOW_SANDBOX: "false"
   COMMUNITY_DELETION_URL: http://beta-app-api:8000/api/internal/account-deletions

@@ -163,8 +163,18 @@ file, a separate Base64 AES-256 notification-key file, the fixed package
 Production rejects sandbox validation. Never place either key in Git, an APK,
 an image layer, or an environment variable.
 
-Feature quotas come from exact Free/PRO operator maps and a validated policy
-version that is frozen into every retry-safe decision receipt. The hidden
+There are two paid plans. Every allowlisted product grants Pro
+(`RUSTORE_SUBSCRIPTION_PRODUCTS`) unless it is listed in
+`RUSTORE_PLUS_SUBSCRIPTION_PRODUCTS`, which grants Plus; the two lists may not
+overlap. When an account holds both at once, Pro decides the plan, so an upgrade
+applies immediately.
+
+Feature quotas come from exact Free, Plus and Pro operator maps
+(`ENTITLEMENT_FREE_DAILY_LIMITS`, `ENTITLEMENT_PLUS_DAILY_LIMITS`,
+`ENTITLEMENT_PRO_DAILY_LIMITS`) and a validated policy version that is frozen into
+every retry-safe decision receipt. A zero limit answers `pro_required` (Plus has
+no frontier analysis). The Free map stays as it is until paid plans launch; the
+launch values are set in the environment together with a new policy version. The hidden
 release route refunds an allowed reservation exactly once only when the trusted
 application service proves no cost-bearing work began.
 

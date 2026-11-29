@@ -171,7 +171,7 @@ class EntitlementQuota(StrictResponse):
 
 
 class EntitlementsResponse(StrictResponse):
-    plan: Literal["free", "pro"]
+    plan: Literal["free", "plus", "pro"]
     status: Literal["none", "pending", "trial", "active", "grace", "expired"]
     valid_until: datetime | None
     auto_renewing: bool
@@ -186,7 +186,7 @@ class InternalEntitlementDecision(StrictResponse):
     allowed: bool
     replayed: bool
     released: bool
-    plan: Literal["free", "pro"]
+    plan: Literal["free", "plus", "pro"]
     policy_version: str
     feature: Literal[
         "gamma_analysis",

@@ -30,13 +30,15 @@ x-account-environment: &account-environment
   RUSTORE_NOTIFICATION_KEY_FILE: /run/rustore-secrets/notification-key.b64
   RUSTORE_PACKAGE_NAME: com.plantdiseases.app
   RUSTORE_SUBSCRIPTION_PRODUCTS: plantdiseases_pro_monthly,plantdiseases_pro_yearly
+  RUSTORE_PLUS_SUBSCRIPTION_PRODUCTS: plantdiseases_plus_monthly,plantdiseases_plus_yearly
   RUSTORE_ALLOW_SANDBOX: "${RUSTORE_ALLOW_SANDBOX:-false}"
   RUSTORE_NOTIFICATION_KEY_EPOCH: "${RUSTORE_NOTIFICATION_KEY_EPOCH:-staging-v1}"
   RUSTORE_NOTIFICATION_MAX_ATTEMPTS: "${RUSTORE_NOTIFICATION_MAX_ATTEMPTS:-8}"
   RUSTORE_NOTIFICATION_MAX_AGE_HOURS: "${RUSTORE_NOTIFICATION_MAX_AGE_HOURS:-168}"
   ENTITLEMENT_QUOTA_POLICY_VERSION: "${ENTITLEMENT_QUOTA_POLICY_VERSION:-launch-2026-11-v2}"
   ENTITLEMENT_FREE_DAILY_LIMITS: "${ENTITLEMENT_FREE_DAILY_LIMITS:-gamma_analysis=15,frontier_analysis=5,plant_identification=30,ai_doctor=15,care_plan=30}"
-  ENTITLEMENT_PRO_DAILY_LIMITS: "${ENTITLEMENT_PRO_DAILY_LIMITS:-gamma_analysis=30,frontier_analysis=3,plant_identification=3,ai_doctor=15,care_plan=20}"
+  ENTITLEMENT_PRO_DAILY_LIMITS: "${ENTITLEMENT_PRO_DAILY_LIMITS:-gamma_analysis=50,frontier_analysis=5,plant_identification=10,ai_doctor=10,care_plan=30}"
+  ENTITLEMENT_PLUS_DAILY_LIMITS: "${ENTITLEMENT_PLUS_DAILY_LIMITS:-gamma_analysis=20,frontier_analysis=0,plant_identification=3,ai_doctor=3,care_plan=15}"
   COMMUNITY_DELETION_URL: http://beta-app-api:8000/api/internal/account-deletions
   CORS_ORIGINS: ""
 

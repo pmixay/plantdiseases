@@ -28,7 +28,7 @@ PRODUCTION_COMPOSE = (
     REPOSITORY_ROOT / "deploy" / "production-vds" / "compose.production.yml"
 )
 
-ACCOUNT_SCHEMA_HEAD = "0013_email_send_events"
+ACCOUNT_SCHEMA_HEAD = "0014_plus_plan"
 ACCOUNT_TABLES = {
     "account_consents",
     "account_deletion_jobs",

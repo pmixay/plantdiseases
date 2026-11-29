@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import NullPool
 
-SCHEMA_HEAD = "0013_email_send_events"
+SCHEMA_HEAD = "0014_plus_plan"
 APPLICATION_TABLES = (
     "account_consents",
     "account_deletion_jobs",
