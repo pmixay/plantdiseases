@@ -1407,6 +1407,8 @@
 <string name="plan_pro_benefit_priority">Ваши вопросы выше всех в ленте сообщества</string>
 <string name="plan_price_soon">Цена скоро появится</string>
 <string name="plan_payments_soon">Оплата пока не открыта. Тарифы скоро можно будет купить здесь.</string>
+<string name="plan_plus_benefit_doctor_quality">Более умные ответы ИИ-врача растений</string>
+<string name="plan_pro_benefit_doctor_quality">Самый мощный ИИ-врач растений, с планом лечения по шагам</string>
 <string name="plan_benefit_future">Новые возможности по мере появления</string>
 <string name="plan_pro_title">Pro</string>
 <string name="plan_pro_tagline">Для коллекционеров и растений, которым нужна настоящая помощь</string>
