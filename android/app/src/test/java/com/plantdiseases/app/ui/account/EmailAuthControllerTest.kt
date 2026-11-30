@@ -339,6 +339,7 @@ class EmailAuthControllerTest {
         assertThat(api.addEmailCalls).isEqualTo(0)
         assertThat(controller.currentStep).isEqualTo(EmailAuthController.Step.ADD_EMAIL)
         assertThat(binding.etAddEmail.text?.toString()).isEqualTo("yandex-user@example.com")
+        assertThat(binding.etAddPassword.text?.toString()).isEqualTo("correct horse garden staple")
     }
 
     private fun inflateBinding(): ActivityEmailAuthBinding =

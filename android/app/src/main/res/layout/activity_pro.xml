@@ -103,58 +103,6 @@
 
 
             <LinearLayout
-                android:id="@+id/plan_tabs"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/space_md"
-                android:background="@drawable/bg_pill_track"
-                android:orientation="horizontal"
-                android:padding="4dp">
-                <TextView
-                    android:id="@+id/tab_free"
-                    android:layout_width="0dp"
-                    android:layout_height="44dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_pill_segment"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:fontFamily="sans-serif-medium"
-                    android:gravity="center"
-                    android:text="@string/plan_free_title"
-                    android:textColor="@color/on_surface"
-                    android:textSize="@dimen/text_body_sm"
-                    android:textStyle="bold" />
-                <TextView
-                    android:id="@+id/tab_plus"
-                    android:layout_width="0dp"
-                    android:layout_height="44dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_pill_segment"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:fontFamily="sans-serif-medium"
-                    android:gravity="center"
-                    android:text="@string/plan_plus_title"
-                    android:textColor="@color/on_surface"
-                    android:textSize="@dimen/text_body_sm"
-                    android:textStyle="bold" />
-                <TextView
-                    android:id="@+id/tab_pro"
-                    android:layout_width="0dp"
-                    android:layout_height="44dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_pill_segment"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:fontFamily="sans-serif-medium"
-                    android:gravity="center"
-                    android:text="@string/plan_pro_title"
-                    android:textColor="@color/on_surface"
-                    android:textSize="@dimen/text_body_sm"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <LinearLayout
                 android:id="@+id/toggle_period"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

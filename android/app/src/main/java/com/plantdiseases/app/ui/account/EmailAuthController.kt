@@ -65,6 +65,9 @@ internal class EmailAuthController(
         CodeMode.SIGN_UP
     }
     private var pendingEmail: String = ""
+
+    /** Email and password typed before the confirmation hop. Memory only, never saved. */
+    private var heldAddEmail: Pair<String, String>? = null
     private var pendingSignupToken: String? = null
     private var codeExpiresMinutes: Int = DEFAULT_CODE_EXPIRY_MINUTES
     private var loading: Boolean = false
@@ -509,10 +512,17 @@ internal class EmailAuthController(
             if (askForConfirmation == null) {
                 showBannerError(R.string.email_auth_error_reauth_expired)
             } else {
+                // The fields were just cleared; keep what was typed in memory
+                // only, for the confirmation hop, so the user does not retype it.
+                heldAddEmail = email to password
                 askForConfirmation()
             }
             return
         }
+        sendAddEmail(email, password, token)
+    }
+
+    private fun sendAddEmail(email: String, password: String, token: String) {
         runRequest(EmailAuthFlowAction.ADD_EMAIL) {
             // A confirmation is good for one attempt: whatever the outcome, the
             // next press asks for a fresh one.
@@ -530,13 +540,25 @@ internal class EmailAuthController(
 
     /** The host's answer to [onReauthNeeded]: a fresh token, or null when it was cancelled. */
     fun onReauthResult(token: String?) {
+        val held = heldAddEmail
+        heldAddEmail = null
         if (currentStep != Step.ADD_EMAIL) return
         if (token.isNullOrBlank()) {
+            // Put the password back so a second try is one press away.
+            held?.let { (_, password) ->
+                binding.etAddPassword.setText(password)
+                binding.etAddPasswordConfirm.setText(password)
+            }
             showBannerError(R.string.email_auth_error_reauth_cancelled)
             return
         }
-        addEmailReauthToken = token
-        submitAddEmail()
+        if (held == null) {
+            // The form was recreated while confirming: keep the token, the user
+            // retypes the password and the next press goes straight through.
+            addEmailReauthToken = token
+            return
+        }
+        sendAddEmail(held.first, held.second, token)
     }
 
     private fun runRequest(

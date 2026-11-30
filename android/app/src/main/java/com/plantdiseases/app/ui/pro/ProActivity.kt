@@ -67,10 +67,7 @@ class ProActivity : AppCompatActivity() {
     /** The billing period the plan cards show; yearly is the default offer. */
     private var yearly = true
 
-    /** One swipeable plan: its pill tab and its card. */
-    private class PlanPage(val tab: View, val card: View)
-
-    private lateinit var pages: List<PlanPage>
+    private lateinit var planCards: List<View>
     private var touchingPlans = false
     private var plansPlaced = false
     private val snapToPage = Runnable { snapToNearestPlan() }
@@ -141,19 +138,13 @@ class ProActivity : AppCompatActivity() {
 
     /**
      * The plans sit in a row you swipe sideways: each card snaps to the centre
-     * with its neighbour peeking in, and a pill tab above follows (and jumps to)
-     * the card in view. Cards the account already holds drop out of the row.
+     * with its neighbour peeking in. Cards the account already holds drop out of
+     * the row.
      */
     private fun setUpPlanPager() {
-        pages = listOf(
-            PlanPage(binding.tabFree, binding.cardFree),
-            PlanPage(binding.tabPlus, binding.cardPlus),
-            PlanPage(binding.tabPro, binding.cardPro),
-        )
-        pages.forEach { page -> page.tab.setOnClickListener { scrollToPage(page) } }
+        planCards = listOf(binding.cardFree, binding.cardPlus, binding.cardPro)
         val scroller = binding.planScroller
         scroller.setOnScrollChangeListener { _, _, _, _, _ ->
-            selectNearestTab()
             scroller.removeCallbacks(snapToPage)
             if (!touchingPlans) scroller.postDelayed(snapToPage, SNAP_DELAY_MS)
         }
@@ -173,24 +164,22 @@ class ProActivity : AppCompatActivity() {
         }
     }
 
-    private fun visiblePages(): List<PlanPage> = pages.filter { it.card.isVisible }
+    private fun visibleCards(): List<View> = planCards.filter { it.isVisible }
 
     /** Sizes the cards so one fills most of the width and the next peeks in. */
     private fun layoutPlanPager() {
         val width = binding.planScroller.width
-        val shown = visiblePages()
-        binding.planTabs.isVisible = shown.size > 1
+        val shown = visibleCards()
         binding.planScroller.isVisible = shown.isNotEmpty()
-        pages.forEach { it.tab.isVisible = it.card.isVisible }
         if (width <= 0 || shown.isEmpty()) return
         val margin = resources.getDimensionPixelSize(R.dimen.space_xs)
         val cardWidth = if (shown.size == 1) width - 2 * margin else (width * CARD_WIDTH_SHARE).toInt()
         var changed = false
-        shown.forEach { page ->
-            val params = page.card.layoutParams as LinearLayout.LayoutParams
+        shown.forEach { card ->
+            val params = card.layoutParams as LinearLayout.LayoutParams
             if (params.width != cardWidth) {
                 params.width = cardWidth
-                page.card.layoutParams = params
+                card.layoutParams = params
                 changed = true
             }
         }
@@ -198,37 +187,21 @@ class ProActivity : AppCompatActivity() {
         binding.planRow.setPadding(side.coerceAtLeast(0), 0, side.coerceAtLeast(0), 0)
         if (!plansPlaced) {
             plansPlaced = true
-            fun showFirstPlan() {
-                binding.planScroller.scrollTo(pageTarget(shown.first()), 0)
-                selectNearestTab()
-            }
+            fun showFirstPlan() = binding.planScroller.scrollTo(pageTarget(shown.first()), 0)
             if (changed) binding.planRow.doOnNextLayout { showFirstPlan() } else showFirstPlan()
-        } else {
-            selectNearestTab()
         }
     }
 
-    private fun pageTarget(page: PlanPage): Int {
+    private fun pageTarget(card: View): Int {
         val width = binding.planScroller.width
         val max = (binding.planRow.width - width).coerceAtLeast(0)
-        return (page.card.left + page.card.width / 2 - width / 2).coerceIn(0, max)
-    }
-
-    private fun nearestPage(): PlanPage? =
-        visiblePages().minByOrNull { abs(pageTarget(it) - binding.planScroller.scrollX) }
-
-    private fun selectNearestTab() {
-        val nearest = nearestPage()
-        pages.forEach { it.tab.isSelected = it === nearest }
-    }
-
-    private fun scrollToPage(page: PlanPage) {
-        binding.planScroller.smoothScrollTo(pageTarget(page), 0)
+        return (card.left + card.width / 2 - width / 2).coerceIn(0, max)
     }
 
     private fun snapToNearestPlan() {
-        val nearest = nearestPage() ?: return
-        if (abs(pageTarget(nearest) - binding.planScroller.scrollX) > SNAP_SLOP_PX) scrollToPage(nearest)
+        val scroller = binding.planScroller
+        val target = visibleCards().map(::pageTarget).minByOrNull { abs(it - scroller.scrollX) } ?: return
+        if (abs(target - scroller.scrollX) > SNAP_SLOP_PX) scroller.smoothScrollTo(target, 0)
     }
 
     private fun productFor(tier: SubscriptionTier): String =
