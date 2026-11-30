@@ -6,7 +6,7 @@ import logging
 import re
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
 from typing import Literal
 
@@ -36,6 +36,7 @@ from app.db.models import (
 )
 from app.db.repository import AccountRepository
 from app.services.accounts import CurrentAccount
+from app.services.plan_grants import PLAN_RANK, active_plan_grant, stronger_plan
 
 logger = logging.getLogger("plantdiseases.account.billing")
 
@@ -46,6 +47,7 @@ FEATURE_ORDER = (
     "ai_doctor",
     "care_plan",
 )
+# Same values as production; Free stays above the guest allowance.
 DEFAULT_FREE_LIMITS: Mapping[str, int] = {
     "gamma_analysis": 15,
     "frontier_analysis": 5,
@@ -53,13 +55,22 @@ DEFAULT_FREE_LIMITS: Mapping[str, int] = {
     "ai_doctor": 15,
     "care_plan": 30,
 }
-DEFAULT_PRO_LIMITS: Mapping[str, int] = {
+# Plus is twice Free; Pro is twice Plus.
+DEFAULT_PLUS_LIMITS: Mapping[str, int] = {
     "gamma_analysis": 30,
-    "frontier_analysis": 3,
-    "plant_identification": 3,
-    "ai_doctor": 15,
-    "care_plan": 20,
+    "frontier_analysis": 10,
+    "plant_identification": 60,
+    "ai_doctor": 30,
+    "care_plan": 60,
 }
+DEFAULT_PRO_LIMITS: Mapping[str, int] = {
+    "gamma_analysis": 60,
+    "frontier_analysis": 20,
+    "plant_identification": 120,
+    "ai_doctor": 60,
+    "care_plan": 120,
+}
+PLANS = ("free", "plus", "pro")
 ACCESS_STATUSES = frozenset({"trial", "active", "grace"})
 _MAX_GRACE = timedelta(days=7)
 _PROVIDER_CLOCK_SKEW = timedelta(minutes=5)
@@ -78,12 +89,13 @@ class QuotaPolicy:
     version: str
     free: Mapping[str, int]
     pro: Mapping[str, int]
+    plus: Mapping[str, int] = field(default_factory=lambda: dict(DEFAULT_PLUS_LIMITS))
 
     def __post_init__(self) -> None:
         expected = set(FEATURE_ORDER)
         if _POLICY_VERSION.fullmatch(self.version) is None:
             raise ValueError("invalid entitlement quota policy version")
-        for name, limits in (("free", self.free), ("pro", self.pro)):
+        for name, limits in (("free", self.free), ("plus", self.plus), ("pro", self.pro)):
             if set(limits) != expected or any(
                 type(value) is not int or not 0 <= value <= 10_000
                 for value in limits.values()
@@ -93,10 +105,18 @@ class QuotaPolicy:
     @classmethod
     def default(cls) -> QuotaPolicy:
         return cls(
-            version="launch-2026-11-v2",
+            version="launch-2026-11-v3",
             free=dict(DEFAULT_FREE_LIMITS),
             pro=dict(DEFAULT_PRO_LIMITS),
+            plus=dict(DEFAULT_PLUS_LIMITS),
         )
+
+    def limits_for(self, plan: str) -> Mapping[str, int]:
+        if plan == "pro":
+            return self.pro
+        if plan == "plus":
+            return self.plus
+        return self.free
 
     @classmethod
     def from_settings(cls, settings) -> QuotaPolicy:
@@ -113,6 +133,13 @@ class QuotaPolicy:
                 zip(
                     FEATURE_ORDER,
                     settings.entitlement_pro_daily_limits,
+                    strict=True,
+                )
+            ),
+            plus=dict(
+                zip(
+                    FEATURE_ORDER,
+                    settings.entitlement_plus_daily_limits,
                     strict=True,
                 )
             ),
@@ -140,6 +167,7 @@ class EntitlementService:
         notification_decoder: RuStoreNotificationDecoder | None,
         allowed_products: tuple[str, ...],
         allow_sandbox: bool,
+        plus_products: tuple[str, ...] = (),
         checkout_enabled: bool | None = None,
         quota_policy: QuotaPolicy | None = None,
         notification_max_attempts: int = 8,
@@ -151,7 +179,10 @@ class EntitlementService:
         self.repository = repository
         self.rustore_client = rustore_client
         self.notification_decoder = notification_decoder
+        if set(plus_products) - set(allowed_products):
+            raise ValueError("Plus products must be among the allowed products")
         self.allowed_products = allowed_products
+        self.plus_products = frozenset(plus_products)
         self.allow_sandbox = allow_sandbox
         self.checkout_enabled = (
             rustore_client is not None and notification_decoder is not None
@@ -206,6 +237,53 @@ class EntitlementService:
                 subscriptions=subscriptions,
                 now=now,
             )
+
+    @staticmethod
+    def _account_subscriptions(transaction, account_id: uuid.UUID) -> list[Subscription]:
+        customer = transaction.scalar(
+            select(BillingCustomer).where(BillingCustomer.account_id == account_id)
+        )
+        if customer is None:
+            return []
+        return list(
+            transaction.scalars(
+                select(Subscription).where(Subscription.billing_customer_id == customer.id)
+            )
+        )
+
+    def plan_for(self, account_id: uuid.UUID) -> str:
+        """The plan an account holds right now: ``free``, ``plus`` or ``pro``.
+
+        The stronger of the RuStore purchases and a staff grant. Read-only and
+        cheap, for callers that only rank by plan (the app API's Community
+        boost). Any failure reads as ``free``: a ranking hint must never break
+        a sign-in check.
+        """
+
+        try:
+            now = self.clock()
+            with self.repository.transaction() as transaction:
+                subscriptions = self._account_subscriptions(transaction, account_id)
+                grant = active_plan_grant(transaction, account_id, now=now)
+                return stronger_plan(
+                    self._access(subscriptions, now=now)[0],
+                    grant.plan if grant is not None else None,
+                )
+        except Exception:  # noqa: BLE001 - a hint, never a failure
+            logger.warning("Plan lookup failed; treating the account as free")
+            return "free"
+
+    def paid_access(self, account_id: uuid.UUID) -> tuple[str, str, datetime | None]:
+        """Plan, status and expiry from RuStore purchases alone (no staff grant).
+
+        For the staff panel, which shows where a member's plan comes from.
+        """
+
+        now = self.clock()
+        with self.repository.transaction() as transaction:
+            subscriptions = self._account_subscriptions(transaction, account_id)
+            plan, status, selected = self._access(subscriptions, now=now)
+            return plan, status, (_as_utc(selected.expires_at) if selected is not None else None)
 
     def verify_purchase(
         self,
@@ -315,9 +393,10 @@ class EntitlementService:
                 else []
             )
             plan, _status, _selected = self._access(subscriptions, now=now)
-            daily_limit = (
-                self.quota_policy.pro if plan == "pro" else self.quota_policy.free
-            )[feature]
+            # A staff grant counts like a purchase; the stronger plan decides.
+            grant = active_plan_grant(transaction, account.id, now=now)
+            plan = stronger_plan(plan, grant.plan if grant is not None else None)
+            daily_limit = self.quota_policy.limits_for(plan)[feature]
             usage = transaction.scalar(
                 select(FeatureUsage).where(
                     FeatureUsage.account_id == account.id,
@@ -1569,6 +1648,11 @@ class EntitlementService:
             return "pending"
         return subscription.status
 
+    def _plan_for_product(self, product_id: str | None) -> str:
+        """Every allowed product grants Pro unless it is listed as a Plus product."""
+
+        return "plus" if product_id in self.plus_products else "pro"
+
     def _access(
         self,
         subscriptions: list[Subscription],
@@ -1586,8 +1670,19 @@ class EntitlementService:
             if self._effective_status(item, now=now) in ACCESS_STATUSES
         ]
         if granting:
-            selected = max(granting, key=lambda item: _as_utc(item.expires_at))
-            return "pro", self._effective_status(selected, now=now), selected
+            # A Pro purchase outranks a Plus one, so an upgrade takes effect at once.
+            selected = max(
+                granting,
+                key=lambda item: (
+                    self._plan_for_product(item.product_id) == "pro",
+                    _as_utc(item.expires_at),
+                ),
+            )
+            return (
+                self._plan_for_product(selected.product_id),
+                self._effective_status(selected, now=now),
+                selected,
+            )
         pending = [
             item
             for item in eligible
@@ -1609,6 +1704,16 @@ class EntitlementService:
         now: datetime,
     ) -> dict:
         plan, status_value, selected = self._access(subscriptions, now=now)
+        valid_until = _as_utc(selected.expires_at) if selected is not None else None
+        auto_renewing = selected.auto_renewing if selected is not None else False
+        grant = active_plan_grant(transaction, account.id, now=now)
+        if grant is not None and PLAN_RANK[grant.plan] > PLAN_RANK[plan]:
+            # A staff grant above the purchased plan: active until it ends,
+            # never renewing. An equal or weaker grant leaves the purchase shown.
+            plan = grant.plan
+            status_value = "active"
+            valid_until = _as_utc(grant.expires_at)
+            auto_renewing = False
         usage_date = now.date()
         usage_by_feature = {
             row.feature: row.used
@@ -1619,15 +1724,13 @@ class EntitlementService:
                 )
             )
         }
-        limits = self.quota_policy.pro if plan == "pro" else self.quota_policy.free
+        limits = self.quota_policy.limits_for(plan)
         reset_at = _reset_at(now)
         return {
             "plan": plan,
             "status": status_value,
-            "valid_until": (
-                _as_utc(selected.expires_at) if selected is not None else None
-            ),
-            "auto_renewing": selected.auto_renewing if selected is not None else False,
+            "valid_until": valid_until,
+            "auto_renewing": auto_renewing,
             "billing_available": self.billing_available,
             "billing_external_id": customer.external_account_id,
             "products": list(self.allowed_products) if self.billing_available else [],
@@ -1666,7 +1769,9 @@ __all__ = [
     "ACCESS_STATUSES",
     "FEATURE_ORDER",
     "DEFAULT_FREE_LIMITS",
+    "DEFAULT_PLUS_LIMITS",
     "DEFAULT_PRO_LIMITS",
+    "PLANS",
     "EntitlementService",
     "QuotaPolicy",
 ]

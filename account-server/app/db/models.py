@@ -103,7 +103,7 @@ class AccountIdentity(Base):
 
 
 class PasswordCredential(Base):
-    """A password login method with no recoverable email address."""
+    """A password login method: keyed lookup, hash and encrypted address."""
 
     __tablename__ = "password_credentials"
     __table_args__ = (
@@ -121,6 +121,9 @@ class PasswordCredential(Base):
     )
     email_fingerprint: Mapped[bytes] = mapped_column(LargeBinary(32), nullable=False)
     password_hash: Mapped[str] = mapped_column(String(512), nullable=False)
+    # NULL only on rows from before revision 0012 and after a deletion request.
+    email_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary(512))
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     password_changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -225,8 +228,73 @@ class PendingPasswordCredential(Base):
     )
     email_fingerprint: Mapped[bytes] = mapped_column(LargeBinary(32), nullable=False, index=True)
     password_hash: Mapped[str] = mapped_column(String(512), nullable=False)
+    email_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary(512))
+    # Set once the mailed code is entered; sign-up cannot complete before.
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class EmailCode(Base):
+    """One mailed single-use code. Only a keyed digest of the code is stored."""
+
+    __tablename__ = "email_codes"
+    __table_args__ = (
+        CheckConstraint("purpose IN ('signup', 'reset', 'add')", name="purpose_allowed"),
+        CheckConstraint("length(email_fingerprint) = 32", name="email_fingerprint_sha256"),
+        CheckConstraint("length(code_mac) = 32", name="code_mac_sha256"),
+        CheckConstraint("attempts >= 0", name="attempts_nonnegative"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    purpose: Mapped[str] = mapped_column(String(8), nullable=False)
+    email_fingerprint: Mapped[bytes] = mapped_column(LargeBinary(32), nullable=False, index=True)
+    code_mac: Mapped[bytes] = mapped_column(LargeBinary(32), nullable=False)
+    pending_signup_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("pending_signups.id", ondelete="CASCADE"), index=True
+    )
+    account_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), index=True
+    )
+    session_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("sessions.id", ondelete="CASCADE")
+    )
+    # Only for purpose 'add': the credential waiting for its code.
+    password_hash: Mapped[str | None] = mapped_column(String(512))
+    email_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary(512))
+    attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class EmailSendEvent(Base):
+    """Keyed fingerprints and timestamps for persistent email send limits."""
+
+    __tablename__ = "email_send_events"
+    __table_args__ = (
+        CheckConstraint("length(ip_fingerprint) = 32", name="ip_fingerprint_sha256"),
+        CheckConstraint(
+            "length(address_fingerprint) = 32", name="address_fingerprint_sha256"
+        ),
+        Index("ix_email_send_events_ip_created", "ip_fingerprint", "created_at"),
+        Index(
+            "ix_email_send_events_address_created",
+            "address_fingerprint",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    ip_fingerprint: Mapped[bytes] = mapped_column(LargeBinary(32), nullable=False)
+    address_fingerprint: Mapped[bytes] = mapped_column(LargeBinary(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
     )
 
 
@@ -289,7 +357,8 @@ class ReauthChallenge(Base):
         CheckConstraint("length(token_hash) = 32", name="token_hash_sha256"),
         CheckConstraint("provider IN ('yandex', 'vk', 'email')", name="provider_allowed"),
         CheckConstraint(
-            "scope IN ('deletion', 'link_yandex', 'link_vk')", name="scope_allowed"
+            "scope IN ('deletion', 'link_yandex', 'link_vk', 'link_email')",
+            name="scope_allowed",
         ),
     )
 
@@ -706,7 +775,7 @@ class FeatureUsageReceipt(Base):
             "'plant_identification', 'ai_doctor', 'care_plan')",
             name="feature_allowed",
         ),
-        CheckConstraint("plan IN ('free', 'pro')", name="plan_allowed"),
+        CheckConstraint("plan IN ('free', 'plus', 'pro')", name="plan_allowed"),
         CheckConstraint(
             "length(policy_version) BETWEEN 1 AND 64",
             name="policy_version_length",
@@ -720,7 +789,7 @@ class FeatureUsageReceipt(Base):
             "(allowed AND reason IS NULL AND daily_limit > 0 AND "
             "remaining < daily_limit) OR "
             "(NOT allowed AND remaining = 0 AND "
-            "((reason = 'pro_required' AND plan = 'free' AND daily_limit = 0) OR "
+            "((reason = 'pro_required' AND plan IN ('free', 'plus') AND daily_limit = 0) OR "
             "(reason = 'quota_exhausted' AND daily_limit > 0)))",
             name="decision_consistent",
         ),
@@ -925,6 +994,47 @@ class CommunityReward(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class PlanGrant(Base):
+    """A Plus or Pro plan an admin gave an account by hand, for a set time.
+
+    Kept apart from ``subscriptions`` on purpose: that table mirrors RuStore
+    purchases and is rewritten by verification, callbacks and the reconcile
+    job, none of which ever reads this one. At most one row per account has
+    ``revoked_at`` unset; a new grant for the same account closes the old row
+    first, so the table doubles as the grant history. A grant counts while
+    ``granted_at <= now < expires_at`` and it is not revoked; expiry needs no
+    job. ``note`` is the admin's reason, staff-only.
+    """
+
+    __tablename__ = "plan_grants"
+    __table_args__ = (
+        CheckConstraint("plan IN ('plus', 'pro')", name="plan_allowed"),
+        CheckConstraint("granted_at < expires_at", name="expiry_order"),
+        CheckConstraint("length(note) BETWEEN 1 AND 500", name="note_length"),
+        CheckConstraint(
+            "revoke_note IS NULL OR length(revoke_note) BETWEEN 1 AND 500",
+            name="revoke_note_length",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False
+    )
+    plan: Mapped[str] = mapped_column(String(8), nullable=False)
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    note: Mapped[str] = mapped_column(String(500), nullable=False)
+    granted_by_account_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("accounts.id", ondelete="SET NULL")
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_by_account_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("accounts.id", ondelete="SET NULL")
+    )
+    revoke_note: Mapped[str | None] = mapped_column(String(500))
+
+
 class AccountSecurityEvent(Base):
     __tablename__ = "account_security_events"
     __table_args__ = (
@@ -953,6 +1063,8 @@ class AccountSecurityEvent(Base):
 
 Index("ix_identity_account_id", AccountIdentity.account_id)
 Index("ix_community_roles_account", CommunityRole.account_id, CommunityRole.revoked_at)
+Index("ix_plan_grants_account", PlanGrant.account_id, PlanGrant.revoked_at)
+Index("ix_plan_grants_expires_at", PlanGrant.expires_at)
 Index("ix_sessions_absolute_expires_at", Session.absolute_expires_at)
 Index("ix_deletion_jobs_state_next_attempt", AccountDeletionJob.state, AccountDeletionJob.next_attempt_at)
 Index("ix_nickname_jobs_state_next_attempt", AccountNicknameJob.state, AccountNicknameJob.next_attempt_at)

@@ -121,8 +121,28 @@ class EntitlementPolicyTest {
         assertEquals(5, snapshot.quotas.getValue("gamma_analysis").dailyLimit)
     }
 
-    private fun pro(status: String, validUntil: String?) = EntitlementSnapshot(
-        plan = "pro",
+    @Test
+    fun `plus unlocks the lunar calendar but is not pro`() {
+        val plus = EntitlementState.Ready(pro("active", "2026-08-27T10:00:00Z", plan = "plus"))
+        assertEquals(SubscriptionTier.PLUS, EntitlementPolicy.tier(plus, now))
+        assertTrue(EntitlementPolicy.allows(plus, ProFeature.LUNAR_FULL_CALENDAR, now))
+        assertTrue(EntitlementPolicy.isActivePaid(plus, now))
+        assertFalse(EntitlementPolicy.isActivePro(plus, now))
+    }
+
+    @Test
+    fun `tiers order and unknown plans fail closed to free`() {
+        assertTrue(SubscriptionTier.PRO.includes(SubscriptionTier.PLUS))
+        assertFalse(SubscriptionTier.PLUS.includes(SubscriptionTier.PRO))
+        assertEquals(SubscriptionTier.FREE, SubscriptionTier.fromPlan("gold"))
+        assertEquals(SubscriptionTier.PLUS, SubscriptionTier.fromPlan(" Plus "))
+        val expiredPlus = EntitlementState.Ready(pro("active", "2026-08-25T10:00:00Z", plan = "plus"))
+        assertEquals(SubscriptionTier.FREE, EntitlementPolicy.tier(expiredPlus, now))
+        assertFalse(EntitlementPolicy.allows(expiredPlus, ProFeature.LUNAR_FULL_CALENDAR, now))
+    }
+
+    private fun pro(status: String, validUntil: String?, plan: String = "pro") = EntitlementSnapshot(
+        plan = plan,
         status = status,
         validUntil = validUntil,
         autoRenewing = true,

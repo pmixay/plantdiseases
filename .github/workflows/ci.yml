@@ -369,6 +369,37 @@ jobs:
       - name: Install server + account + dev dependencies
         run: pip install --disable-pip-version-check -r requirements-dev.txt
 
+      # The staff panel (server/admin_web, React) ships as a built bundle that
+      # is committed to server/admin_panel, so the server image and the deploy
+      # need no Node. Rebuild it here and fail when the committed bundle is not
+      # what the source builds: a source change without a rebuild, or a
+      # hand-edited bundle. Versions are pinned exactly and `npm ci` installs
+      # the lockfile, so the build is reproducible.
+      - name: Set up Node (staff panel)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: server/admin_web/package-lock.json
+
+      - name: Install staff panel dependencies
+        working-directory: server/admin_web
+        run: npm ci --no-audit --no-fund
+
+      - name: Type check staff panel (tsc)
+        working-directory: server/admin_web
+        run: npm run typecheck
+
+      - name: Build staff panel
+        working-directory: server/admin_web
+        run: npm run build
+
+      - name: Committed staff panel bundle is up to date
+        working-directory: .
+        run: |
+          git add --intent-to-add -- server/admin_panel
+          git diff --exit-code -- server/admin_panel
+
       - name: Lint (ruff)
         run: ruff check . ../account-server
 

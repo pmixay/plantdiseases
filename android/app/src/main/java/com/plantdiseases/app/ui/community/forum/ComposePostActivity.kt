@@ -42,7 +42,8 @@ import javax.inject.Inject
  * your posts, or a tip. Up to four photos. A scan attached from the result
  * screen uploads the exact analysed photo so the post can show the AI verdict.
  * While typing a title, solved questions that look similar are suggested.
- * Training consent is a separate switch and starts off.
+ * There is no training-consent switch: a post's photos are always offered for
+ * model training, as the note under the form and the privacy policy say.
  */
 @AndroidEntryPoint
 class ComposePostActivity : AppCompatActivity() {

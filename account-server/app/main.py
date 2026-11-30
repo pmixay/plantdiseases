@@ -21,6 +21,7 @@ from app.billing.rustore import build_rustore_client
 from app.config import Settings
 from app.db.database import Database, DatabaseHandle
 from app.db.repository import AccountRepository
+from app.mail import MailQueue, build_mailer
 from app.providers.base import ProviderAdapter, ProviderName
 from app.providers.registry import build_provider_registry
 from app.security.internal import load_internal_service_token
@@ -28,7 +29,9 @@ from app.service_factory import build_account_service
 from app.services.accounts import AccountService
 from app.services.community_roles import CommunityRoleService
 from app.services.entitlements import EntitlementService, QuotaPolicy
-from app.services.vendor_budgets import VendorBudgetService
+from app.services.ops_summary import OpsSummaryService
+from app.services.plan_grants import PlanGrantService
+from app.services.vendor_budgets import PlantNetBudgetPolicy, VendorBudgetService
 
 logger = logging.getLogger("plantdiseases.account")
 _MAINTENANCE_INTERVAL_SECONDS = 60
@@ -43,6 +46,8 @@ def create_app(
     entitlement_service: EntitlementService | None = None,
     vendor_budget_service: VendorBudgetService | None = None,
     community_role_service: CommunityRoleService | None = None,
+    ops_summary_service: OpsSummaryService | None = None,
+    plan_grant_service: PlanGrantService | None = None,
 ) -> FastAPI:
     config = settings or Settings.from_env()
     internal_service_token = load_internal_service_token(config)
@@ -50,15 +55,21 @@ def create_app(
     if not provider_registry or not set(provider_registry).issubset({"yandex", "vk"}):
         raise ValueError("At least one supported provider adapter is required")
     database_handle = database or Database(config.database_url)
+    mail_queue: MailQueue | None = None
     domain_service = account_service
     domain_entitlement_service = entitlement_service
     domain_vendor_budget_service = vendor_budget_service
     if domain_service is None and hasattr(database_handle, "session_factory"):
+        if config.email_password_auth_enabled:
+            # None when mail is not usable: the email routes then answer 503.
+            mailer = build_mailer(config)
+            mail_queue = MailQueue(mailer) if mailer is not None else None
         domain_service = build_account_service(
             config,
             database_handle=database_handle,
             providers=provider_registry,
             internal_service_token=internal_service_token,
+            mail_sender=mail_queue.send if mail_queue is not None else None,
         )
     if domain_entitlement_service is None and hasattr(
         database_handle, "session_factory"
@@ -67,7 +78,8 @@ def create_app(
             repository=AccountRepository(database_handle.session_factory),
             rustore_client=build_rustore_client(config),
             notification_decoder=build_notification_decoder(config),
-            allowed_products=config.rustore_products,
+            allowed_products=config.rustore_products + config.rustore_plus_products,
+            plus_products=config.rustore_plus_products,
             allow_sandbox=config.rustore_allow_sandbox,
             checkout_enabled=config.rustore_checkout_enabled,
             quota_policy=QuotaPolicy.from_settings(config),
@@ -90,6 +102,39 @@ def create_app(
     ):
         domain_community_role_service = CommunityRoleService(
             repository=AccountRepository(database_handle.session_factory),
+        )
+
+    # Plans an admin grants by hand; quotas read them through the entitlements.
+    domain_plan_grant_service = plan_grant_service
+    if domain_plan_grant_service is None and hasattr(
+        database_handle, "session_factory"
+    ):
+        domain_plan_grant_service = PlanGrantService(
+            repository=AccountRepository(database_handle.session_factory),
+            entitlements=domain_entitlement_service,
+        )
+
+    # Read-only aggregates for the staff panel, behind the service token.
+    domain_ops_summary_service = ops_summary_service
+    if domain_ops_summary_service is None and hasattr(
+        database_handle, "session_factory"
+    ):
+        domain_ops_summary_service = OpsSummaryService(
+            repository=AccountRepository(database_handle.session_factory),
+            quota_policy=(
+                domain_entitlement_service.quota_policy
+                if domain_entitlement_service is not None
+                else QuotaPolicy.from_settings(config)
+            ),
+            plantnet_policy=(
+                domain_vendor_budget_service.policy
+                if domain_vendor_budget_service is not None
+                else PlantNetBudgetPolicy.from_settings(config)
+            ),
+            billing_enabled=bool(
+                domain_entitlement_service is not None
+                and domain_entitlement_service.billing_available
+            ),
         )
 
     @asynccontextmanager
@@ -143,6 +188,8 @@ def create_app(
             if maintenance_task is not None:
                 maintenance_stop.set()
                 await maintenance_task
+            if mail_queue is not None:
+                await asyncio.to_thread(mail_queue.close)
             database_handle.close()
 
     application = FastAPI(
@@ -160,6 +207,8 @@ def create_app(
     application.state.entitlement_service = domain_entitlement_service
     application.state.vendor_budget_service = domain_vendor_budget_service
     application.state.community_role_service = domain_community_role_service
+    application.state.ops_summary_service = domain_ops_summary_service
+    application.state.plan_grant_service = domain_plan_grant_service
     application.state.internal_service_token = internal_service_token
 
     if config.cors_origins:
@@ -253,11 +302,23 @@ def create_app(
                 and domain_service.notification_sink is not None
                 else "disabled"
             ),
+            # Configuration only: no SMTP connection is made here. "unavailable"
+            # means email sign-in is switched on but the mail settings were
+            # rejected at startup (``build_mailer`` returned nothing).
+            "mail_delivery": _mail_delivery_state(config, domain_service),
         }
 
     application.include_router(account_router)
 
     return application
+
+
+def _mail_delivery_state(config: Settings, service: AccountService | None) -> str:
+    if not config.email_password_auth_enabled:
+        return "disabled"
+    if service is not None and getattr(service, "mail_available", False):
+        return "configured"
+    return "unavailable"
 
 
 def __getattr__(name: str):

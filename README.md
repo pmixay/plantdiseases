@@ -26,15 +26,15 @@ a care plan you can follow.
 | | |
 |---|---|
 | 📷 **Diagnose from a photo** | 9-class verdict with calibrated confidence, top-3 alternatives and a conformal prediction set. A blur gate and an out-of-distribution gate refuse shots the model shouldn't judge. |
-| 📴 **Works offline** | Pick the on-device **Aqua** model on the scan screen: a MobileNetV3-Small TFLite file, downloaded once from your server and cached. No network at scan time. |
+| 📴 **Works offline** | With no connection the app switches to the on-device **Aqua** model by itself: a MobileNetV3-Small TFLite file, downloaded once from your server and cached. No network at scan time. |
 | 🩺 **No photo? Describe it** | Symptom triage diagnoses from a checklist when the camera or the ML pipeline can't be used. |
 | 🌍 **Bilingual care plans** | Every diagnosis ships in English and Russian: description, treatment checklist, prevention, watering / feeding / humidity schedule, red flags. |
 | 🪴 **Personal garden** | Plants grouped into rooms, scan history per plant, a month-grid care calendar, treatment plans, watering and feeding reminders, a lunar calendar, side-by-side photo comparison and a health trend. |
-| 🤖 **AI plant doctor** | Opt-in chat scoped to your scan's diagnosis (OpenRouter). |
+| 🤖 **AI plant doctor** | Opt-in chat scoped to your scan's diagnosis (any OpenAI-compatible backend; codex-lb in production). |
 | 🔎 **Species ID** | PlantNet identification fills in what the plant *is*, because that changes what you'd call the problem. |
 | 👥 **Community** | Opt-in shared scans on a map and nearby feed, plus a forum where growers answer each other. Anonymous: no account, no login. |
 
-Every optional integration (PlantNet, OpenRouter) degrades to a clear
+Every optional integration (PlantNet, the LLM backend) degrades to a clear
 "not configured" state instead of failing.
 
 ---
@@ -96,7 +96,12 @@ at runtime the manifest-bound `classes.json` is the source of truth.
 |---|---|---|
 | `aqua` | MobileNetV3-Small distilled from `gamma` → TFLite float32 | **On the phone, offline.** Blur gate and `not_a_plant` head; no calibrated OOD overlay. |
 | **`gamma`** | frozen DINOv2 ViT-S/14 + LoRA + MLP head → ONNX | **Server default.** Full pipeline above. |
-| `frontier` | frozen DINOv2 ViT-B/14 + LoRA + MLP head | Server, off by default (`FRONTIER_ENABLED`, wants a GPU). The app shows it as unavailable until enabled. |
+| `frontier` | frozen DINOv2 ViT-B/14 + LoRA + MLP head | Server, off by default (`FRONTIER_ENABLED`, wants a GPU). Offered as a re-check of uncertain results; the button stays disabled until it is enabled. |
+
+The app picks the tier itself, with no picker: Aqua when it is offline, Gamma otherwise.
+An uncertain Gamma result (low confidence, a two-class conformal set, "uncertain
+healthy", an inconclusive rejection) gets a "Check with the larger model" button
+that re-runs the photo on `frontier` and replaces the result.
 
 An unknown family falls back to the default; an unavailable one answers `available:false`
 rather than erroring. Training happens only in the Colab notebook
@@ -159,8 +164,9 @@ arguments are required. Local mock development explicitly sets `ACCOUNT_REAL_OAU
 
 Release signing, FCM push, and TLS are covered in
 [`DEPLOYMENT.md`](DEPLOYMENT.md).
-Production loads the optional species-ID and AI Doctor integrations from
-`PLANTNET_API_KEY_FILE` and `OPENROUTER_API_KEY_FILE`; without them, the server
+Production loads the optional species-ID integration from
+`PLANTNET_API_KEY_FILE`, and points the AI features at an OpenAI-compatible
+backend with `LLM_BASE_URL` (plus `LLM_API_KEY_FILE`); without them, the server
 runs normally and reports the corresponding feature as unavailable.
 Direct keys require an explicit `ENVIRONMENT=test` or
 `ENVIRONMENT=development`; an unset, staging, or production environment fails
@@ -182,9 +188,8 @@ authoritative list.
 |---|---|---|
 | `GET`  | `/api/health`              | Liveness + uptime + class count |
 | `GET`  | `/api/capabilities`        | Per-family availability (aqua / gamma / frontier) **plus** consolidated server version, model architecture, and bilingual class metadata (this folds in the former `/api/version` & `/api/classes`) |
-| `GET`  | `/api/metrics`             | JSON counters (requests, errors, latency) |
-| `GET`  | `/api/metrics/prometheus`  | Prometheus text exposition (v0.0.4) |
 | `POST` | `/api/telemetry/errors` | Consent-gated, errors-only technical reports |
+| `POST` | `/api/usage/daily` | Anonymous once-a-day usage report: counts only, no identifier; the server keeps daily totals and never the IP (`docs/USAGE_METRICS.md`) |
 
 **Diagnosis**
 
@@ -218,14 +223,18 @@ authoritative list.
 | `POST` | `/api/community/view` | Record a view of a shared scan |
 | `GET` · `DELETE` | `/api/community/safety/blocks[/{block_id}]` | List or remove caller-owned blocks by opaque ID (blocks are made on forum posts and answers) |
 | `GET`  | `/api/community/thumb/{filename}` | Community scan thumbnail |
-| `GET`  | `/api/community/feed` · `/api/community/search` · `/api/community/spaces` | Forum feed (`all` / `needs_help` / `solved` / `mine`, hot/new/top), RU+EN search with "search with my scan" filters, curated spaces |
+| `GET`  | `/api/community/feed` · `/api/community/search` · `/api/community/spaces` | Forum feed (`all` / `needs_help` / `solved` / `mine` / `following`, hot/new/top), RU+EN search with "search with my scan" filters, curated spaces |
+| `GET` · `POST` | `/api/community/spaces/following` · `/api/community/spaces/{slug}/follow` | The spaces I follow; follow or unfollow one (account required) |
 | `GET` · `POST` · `PATCH` · `DELETE` | `/api/community/posts[/{post_id}]` | Forum posts (question, scan with the server's verdict, recovery update, tip) with threaded answers |
 | `POST` | `/api/community/posts/{id}/like` · `/answers` · `/accept` · `/api/community/answers/{id}/reaction` | Like a post; answer with steps, diagnosis tag and photos; accept; like or mark an answer not helpful |
 | `POST` · `GET` | `/api/community/media[/{media_id}]` | Upload a re-encoded forum photo (optionally bound to an analysis token); serve it while its post is visible |
 | `PUT` · `DELETE` | `/api/community/me/avatar` | Publish (re-encoded square JPEG, ≤ 512 px) or withdraw my Community profile photo; opt-in in the app, account required |
 | `GET`  | `/api/community/avatars/{author_token}` | A member's public profile photo (404 when none); authors in the feed and threads carry `avatar_version`, sent back as `?v=` to cache-bust |
 | `GET`  | `/api/community/helpers/{author_token}` · `/api/community/me/achievements` | Level, achievements and helper stats (own view adds the achievement discount) |
-| `*`    | `/api/community/admin/…` · `/api/community/moderation/…` | Staff tools (queue, remove/restore, lock, sanctions, appeals, roles, audit) and members' notices and appeals |
+| `*`    | `/api/community/admin/…` · `/api/community/moderation/…` | Staff tools (queue with optional AI pre-moderation verdicts, remove/restore, lock, sanctions, appeals, roles, audit) and members' notices and appeals |
+| `GET`  | `/admin/` | Desktop staff panel (moderation, plus status, errors, limits and training data for admins) over the staff routes; Yandex ID sign-in in the browser (`DEPLOYMENT.md` §5.1) |
+| `GET`  | `/api/admin/status` · `/api/admin/errors/…` | Admin-only operations: service status and client error reports (not public; `DEPLOYMENT.md` §7) |
+| `GET`  | `/api/admin/usage` · `scans` · `diseases` · `geo` · `community` | Admin-only anonymous usage statistics from daily totals (not public; `docs/USAGE_METRICS.md` §6) |
 
 Response shapes and validation rules are documented inline in
 [`server/main.py`](server/main.py).
@@ -245,10 +254,10 @@ plantdiseases/
 │   ├── pipeline.py         Two-stage pipeline + blur/OOD gates
 │   ├── detector.py         Stage 1 — YOLOv8n
 │   ├── classifier.py       Stage 2 — frozen DINOv2 ViT-S/14 + head
-│   ├── ai_services.py      OpenRouter transport, caches, shared prompt prefix
+│   ├── ai_services.py      OpenAI-compatible chat transport, caches, shared prompt prefix
 │   ├── plantnet.py         PlantNet species identification
 │   ├── plant_doctor.py     AI Plant Doctor chat sessions
-│   ├── species_ai.py       Species common diseases + species profile (OpenRouter)
+│   ├── species_ai.py       Species common diseases + species profile (LLM)
 │   ├── care_plan.py        Rules-based care plan + optional LLM polish
 │   ├── training_store.py   Consent-gated, de-identified training samples + feedback receipts
 │   ├── account_auth.py     Verifies account tokens; account_entitlements.py consumes daily quotas

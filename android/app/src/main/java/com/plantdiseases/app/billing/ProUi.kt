@@ -1,15 +1,21 @@
 package com.plantdiseases.app.billing
 
 /**
- * PRO is not offered yet. While [ENABLED] is false no screen, badge, dialog or
- * text mentions it and nothing in the app is locked behind it. The billing and
- * entitlement code underneath stays in place for a later release; flipping
- * this switch is what brings its entry points back.
+ * Plus and Pro are on screen: the plans, the locked lunar calendar and the
+ * limit dialogs offer them. They cannot be bought yet. While [PAYMENTS_OPEN]
+ * is false the cards still show RuStore's own prices (read from its catalog,
+ * never hardcoded) but no payment sheet opens: a guest who taps a plan is asked
+ * to sign in, a member is told payments are not open yet. Flip
+ * [PAYMENTS_OPEN] once RuStore billing is live on the account service.
+ * [ENABLED] false hides all of it again.
  */
 object ProUi {
-    const val ENABLED = false
+    const val ENABLED = true
 
-    /** The gate as screens apply it: every feature is open until PRO is offered. */
+    /** Whether a plan can actually be bought: the pay sheet and restoring purchases. */
+    const val PAYMENTS_OPEN = false
+
+    /** The gate as screens apply it: every feature is open until plans are offered. */
     fun allows(
         state: EntitlementState,
         feature: ProFeature,

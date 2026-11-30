@@ -8,6 +8,9 @@ import com.plantdiseases.app.data.repository.NotificationRepository
 import com.plantdiseases.app.util.LocaleHelper
 import com.plantdiseases.app.util.PrivacyConsentPrefs
 import com.plantdiseases.app.util.ThemeHelper
+import com.plantdiseases.app.util.usage.AppStartCounter
+import com.plantdiseases.app.util.usage.AppStartTracker
+import com.plantdiseases.app.util.usage.UsageReporter
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +42,9 @@ class PlantDiseasesApp : Application() {
 
     @Inject
     lateinit var privacyConsentPrefs: PrivacyConsentPrefs
+
+    @Inject
+    lateinit var usageReporter: UsageReporter
 
     /**
      * Application-scoped CoroutineScope for fire-and-forget work that
@@ -169,6 +175,7 @@ class PlantDiseasesApp : Application() {
         com.plantdiseases.app.util.ResponseCache.init(this)
         purgeLegacyCommunityIdentity()
         setupTelemetry()
+        trackAppStarts()
         if (BuildConfig.ACCOUNT_UI_ENABLED) {
             appScope.launch {
                 authRepository.restore()
@@ -191,6 +198,20 @@ class PlantDiseasesApp : Application() {
         // provider doesn't run under Robolectric). Scheduling is kicked off
         // from MainActivity instead — the same on-demand pattern ReminderManager
         // uses.
+    }
+
+    /**
+     * Count app starts for the anonymous daily usage report: the first visible
+     * activity of the process and a return to the foreground after 30 minutes
+     * in the background. Only the in-memory counter runs on the main thread;
+     * the stored counts and the WorkManager enqueue (which must not happen
+     * here in onCreate) run later on [appScope], after an activity started.
+     */
+    private fun trackAppStarts() {
+        val counter = AppStartCounter {
+            appScope.launch { runCatching { usageReporter.onAppStart() } }
+        }
+        registerActivityLifecycleCallbacks(AppStartTracker(counter))
     }
 
     private fun initializeVkId() {

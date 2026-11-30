@@ -20,7 +20,19 @@ x-account-environment: &account-environment
   AUTH_PROVIDER_MODE: remote
   YANDEX_CLIENT_ID: ${YANDEX_CLIENT_ID:?Set the Yandex client id}
   VKID_CLIENT_ID: ""
-  EMAIL_PASSWORD_AUTH_ENABLED: "false"
+  # Email sign-in needs both the switch and complete mail settings. Without
+  # usable mail settings its routes answer 503 and everything else works.
+  EMAIL_PASSWORD_AUTH_ENABLED: ${EMAIL_PASSWORD_AUTH_ENABLED:-false}
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_FROM: ${SMTP_FROM:-}
+  SMTP_PASSWORD_FILE: ${SMTP_PASSWORD_FILE:-}
+  EMAIL_CODE_IP_HOURLY_LIMIT: ${EMAIL_CODE_IP_HOURLY_LIMIT:-10}
+  EMAIL_CODE_IP_DAILY_LIMIT: ${EMAIL_CODE_IP_DAILY_LIMIT:-30}
+  EMAIL_CODE_ADDRESS_15M_LIMIT: ${EMAIL_CODE_ADDRESS_15M_LIMIT:-3}
+  EMAIL_CODE_ADDRESS_DAILY_LIMIT: ${EMAIL_CODE_ADDRESS_DAILY_LIMIT:-5}
+  EMAIL_CODE_GLOBAL_DAILY_LIMIT: ${EMAIL_CODE_GLOBAL_DAILY_LIMIT:-200}
   PROVIDER_HTTP_TIMEOUT_SECONDS: "5"
   ACCOUNT_ROOT_PATH: /id
   ACCOUNT_ISSUER: https://${PROD_PUBLIC_HOST:?Set the public host}/id
@@ -38,20 +50,24 @@ x-account-environment: &account-environment
   RUSTORE_NOTIFICATION_KEY_FILE: /run/rustore-secrets/notification-key.b64
   RUSTORE_PACKAGE_NAME: com.plantdiseases.app
   RUSTORE_SUBSCRIPTION_PRODUCTS: plantdiseases_pro_monthly,plantdiseases_pro_yearly
+  RUSTORE_PLUS_SUBSCRIPTION_PRODUCTS: plantdiseases_plus_monthly,plantdiseases_plus_yearly
   RUSTORE_ALLOW_SANDBOX: "false"
   RUSTORE_NOTIFICATION_KEY_EPOCH: production-v1
   RUSTORE_NOTIFICATION_MAX_ATTEMPTS: "8"
   RUSTORE_NOTIFICATION_MAX_AGE_HOURS: "168"
-  ENTITLEMENT_QUOTA_POLICY_VERSION: launch-2026-11-v2
+  ENTITLEMENT_QUOTA_POLICY_VERSION: launch-2026-11-v3
   ENTITLEMENT_FREE_DAILY_LIMITS: gamma_analysis=15,frontier_analysis=5,plant_identification=30,ai_doctor=15,care_plan=30
-  ENTITLEMENT_PRO_DAILY_LIMITS: gamma_analysis=30,frontier_analysis=3,plant_identification=3,ai_doctor=15,care_plan=20
-  # PlantNet stays denied until the owner approves a cohort budget (disabled = every
-  # uncached PlantNet call is refused by the account-side budget authority).
-  PLANTNET_BUDGET_ENABLED: "false"
-  PLANTNET_BUDGET_POLICY_VERSION: launch-hold-v1
-  PLANTNET_DAILY_ATTEMPT_LIMIT: "0"
-  PLANTNET_ATTEMPT_COST_MICROS: "0"
-  PLANTNET_DAILY_COST_LIMIT_MICROS: "0"
+  ENTITLEMENT_PRO_DAILY_LIMITS: gamma_analysis=60,frontier_analysis=20,plant_identification=120,ai_doctor=60,care_plan=120
+  ENTITLEMENT_PLUS_DAILY_LIMITS: gamma_analysis=30,frontier_analysis=10,plant_identification=60,ai_doctor=30,care_plan=60
+  # PlantNet is on (owner decision, 2026-11-29). The shared daily ceiling is the
+  # PlantNet free tier's 500 identifications; cost is counted as one unit per
+  # attempt, so the attempt limit is the binding cap. Raise both together for a
+  # paid plan.
+  PLANTNET_BUDGET_ENABLED: "true"
+  PLANTNET_BUDGET_POLICY_VERSION: launch-2026-11-v1
+  PLANTNET_DAILY_ATTEMPT_LIMIT: "500"
+  PLANTNET_ATTEMPT_COST_MICROS: "1"
+  PLANTNET_DAILY_COST_LIMIT_MICROS: "500"
   COMMUNITY_DELETION_URL: http://prod-app-api:8000/api/internal/account-deletions
   CORS_ORIGINS: ""
 
@@ -189,6 +205,7 @@ services:
         source: ${PROD_RUSTORE_SECRETS_DIR:?Set the account-owned RuStore secret directory}
         target: /run/rustore-secrets
         read_only: true
+      - ${PROD_MAIL_SECRETS_DIR:-/etc/pd-account-prod/mail-secrets}:/run/mail-secrets:ro
     ports:
       - name: account-api
         target: 8000
@@ -232,9 +249,14 @@ services:
       APP_ROOT_PATH: ""
       POPULAR_WARM_ENABLED: "false"
       FRONTIER_ENABLED: "false"
-      TRAINING_CAPTURE_ENABLED: "false"
+      # Consented, de-identified scan photos for retraining (server/training_store.py;
+      # privacy policy: unreviewed scans kept 90 days, volume capped). Staging keeps
+      # this off; production records, like the error reports below.
+      TRAINING_CAPTURE_ENABLED: "true"
       TRAINING_CONSENT_VERSION: model-improvement-v1
-      TELEMETRY_ENABLED: "false"
+      # Consented, minimized error reports (server/telemetry.py: enums, app version
+      # and day only, no IP or IP hash). Staging keeps this off; production records.
+      TELEMETRY_ENABLED: "true"
       TELEMETRY_CONSENT_VERSION: telemetry-errors-v1
       ACCOUNT_API_BASE_URL: http://prod-account-api:8000/
       ACCOUNT_ISSUER: https://${PROD_PUBLIC_HOST:?Set the public host}/id
@@ -256,8 +278,18 @@ services:
       PLANT_PHOTO_CACHE_DIR: /data/app-cache/plant-photos
       AI_CACHE_DIR: /data/app-cache/ai
       # Credentials are mode-0400 files owned by the app uid; never environment values.
-      PLANTNET_API_KEY_FILE: ""
-      OPENROUTER_API_KEY_FILE: ${PROD_OPENROUTER_KEY_FILE:-}
+      # PlantNet key file (e.g. /run/app-secrets/plantnet.key, from PROD_APP_SECRETS_DIR);
+      # blank keeps species identification off.
+      PLANTNET_API_KEY_FILE: ${PROD_PLANTNET_KEY_FILE:-}
+      # OpenAI-compatible chat backend for the AI features (a codex-lb gateway).
+      # Blank base URL leaves them off; the key file sits in /run/app-secrets.
+      LLM_BASE_URL: ${PROD_LLM_BASE_URL:-}
+      LLM_API_KEY_FILE: ${PROD_LLM_KEY_FILE:-}
+      # Plus and Pro members get a stronger AI Plant Doctor (own model, more
+      # reasoning, longer answers). A model the gateway refuses falls back to
+      # LLM_MODEL for that turn, so a wrong id degrades, it does not go dark.
+      CHAT_MODEL_PLUS: ${PROD_CHAT_MODEL_PLUS:-gpt-6.2-terra}
+      CHAT_MODEL_PRO: ${PROD_CHAT_MODEL_PRO:-gpt-6.2-sol}
       CORS_ORIGINS: ""
       TRUSTED_PROXIES: ${PROD_TRUSTED_PROXIES:?Set the exact trusted Docker proxy peer IPs}
       RATE_LIMIT_RPS: "25"

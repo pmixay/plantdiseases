@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Plus: a pine. Three drooping tiers with curved hems, one trunk. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="56dp"
+    android:height="56dp"
+    android:viewportWidth="56"
+    android:viewportHeight="56">
+    <path
+        android:fillColor="#99F6E4"
+        android:pathData="M14,48 C14,46.5 20,45.5 28,45.5 C36,45.5 42,46.5 42,48 C42,49.5 36,50.5 28,50.5 C20,50.5 14,49.5 14,48 Z" />
+    <path
+        android:fillColor="#78350F"
+        android:pathData="M26,40 L30,40 L30,48 L26,48 Z" />
+    <path
+        android:fillColor="#0F766E"
+        android:pathData="M28,22 C32,27 37,32 42.5,40.5 Q35.5,43 28,40 Q20.5,43 13.5,40.5 C19,32 24,27 28,22 Z" />
+    <path
+        android:fillColor="#0D9488"
+        android:pathData="M28,14 C32,19 36,24 39.5,30.5 Q34,32.5 28,30 Q22,32.5 16.5,30.5 C20,24 24,19 28,14 Z" />
+    <path
+        android:fillColor="#14B8A6"
+        android:pathData="M28,6 C30.5,10 33,14.5 35.5,20.5 Q31.8,22 28,20 Q24.2,22 20.5,20.5 C23,14.5 25.5,10 28,6 Z" />
+</vector>

@@ -5,7 +5,6 @@ import android.content.DialogInterface
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.view.inputmethod.EditorInfo
 import android.view.View
 import android.widget.TextView
 import android.widget.Toast
@@ -56,7 +55,6 @@ import com.yandex.authsdk.YandexAuthResult
 import com.yandex.authsdk.YandexAuthSdk
 import java.io.File
 import java.io.IOException
-import java.net.IDN
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -99,6 +97,11 @@ class AccountActivity : AppCompatActivity() {
     private val onboardingEntry: Boolean
         get() = intent.getBooleanExtra(EXTRA_ONBOARDING_ENTRY, false)
 
+    /** Opened only to confirm the user for "Add email" and hand the token back. */
+    private val reauthForEmail: Boolean
+        get() = intent.getBooleanExtra(EXTRA_LINK_EMAIL_REAUTH, false)
+    private var emailReauthStarted = false
+
     private val yandexLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { activityResult ->
@@ -114,6 +117,14 @@ class AccountActivity : AppCompatActivity() {
         ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
         if (uri != null) openAvatarEditor(uri)
+    }
+
+    private val emailAuthLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == RESULT_OK && authRepository.state.value is AuthState.Authenticated) {
+            loadPrivateProfile()
+        }
     }
 
     private val avatarCropLauncher = registerForActivityResult(CropContract()) { result ->
@@ -164,9 +175,14 @@ class AccountActivity : AppCompatActivity() {
         if (interruptedTargetExchange) {
             Toast.makeText(this, R.string.account_link_restart_required, Toast.LENGTH_LONG).show()
         }
+        // Restored after a recreation: the provider result that follows is
+        // handled by the restored flow, so the confirmation must not start twice.
+        emailReauthStarted = savedInstanceState != null
+        if (reauthForEmail) binding.root.visibility = View.INVISIBLE
         binding.tvSyntheticNotice.isVisible = BuildConfig.SYNTHETIC_AUTH_ENABLED
         binding.toolbar.isVisible = !onboardingEntry
         configureSignInProviders()
+        binding.btnLinkEmail.isVisible = BuildConfig.EMAIL_PASSWORD_AUTH_ENABLED
         binding.btnLinkYandex.isVisible = isProviderAvailable(AuthProvider.YANDEX)
         binding.btnLinkVk.isVisible = isProviderAvailable(AuthProvider.VK)
         binding.toolbar.setNavigationOnClickListener { handleBack() }
@@ -179,20 +195,7 @@ class AccountActivity : AppCompatActivity() {
 
         binding.btnYandex.setOnClickListener { beginSignIn(AuthProvider.YANDEX) }
         binding.btnVk.setOnClickListener { beginSignIn(AuthProvider.VK) }
-        binding.btnEmailSignIn.setOnClickListener {
-            beginEmailAuthentication(EmailAuthenticationAction.SIGN_IN)
-        }
-        binding.btnEmailCreate.setOnClickListener {
-            beginEmailAuthentication(EmailAuthenticationAction.REGISTER)
-        }
-        binding.etPassword.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_DONE) {
-                beginEmailAuthentication(EmailAuthenticationAction.SIGN_IN)
-                true
-            } else {
-                false
-            }
-        }
+        binding.btnEmailSignIn.setOnClickListener { beginEmailSignIn() }
         binding.btnCompleteNickname.setOnClickListener { completeNickname() }
         binding.btnCancelNickname.setOnClickListener {
             lifecycleScope.launch {
@@ -209,6 +212,7 @@ class AccountActivity : AppCompatActivity() {
             }
         }
         binding.btnSaveNickname.setOnClickListener { changeNickname() }
+        binding.btnLinkEmail.setOnClickListener { beginAddEmail() }
         binding.btnLinkYandex.setOnClickListener { beginLink(AuthProvider.YANDEX) }
         binding.btnLinkVk.setOnClickListener { beginLink(AuthProvider.VK) }
         binding.btnLogout.setOnClickListener { logout() }
@@ -234,7 +238,6 @@ class AccountActivity : AppCompatActivity() {
         val guestVisible = state is AuthState.Guest ||
             (state is AuthState.Unavailable && state.lastAuthenticated == null)
         binding.guestGroup.isVisible = guestVisible
-        if (!guestVisible) binding.etPassword.text?.clear()
         binding.btnLater.isVisible = onboardingEntry && guestVisible
         binding.tvHeroSubtitle.isVisible = guestVisible
         binding.nicknameGroup.isVisible = state is AuthState.ProfileRequired
@@ -280,6 +283,7 @@ class AccountActivity : AppCompatActivity() {
         binding.nicknameLayout.helperText = null
         binding.etNickname.isEnabled = false
         binding.sessionsContainer.removeAllViews()
+        binding.btnLinkEmail.isEnabled = false
         binding.btnLinkYandex.isEnabled = false
         binding.btnLinkVk.isEnabled = false
         binding.btnSaveNickname.isEnabled = false
@@ -319,6 +323,10 @@ class AccountActivity : AppCompatActivity() {
             }
             if (currentSessionId() != expectedSessionId) return@launch
             privateProfile = profile
+            if (reauthForEmail && !emailReauthStarted) {
+                emailReauthStarted = true
+                beginLink(AuthProvider.EMAIL)
+            }
             val providerLabel = when (profile.primaryProvider.provider) {
                 AuthProvider.YANDEX.wireName -> getString(R.string.account_provider_yandex)
                 AuthProvider.VK.wireName -> getString(R.string.account_provider_vk)
@@ -344,12 +352,16 @@ class AccountActivity : AppCompatActivity() {
                         else -> provider
                     }
                 }
+            binding.btnLinkEmail.isVisible =
+                BuildConfig.EMAIL_PASSWORD_AUTH_ENABLED &&
+                "email" !in linked
             binding.btnLinkYandex.isVisible =
                 isProviderAvailable(AuthProvider.YANDEX) &&
                 "yandex" !in linked
             binding.btnLinkVk.isVisible =
                 isProviderAvailable(AuthProvider.VK) &&
                 "vk" !in linked
+            binding.btnLinkEmail.isEnabled = binding.btnLinkEmail.isVisible
             binding.btnLinkYandex.isEnabled = binding.btnLinkYandex.isVisible
             binding.btnLinkVk.isEnabled = binding.btnLinkVk.isVisible
             binding.btnDeleteAccount.isEnabled = true
@@ -424,6 +436,12 @@ class AccountActivity : AppCompatActivity() {
         }
     }
 
+    /** The email form opens straight away; the confirmation comes when the user continues. */
+    private fun beginAddEmail() {
+        if (!BuildConfig.EMAIL_PASSWORD_AUTH_ENABLED) return
+        emailAuthLauncher.launch(EmailAuthActivity.addEmailIntent(this))
+    }
+
     private fun beginLink(target: AuthProvider) {
         linkTarget = target
         chooseReauthProvider(OAuthAction.REAUTH_LINK)
@@ -433,61 +451,20 @@ class AccountActivity : AppCompatActivity() {
         withAccountDisclosure { launchOAuth(provider, OAuthAction.SIGN_IN) }
     }
 
-    private fun beginEmailAuthentication(action: EmailAuthenticationAction) {
+    private fun beginEmailSignIn() {
         if (!BuildConfig.EMAIL_PASSWORD_AUTH_ENABLED) return
-        // Do not capture the password in a dialog callback. The actual submit
-        // reads and clears it only after the disclosure has been acknowledged.
-        withAccountDisclosure { submitEmailAuthentication(action) }
+        withAccountDisclosure {
+            emailAuthLauncher.launch(EmailAuthActivity.signInIntent(this))
+        }
     }
 
     private fun withAccountDisclosure(continueSignIn: () -> Unit) =
         withAccountDisclosure(this, accountDisclosurePrefs, continueSignIn)
 
-    private fun submitEmailAuthentication(action: EmailAuthenticationAction) {
-        val email = binding.etEmail.text?.toString()?.trim().orEmpty()
-        val password = binding.etPassword.text?.toString().orEmpty()
-        // Password EditText state is neither saved nor retained after a submit,
-        // including locally rejected attempts.
-        binding.etPassword.text?.clear()
-        binding.emailLayout.error = null
-        binding.passwordLayout.error = null
-        when (validateEmailCredential(email, password)) {
-            EmailCredentialIssue.INVALID_EMAIL -> {
-                binding.emailLayout.error = getString(R.string.account_email_invalid)
-                binding.etEmail.requestFocus()
-                return
-            }
-            EmailCredentialIssue.INVALID_PASSWORD_LENGTH -> {
-                binding.passwordLayout.error = getString(R.string.account_password_invalid)
-                binding.etPassword.requestFocus()
-                return
-            }
-            null -> Unit
-        }
-        lifecycleScope.launch {
-            setLoading(true)
-            try {
-                when (action) {
-                    EmailAuthenticationAction.SIGN_IN ->
-                        authRepository.signInWithEmail(email, password)
-                    EmailAuthenticationAction.REGISTER ->
-                        authRepository.registerWithEmail(email, password)
-                }
-                com.plantdiseases.app.push.PushManager.registerIfEnabled(this@AccountActivity)
-            } catch (failure: CancellationException) {
-                throw failure
-            } catch (failure: Exception) {
-                showEmailAuthenticationError(failure, action)
-            } finally {
-                setLoading(false)
-            }
-        }
-    }
-
-    /** The auto-renewal note only applies once subscriptions are offered. */
+    /** The auto-renewal note only applies once subscriptions can be bought. */
     private fun deletionWarning(): CharSequence {
         val warning = getString(R.string.account_delete_warning)
-        if (!ProUi.ENABLED) return warning
+        if (!ProUi.PAYMENTS_OPEN) return warning
         return warning + " " + getString(R.string.account_delete_subscription_note)
     }
 
@@ -516,8 +493,14 @@ class AccountActivity : AppCompatActivity() {
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.account_choose_reauth_provider)
             .setItems(labels) { _, index -> beginReauthentication(providers[index], action) }
-            .setNegativeButton(android.R.string.cancel) { _, _ -> resetOAuthFlow() }
-            .setOnCancelListener { resetOAuthFlow() }
+            .setNegativeButton(android.R.string.cancel) { _, _ ->
+                resetOAuthFlow()
+                abandonEmailReauth()
+            }
+            .setOnCancelListener {
+                resetOAuthFlow()
+                abandonEmailReauth()
+            }
             .show()
     }
 
@@ -681,8 +664,17 @@ class AccountActivity : AppCompatActivity() {
                             token,
                             "link_${target.wireName}",
                         ).onSuccess { reauth ->
-                            linkReauthToken = reauth.reauthToken
-                            launchOAuth(target, OAuthAction.LINK_TARGET)
+                            if (target == AuthProvider.EMAIL) {
+                                resetOAuthFlow()
+                                setResult(
+                                    RESULT_OK,
+                                    Intent().putExtra(EXTRA_REAUTH_TOKEN, reauth.reauthToken),
+                                )
+                                finish()
+                            } else {
+                                linkReauthToken = reauth.reauthToken
+                                launchOAuth(target, OAuthAction.LINK_TARGET)
+                            }
                         }.onFailure(::showError)
                     }
                     OAuthAction.LINK_TARGET -> {
@@ -725,22 +717,32 @@ class AccountActivity : AppCompatActivity() {
     private fun providerCancelled() {
         resetOAuthFlow()
         Toast.makeText(this, R.string.account_oauth_cancelled, Toast.LENGTH_SHORT).show()
+        abandonEmailReauth()
     }
 
     private fun providerFailed() {
         resetOAuthFlow()
         showError(null)
+        abandonEmailReauth()
     }
 
     private fun resetBrokenOAuthFlow() {
         resetOAuthFlow()
         showError(null)
+        abandonEmailReauth()
     }
 
     private fun resetOAuthFlow() {
         linkTarget = null
         linkReauthToken = null
         oauthAction = OAuthAction.SIGN_IN
+    }
+
+    /** Back to the email form with nothing confirmed, when this screen was only a confirmation step. */
+    private fun abandonEmailReauth() {
+        if (!reauthForEmail) return
+        setResult(RESULT_CANCELED)
+        finish()
     }
 
     private fun getOrCreateYandexSdk(): YandexAuthSdk? {
@@ -981,12 +983,14 @@ class AccountActivity : AppCompatActivity() {
             // into a clickable control: re-apply provider visibility and state.
             configureSignInProviders()
             if (privateProfile == null) {
+                binding.btnLinkEmail.isEnabled = false
                 binding.btnLinkYandex.isEnabled = false
                 binding.btnLinkVk.isEnabled = false
                 binding.btnSaveNickname.isEnabled = false
                 binding.btnDeleteAccount.isEnabled = false
                 binding.avatarPicker.isEnabled = false
             } else {
+                binding.btnLinkEmail.isEnabled = binding.btnLinkEmail.isVisible
                 binding.avatarPicker.isEnabled = true
                 applyProfileNicknameEditingPolicy()
             }
@@ -1011,9 +1015,8 @@ class AccountActivity : AppCompatActivity() {
     private fun configureSignInProviders() {
         val yandexAvailable = isProviderAvailable(AuthProvider.YANDEX)
         val vkAvailable = isProviderAvailable(AuthProvider.VK)
-        binding.emailAuthGroup.isVisible = BuildConfig.EMAIL_PASSWORD_AUTH_ENABLED
+        binding.btnEmailSignIn.isVisible = BuildConfig.EMAIL_PASSWORD_AUTH_ENABLED
         binding.btnEmailSignIn.isEnabled = BuildConfig.EMAIL_PASSWORD_AUTH_ENABLED
-        binding.btnEmailCreate.isEnabled = BuildConfig.EMAIL_PASSWORD_AUTH_ENABLED
         binding.btnYandex.isVisible = yandexAvailable
         binding.btnYandex.isEnabled = yandexAvailable
         // A provider that isn't configured in this build is not shown at all.
@@ -1043,27 +1046,6 @@ class AccountActivity : AppCompatActivity() {
         Toast.makeText(this, accountErrorMessage(failure), Toast.LENGTH_LONG).show()
     }
 
-    private fun showEmailAuthenticationError(
-        failure: Throwable,
-        action: EmailAuthenticationAction,
-    ) {
-        val message = if (failure is IOException) {
-            R.string.account_error_retry_online
-        } else {
-            when (
-                emailAuthenticationError(
-                    action,
-                    (failure as? AccountApiException)?.errorCode,
-                )
-            ) {
-                EmailAuthenticationError.CREDENTIALS -> R.string.account_error_email_credentials
-                EmailAuthenticationError.REGISTRATION -> R.string.account_error_email_registration
-                EmailAuthenticationError.GENERIC -> R.string.account_error_generic
-            }
-        }
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-    }
-
     private fun showEmailReauthenticationError(failure: Throwable) {
         val message = when {
             failure is IOException -> R.string.account_error_retry_online
@@ -1087,6 +1069,10 @@ class AccountActivity : AppCompatActivity() {
 
     companion object {
         private const val EXTRA_ONBOARDING_ENTRY = "account.onboarding_entry"
+        private const val EXTRA_LINK_EMAIL_REAUTH = "account.link_email_reauth"
+
+        /** Result extra: the one-time confirmation token for adding an email. */
+        const val EXTRA_REAUTH_TOKEN = "account.reauth_token"
         private const val STATE_OAUTH_ACTION = "account.oauth.action"
         private const val STATE_LINK_TARGET = "account.oauth.link_target"
         private const val STATE_AVATAR_ACCOUNT_ID = "account.avatar.account_id"
@@ -1094,6 +1080,10 @@ class AccountActivity : AppCompatActivity() {
         private const val STATE_AVATAR_OUTPUT = "account.avatar.output"
 
         fun intent(context: Context): Intent = Intent(context, AccountActivity::class.java)
+
+        /** Confirms the user with a method they already have and returns a token; shows no account page. */
+        fun linkEmailReauthIntent(context: Context): Intent =
+            intent(context).putExtra(EXTRA_LINK_EMAIL_REAUTH, true)
 
         fun onboardingIntent(context: Context): Intent = intent(context).putExtra(
             EXTRA_ONBOARDING_ENTRY,
@@ -1129,60 +1119,6 @@ internal fun signupNicknameIsEditable(
 ): Boolean = !loading &&
     (state !is AuthState.ProfileRequired || state.pendingNickname == null)
 
-internal enum class EmailAuthenticationAction {
-    SIGN_IN,
-    REGISTER,
-}
-
-internal enum class EmailCredentialIssue {
-    INVALID_EMAIL,
-    INVALID_PASSWORD_LENGTH,
-}
-
-internal enum class EmailAuthenticationError {
-    CREDENTIALS,
-    REGISTRATION,
-    GENERIC,
-}
-
-internal fun validateEmailCredential(email: String, password: String): EmailCredentialIssue? {
-    if (!emailAddressIsValid(email)) return EmailCredentialIssue.INVALID_EMAIL
-    if (!passwordLengthIsValid(password)) return EmailCredentialIssue.INVALID_PASSWORD_LENGTH
-    return null
-}
-
-internal fun passwordLengthIsValid(password: String): Boolean =
-    password.codePointCount(0, password.length) in PASSWORD_MIN_LENGTH..PASSWORD_MAX_LENGTH
-
-/** Mirrors the account service's public-address shape without normalizing or retaining the value. */
-internal fun emailAddressIsValid(email: String): Boolean {
-    val candidate = email.trim()
-    if (candidate.count { it == '@' } != 1) return false
-    val (local, rawDomain) = candidate.split('@', limit = 2)
-    if (
-        local.isEmpty() ||
-        local.length > EMAIL_LOCAL_MAX_LENGTH ||
-        local.startsWith('.') ||
-        local.endsWith('.') ||
-        ".." in local ||
-        !EMAIL_LOCAL_PATTERN.matches(local)
-    ) {
-        return false
-    }
-    val domain = runCatching { IDN.toASCII(rawDomain.removeSuffix(".")) }.getOrNull()
-        ?.lowercase()
-        ?: return false
-    val labels = domain.split('.')
-    if (
-        labels.size < 2 ||
-        domain.length > EMAIL_DOMAIN_MAX_LENGTH ||
-        labels.any { !EMAIL_DOMAIN_LABEL_PATTERN.matches(it) }
-    ) {
-        return false
-    }
-    return "$local@$domain".length <= EMAIL_MAX_LENGTH
-}
-
 /** Clears the status bar with the toolbar column and the navigation bar with the scroll. */
 internal fun applyAccountWindowInsets(root: View, column: View, scroll: View) {
     ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
@@ -1193,24 +1129,4 @@ internal fun applyAccountWindowInsets(root: View, column: View, scroll: View) {
     }
 }
 
-internal fun emailAuthenticationError(
-    action: EmailAuthenticationAction,
-    serverCode: String?,
-): EmailAuthenticationError = when {
-    action == EmailAuthenticationAction.SIGN_IN && serverCode == "invalid_credentials" ->
-        EmailAuthenticationError.CREDENTIALS
-    action == EmailAuthenticationAction.REGISTER &&
-        serverCode in setOf("invalid_registration", "registration_unavailable") ->
-        EmailAuthenticationError.REGISTRATION
-    else -> EmailAuthenticationError.GENERIC
-}
-
 private const val NICKNAME_CHANGE_INTERVAL_DAYS = 30L
-private const val PASSWORD_MIN_LENGTH = 15
-private const val PASSWORD_MAX_LENGTH = 128
-private const val EMAIL_LOCAL_MAX_LENGTH = 64
-private const val EMAIL_DOMAIN_MAX_LENGTH = 253
-private const val EMAIL_MAX_LENGTH = 254
-private val EMAIL_LOCAL_PATTERN = Regex("[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+")
-private val EMAIL_DOMAIN_LABEL_PATTERN =
-    Regex("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")

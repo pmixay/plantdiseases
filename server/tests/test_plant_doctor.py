@@ -7,7 +7,7 @@ from tests import module_state
 
 # Make sure env-driven config doesn't accidentally enable the live API
 # during unit tests (CI machines may have leaked secrets).
-os.environ.pop("OPENROUTER_API_KEY", None)
+os.environ.pop("LLM_BASE_URL", None)
 
 
 @pytest.fixture(autouse=True)
@@ -68,30 +68,6 @@ def test_chat_system_prompt_keeps_volatile_context_behind_the_prefix():
     )
     shared = os.path.commonprefix([text, other])
     assert len(shared) > len(ai._HOUSE_PREAMBLE)
-
-
-def test_chat_metrics_snapshot_reports_cache_hit_ratio():
-    """The hit ratio is how an operator tells caching is working at all — a
-    ratio pinned at 0.0 over real traffic means the model/provider isn't
-    caching, or the prefix is under its minimum."""
-    import plant_doctor
-
-    plant_doctor._chat_totals.update({
-        "requests": 4, "rejected": 0, "tokens_in": 2000, "tokens_out": 100,
-        "cached_tokens_in": 1500, "cache_write_tokens_in": 500,
-    })
-    try:
-        snap = plant_doctor.chat_metrics_snapshot()
-        assert snap["cached_tokens_in"] == 1500
-        assert snap["cache_hit_ratio"] == 0.75
-    finally:
-        plant_doctor._chat_totals.update({
-            "requests": 0, "rejected": 0, "tokens_in": 0, "tokens_out": 0,
-            "cached_tokens_in": 0, "cache_write_tokens_in": 0,
-        })
-
-    # No traffic yet must not divide by zero.
-    assert plant_doctor.chat_metrics_snapshot()["cache_hit_ratio"] == 0.0
 
 
 def test_chat_session_hardcap_evicts_oldest(monkeypatch):
@@ -186,3 +162,122 @@ def test_diagnosis_context_sanitizer_keeps_valid_values():
         "severity": "high",
         "warnings": ["low_confidence"],
     }
+
+
+# ── Plans: Plus and Pro get a stronger doctor ───────────────────────────
+
+
+@pytest.fixture
+def doctor_calls(monkeypatch):
+    """A configured backend that records every call it receives."""
+    import ai_services
+    import plant_doctor
+
+    plant_doctor._chat_sessions.clear()
+    calls: list[dict] = []
+
+    def fake_call(system_text, history, **kwargs):
+        calls.append({"system": system_text, "history": list(history), **kwargs})
+        return "Check the roots.", 100, 50, {"cached_tokens": 0, "cache_write_tokens": 0}
+
+    monkeypatch.setattr(ai_services, "llm_configured", lambda: True)
+    monkeypatch.setattr(ai_services, "_call_llm", fake_call)
+    monkeypatch.setattr(plant_doctor, "CHAT_MODEL_PLUS", "plus-model")
+    monkeypatch.setattr(plant_doctor, "CHAT_MODEL_PRO", "pro-model")
+    return calls
+
+
+def _ask(plan=None, session="s1"):
+    import plant_doctor
+
+    return plant_doctor.chat_reply(
+        session_id=session, user_message="Why are the leaves yellow?", plan=plan,
+    )
+
+
+def test_free_and_unknown_plans_get_the_base_doctor(doctor_calls):
+    import ai_services
+
+    for plan in (None, "free", "platinum"):
+        out = _ask(plan, session=f"s-{plan}")
+        assert out["model"] == ai_services.LLM_MODEL
+    assert all(set(call) == {"system", "history"} for call in doctor_calls)
+    assert all("Depth for this owner" not in call["system"] for call in doctor_calls)
+
+
+def test_plus_and_pro_get_their_own_model_depth_and_budget(doctor_calls):
+    plus = _ask("plus", session="a")
+    pro = _ask("pro", session="b")
+
+    assert (plus["model"], pro["model"]) == ("plus-model", "pro-model")
+    plus_call, pro_call = doctor_calls
+    assert plus_call["model"] == "plus-model" and pro_call["model"] == "pro-model"
+    assert plus_call["max_tokens"] < pro_call["max_tokens"]
+    assert pro_call["reasoning_effort"] == "high"
+    assert "Plus plan" in plus_call["system"]
+    assert "Pro plan" in pro_call["system"]
+    assert "Plus plan" not in pro_call["system"]
+
+
+def test_paid_sessions_last_longer_than_free_ones(doctor_calls):
+    import plant_doctor
+
+    free, plus, pro = (plant_doctor._tier_for(p) for p in ("free", "plus", "pro"))
+    assert free.turn_cap < plus.turn_cap < pro.turn_cap
+    assert free.token_cap < plus.token_cap < pro.token_cap
+    assert free.history_keep < plus.history_keep < pro.history_keep
+
+
+def test_a_plan_without_a_model_keeps_the_base_model(doctor_calls, monkeypatch):
+    import ai_services
+    import plant_doctor
+
+    monkeypatch.setattr(plant_doctor, "CHAT_MODEL_PRO", "")
+    out = _ask("pro")
+    assert out["model"] == ai_services.LLM_MODEL
+    assert "model" not in doctor_calls[0]
+    assert doctor_calls[0]["max_tokens"] == plant_doctor.CHAT_MAX_TOKENS_PRO
+
+
+def test_a_refused_plan_model_falls_back_to_the_base_model(monkeypatch):
+    import ai_services
+    import plant_doctor
+
+    plant_doctor._chat_sessions.clear()
+    seen: list[str | None] = []
+
+    def flaky(system_text, history, **kwargs):
+        seen.append(kwargs.get("model"))
+        if kwargs.get("model"):
+            raise RuntimeError("unknown model")
+        return "Let it dry out.", 10, 5, {"cached_tokens": 0, "cache_write_tokens": 0}
+
+    monkeypatch.setattr(ai_services, "llm_configured", lambda: True)
+    monkeypatch.setattr(ai_services, "_call_llm", flaky)
+    monkeypatch.setattr(plant_doctor, "CHAT_MODEL_PRO", "pro-model")
+
+    out = _ask("pro")
+    assert out["available"] is True
+    assert out["model"] == ai_services.LLM_MODEL
+    assert seen == ["pro-model", None]
+
+
+def test_the_chat_route_hands_the_accounts_plan_to_the_doctor(client, monkeypatch):
+    import ai_services
+    import main as server_main
+    import plant_doctor
+
+    seen = {}
+    monkeypatch.setattr(ai_services, "llm_configured", lambda: True)
+
+    def fake_reply(**kwargs):
+        seen.update(kwargs)
+        return {"available": True, "reply": "ok"}
+
+    monkeypatch.setattr(plant_doctor, "chat_reply", fake_reply)
+    monkeypatch.setitem(server_main._GUEST_FEATURE_LIMITS, "ai_doctor", 5)
+    response = client.post(
+        "/api/chat", json={"session_id": "s1", "message": "Why are the leaves yellow?"},
+    )
+    assert response.status_code == 200, response.text
+    assert seen["plan"] == "free"

@@ -1,0 +1,649 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/background">
+
+    <LinearLayout
+        android:id="@+id/email_auth_column"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <com.google.android.material.appbar.MaterialToolbar
+            android:id="@+id/toolbar"
+            android:layout_width="match_parent"
+            android:layout_height="?attr/actionBarSize"
+            android:background="@color/background"
+            app:navigationIcon="@drawable/ic_back"
+            app:navigationIconTint="@color/toolbar_title"
+            app:title="@string/email_auth_sign_in_title"
+            app:titleTextAppearance="@style/TextAppearance.App.Toolbar"
+            app:titleTextColor="@color/toolbar_title" />
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <androidx.core.widget.NestedScrollView
+                android:id="@+id/email_auth_scroll"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:fillViewport="true"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/email_auth_content"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="@dimen/content_gutter"
+                    android:paddingTop="@dimen/space_sm"
+                    android:paddingBottom="@dimen/space_3xl">
+
+                    <TextView
+                        android:id="@+id/tv_subtitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:lineSpacingExtra="2dp"
+                        android:text="@string/email_auth_sign_in_subtitle"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body" />
+
+                    <TextView
+                        android:id="@+id/tv_error"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_md"
+                        android:accessibilityLiveRegion="polite"
+                        android:background="@drawable/bg_email_error"
+                        android:padding="@dimen/space_md"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body_sm"
+                        android:textStyle="bold"
+                        android:visibility="gone"
+                        tools:text="Error message" />
+
+                    <com.google.android.material.card.MaterialCardView
+                        android:id="@+id/email_auth_card"
+                        style="@style/App.GlassCard"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_lg">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical">
+
+                            <LinearLayout
+                                android:id="@+id/auth_mode_tabs"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginBottom="@dimen/space_lg"
+                                android:background="@drawable/bg_segmented_container"
+                                android:orientation="horizontal"
+                                android:padding="3dp">
+
+                                <LinearLayout
+                                    android:id="@+id/tab_sign_in"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_segment_active"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:minHeight="44dp"
+                                    android:paddingHorizontal="@dimen/space_xs"
+                                    android:paddingVertical="10dp">
+
+                                    <TextView
+                                        android:id="@+id/tv_tab_sign_in"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:ellipsize="end"
+                                        android:fontFamily="sans-serif-medium"
+                                        android:maxLines="1"
+                                        android:text="@string/email_auth_tab_sign_in"
+                                        android:textColor="@color/on_primary"
+                                        android:textSize="@dimen/text_body" />
+                                </LinearLayout>
+
+                                <LinearLayout
+                                    android:id="@+id/tab_sign_up"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:minHeight="44dp"
+                                    android:paddingHorizontal="@dimen/space_xs"
+                                    android:paddingVertical="10dp">
+
+                                    <TextView
+                                        android:id="@+id/tv_tab_sign_up"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:ellipsize="end"
+                                        android:fontFamily="sans-serif-medium"
+                                        android:maxLines="1"
+                                        android:text="@string/email_auth_tab_sign_up"
+                                        android:textColor="@color/on_surface"
+                                        android:textSize="@dimen/text_body" />
+                                </LinearLayout>
+                            </LinearLayout>
+
+                            <!-- Step 1: Sign in -->
+                            <LinearLayout
+                                android:id="@+id/group_sign_in"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical">
+
+                                <com.google.android.material.textfield.TextInputLayout
+                                    android:id="@+id/til_sign_in_email"
+                                    style="@style/App.TextInputLayout.Outlined"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:hint="@string/account_email">
+
+                                    <com.google.android.material.textfield.TextInputEditText
+                                        android:id="@+id/et_sign_in_email"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:autofillHints="emailAddress"
+                                        android:imeOptions="actionNext"
+                                        android:importantForAutofill="yes"
+                                        android:inputType="textEmailAddress"
+                                        android:maxLength="254"
+                                        android:maxLines="1"
+                                        android:textColor="@color/on_surface" />
+                                </com.google.android.material.textfield.TextInputLayout>
+
+                                <com.google.android.material.textfield.TextInputLayout
+                                    android:id="@+id/til_sign_in_password"
+                                    style="@style/App.TextInputLayout.Outlined"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="@dimen/space_md"
+                                    android:hint="@string/account_password"
+                                    app:endIconMode="password_toggle">
+
+                                    <com.google.android.material.textfield.TextInputEditText
+                                        android:id="@+id/et_sign_in_password"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:autofillHints="password"
+                                        android:imeOptions="actionDone"
+                                        android:importantForAutofill="yes"
+                                        android:inputType="textPassword"
+                                        android:maxLength="128"
+                                        android:maxLines="1"
+                                        android:saveEnabled="false"
+                                        android:textColor="@color/on_surface" />
+                                </com.google.android.material.textfield.TextInputLayout>
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btn_forgot_password"
+                                    style="@style/Widget.Material3.Button.TextButton"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_gravity="end"
+                                    android:layout_marginTop="@dimen/space_xs"
+                                    android:fontFamily="sans-serif-medium"
+                                    android:minWidth="0dp"
+                                    android:minHeight="48dp"
+                                    android:paddingHorizontal="@dimen/space_xs"
+                                    android:text="@string/email_auth_forgot_password"
+                                    android:textColor="@color/on_surface" />
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btn_sign_in_submit"
+                                    style="@style/App.Button.Filled"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="@dimen/space_sm"
+                                    android:minHeight="56dp"
+                                    android:text="@string/email_auth_sign_in_submit" />
+                            </LinearLayout>
+
+                            <!-- Step 2: Sign up -->
+                            <LinearLayout
+                                android:id="@+id/group_sign_up"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical"
+                                android:visibility="gone">
+
+                                <com.google.android.material.textfield.TextInputLayout
+                                    android:id="@+id/til_sign_up_email"
+                                    style="@style/App.TextInputLayout.Outlined"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:hint="@string/account_email">
+
+                                    <com.google.android.material.textfield.TextInputEditText
+                                        android:id="@+id/et_sign_up_email"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:autofillHints="emailAddress"
+                                        android:imeOptions="actionNext"
+                                        android:importantForAutofill="yes"
+                                        android:inputType="textEmailAddress"
+                                        android:maxLength="254"
+                                        android:maxLines="1"
+                                        android:textColor="@color/on_surface" />
+                                </com.google.android.material.textfield.TextInputLayout>
+
+                                <com.google.android.material.textfield.TextInputLayout
+                                    android:id="@+id/til_sign_up_password"
+                                    style="@style/App.TextInputLayout.Outlined"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="@dimen/space_md"
+                                    android:hint="@string/account_password"
+                                    app:endIconMode="password_toggle">
+
+                                    <com.google.android.material.textfield.TextInputEditText
+                                        android:id="@+id/et_sign_up_password"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:autofillHints="newPassword"
+                                        android:imeOptions="actionNext"
+                                        android:importantForAutofill="yes"
+                                        android:inputType="textPassword"
+                                        android:maxLength="128"
+                                        android:maxLines="1"
+                                        android:saveEnabled="false"
+                                        android:textColor="@color/on_surface" />
+                                </com.google.android.material.textfield.TextInputLayout>
+
+                                <TextView
+                                    android:id="@+id/tv_sign_up_password_hint"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="@dimen/space_xs"
+                                    android:text="@string/account_password_requirements"
+                                    android:textColor="@color/on_surface"
+                                    android:textSize="@dimen/text_caption"
+                                    android:textStyle="bold" />
+
+                                <com.google.android.material.textfield.TextInputLayout
+                                    android:id="@+id/til_sign_up_password_confirm"
+                                    style="@style/App.TextInputLayout.Outlined"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="@dimen/space_md"
+                                    android:hint="@string/email_auth_confirm_password"
+                                    app:endIconMode="password_toggle">
+
+                                    <com.google.android.material.textfield.TextInputEditText
+                                        android:id="@+id/et_sign_up_password_confirm"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:imeOptions="actionDone"
+                                        android:importantForAutofill="no"
+                                        android:inputType="textPassword"
+                                        android:maxLength="128"
+                                        android:maxLines="1"
+                                        android:saveEnabled="false"
+                                        android:textColor="@color/on_surface" />
+                                </com.google.android.material.textfield.TextInputLayout>
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btn_sign_up_submit"
+                                    style="@style/App.Button.Filled"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="@dimen/space_lg"
+                                    android:minHeight="56dp"
+                                    android:text="@string/email_auth_send_code" />
+                            </LinearLayout>
+
+                            <!-- Step 3: Enter verification code (sign-up and add-email) -->
+                            <LinearLayout
+                                android:id="@+id/group_verify_code"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical"
+                                android:visibility="gone">
+
+                                <com.google.android.material.textfield.TextInputLayout
+                                    android:id="@+id/til_code"
+                                    style="@style/App.TextInputLayout.Outlined"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:hint="@string/email_auth_code_hint">
+
+                                    <com.google.android.material.textfield.TextInputEditText
+                                        android:id="@+id/et_code"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:digits="0123456789"
+                                        android:fontFamily="monospace"
+                                        android:gravity="center"
+                                        android:imeOptions="actionDone"
+                                        android:importantForAutofill="no"
+                                        android:inputType="number"
+                                        android:letterSpacing="0.35"
+                                        android:maxLength="6"
+                                        android:maxLines="1"
+                                        android:textColor="@color/on_surface"
+                                        android:textSize="@dimen/text_headline"
+                                        android:textStyle="bold" />
+                                </com.google.android.material.textfield.TextInputLayout>
+
+                                <TextView
+                                    android:id="@+id/tv_code_caption"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="@dimen/space_xs"
+                                    android:text="@string/email_auth_code_caption"
+                                    android:textColor="@color/on_surface"
+                                    android:textSize="@dimen/text_caption"
+                                    android:textStyle="bold" />
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btn_code_submit"
+                                    style="@style/App.Button.Filled"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="@dimen/space_lg"
+                                    android:minHeight="56dp"
+                                    android:text="@string/email_auth_verify_submit" />
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btn_code_back"
+                                    style="@style/Widget.Material3.Button.TextButton"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="48dp"
+                                    android:layout_marginTop="@dimen/space_xs"
+                                    android:fontFamily="sans-serif-medium"
+                                    android:text="@string/email_auth_change_email"
+                                    android:textColor="@color/on_surface" />
+                            </LinearLayout>
+
+                            <!-- Step 4a: Forgot password (request code) -->
+                            <LinearLayout
+                                android:id="@+id/group_reset_request"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical"
+                                android:visibility="gone">
+
+                                <com.google.android.material.textfield.TextInputLayout
+                                    android:id="@+id/til_reset_email"
+                                    style="@style/App.TextInputLayout.Outlined"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:hint="@string/account_email">
+
+                                    <com.google.android.material.textfield.TextInputEditText
+                                        android:id="@+id/et_reset_email"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:autofillHints="emailAddress"
+                                        android:imeOptions="actionDone"
+                                        android:importantForAutofill="yes"
+                                        android:inputType="textEmailAddress"
+                                        android:maxLength="254"
+                                        android:maxLines="1"
+                                        android:textColor="@color/on_surface" />
+                                </com.google.android.material.textfield.TextInputLayout>
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btn_reset_send"
+                                    style="@style/App.Button.Filled"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="@dimen/space_lg"
+                                    android:minHeight="56dp"
+                                    android:text="@string/email_auth_reset_send" />
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btn_reset_have_code"
+                                    style="@style/Widget.Material3.Button.TextButton"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="48dp"
+                                    android:layout_marginTop="@dimen/space_xs"
+                                    android:fontFamily="sans-serif-medium"
+                                    android:text="@string/email_auth_reset_have_code"
+                                    android:textColor="@color/on_surface" />
+                            </LinearLayout>
+
+                            <!-- Step 4b: Forgot password (enter code + new password) -->
+                            <LinearLayout
+                                android:id="@+id/group_reset_confirm"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical"
+                                android:visibility="gone">
+
+                                <com.google.android.material.textfield.TextInputLayout
+                                    android:id="@+id/til_reset_code"
+                                    style="@style/App.TextInputLayout.Outlined"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:hint="@string/email_auth_code_hint">
+
+                                    <com.google.android.material.textfield.TextInputEditText
+                                        android:id="@+id/et_reset_code"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:digits="0123456789"
+                                        android:fontFamily="monospace"
+                                        android:gravity="center"
+                                        android:imeOptions="actionNext"
+                                        android:importantForAutofill="no"
+                                        android:inputType="number"
+                                        android:letterSpacing="0.35"
+                                        android:maxLength="6"
+                                        android:maxLines="1"
+                                        android:textColor="@color/on_surface"
+                                        android:textSize="@dimen/text_headline"
+                                        android:textStyle="bold" />
+                                </com.google.android.material.textfield.TextInputLayout>
+
+                                <TextView
+                                    android:id="@+id/tv_reset_code_caption"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="@dimen/space_xs"
+                                    android:text="@string/email_auth_code_caption"
+                                    android:textColor="@color/on_surface"
+                                    android:textSize="@dimen/text_caption"
+                                    android:textStyle="bold" />
+
+                                <com.google.android.material.textfield.TextInputLayout
+                                    android:id="@+id/til_reset_password"
+                                    style="@style/App.TextInputLayout.Outlined"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="@dimen/space_md"
+                                    android:hint="@string/email_auth_new_password"
+                                    app:endIconMode="password_toggle">
+
+                                    <com.google.android.material.textfield.TextInputEditText
+                                        android:id="@+id/et_reset_password"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:autofillHints="newPassword"
+                                        android:imeOptions="actionNext"
+                                        android:importantForAutofill="yes"
+                                        android:inputType="textPassword"
+                                        android:maxLength="128"
+                                        android:maxLines="1"
+                                        android:saveEnabled="false"
+                                        android:textColor="@color/on_surface" />
+                                </com.google.android.material.textfield.TextInputLayout>
+
+                                <TextView
+                                    android:id="@+id/tv_reset_password_hint"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="@dimen/space_xs"
+                                    android:text="@string/account_password_requirements"
+                                    android:textColor="@color/on_surface"
+                                    android:textSize="@dimen/text_caption"
+                                    android:textStyle="bold" />
+
+                                <com.google.android.material.textfield.TextInputLayout
+                                    android:id="@+id/til_reset_password_confirm"
+                                    style="@style/App.TextInputLayout.Outlined"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="@dimen/space_md"
+                                    android:hint="@string/email_auth_confirm_password"
+                                    app:endIconMode="password_toggle">
+
+                                    <com.google.android.material.textfield.TextInputEditText
+                                        android:id="@+id/et_reset_password_confirm"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:imeOptions="actionDone"
+                                        android:importantForAutofill="no"
+                                        android:inputType="textPassword"
+                                        android:maxLength="128"
+                                        android:maxLines="1"
+                                        android:saveEnabled="false"
+                                        android:textColor="@color/on_surface" />
+                                </com.google.android.material.textfield.TextInputLayout>
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btn_reset_confirm_submit"
+                                    style="@style/App.Button.Filled"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="@dimen/space_lg"
+                                    android:minHeight="56dp"
+                                    android:text="@string/email_auth_reset_submit" />
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btn_reset_request_again"
+                                    style="@style/Widget.Material3.Button.TextButton"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="48dp"
+                                    android:layout_marginTop="@dimen/space_xs"
+                                    android:fontFamily="sans-serif-medium"
+                                    android:text="@string/email_auth_reset_request_again"
+                                    android:textColor="@color/on_surface" />
+                            </LinearLayout>
+
+                            <!-- Step 5: Add email for signed-in Yandex users -->
+                            <LinearLayout
+                                android:id="@+id/group_add_email"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical"
+                                android:visibility="gone">
+
+                                <com.google.android.material.textfield.TextInputLayout
+                                    android:id="@+id/til_add_email"
+                                    style="@style/App.TextInputLayout.Outlined"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:hint="@string/account_email">
+
+                                    <com.google.android.material.textfield.TextInputEditText
+                                        android:id="@+id/et_add_email"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:autofillHints="emailAddress"
+                                        android:imeOptions="actionNext"
+                                        android:importantForAutofill="yes"
+                                        android:inputType="textEmailAddress"
+                                        android:maxLength="254"
+                                        android:maxLines="1"
+                                        android:textColor="@color/on_surface" />
+                                </com.google.android.material.textfield.TextInputLayout>
+
+                                <com.google.android.material.textfield.TextInputLayout
+                                    android:id="@+id/til_add_password"
+                                    style="@style/App.TextInputLayout.Outlined"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="@dimen/space_md"
+                                    android:hint="@string/account_password"
+                                    app:endIconMode="password_toggle">
+
+                                    <com.google.android.material.textfield.TextInputEditText
+                                        android:id="@+id/et_add_password"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:autofillHints="newPassword"
+                                        android:imeOptions="actionNext"
+                                        android:importantForAutofill="yes"
+                                        android:inputType="textPassword"
+                                        android:maxLength="128"
+                                        android:maxLines="1"
+                                        android:saveEnabled="false"
+                                        android:textColor="@color/on_surface" />
+                                </com.google.android.material.textfield.TextInputLayout>
+
+                                <TextView
+                                    android:id="@+id/tv_add_password_hint"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="@dimen/space_xs"
+                                    android:text="@string/account_password_requirements"
+                                    android:textColor="@color/on_surface"
+                                    android:textSize="@dimen/text_caption"
+                                    android:textStyle="bold" />
+
+                                <com.google.android.material.textfield.TextInputLayout
+                                    android:id="@+id/til_add_password_confirm"
+                                    style="@style/App.TextInputLayout.Outlined"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="@dimen/space_md"
+                                    android:hint="@string/email_auth_confirm_password"
+                                    app:endIconMode="password_toggle">
+
+                                    <com.google.android.material.textfield.TextInputEditText
+                                        android:id="@+id/et_add_password_confirm"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:imeOptions="actionDone"
+                                        android:importantForAutofill="no"
+                                        android:inputType="textPassword"
+                                        android:maxLength="128"
+                                        android:maxLines="1"
+                                        android:saveEnabled="false"
+                                        android:textColor="@color/on_surface" />
+                                </com.google.android.material.textfield.TextInputLayout>
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btn_add_email_submit"
+                                    style="@style/App.Button.Filled"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="@dimen/space_lg"
+                                    android:minHeight="56dp"
+                                    android:text="@string/email_auth_send_code" />
+                            </LinearLayout>
+
+                        </LinearLayout>
+                    </com.google.android.material.card.MaterialCardView>
+
+                </LinearLayout>
+            </androidx.core.widget.NestedScrollView>
+
+            <com.google.android.material.progressindicator.LinearProgressIndicator
+                android:id="@+id/progress"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top"
+                android:indeterminate="true"
+                android:visibility="gone"
+                app:indicatorColor="@color/primary"
+                app:trackColor="@color/primary_light" />
+        </FrameLayout>
+    </LinearLayout>
+</FrameLayout>

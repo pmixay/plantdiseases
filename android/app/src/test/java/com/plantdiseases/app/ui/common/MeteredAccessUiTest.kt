@@ -36,6 +36,24 @@ class MeteredAccessUiTest {
     }
 
     @Test
+    fun `plus quota exhaustion offers the step up to pro`() {
+        val policy = requireNotNull(
+            meteredDialogPolicy(
+                QuotaExhaustedException(
+                    plan = "plus",
+                    limit = 20,
+                    remaining = 0,
+                    resetAt = "2026-09-01T00:00:00Z",
+                ),
+                proOffered = true,
+            ),
+        )
+
+        assertTrue(policy.offerPro)
+        assertEquals(R.string.metered_quota_plus_body, policy.message)
+    }
+
+    @Test
     fun `pro quota exhaustion never offers another upgrade`() {
         val policy = requireNotNull(
             meteredDialogPolicy(
@@ -101,6 +119,7 @@ class MeteredAccessUiTest {
                     remaining = 0,
                     resetAt = "2026-09-01T00:00:00Z",
                 ),
+                proOffered = false,
             ),
         )
 
@@ -120,6 +139,7 @@ class MeteredAccessUiTest {
                     remaining = 0,
                     resetAt = null,
                 ),
+                proOffered = false,
             ),
         )
 
@@ -168,6 +188,7 @@ class MeteredAccessUiTest {
             val policy = requireNotNull(
                 meteredDialogPolicy(
                     QuotaExhaustedException("free", 5, 0, "2026-09-01T00:00:00Z", feature),
+                    proOffered = false,
                 ),
             )
             assertEquals(feature.name, copy.first, policy.title)
@@ -188,11 +209,71 @@ class MeteredAccessUiTest {
                     feature = MeteredFeature.CHAT,
                     guest = true,
                 ),
+                proOffered = false,
             ),
         )
 
         assertTrue(policy.offerSignIn)
         assertEquals(R.string.metered_quota_guest_hint, policy.hint)
+    }
+
+    @Test
+    fun `a guest who runs out while plans are offered sees plans and sign-in`() {
+        val policy = requireNotNull(
+            meteredDialogPolicy(
+                QuotaExhaustedException(
+                    plan = "free",
+                    limit = 5,
+                    remaining = 0,
+                    resetAt = "2026-09-01T00:00:00Z",
+                    guest = true,
+                ),
+                proOffered = true,
+            ),
+        )
+
+        assertTrue(policy.offerPro)
+        assertTrue(policy.offerSignIn)
+        assertEquals(R.string.metered_quota_guest_hint, policy.hint)
+    }
+
+    @Test
+    fun `a signed-in member who runs out is not asked to sign in`() {
+        val policy = requireNotNull(
+            meteredDialogPolicy(
+                QuotaExhaustedException(
+                    plan = "free",
+                    limit = 15,
+                    remaining = 0,
+                    resetAt = "2026-09-01T00:00:00Z",
+                ),
+                proOffered = true,
+            ),
+        )
+
+        assertTrue(policy.offerPro)
+        assertFalse(policy.offerSignIn)
+        assertNull(policy.hint)
+    }
+
+    @Test
+    fun `while plans are offered the title still names the allowance that ran out`() {
+        val policy = requireNotNull(
+            meteredDialogPolicy(
+                QuotaExhaustedException(
+                    plan = "free",
+                    limit = 15,
+                    remaining = 0,
+                    resetAt = "2026-09-01T00:00:00Z",
+                    feature = MeteredFeature.CHAT,
+                ),
+                proOffered = true,
+            ),
+        )
+
+        assertEquals(R.string.metered_quota_title_chat, policy.title)
+        assertEquals(R.drawable.ic_doctor_chat, policy.icon)
+        assertEquals(R.string.metered_quota_free_body, policy.message)
     }
 
     @Test

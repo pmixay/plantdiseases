@@ -120,7 +120,7 @@ Defaults below are the **code** defaults.
 | `analyze_cache_ttl_seconds` / `analyze_cache_max_entries` | `86400` / `512` | In-memory exact-bytes response dedup. |
 | `infer_workers` | `1` | Inference thread pool. With `onnx_intra_op_threads=0` one scan already uses every core; raise only if you also pin intra-op low. |
 | `infer_max_inflight` / `infer_max_inflight_per_ip` | `4 × infer_workers` / `2` | Admission control on `/api/analyze` + `/api/identify`: a request claims a slot before its upload is copied into memory or decoded (FastAPI has already spooled the multipart body to disk by then), holds it through inference only — never while waiting on PlantNet — and one that finds the server (or its own IP, an IPv6 /64) full gets 503 + `Retry-After: infer_busy_retry_after_seconds` (`3`). Bounds RAM to roughly that many in-memory uploads + decoded images. `0` disables a cap. If you set it in `config.json`, scale it with `infer_workers` yourself. |
-| `net_workers` | `16` | Separate pool for OpenRouter / PlantNet / Wikipedia waits, so 20 s LLM calls don't queue DB writes behind them. |
+| `net_workers` | `16` | Separate pool for LLM backend / PlantNet / Wikipedia waits, so 20 s LLM calls don't queue DB writes behind them. |
 | `onnx_intra_op_threads` | `0` | `0` = all physical cores — the biggest CPU-latency lever. Pin lower on a shared host. |
 | `plant_photo_max_side` / `plant_photo_quality` / `popular_bundle_ttl_seconds` / `popular_placeholder_ttl_seconds` | `1000` / `80` / `1800` / `300` | Photo proxy re-encode and popular-plants bundle cache. |
 
@@ -130,7 +130,6 @@ Defaults below are the **code** defaults.
 |---|---|---|
 | `require_api_key` | `false` | When true, every non-exempt route needs `X-API-Key:` or `Authorization: Bearer …`. An unknown key is 401 either way. |
 | `api_keys` | `{}` | `{"<key>": {"rate_limit_rps": …, "burst": …, "quota_daily": …}}`. Missing sub-fields inherit the global rate/burst; `quota_daily: 0` = unlimited. Accepted as a dict or a JSON string. |
-| `metrics_snapshot_ttl_seconds` | `5.0` | `/api/metrics` shares its two store aggregates (full-table scans of the training and community databases) between requests for this long. `0` recomputes on every request. |
 | `rate_limit_rps` / `rate_limit_burst` | `2.0` / `20.0` | Per-identity token bucket (`ip:<addr>` or `key:<key>`); over-limit = 429 + `Retry-After`. One user scan fans out into ~8 requests, hence the burst of 20. |
 | `violation_threshold` / `violation_window` / `ban_duration` | `40` / `60.0` / `300.0` | Sustained over-limit requests earn a temporary 403 ban. |
 | `feedback_ip_pepper` | *(empty → generated)* | Peppers the SHA-256 of a client IP before storage. Blank mints a random one persisted as `.ip_hash_pepper` beside the feedback DB — **set it explicitly** to control rotation, share one across replicas, or if the state dir is read-only. Changing it resets the 24 h per-IP write quotas once. |
@@ -142,7 +141,7 @@ Defaults below are the **code** defaults.
 | `care_plan_daily_quota` | `200` | LLM-polished care plans per IP per UTC day; past it the rules-based plan is served. |
 | `species_ai_daily_quota` | `400` | `/api/species-diseases` + `/api/species-profile` together, per IP per UTC day; past it `available:false`, `reason: "daily_quota"`. |
 | `community_author_daily_quota` | `10` | New Community identities (`/api/community/authors/adopt` with an unseen key) per IP per UTC day. Re-adopting a known key is free. |
-| `telemetry_enabled` / `telemetry_daily_cap_per_ip` | `true` / `200` | Anonymous client error reports (stores a hashed IP). |
+| `telemetry_enabled` / `telemetry_daily_cap_per_ip` | `true` / `200` | Consented, minimized client error reports (`server/telemetry.py`: enums, app version and day; no IP or IP hash is stored, the per-IP cap is counted in memory). Off, the route answers `recorded: false` and drops the report. The production compose sets it on; the staging composes keep it off. |
 | `scan_recording_enabled` | `true` | **On by default** — persists downscaled user scan images for the labeling loop. Disclosed by the app's consent screen and bundled privacy policy; turn it off if your deployment does not make that disclosure. |
 | `scan_retention_days` / `scan_max_images` / `scan_common_keep_rate` / `scan_daily_cap_per_class` | `90` / `20000` / `0.1` / `50` | Bounds on that corpus. |
 | `labeling_trust_conformal` / `labeling_conf_high` | `true` / `0.85` | Auto-accept thresholds for collected scans. |
@@ -158,6 +157,7 @@ the hardened unit in §5. Point every one of these at the state directory.
 | `community_db_path` / `community_thumb_dir` | `server/community.db` / `server/community_thumbs` |
 | `labeling_db_path` / `labeling_img_dir` | `server/labeling.db` / `server/labeling_images` |
 | `telemetry_db_path` | `server/telemetry.db` |
+| `usage_metrics_db_path` | `server/usage_metrics.db` (anonymous daily usage totals, `docs/USAGE_METRICS.md`) |
 | `plant_photo_cache_dir` | `server/plant_photo_cache` |
 | `ai_cache_dir` | `server/ai_cache` |
 
@@ -179,17 +179,22 @@ the hardened unit in §5. Point every one of these at the state directory.
 | `plantnet_api_key_file` | *(empty)* | Absolute, owner-only file holding the production key. |
 | `plantnet_timeout` / `plantnet_attempts` | `10.0` / `2` | One bounded retry on a transient network fault; 401/429 are terminal. |
 | `plantnet_cache_size` / `plantnet_cache_ttl_seconds` | `256` / `604800` (7 d) | |
-| `openrouter_api_key` | *(empty)* | Direct key is local/test only. |
-| `openrouter_api_key_file` | *(empty)* | Absolute, owner-only file holding the production key. |
-| `openrouter_model` | `openai/gpt-6-luna` | Content surfaces expect structured outputs + reasoning-effort support; a model without them still works (schema dropped after one rejected request). |
-| `openrouter_base_url` / `openrouter_total_timeout` | `https://openrouter.ai/api/v1` / `30.0` | Override the URL only for compatible gateways. The timeout is a per-call ceiling, retries included. |
-| `openrouter_provider_only` | `openai` | Comma-separated provider slugs; blank = OpenRouter's own routing. |
-| `openrouter_reasoning_effort` + the per-caller `species_profile_` / `species_diseases_` / `care_plan_polish_reasoning_effort` | `medium` + `high` / `medium` / `medium` | `max`/`xhigh`/`high`/`medium`/`low`/`none`, or `omit` to send no field. A stale `minimal` maps to `low`. |
+| `llm_base_url` | *(empty)* | OpenAI-compatible Chat Completions base, e.g. a codex-lb gateway `http://<host>:2455/v1` or `https://api.openai.com/v1`. Blank turns every AI feature off. |
+| `llm_api_key` | *(empty)* | Optional Bearer key. Direct value is local/test only. |
+| `llm_api_key_file` | *(empty)* | Absolute, owner-only file holding the production key (codex-lb: an `sk-clb-...` key). |
+| `llm_model` | `gpt-5.6-luna` | A model id the backend serves (codex-lb: `GET /v1/models`). Content surfaces expect structured outputs + reasoning-effort support; a model without them still works (schema dropped after one rejected request). |
+| `llm_total_timeout` | `30.0` | Per-call ceiling, retries included. |
+| `llm_token_limit_field` | `max_completion_tokens` | Field that carries the output cap: `max_completion_tokens`, `max_tokens` (older compatible servers) or `omit`. |
+| `llm_reasoning_effort` + the per-caller `species_profile_` / `species_diseases_` / `care_plan_polish_reasoning_effort` | `medium` + `high` / `medium` / `medium` | `max`/`xhigh`/`high`/`medium`/`low`/`none`, or `omit` to send no field. A stale `minimal` maps to `low`. |
 | `chat_max_tokens` / `species_profile_max_tokens` / `species_diseases_max_tokens` / `care_plan_polish_max_tokens` | `2048` / `4096` / `4096` / `3072` | Raising an effort means raising the matching cap: the hidden reasoning trace bills against it, and a truncated answer is rejected outright and degrades to the deterministic path. |
-| `openrouter_prompt_caching` / `openrouter_prompt_cache_key` / `prompt_cache_min_prefix_tokens` | `true` / `plantvision-v1` / `1024` | See §4. |
+| `llm_prompt_caching` / `llm_prompt_cache_key` / `prompt_cache_min_prefix_tokens` | `true` / `plantvision-v1` / `1024` | See §4. |
 | `chat_session_turn_cap` / `chat_session_token_cap` / `chat_session_ttl_sec` | `20` / `32000` / `3600` | Reasoning tokens draw down the token cap, which is why it is 32000 — lower values end a conversation before the turn cap does. |
 | `chat_session_max_messages` / `chat_history_keep_last` / `chat_session_max_sessions` | `60` / `12` / `10000` | |
 | `species_profile_cache_size` / `_ttl_seconds` | `256` / `2592000` (30 d) | `species_diseases_*` and `care_plan_*` take the same size with a `604800` (7 d) TTL. |
+| `moderation_ai_enabled` / `moderation_ai_model` | `true` / blank | AI pre-moderation of community reports (§5.1). Runs wherever `llm_base_url` is set, through the same backend as the AI Doctor, and is off without it. A blank model uses `llm_model`; an override must be listed by the backend (codex-lb: `GET /v1/models`). A model without image input is asked about the text only, and photo reports then stay with moderators. |
+| `moderation_ai_dismiss_confidence` / `moderation_ai_max_reports_for_autodismiss` | `0.9` / `4` | A report closes on its own only for a `no_violation` verdict at or above the confidence, reported by at most this many members. |
+| `moderation_ai_max_images` / `moderation_ai_image_max_side` | `4` / `1024` | Photos per judgment, sent as metadata-free JPEG shrunk to this longer side. |
+| `moderation_ai_timeout` / `moderation_ai_daily_cap` | `60.0` / `500` | Per-judgment ceiling (retries included) and answered judgments per UTC day (failed calls do not count); past the cap reports go to moderators unjudged. |
 
 **Push**
 
@@ -201,11 +206,11 @@ the hardened unit in §5. Point every one of these at the state directory.
 None of these block boot. Missing credentials produce an `available:false`
 payload and a specific "not configured" UX in the app.
 
-**Secrets: direct value vs file.** `openrouter_api_key` and
+**Secrets: direct value vs file.** `llm_api_key` and
 `plantnet_api_key` are accepted directly only when `ENVIRONMENT` is `test` or
 `development`. Anywhere else the direct value is refused and the integration
 fails closed; provision an absolute, owner-only file and point
-`OPENROUTER_API_KEY_FILE` / `PLANTNET_API_KEY_FILE` at it. Setting both the
+`LLM_API_KEY_FILE` / `PLANTNET_API_KEY_FILE` at it. Setting both the
 direct and file forms, a symlink, a group/world-readable file, or an
 empty/oversized one disables the integration without logging the value or the
 path.
@@ -228,29 +233,108 @@ real request, retries included, needs a fresh atomic reservation, and an
 unavailable or disabled authority fails closed before any vendor call —
 surfacing as a `budget_unavailable` / `budget_exhausted` source.
 
-**OpenRouter — plant doctor, species content, care-plan polish.** Key from
-<https://openrouter.ai> → `openrouter_api_key` (or its `_FILE` form) →
-restart. Without it
-`/api/care-plan` still returns a complete deterministic plan; only the
-`summary_md` polish is skipped.
+**LLM backend — plant doctor, species content, care-plan polish.** Any server
+that speaks the OpenAI Chat Completions API: in production a
+[codex-lb](https://github.com/Soju06/codex-lb) gateway, which pools ChatGPT
+accounts behind `http://<host>:2455/v1`. Set `llm_base_url` and, for codex-lb,
+an API key: codex-lb's key auth is off by default, and with it off it refuses
+every non-local client, so a containerised app needs one. Turn on API-key auth
+in the codex-lb dashboard, create a key (`sk-clb-...`), put it in an owner-only
+file → `llm_api_key_file` → restart. Without a base URL `/api/care-plan` still
+returns a complete deterministic plan; only the `summary_md` polish is skipped,
+and the chat and species AI sections answer `available:false`.
 
-- *Provider pinning.* `openrouter_provider_only` defaults to `openai` because
-  unpinned routing is price-weighted load **balancing**, not cheapest-first.
-  Unpinned is still safe — every request carries
-  `provider.require_parameters=true`, so a provider that would silently ignore
-  `response_format` is filtered out. The pin is a request, not a receipt:
-  confirm what actually served a call in OpenRouter's activity log.
+- *What goes on the wire.* Standard fields only: `model`, `messages`, the token
+  cap (`llm_token_limit_field`), `reasoning_effort`, `response_format`
+  (`json_schema`, strict) and `prompt_cache_key`. codex-lb refuses a field it
+  cannot honour rather than dropping it; if it rejects one, set
+  `llm_token_limit_field: omit`, `llm_reasoning_effort: omit` or
+  `llm_prompt_caching: false`. A rejected schema is retried without it
+  automatically. A codex-lb key can restrict reasoning levels (403
+  `reasoning_effort_not_allowed`): allow `medium` and `high`, which the
+  defaults use.
 - *Prompt caching.* On by default, and worth leaving on: the shared
   `_HOUSE_PREAMBLE` every request leads with is what clears the provider's
-  1024-token cacheable-prefix minimum. Keep `openrouter_prompt_cache_key`
+  1024-token cacheable-prefix minimum. Keep `llm_prompt_cache_key`
   **identical across replicas that share the preamble**; disable with
-  `openrouter_prompt_caching: false`. Verify via `prompt_cache.hit_ratio` (§7).
+  `llm_prompt_caching: false`. Verify via `prompt_cache.hit_ratio` (§7).
+- *Retired keys.* `openrouter_*` settings are no longer read; the server logs a
+  warning at startup while any of them is still set.
 - *Answer caching.* AI answers are cached in `ai_cache_dir` (7 days; 30 for
   species profiles) and again on the device (7 days), so a prompt or model
   change can appear to do nothing until the TTL expires. Bump the cache
   generation (the `_DiskCache(...)` name in `species_ai.py` or
   `care_plan.py`) to reach users sooner; orphaned generation
   dirs under the cache dir are safe to `rm -rf`.
+
+**Email sign-in — account service.** Email and password is the second sign-in
+method next to Yandex ID (flows: `account-server/README.md`). These are
+**environment variables of the account service**, not `config.json` keys. Email
+sign-in is on only with the switch and all five mail settings; anything missing
+or invalid leaves the routes at `503 email_auth_unavailable`, with a startup
+warning that names the setting, never its value.
+
+| Variable | Notes |
+|---|---|
+| `EMAIL_PASSWORD_AUTH_ENABLED` | `true` to offer email sign-in. Default `false`. |
+| `SMTP_HOST` | Mail server name; its TLS certificate must be valid for it. |
+| `SMTP_PORT` | `465` uses TLS from the start. Any other port (usually `587`) must offer STARTTLS, or nothing is sent. |
+| `SMTP_USER` | Login name. |
+| `SMTP_FROM` | Sender, such as `PlantDiseases <no-reply@example.com>`. |
+| `SMTP_PASSWORD_FILE` | Absolute path of an owner-only file (no group or other bits) readable by the service user. There is no direct-value form. |
+| `EMAIL_CODE_IP_HOURLY_LIMIT` | Maximum email-code sends per IP per hour across sign-up, password reset and add-email. Default `10`. |
+| `EMAIL_CODE_IP_DAILY_LIMIT` | Maximum email-code sends per IP per 24 hours. Default `30`. |
+| `EMAIL_CODE_ADDRESS_15M_LIMIT` | Maximum email-code sends per address per 15 minutes (`name+tag@domain` counts as `name@domain`). Default `3`. |
+| `EMAIL_CODE_ADDRESS_DAILY_LIMIT` | Maximum email-code sends per address per 24 hours (`name+tag@domain` counts as `name@domain`). Default `5`. |
+| `EMAIL_CODE_GLOBAL_DAILY_LIMIT` | Maximum email-code sends across all users combined per 24 hours. Default `200`; hitting it returns `429 rate_limited` and logs a warning with no addresses or IPs. |
+
+Send-limit counters are stored in PostgreSQL (`email_send_events`) as keyed
+HMAC-SHA256 fingerprints with timestamps so restarts do not reset them, and rows
+older than 24 hours are deleted automatically. Production sends through Yandex
+Mail (owner's decision, 2026-11-28), and both privacy policies name it. A
+different provider needs both policies and `release-policy-gates.json` changed
+first. With your own sender domain, set up SPF, DKIM and DMARC so codes are not
+filed as spam. Passwords must be 8 to 128 characters and not in the local list
+of 10,000 common passwords. The VDS steps are in `deploy/production-vds/README.md`.
+
+### 4.1 GeoLite2 database (usage geo totals)
+
+The anonymous usage totals (`docs/USAGE_METRICS.md`) count a country and
+first-level region per daily report and scan. `server/geoip.py` looks the
+client IP up in memory in an offline MaxMind **GeoLite2-City** file and drops
+it: the IP and any hash of it are never written to disk or logs, and no IP is
+sent to MaxMind or anyone else. The file is provisioned out of band like the
+Aqua model and never committed. `GEOIP_DB_PATH` unset: geo totals are
+`unknown` and the status page shows `geoip` disabled; set but missing or
+unreadable: `unknown` and `degraded`. The server reopens the file within a
+minute of it being replaced, so an update needs no restart.
+
+1. Create a free MaxMind account, accept the GeoLite2 EULA and generate a
+   license key.
+2. Download with the helper (offline tool, never imported by the server). The
+   account id and key come from the environment only, never `config.json`, and
+   are never printed; it keeps only `GeoLite2-City.mmdb` from the archive,
+   checks that it opens as a GeoLite2-City database and replaces the target
+   atomically:
+
+   ```bash
+   sudo install -d -o plantd -g plantd /var/lib/plantdiseases/geoip
+   sudo -u plantd env MAXMIND_ACCOUNT_ID=123456 MAXMIND_LICENSE_KEY=... \
+       /opt/plantdiseases/.venv/bin/python /opt/plantdiseases/server/tools/fetch_geoip.py \
+       /var/lib/plantdiseases/geoip/GeoLite2-City.mmdb
+   ```
+
+   MaxMind's `geoipupdate` (`EditionIDs GeoLite2-City`,
+   `DatabaseDirectory /var/lib/plantdiseases/geoip`) works too.
+3. Refresh at least weekly (MaxMind publishes updates every week; the EULA
+   requires replacing the file with each update): a systemd timer or cron job running the same
+   command, with the key in an owner-only `EnvironmentFile=`. The helper and
+   `geoipupdate` overwrite in place, so no old copy is left behind; delete any
+   other copy (a backup, a manual download) within 30 days, as the EULA asks.
+4. Attribution: the EULA requires "This product includes GeoLite2 data
+   created by MaxMind, available from https://www.maxmind.com". The privacy
+   policies carry it and `GET /api/admin/geo` returns it as `attribution` for
+   the panel's Geo page.
 
 ## 5. Running in production
 
@@ -286,6 +370,8 @@ Environment=COMMUNITY_THUMB_DIR=/var/lib/plantdiseases/community_thumbs
 Environment=LABELING_DB_PATH=/var/lib/plantdiseases/labeling.db
 Environment=LABELING_IMG_DIR=/var/lib/plantdiseases/labeling_images
 Environment=TELEMETRY_DB_PATH=/var/lib/plantdiseases/telemetry.db
+Environment=USAGE_METRICS_DB_PATH=/var/lib/plantdiseases/usage_metrics.db
+Environment=GEOIP_DB_PATH=/var/lib/plantdiseases/geoip/GeoLite2-City.mmdb
 Environment=PLANT_PHOTO_CACHE_DIR=/var/lib/plantdiseases/plant_photo_cache
 ExecStart=/opt/plantdiseases/.venv/bin/uvicorn main:app \
           --host 127.0.0.1 --port 8000 \
@@ -311,7 +397,7 @@ Two things this unit is doing that are easy to get wrong:
   `server/`. `StateDirectory=plantdiseases` auto-creates `/var/lib/plantdiseases`
   writable for the service user; point every SQLite store, image dir, `LOG_DIR`
   **and** `AI_CACHE_DIR` there. Miss `AI_CACHE_DIR` and the LLM cache silently
-  never persists, re-paying a 10–20 s OpenRouter call on every cold worker.
+  never persists, re-paying a 10–20 s LLM call on every cold worker.
 - **Size `MemoryMax` with headroom**, not tightly: a kill plus
   `Restart=on-failure` is a restart loop paying the cold model load every cycle.
   Raise it for `frontier_enabled=true` (ViT-B/14 weights plus its own arena) or
@@ -320,7 +406,7 @@ Two things this unit is doing that are easy to get wrong:
 `--limit-concurrency 64` caps simultaneously-accepted connections — past that
 uvicorn answers 503 instead of queueing unboundedly. `--no-access-log` drops
 uvicorn's own request line: the app already logs every request (method, path
-without query string, status, duration, client IP), and uvicorn's line would
+template, status, duration; never the client IP), and uvicorn's line would
 record query strings, where older app builds put the install's pseudo-id.
 
 ```bash
@@ -331,30 +417,6 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now plantdiseases
 journalctl -u plantdiseases -f
 ```
-
-## 6. Reverse proxy & TLS (nginx + Let's Encrypt)
-
-```nginx
-# /etc/nginx/sites-available/plantdiseases.conf
-server {
-    listen 80;
-    server_name plantdiseases.example.com;
-    return 301 https://$host$request_uri;
-}
-
-# Access log without the install's pseudo-id (a bearer value). App builds that
-# predate the X-User-Pseudo-Id header send it as `?user_pseudo_id=`; $uri
-# drops the query.
-log_format plantdiseases '$remote_addr [$time_local] "$request_method $uri" '
-                         '$status $body_bytes_sent $request_time';
-
-server {
-    listen 443 ssl http2;
-    server_name plantdiseases.example.com;
-    access_log /var/log/nginx/plantdiseases.access.log plantdiseases;
-
-- JSON counters: `GET /api/metrics`
-- Prometheus exposition: `GET /api/metrics/prometheus`
 
 ### 5.1 Community moderation
 
@@ -390,8 +452,77 @@ Use `--action dismiss` when the content does not violate the published rules.
 The public criteria, response targets, retention, and Russian operator summary
 are in
 [docs/COMMUNITY_RULES_AND_MODERATION.md](docs/COMMUNITY_RULES_AND_MODERATION.md).
-  (`Content-Type: text/plain; version=0.0.4`)
-- Liveness probe: `GET /api/health` — also used by the container `HEALTHCHECK`.
+
+**AI pre-moderation of reports.** Whenever an LLM backend is set
+(`llm_base_url`, the same codex-lb connection the AI Doctor uses;
+`moderation_ai_enabled` is on by default and turns it off), every reported
+forum post or answer is judged once by `llm_model` (or the
+`moderation_ai_model` override, an id the backend's `GET /v1/models` lists)
+in a background worker, never on the report
+request. Sent: the reported title and text (for an answer, also its thread
+title), up to `moderation_ai_max_images` of its photos and the report
+categories with counts. Never sent: account or actor ids, nicknames, author
+tokens, emails, IP addresses or who reported. A clear `no_violation`
+(confidence at least `moderation_ai_dismiss_confidence`, at most
+`moderation_ai_max_reports_for_autodismiss` distinct reporters, no staff action
+on the target yet, content still visible) closes the reports like a moderator's
+"keep", logged as an automatic action with reason `ai_prejudge`. Everything
+else (and content the report threshold already hid) stays in the queue with
+the verdict attached. The AI never removes, hides or sanctions. Off, failing
+(three attempts) or past `moderation_ai_daily_cap`: reports go to moderators
+and nothing closes. Global moderators review AI closes in the `ai_dismissed`
+queue (`GET /api/community/admin/queue?kind=ai_dismissed`, last 30 days) and
+reopen with `POST /api/community/admin/reports/reopen`. The admin status page
+shows a `moderation_ai` component, the limits page a `moderation_ai_daily` cap.
+The verdict is stored with the report rows and deleted with them.
+
+**Staff panel on a computer: `/admin/`.** The app API serves a desktop panel
+("PD panel": built bundle in `server/admin_panel/`, React source in
+`server/admin_web/`, served by `server/routes_admin_panel.py`) for everything
+the `/api/community/admin/...` routes offer: the report, hidden, appeal,
+frozen-discount and label-review queues, post and answer actions, sanctions,
+profile-photo takedown, image bans, training exclusion, the audit log and
+roles. Admins also get the operations pages over `/api/admin/...`: service
+status, app error reports, limits and training data. It is a client of the
+existing routes only, so the same role checks apply; a staff role is still
+granted with `manage_roles.py` (admin) or from the panel's Roles page (expert,
+moderator). The bundle is committed, so a deploy needs no Node: the image
+copies `admin_panel/` as it is.
+
+Staff sign in with Yandex ID in the browser. To turn it on, once:
+
+1. In the Yandex OAuth console, open the app the Android client already uses
+   and add a **Web services** platform with the redirect URL
+   `https://<your host>/admin/`. Same app: the account service accepts only
+   tokens issued to it.
+2. Set `admin_panel_yandex_client_id` (env `ADMIN_PANEL_YANDEX_CLIENT_ID`) to
+   that app's client id and restart the API. Until then `/admin/` loads and
+   says it is not set up.
+
+The browser reaches the account service at `/id/` on the same host (set
+`admin_panel_account_base_path` if it lives elsewhere). The session stays in
+that browser tab only; Sign out revokes it.
+
+## 6. Reverse proxy & TLS (nginx + Let's Encrypt)
+
+```nginx
+# /etc/nginx/sites-available/plantdiseases.conf
+server {
+    listen 80;
+    server_name plantdiseases.example.com;
+    return 301 https://$host$request_uri;
+}
+
+# Access log without the install's pseudo-id (a bearer value). App builds that
+# predate the X-User-Pseudo-Id header send it as `?user_pseudo_id=`; $uri
+# drops the query.
+log_format plantdiseases '$remote_addr [$time_local] "$request_method $uri" '
+                         '$status $body_bytes_sent $request_time';
+
+server {
+    listen 443 ssl http2;
+    server_name plantdiseases.example.com;
+    access_log /var/log/nginx/plantdiseases.access.log plantdiseases;
 
     client_max_body_size 15m;          # must exceed max_request_bytes
     proxy_read_timeout   60s;          # must exceed inference_timeout
@@ -450,31 +581,43 @@ header is not being honoured.
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/health` | Liveness. **503 `Pipeline not ready` until the models finish loading**; then 200 with `status`, `version`, `num_classes`, `uptime_seconds`, `total_requests`. |
+| `GET /api/health` | Liveness. **503 `Pipeline not ready` until the models finish loading**; then 200 with `status`, `version`, `num_classes`, `uptime_seconds`. Also the container `HEALTHCHECK`. |
 | `GET /api/capabilities` | Families + availability, model/version metadata, `int8_shipped`. |
-| `GET /api/metrics` | JSON counters. |
-| `GET /api/metrics/prometheus` | `text/plain; version=0.0.4`. |
 
 Rate-limiter exemptions are `/api/health`, `/api/capabilities`, and GET/HEAD on
-`/api/guide/*`, `/api/community/thumb/*`, `/api/aqua/manifest`. **The metrics
-endpoints are not exempt** — they run full-table SQLite aggregates, so they are
-metered like any other route, and they sit behind `require_api_key` when it is
-on. At the default 2 rps a 15 s scrape is nowhere near the bucket; if you
-tighten the limit, give the scraper its own API key.
+`/api/guide/*`, `/api/community/thumb/*`, `/api/aqua/manifest`.
+
+There is no metrics or Prometheus endpoint, and no `/docs`, `/redoc` or
+`/openapi.json`: the API contract is the committed `server/openapi.json`.
+
+Staff operations endpoints live under `/api/admin/` and are **not public**:
+each needs an account access token whose holder has the `admin` community role
+(401 without a token, 403 `admin_required` for other roles, 503
+`roles_unavailable` when the account service cannot be asked), and answers
+`Cache-Control: no-store`. They feed the operations side of the `/admin/`
+panel (§5.1). `training`, `limits` and `subscriptions` read the account
+service's internal `GET /v1/internal/ops/summary` (service token, 3 s timeout,
+cached 30 s); without it their account sections report unavailable:
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/admin/status` | Per-component `up` / `degraded` / `down` / `disabled` for models, integrations, accounts, SQLite stores and disk, and runtime (admission, rate limiter, telemetry, training capture, prune loop). In-process state only, plus the account service's `GET /ready` (cached 20 s) and a read-only `PRAGMA quick_check` per store (cached 10 min). The LLM backend reports its live mode (serving, limits running low, no account with limits left, not answering, refusing calls) from the last chat replies (codex-lb's `error.code`, such as `no_accounts` or `usage_limit_reached`) and codex-lb's `GET /v1/usage` for the same key (cached 30 s; account-pool remaining share, numbers only). It never calls PlantNet or the entitlement service, never runs a completion, and shows no keys, URLs or addresses. |
+| `GET /api/admin/errors/summary` · `groups` · `reports` · `filters` | The de-identified client error telemetry (`days` 1-30, filters by stage, kind, family, app version, Android API bucket, fatal). |
+| `GET /api/admin/training` | Aggregate counts from the de-identified training store (`days` 1-90, default 30): totals by source, review and export status, per-day captures (zero-filled), class, model family and version, blur and severity breakdowns, feedback outcomes and correction pairs, live receipt states, plus the capture settings. Counts only: no sample, image, receipt or correction text. |
+| `GET /api/admin/limits` | Every limit, quota, budget and cap as one list (`key`, `kind`, `window`, `limit`, `used`, `remaining`, `state`, `source`, `details`): the PlantNet budget and per-plan feature quotas with today's aggregate use from the account service, the LLM backend's live mode plus codex-lb's 5 h and weekly account-pool windows (from the cached `GET /v1/usage`; `x-ratelimit-*` headers when a backend sends them), the per-IP daily quotas, rate limiter and bans, inference admission, write caps, guest allowances and chat-session caps. Per-client counters report only how many clients are tracked. |
+| `GET /api/admin/subscriptions` | Subscription counts by state and plan and new ones per day, from the account service (`available: false` when it is not configured or not reachable). Staff only; nothing user-facing. |
+| `GET /api/admin/subscriptions/grants`, `GET .../member`, `POST .../grant`, `POST .../revoke` | Staff plan grants: an admin gives a member (by `author_token` or `nickname`) Plus or Pro for `days` (1-730) or until `expires_at`, with a required `note`; a new grant replaces the open one (change or extend), `revoke` ends it. Kept in the account service's `plan_grants` table through `/v1/internal/plan-grants/*` (service token; the account service checks the admin role again), apart from RuStore purchases, which verification, callbacks and the reconcile job never mix with. Quotas and the app's plan take the stronger of a purchase and a grant; a grant ends at `expires_at` with no job. Each change is written to the moderation audit (`grant_plan` / `revoke_plan`). Answers carry author tokens, never actor ids. Without the account service: reads say `available: false`, writes `available: false, ok: false`; unreachable, writes are 503 `account_service_unavailable`. |
+| `GET /api/admin/usage` · `scans` · `diseases` · `geo` · `community` | The anonymous usage totals (`docs/USAGE_METRICS.md` §6; `days` 1-465, default 30, oldest day first, zero-filled): daily active devices, versions, frequency, installs and active accounts; server and on-device scans, outcomes, families, latency and identify outcomes; diagnosed classes; countries and regions (any cell under 5 hidden, with the GeoLite2 attribution); community activity. Read from `usage_metrics.db`, which holds daily totals only: no request row, IP, IP hash or identifier. Account and community figures are snapshotted by the nightly prune pass (active accounts, signups and deletions from the account service's ops summary, counts only). |
+
+Watch the logs instead (§5): every request is logged with its status and
+duration, and a rejected care-plan polish logs `Care-plan polish rejected by
+the dosage guard` (users still get the deterministic summary, so nothing else
+shows it).
 
 `/api/capabilities` always reports `aqua: available:true` — it describes the
 on-device tier, not server state. To check whether the TFLite model is actually
 hosted, curl `/api/aqua/manifest`, which returns `available:false` when
 `aqua_static_dir` is unprovisioned.
-
-Counters worth alerting on, from `/api/metrics`:
-
-| Counter | Healthy | A bad value means |
-|---|---|---|
-| `prompt_cache.hit_ratio` | somewhat under 1.0, with a small steady `cache_write_tokens_in` | Near `0.0` over real traffic: the shared prefix changed or fell under `min_prefix_tokens`. Check `shared_prefix_tokens_est` still clears it and that nothing volatile crept in ahead of the preamble. |
-| `prompt_cache.enabled` | `true` | Caching was turned off; every call pays full input price. |
-| `ai_doctor.cache_hit_ratio` | same shape, chat only | Chat-specific prefix breakage. |
-| `care_plan_polish.reject_ratio` | near 0 | Climbing after a model/prompt change = the model is drifting off the plan's canonical watering/feeding/NPK numbers and the LLM summary is being silently discarded (users see the deterministic fallback, so nothing else surfaces it). |
 
 ## 8. Android release: signing & FCM
 
@@ -502,7 +645,11 @@ any build whose APKs carry a different one.
 The endpoints are fixed in `app/build.gradle.kts`: app `https://pdis.arbuz.lol/`
 and account `https://pdis.arbuz.lol/id/`. Only a local mock-stack build
 overrides them (`-PAPP_API_BASE_URL=… -PACCOUNT_API_BASE_URL=…
--PACCOUNT_REAL_OAUTH=false`). PRO is not offered (a distant-future idea, hidden in the app by
+-PACCOUNT_REAL_OAUTH=false`). Email sign-in is enabled by default for
+production and ordinary builds because the production account service serves it;
+pass `-PEMAIL_PASSWORD_AUTH_ENABLED=false` (or set `EMAIL_PASSWORD_AUTH_ENABLED=false`
+in the environment) to build without email sign-in. Recovery builds keep all
+account flows off. PRO is not offered (a distant-future idea, hidden in the app by
 `ProUi.ENABLED = false`): the RuStore Console app and product IDs are not supplied. Optional VK values are supplied only after VK
 registration; each ID/value pair must be complete or absent.
 
@@ -566,8 +713,9 @@ the next normal release must use versionCode 21 or higher.
 Before a real-provider release the committed privacy policy must carry the
 approved private contact and deleted-actor retention disclosure. The structured
 markers in `privacy.html` must match `deploy/account-beta-test/release-policy-gates.json`
-(schema 2: exact visible `mailto:` or HTTPS contact, matching English/Russian
-tombstone disclosures, an HTTPS decision reference and a UTC approval timestamp);
+(schema 3: exact visible `mailto:` or HTTPS contact, matching English/Russian
+tombstone and account-email-provider disclosures, an HTTPS decision reference
+and a UTC approval timestamp);
 `server/tests/account/test_deployment_handoff.py` checks that consistency in the
 server CI job.
 
@@ -593,8 +741,7 @@ where the app was installed *from* RuStore, not from a sideloaded build.
 - [ ] All storage paths point into the state directory; it is backed up.
 - [ ] `scan_recording_enabled` matches what your privacy policy discloses.
 - [ ] Service runs as a non-root user; you know which commit is deployed.
-- [ ] Logs rotating (`log_dir`) and shipped off-box; Prometheus scraping
-      `/api/metrics/prometheus`.
+- [ ] Logs rotating (`log_dir`) and shipped off-box.
 - [ ] `GET /api/health` returns 200 with `status: "ok"` **through nginx, from
       another machine** (a loopback curl cannot tell you the bind was right).
 - [ ] `GET /api/capabilities`: `gamma` true, `frontier` matches

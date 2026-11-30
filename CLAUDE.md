@@ -7,7 +7,8 @@ Guidance for Claude Code (claude.ai/code) when working in this repository.
 | Dir | Stack | What it is |
 |---|---|---|
 | `server/` | Python, FastAPI, ONNX Runtime | ML inference API + the two-stage pipeline. |
-| `account-server/` | Python, FastAPI, SQLAlchemy/Alembic, PostgreSQL | Separate account service: sign-in, sessions, deletion, daily quotas (PRO entitlements exist but are dormant). |
+| `server/admin_web/` | React, TypeScript, Vite | Source of the staff panel at `/admin/`; its built bundle is committed to `server/admin_panel/`. |
+| `account-server/` | Python, FastAPI, SQLAlchemy/Alembic, PostgreSQL | Separate account service: sign-in, sessions, deletion, daily quotas (Plus/Pro entitlements exist; payment is not open yet). |
 | `android/` | Kotlin, Gradle, Material 3 | Phone client (CameraX, Room, Ktor + kotlinx.serialization, Hilt). |
 | `site/` | Static HTML | One self-contained `index.html`; figures copied by hand from docs (`site/README.md` lists which). |
 | `docs/` | Markdown, SVG | Roadmap, model ledger, labeling plan. `docs/assets/*.svg` come from `docs/assets/generate_assets.py` — edit that, not the SVGs. |
@@ -82,6 +83,21 @@ pytest tests/test_endpoints.py::test_name -q   # single test
   into two lists in `server/pyproject.toml`'s `[tool.mypy]` overrides: the flat
   fallback names (`ignore_missing_imports`) and, if it has the try/except import
   fallback, the `no-redef` list. Its `from .x import` lines need no `type: ignore`.
+
+### Staff panel (`cd server/admin_web`)
+```bash
+npm ci
+npm run typecheck && npm run build   # writes server/admin_panel (committed)
+```
+- Building this panel locally is the exception to "don't build locally": the bundle in
+  `server/admin_panel/` is committed (the server image copies it, no Node at deploy), so
+  every source change is rebuilt and committed with its bundle. CI rebuilds and fails on
+  a diff; never edit `server/admin_panel/` by hand.
+- The page runs under the strict CSP in `routes_admin_panel.py` (no inline script or
+  style, self-hosted fonts). API paths are literals in `src/api/` and
+  `tests/test_admin_panel.py` matches them against the OpenAPI schema. The panel only
+  hides what roles do not allow (`src/lib/roles.ts` mirrors `account_roles.py`); the
+  server stays authoritative. Details: `server/admin_web/README.md`.
 
 ### Account server (`account-server/`, tests live in `server/tests/account/`)
 ```bash
@@ -169,7 +185,7 @@ pipeline instance. Preserve: an unknown family string falls back to the default;
 unavailable family answers HTTP 200 `available:false`, not an error. Details: `README.md`.
 
 **Server layout:** `main.py` is the HTTP layer (app, middleware, admission, limiter and quota
-state, metrics, lifespan) and wires the flat modules beside it (`ls server/`). The route
+state, lifespan) and wires the flat modules beside it (`ls server/`). The route
 handlers live in `routes_*.py`, each with its own request models and helpers; each
 `register(router, m)` gets the `main` module and reaches `main`'s state as `m.name` and other
 modules as `m.module.name` at call time — never `from main import …` — so a test's patch is
@@ -177,6 +193,10 @@ seen. Tests patch the module that owns a name (`community`, `ai_services`, `rout
 code moved out of `main` that needs its state takes `m` as its first argument (`analysis.py`).
 Shared route dependencies live in `deps.py`. Privacy-sensitive: `training_store.py` and `telemetry.py` are
 consent-gated and de-identified (no account, actor, device or IP data; no free text).
+`usage_metrics.py` / `geoip.py` (anonymous usage totals, `docs/USAGE_METRICS.md`) are aggregate-only:
+daily counts per dimension, no identifiers; the client IP is looked up in memory and never stored.
+`moderation_ai.py` (optional AI first look at forum reports) sends only the reported content and
+report categories, never identities, and may only close reports, never change content or sanction.
 `account_*.py` are fail-closed clients to the account service. `beta_runtime.py` /
 `synthetic_pipeline.py` are a weight-free pipeline for local/staging only — never a
 production fallback. `server/tools/` is offline helpers, never imported by the server.
@@ -188,10 +208,13 @@ URLs are baked at build time into `BuildConfig.APP_API_BASE_URL` / `ACCOUNT_API_
 no in-app override.
 
 **Accounts.** Identity lives in `account-server/` (own PostgreSQL), not the app API. It owns
-provider identities, sessions/refresh tokens, deletion state and quotas. PRO is a
-distant-future idea: its billing/entitlement code stays in place but is switched off and
-invisible (`ProUi.ENABLED = false` in the app, `RUSTORE_*` off), and no user-facing text in
-the app or server may mention it. The app
+provider identities, sessions/refresh tokens, deletion state and quotas. Plans
+are Free < Plus < Pro (`SubscriptionTier`; limits and the quota policy in
+`account-server/app/services/entitlements.py`, Plus = 2x Free, Pro = 2x Plus). They are on
+screen (`ProUi.ENABLED = true`: plans screen, the lunar calendar's glass overlay with a "See
+plans" button, limit dialogs) but cannot be bought: `ProUi.PAYMENTS_OPEN = false` keeps
+the pay sheet off (prices are RuStore's own, read from its catalog, never hardcoded), and the achievement discount and the auto-renewal
+deletion note follow that flag. The app
 API and Community only see an Ed25519 access token (random community actor + nickname),
 verify it locally against the service's JWKS, then confirm the session is still current
 with the account service. Diagnosis and Community reading need no account; Community
@@ -226,8 +249,9 @@ detail screen only.
   unrecognised values as unset and warns. Nested JSON sections flatten to UPPERCASE keys
   without the section name (`api_keys` stays a dict). Read once at import: restart to apply.
 - **Optional integrations degrade gracefully, never crash.** Missing `PLANTNET_API_KEY` /
-  `OPENROUTER_API_KEY` / FCM creds → endpoints return `available:false` and the app shows a
-  specific "not configured" UX. Preserve this.
+  `LLM_BASE_URL` (the OpenAI-compatible chat backend, `ai_services._call_llm`) / FCM creds →
+  endpoints return `available:false` and the app shows a specific "not configured" UX.
+  Preserve this.
 - **Typography: no grey text, plain punctuation.** Text uses `@color/on_surface`; the muted
   ink `on_surface_secondary` (also `colorOnSurfaceVariant`) is for icon tints only, never
   text; don't fade text with alpha to make it secondary. The one gray is `guest_locked`,

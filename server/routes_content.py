@@ -288,6 +288,46 @@ def _aqua_bundle_sha256(model_sha256: str, classes_sha256: str) -> str:
     return digest.hexdigest()
 
 
+def aqua_manifest_payload(static_dir: Path) -> dict:
+    """The ``/api/aqua/manifest`` answer for the Aqua files in ``static_dir``.
+
+    ``{"available": False}`` unless both the TFLite model and a valid sidecar
+    are provisioned. Reads files and hashes the model (cached per file), so
+    async callers off the request path run it in a thread.
+    """
+    model_path = static_dir / "aqua_classifier.tflite"
+    meta_path = static_dir / "classes.json"
+    if not model_path.is_file() or not meta_path.is_file():
+        return {"available": False}
+    try:
+        meta = json.loads(
+            meta_path.read_text(encoding="utf-8"),
+            parse_constant=lambda value: (_ for _ in ()).throw(
+                ValueError(f"non-standard JSON constant {value}")
+            ),
+        )
+    except (OSError, ValueError, TypeError):
+        return {"available": False}
+    if not _valid_aqua_classes(meta):
+        return {"available": False}
+    st = model_path.stat()
+    if st.st_size <= 0 or st.st_size > 64 * 1024 * 1024:
+        return {"available": False}
+    model_sha = _aqua_model_sha256(model_path, st.st_mtime, st.st_size)
+    classes_sha = _aqua_classes_sha256(meta)
+    return {
+        "available": True,
+        "version": meta["model_version"],
+        # ``sha256`` is retained for old clients and always means model bytes.
+        "sha256": model_sha,
+        "classes_sha256": classes_sha,
+        "bundle_sha256": _aqua_bundle_sha256(model_sha, classes_sha),
+        "bundle_schema_version": 1,
+        "size_bytes": st.st_size,
+        "classes": meta,
+    }
+
+
 def register(router: APIRouter, m) -> None:
     @router.get("/plant-photo")
     async def plant_photo(request: Request, u: str | None = None,
@@ -396,37 +436,7 @@ def register(router: APIRouter, m) -> None:
         sidecar metadata (class order, input size, normalisation) the app needs to
         run the model.  ``bundle_sha256`` binds model bytes to the semantic
         sidecar, so changing class order or preprocessing also forces an update."""
-        model_path = m.AQUA_STATIC_DIR / "aqua_classifier.tflite"
-        meta_path = m.AQUA_STATIC_DIR / "classes.json"
-        if not model_path.is_file() or not meta_path.is_file():
-            return {"available": False}
-        try:
-            meta = json.loads(
-                meta_path.read_text(encoding="utf-8"),
-                parse_constant=lambda value: (_ for _ in ()).throw(
-                    ValueError(f"non-standard JSON constant {value}")
-                ),
-            )
-        except (OSError, ValueError, TypeError):
-            return {"available": False}
-        if not _valid_aqua_classes(meta):
-            return {"available": False}
-        st = model_path.stat()
-        if st.st_size <= 0 or st.st_size > 64 * 1024 * 1024:
-            return {"available": False}
-        model_sha = _aqua_model_sha256(model_path, st.st_mtime, st.st_size)
-        classes_sha = _aqua_classes_sha256(meta)
-        return {
-            "available": True,
-            "version": meta["model_version"],
-            # ``sha256`` is retained for old clients and always means model bytes.
-            "sha256": model_sha,
-            "classes_sha256": classes_sha,
-            "bundle_sha256": _aqua_bundle_sha256(model_sha, classes_sha),
-            "bundle_schema_version": 1,
-            "size_bytes": st.st_size,
-            "classes": meta,
-        }
+        return aqua_manifest_payload(m.AQUA_STATIC_DIR)
 
 
     @router.get("/aqua/model")

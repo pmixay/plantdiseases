@@ -3,10 +3,28 @@ package com.plantdiseases.app.billing
 import com.plantdiseases.app.data.account.EntitlementQuotaResponse
 import java.time.Instant
 
+/** The paid ladder. Order matters: a higher tier includes everything below it. */
+enum class SubscriptionTier {
+    FREE,
+    PLUS,
+    PRO,
+    ;
+
+    fun includes(other: SubscriptionTier): Boolean = ordinal >= other.ordinal
+
+    companion object {
+        fun fromPlan(plan: String?): SubscriptionTier = when (plan?.trim()?.lowercase()) {
+            "pro" -> PRO
+            "plus" -> PLUS
+            else -> FREE
+        }
+    }
+}
+
 /** All paid-feature decisions go through this enum instead of screen-local booleans. */
-enum class ProFeature(val wireName: String) {
-    LUNAR_FULL_CALENDAR("lunar_full_calendar"),
-    LUNAR_GARDEN_AGGREGATE("lunar_garden_aggregate"),
+enum class ProFeature(val wireName: String, val minimumTier: SubscriptionTier) {
+    LUNAR_FULL_CALENDAR("lunar_full_calendar", SubscriptionTier.PLUS),
+    LUNAR_GARDEN_AGGREGATE("lunar_garden_aggregate", SubscriptionTier.PLUS),
 }
 
 data class EntitlementSnapshot(
@@ -60,17 +78,18 @@ object EntitlementPolicy {
         state: EntitlementState,
         feature: ProFeature,
         now: Instant = Instant.now(),
-    ): Boolean {
-        val entitlement = snapshot(state) ?: return false
-        // The enum is intentionally consumed even while the first backend
-        // contract has plan-wide access. A later per-feature response can be
-        // added here without changing every screen.
-        feature.wireName
-        return entitlement.isActivePro(now)
-    }
+    ): Boolean = tier(state, now).includes(feature.minimumTier)
+
+    /** The tier the server currently grants; anything unproven counts as FREE. */
+    fun tier(state: EntitlementState, now: Instant = Instant.now()): SubscriptionTier =
+        snapshot(state)?.activeTier(now) ?: SubscriptionTier.FREE
 
     fun isActivePro(state: EntitlementState, now: Instant = Instant.now()): Boolean =
-        snapshot(state)?.isActivePro(now) == true
+        tier(state, now) == SubscriptionTier.PRO
+
+    /** Plus or Pro, verified by the server and not yet expired. */
+    fun isActivePaid(state: EntitlementState, now: Instant = Instant.now()): Boolean =
+        tier(state, now) != SubscriptionTier.FREE
 
     /**
      * Charging and restoration require stronger evidence than feature access:
@@ -83,13 +102,16 @@ object EntitlementPolicy {
                 entitlement.products.isNotEmpty()
         }
 
-    private fun EntitlementSnapshot.isActivePro(now: Instant): Boolean =
-        plan.equals("pro", ignoreCase = true) &&
+    private fun EntitlementSnapshot.activeTier(now: Instant): SubscriptionTier {
+        val planTier = SubscriptionTier.fromPlan(plan)
+        val active = planTier != SubscriptionTier.FREE &&
             status.lowercase() in ACTIVE_STATUSES &&
             isWithinValidity(now)
+        return if (active) planTier else SubscriptionTier.FREE
+    }
 
     private fun EntitlementSnapshot.isWithinValidity(now: Instant): Boolean {
-        // The backend always returns an expiry for an active/trial/grace PRO
+        // The backend always returns an expiry for an active/trial/grace paid
         // grant. A missing or malformed value is not proof of paid access.
         val rawExpiry = validUntil ?: return false
         val expiry = runCatching { Instant.parse(rawExpiry) }.getOrNull() ?: return false

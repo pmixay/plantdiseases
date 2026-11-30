@@ -1,6 +1,6 @@
 """PlantNet species identification: the upstream call, its result cache and counters.
 
-Kept apart from ``ai_services`` (which holds what the OpenRouter-backed features
+Kept apart from ``ai_services`` (which holds what the LLM-backed features
 share) because PlantNet is a different vendor with its own budget authority
 (``plantnet_budget``), key and metrics. Callers reach it as ``plantnet.name`` at
 call time, so a test patches the name on this module.
@@ -11,7 +11,6 @@ import copy
 import hashlib
 import logging
 import re
-import threading
 import uuid
 from typing import Any
 
@@ -19,7 +18,6 @@ try:
     from . import ai_services
     from .config import get_float, get_int, get_secret, get_str
     from .plantnet_budget import (
-        PlantNetBudgetDecision,
         PlantNetBudgetUnavailable,
         plantnet_budget_client,
     )
@@ -27,7 +25,6 @@ except ImportError:
     import ai_services
     from config import get_float, get_int, get_secret, get_str
     from plantnet_budget import (
-        PlantNetBudgetDecision,
         PlantNetBudgetUnavailable,
         plantnet_budget_client,
     )
@@ -60,40 +57,6 @@ def plantnet_configured() -> bool:
 
 
 _PLANTNET_CACHE = ai_services._LRU(PLANTNET_CACHE_SIZE, PLANTNET_CACHE_TTL_SECONDS)
-_PLANTNET_METRICS_LOCK = threading.Lock()
-_PLANTNET_METRICS = {
-    "cache_hits_total": 0,
-    "upstream_attempts_total": 0,
-    "upstream_retries_total": 0,
-    "budget_denials_total": 0,
-    "budget_unavailable_total": 0,
-    "reserved_cost_micros_total": 0,
-    "daily_cost_exposure_micros": 0,
-}
-
-
-def plantnet_metrics_snapshot() -> dict[str, int]:
-    """Return aggregate counters only; never request, image, or account data."""
-    with _PLANTNET_METRICS_LOCK:
-        return dict(_PLANTNET_METRICS)
-
-
-def _record_plantnet_metric(name: str, amount: int = 1) -> None:
-    with _PLANTNET_METRICS_LOCK:
-        _PLANTNET_METRICS[name] += amount
-
-
-def _record_plantnet_budget(decision: PlantNetBudgetDecision) -> None:
-    with _PLANTNET_METRICS_LOCK:
-        _PLANTNET_METRICS["daily_cost_exposure_micros"] = (
-            decision.cost_exposure_micros
-        )
-        if decision.allowed:
-            _PLANTNET_METRICS["reserved_cost_micros_total"] += (
-                decision.attempt_cost_micros
-            )
-        else:
-            _PLANTNET_METRICS["budget_denials_total"] += 1
 
 
 # ── PlantNet species identification ─────────────────────────────────
@@ -132,7 +95,6 @@ def plantnet_cache_lookup(
     )
     if cached is None:
         return None
-    _record_plantnet_metric("cache_hits_total")
     return {
         **copy.deepcopy(cached),
         "cached": True,
@@ -201,7 +163,6 @@ def identify_species(
         payload: Any = None
         for attempt in range(attempts):
             if plantnet_budget_client is None:
-                _record_plantnet_metric("budget_unavailable_total")
                 return {
                     "available": False,
                     "results": [],
@@ -211,7 +172,6 @@ def identify_species(
             try:
                 budget = plantnet_budget_client.reserve(request_id=str(uuid.uuid4()))
             except PlantNetBudgetUnavailable:
-                _record_plantnet_metric("budget_unavailable_total")
                 return {
                     "available": False,
                     "results": [],
@@ -222,14 +182,12 @@ def identify_species(
                 # This process never persists/resumes an upstream attempt ID,
                 # so a replay can only be a collision or broken caller. Do not
                 # let one previously reserved unit authorize a second request.
-                _record_plantnet_metric("budget_unavailable_total")
                 return {
                     "available": False,
                     "results": [],
                     "source": "budget_unavailable",
                     "_upstream_attempted": upstream_attempted,
                 }
-            _record_plantnet_budget(budget)
             if not budget.allowed:
                 return {
                     "available": False,
@@ -237,9 +195,6 @@ def identify_species(
                     "source": "budget_exhausted",
                     "_upstream_attempted": upstream_attempted,
                 }
-            if attempt > 0:
-                _record_plantnet_metric("upstream_retries_total")
-            _record_plantnet_metric("upstream_attempts_total")
             try:
                 upstream_attempted = True
                 r = requests.post(

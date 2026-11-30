@@ -60,7 +60,7 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 POST_KINDS = ("question", "scan", "recovery", "tip")
-FEED_TABS = ("all", "needs_help", "solved", "mine")
+FEED_TABS = ("all", "needs_help", "solved", "mine", "following")
 FEED_SORTS = ("hot", "new", "top")
 ANSWER_REACTIONS = ("like", "not_helpful")
 REPORT_REASONS = frozenset(
@@ -85,6 +85,10 @@ ANSWER_MEDIA_MAX = 3
 SPECIES_MAX = 80
 MAX_ANSWER_DEPTH = 2  # 0 = top level; replies nest at most three levels.
 NEEDS_HELP_WINDOW_DAYS = 14
+# A Plus or Pro member's question is lifted, never pinned: the Hot boost decays
+# with age like every other term, and the queue only breaks ties after urgency.
+PLAN_PRIORITY = {"plus": 1, "pro": 2}
+PRIORITY_HOT_BOOST = 3.0
 TOP_WINDOW_DAYS = 7
 PAGE_MAX = 50
 OFFSET_MAX = 1_000
@@ -92,6 +96,8 @@ EXCERPT_CHARS = 280
 UNATTACHED_MEDIA_TTL_S = 24 * 3_600
 REMOVED_CONTENT_PURGE_DAYS = 30
 REPORTS_PER_DAY = 30
+# Published rule: report records are kept for at most 180 days.
+REPORT_RETENTION_DAYS = 180
 
 MEDIA_LONG_EDGE = 1_600
 MEDIA_MIN_EDGE = 32
@@ -156,6 +162,9 @@ CREATE TABLE IF NOT EXISTS forum_posts (
     species_key        TEXT,
     condition          TEXT,
     urgent             INTEGER NOT NULL DEFAULT 0,
+    -- 0 free, 1 Plus, 2 Pro: the author's plan when the post was written. It
+    -- only lifts a question in the Hot feed and the helpers' queue.
+    priority           INTEGER NOT NULL DEFAULT 0,
     -- SHA-256 of the analysis token; the raw publication capability is never
     -- stored here. One forum post per analysed photo.
     scan_ref           TEXT    UNIQUE,
@@ -225,6 +234,14 @@ CREATE TABLE IF NOT EXISTS forum_post_likes (
 );
 CREATE INDEX IF NOT EXISTS ix_forum_post_likes_actor ON forum_post_likes(actor_id);
 
+-- Spaces a signed-in member follows; the feed's "following" tab reads it.
+CREATE TABLE IF NOT EXISTS forum_space_follows (
+    actor_id   TEXT    NOT NULL,
+    slug       TEXT    NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (actor_id, slug)
+);
+
 CREATE TABLE IF NOT EXISTS forum_answer_reactions (
     answer_id  INTEGER NOT NULL,
     actor_id   TEXT    NOT NULL,
@@ -274,12 +291,40 @@ CREATE TABLE IF NOT EXISTS forum_reports (
                       CHECK(state IN ('pending', 'dismissed', 'actioned')),
     created_at        INTEGER NOT NULL,
     resolved_at       INTEGER,
+    -- AI pre-moderation (moderation_ai.py). Staff-only; erased with the row.
+    ai_state          TEXT,
+    ai_reason_code    TEXT,
+    ai_confidence     REAL,
+    ai_summary        TEXT,
+    ai_model          TEXT,
+    ai_judged_at      INTEGER,
+    ai_used_images    INTEGER,
+    ai_overridden     INTEGER NOT NULL DEFAULT 0,
+    ai_attempts       INTEGER NOT NULL DEFAULT 0,
+    ai_next_at        INTEGER,
+    ai_dismissed_at   INTEGER,
     UNIQUE(reporter_actor_id, target_type, post_id, answer_id)
 );
 CREATE INDEX IF NOT EXISTS ix_forum_reports_queue  ON forum_reports(state, created_at);
 CREATE INDEX IF NOT EXISTS ix_forum_reports_target ON forum_reports(post_id, answer_id);
 CREATE INDEX IF NOT EXISTS ix_forum_reports_actor  ON forum_reports(reporter_actor_id, created_at);
 """
+
+# Columns added to forum_reports after launch (older databases gain them in
+# ``init_db``). They hold the AI pre-moderation verdict, see moderation_ai.py.
+_REPORT_AI_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("ai_state", "TEXT"),
+    ("ai_reason_code", "TEXT"),
+    ("ai_confidence", "REAL"),
+    ("ai_summary", "TEXT"),
+    ("ai_model", "TEXT"),
+    ("ai_judged_at", "INTEGER"),
+    ("ai_used_images", "INTEGER"),
+    ("ai_overridden", "INTEGER NOT NULL DEFAULT 0"),
+    ("ai_attempts", "INTEGER NOT NULL DEFAULT 0"),
+    ("ai_next_at", "INTEGER"),
+    ("ai_dismissed_at", "INTEGER"),
+)
 
 _FTS_SCHEMA = (
     "CREATE VIRTUAL TABLE IF NOT EXISTS forum_search USING fts5("
@@ -311,6 +356,12 @@ event_listeners: list = []  # Callable[[str, dict], None]
 write_guards: list = []
 text_guards: list = []
 media_guards: list = []
+# Run inside the report transaction right after a new report row is stored:
+#   report_hooks(conn, report_id, post_internal, answer_internal)
+# A failing hook is logged and never refuses the report.
+report_hooks: list = []
+# Run inside the prune transaction after the purges: prune_hooks(conn, now).
+prune_hooks: list = []
 
 
 def _guard(
@@ -362,10 +413,16 @@ def init_db() -> None:
             for table, column, decl in (
                 ("forum_posts", "training_excluded", "INTEGER NOT NULL DEFAULT 0"),
                 ("forum_posts", "accepted_at", "INTEGER"),
+                ("forum_posts", "priority", "INTEGER NOT NULL DEFAULT 0"),
                 ("forum_answers", "verified_by_actor_id", "TEXT"),
                 ("forum_answers", "verified_at", "INTEGER"),
+                *(("forum_reports", column, decl) for column, decl in _REPORT_AI_COLUMNS),
             ):
                 community._add_column_if_missing(conn, table, column, decl)
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS ix_forum_reports_ai "
+                "ON forum_reports(ai_state, state)"
+            )
             # The retired scan second-opinion sync linked forum rows to its
             # source rows through these UNIQUE columns. SQLite cannot drop a
             # UNIQUE column, so older databases keep them unused; clear the
@@ -1192,6 +1249,51 @@ def list_spaces() -> list[dict]:
     ]
 
 
+def followed_spaces(actor_id: str) -> list[str]:
+    """The live spaces this member follows, in the spaces list's order."""
+    init_db()
+    actor = _actor(actor_id)
+    with community._connect() as conn:
+        rows = conn.execute(
+            "SELECT s.slug FROM forum_space_follows f "
+            "JOIN forum_spaces s ON s.slug = f.slug AND s.archived = 0 "
+            "WHERE f.actor_id = ? ORDER BY s.sort_order, s.slug",
+            (actor,),
+        ).fetchall()
+    return [str(r[0]) for r in rows]
+
+
+def set_space_follow(
+    *, actor_id: str, slug: str, following: bool, now: int | None = None
+) -> dict:
+    """Follow or unfollow one live space. Idempotent either way."""
+    init_db()
+    actor = _actor(actor_id)
+    timestamp = _now(now)
+    with community._write_lock, community._connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            _require_live_actor(conn, actor)
+            space = _require_space(conn, slug)
+            if following:
+                conn.execute(
+                    "INSERT OR IGNORE INTO forum_space_follows (actor_id, slug, created_at) "
+                    "VALUES (?, ?, ?)",
+                    (actor, space, timestamp),
+                )
+            else:
+                conn.execute(
+                    "DELETE FROM forum_space_follows WHERE actor_id = ? AND slug = ?",
+                    (actor, space),
+                )
+            conn.execute("COMMIT")
+        except Exception:
+            with contextlib.suppress(sqlite3.Error):
+                conn.execute("ROLLBACK")
+            raise
+    return {"slug": space, "following": bool(following)}
+
+
 def _require_space(conn: sqlite3.Connection, space: str | None) -> str:
     slug = (space or "general").strip().lower()
     if not _SLUG.fullmatch(slug):
@@ -1223,9 +1325,14 @@ def create_post(
     parent_post_id: str | None = None,
     training_consent: bool = False,
     locale: str | None = None,
+    plan: str | None = None,
     now: int | None = None,
 ) -> dict:
-    """Publish a post and return it as ``get_post`` would."""
+    """Publish a post and return it as ``get_post`` would.
+
+    ``plan`` is the author's plan (``plus`` or ``pro`` raise the post's
+    priority); anything else is a free member.
+    """
     init_db()
     actor = _actor(actor_id)
     timestamp = _now(now)
@@ -1277,8 +1384,8 @@ def create_post(
                 "INSERT INTO forum_posts (public_id, author_actor_id, author_token, nickname, "
                 "kind, space, title, body, species, species_key, condition, urgent, scan_ref, "
                 "ai_disease, ai_confidence, ai_species, parent_post_id, plant_group, "
-                "training_consent, locale, created_at, last_activity_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "training_consent, locale, priority, created_at, last_activity_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     public_id,
                     actor,
@@ -1300,6 +1407,7 @@ def create_post(
                     plant_group,
                     1 if training_consent else 0,
                     _clean_locale(locale),
+                    PLAN_PRIORITY.get((plan or "").strip().lower(), 0),
                     timestamp,
                     timestamp,
                 ),
@@ -1920,7 +2028,7 @@ def feed(
         raise ForumError("invalid_tab")
     if sort_value not in FEED_SORTS:
         raise ForumError("invalid_sort")
-    if tab_value == "mine" and viewer is None:
+    if tab_value in ("mine", "following") and viewer is None:
         raise ForumError("auth_required", 401)
     page = _page_limit(limit)
     offset = _decode_cursor(cursor)
@@ -1934,6 +2042,9 @@ def feed(
         clause, clause_params = _visible_author_clause("p.author_actor_id", viewer)
         where.append(clause)
         params.extend(clause_params)
+    if tab_value == "following":
+        where.append("p.space IN (SELECT slug FROM forum_space_follows WHERE actor_id = ?)")
+        params.append(viewer)
     if space:
         slug = space.strip().lower()
         if not _SLUG.fullmatch(slug):
@@ -1947,7 +2058,7 @@ def feed(
             "AND p.accepted_answer_id IS NULL AND p.locked = 0 AND p.created_at >= ?"
         )
         params.append(timestamp - NEEDS_HELP_WINDOW_DAYS * 86_400)
-        order = "p.urgent DESC, p.created_at ASC, p.id ASC"
+        order = "p.urgent DESC, p.priority DESC, p.created_at ASC, p.id ASC"
     else:
         if tab_value == "solved":
             where.append("p.accepted_answer_id IS NOT NULL")
@@ -1964,7 +2075,8 @@ def feed(
                 "(? IS NOT NULL AND p.pinned = 1) DESC, "
                 "((p.like_count + 2.0 * p.answer_count + 1.0"
                 " + CASE WHEN p.answer_count = 0 AND p.kind IN ('question', 'scan') THEN 3.0 ELSE 0 END"
-                " + CASE WHEN p.urgent = 1 THEN 2.0 ELSE 0 END)"
+                " + CASE WHEN p.urgent = 1 THEN 2.0 ELSE 0 END"
+                f" + CASE WHEN p.kind IN ('question', 'scan') THEN {PRIORITY_HOT_BOOST} * p.priority ELSE 0 END)"
                 " / (((? - p.created_at) / 3600.0 + 2.0) * ((? - p.created_at) / 3600.0 + 2.0))) DESC, "
                 "p.id DESC"
             )
@@ -2182,11 +2294,18 @@ def report_content(
             )
             if recent >= REPORTS_PER_DAY:
                 raise ForumError("report_limit", 429)
-            created = conn.execute(
+            cursor = conn.execute(
                 "INSERT OR IGNORE INTO forum_reports (reporter_actor_id, target_type, post_id, "
                 "answer_id, target_actor_id, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (reporter, kind, post_internal, answer_internal, target_actor, reason_value, timestamp),
-            ).rowcount
+            )
+            created = cursor.rowcount
+            if created:
+                for hook in list(report_hooks):
+                    try:
+                        hook(conn, int(cursor.lastrowid or 0), post_internal, answer_internal)
+                    except Exception:  # noqa: BLE001 - a hook must never refuse a report
+                        logger.warning("Forum report hook failed")
             conn.execute("COMMIT")
         except Exception:
             with contextlib.suppress(sqlite3.Error):
@@ -2343,6 +2462,7 @@ def _purge_actor(conn: sqlite3.Connection, actor: str) -> None:
     conn.execute("DELETE FROM forum_media WHERE owner_actor_id = ?", (actor,))
     conn.execute("DELETE FROM forum_avatars WHERE actor_id = ?", (actor,))
     conn.execute("DELETE FROM forum_post_likes WHERE actor_id = ?", (actor,))
+    conn.execute("DELETE FROM forum_space_follows WHERE actor_id = ?", (actor,))
     conn.execute("DELETE FROM forum_answer_reactions WHERE actor_id = ?", (actor,))
     conn.execute(
         "DELETE FROM forum_reports WHERE reporter_actor_id = ? OR target_actor_id = ?",
@@ -2428,6 +2548,12 @@ def prune(*, now: int | None = None) -> dict[str, int]:
                 )
                 conn.execute("DELETE FROM forum_reports WHERE answer_id = ?", (answer_id,))
                 conn.execute("DELETE FROM forum_answers WHERE id = ?", (answer_id,))
+            expired_reports = conn.execute(
+                "DELETE FROM forum_reports WHERE created_at < ?",
+                (timestamp - REPORT_RETENTION_DAYS * 86_400,),
+            ).rowcount
+            for hook in list(prune_hooks):
+                hook(conn, timestamp)
             conn.execute("COMMIT")
         except Exception:
             with contextlib.suppress(sqlite3.Error):
@@ -2438,6 +2564,7 @@ def prune(*, now: int | None = None) -> dict[str, int]:
         "orphan_media": len(orphan_files),
         "posts": len(stale_posts),
         "answers": len(stale_answers),
+        "expired_reports": int(expired_reports or 0),
     }
 
 

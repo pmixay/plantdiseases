@@ -87,6 +87,9 @@ server/community_thumbs/
 server/telemetry.db
 server/telemetry.db-wal
 server/telemetry.db-shm
+server/usage_metrics.db
+server/usage_metrics.db-wal
+server/usage_metrics.db-shm
 server/push.db
 server/push.db-wal
 server/push.db-shm

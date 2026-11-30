@@ -62,6 +62,7 @@ def test_community_contract_declares_account_auth_and_no_caller_identity_fields(
         ("/api/community/admin/answers/{answer_id}/action", "post"),
         ("/api/community/admin/answers/{answer_id}/verify", "post"),
         ("/api/community/admin/reports/dismiss", "post"),
+        ("/api/community/admin/reports/reopen", "post"),
         ("/api/community/admin/actors/{author_token}", "get"),
         ("/api/community/admin/actors/{author_token}/sanction", "post"),
         ("/api/community/admin/appeals/{appeal_id}/resolve", "post"),

@@ -40,7 +40,7 @@ os.environ.setdefault("RATE_LIMIT_RPS", "1000")
 # throwaway directory. They default to ``server/ai_cache/``, so without this a
 # test that exercises a real polish/lookup path writes into the working tree —
 # and, worse, the entry it leaves behind is a cache HIT for the next run, which
-# turns "did this call OpenRouter?" tests into order-dependent flakes. Set
+# turns "did this call the chat backend?" tests into order-dependent flakes. Set
 # before any test module imports ai_services (it reads the dir at import).
 _AI_CACHE_TMPDIR = tempfile.mkdtemp(prefix="plantvision-ai-cache-")
 os.environ.setdefault("AI_CACHE_DIR", _AI_CACHE_TMPDIR)
@@ -158,7 +158,24 @@ def _reset_abuse_counters():
     with server_main._admission_lock:
         server_main._inference_inflight = 0
         server_main._inference_inflight_by_ip.clear()
-        server_main._inference_busy_rejections = 0
+    # The prune loop's last-pass times outlive a TestClient; a stale
+    # ``failed_at`` from an earlier test would mark background jobs degraded.
+    for key in server_main._prune_last:
+        server_main._prune_last[key] = None
+    # The admin pages read codex-lb's GET /v1/usage; tests never reach the
+    # network (``_real_fetch_gateway_usage`` stays for the tests of it), and
+    # the chat backend's last replies and usage read never leak between tests.
+    import ai_services
+
+    if not hasattr(ai_services, "_real_fetch_gateway_usage"):
+        ai_services._real_fetch_gateway_usage = ai_services._fetch_gateway_usage
+    ai_services._fetch_gateway_usage = lambda: {
+        "reachable": True, "supported": False, "http_status": 404,
+    }
+    with ai_services._gateway_lock:
+        ai_services._gateway_usage.clear()
+    with ai_services._upstream_limits_lock:
+        ai_services._upstream_limits.clear()
     yield
 
 
@@ -294,14 +311,19 @@ def _stub_pipeline_for_lifespan(tmp_path_factory):
     telemetry.TELEMETRY_DB_PATH = state_dir / "telemetry.db"
     telemetry._initialised = False
 
+    # The anonymous usage totals and the GeoIP reader: a session store, and
+    # no GeoIP database unless a test provides one.
+    import geoip
+    import usage_metrics
+    usage_metrics.USAGE_METRICS_DB_PATH = state_dir / "usage_metrics.db"
+    usage_metrics.discard_pending()
+    geoip.GEOIP_DB_PATH = ""
+    geoip.reset()
+
     async def _skip_external_warmup() -> None:
         return None
 
     server_main._warm_placeholder_images = _skip_external_warmup
-    # /api/metrics shares its store aggregates for a few seconds in production.
-    # Tests read their own writes back through it, so the snapshot is off here;
-    # the caching itself is tested with the TTL switched back on.
-    server_main.METRICS_SNAPSHOT_TTL_SECONDS = 0.0
     server_main._daily_write_counts.clear()
     yield
 

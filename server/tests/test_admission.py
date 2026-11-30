@@ -25,7 +25,6 @@ def admission(monkeypatch):
     monkeypatch.setattr(server_main, "INFER_MAX_INFLIGHT_PER_IP", 2)
     monkeypatch.setattr(server_main, "_inference_inflight", 0)
     monkeypatch.setattr(server_main, "_inference_inflight_by_ip", {})
-    monkeypatch.setattr(server_main, "_inference_busy_rejections", 0)
     return server_main
 
 
@@ -36,7 +35,6 @@ def test_global_and_per_ip_caps(admission):
     assert not m._try_admit_inference("a")  # per-IP cap (2)
     assert m._try_admit_inference("b")
     assert not m._try_admit_inference("c")  # global cap (3)
-    assert m._inference_busy_rejections == 2
 
     m._release_inference("a")
     assert m._try_admit_inference("c")
@@ -91,17 +89,14 @@ def test_slot_is_released_on_success_and_on_error(client, admission, png_bytes, 
     assert m._inference_inflight_by_ip == {}
 
 
-def test_busy_rejections_reach_metrics(client, admission, png_bytes):
+def test_full_server_turns_a_request_away_without_holding_a_slot(client, admission, png_bytes):
     m = admission
     for ip in ("x", "y", "z"):
         m._try_admit_inference(ip)
-    client.post("/api/analyze", files={"image": ("leaf.png", png_bytes, "image/png")})
+    r = client.post("/api/analyze", files={"image": ("leaf.png", png_bytes, "image/png")})
 
-    body = client.get("/api/metrics").json()
-    assert body["inference_busy_rejections"] == 1
-    assert body["inference_inflight"] == 3
-    prom = client.get("/api/metrics/prometheus").text
-    assert "plantdiseases_inference_busy_rejections_total 1" in prom
+    assert r.status_code == 503
+    assert m._inference_inflight == 3
 
 
 @pytest.mark.parametrize("route", ROUTES)

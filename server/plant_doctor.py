@@ -1,7 +1,7 @@
-"""AI Plant Doctor: the chat sheet's per-session conversation over OpenRouter.
+"""AI Plant Doctor: the chat sheet's per-session conversation over the chat backend.
 
 Owns the session map, its turn/token/message caps and the doctor's counters; the
-transport (``_call_openrouter``), the shared prompt prefix and the key check stay
+transport (``_call_llm``), the shared prompt prefix and the key check stay
 in ``ai_services`` and are reached as ``ai_services.name`` at call time, so a
 test that patches one there is seen here.
 """
@@ -12,14 +12,14 @@ import logging
 import re
 import threading
 import time
-from typing import Any
+from typing import Any, NamedTuple
 
 try:
     from . import ai_services
-    from .config import get_int
+    from .config import get_int, get_str
 except ImportError:
     import ai_services
-    from config import get_int
+    from config import get_int, get_str
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +44,93 @@ CHAT_HISTORY_KEEP_LAST = get_int("CHAT_HISTORY_KEEP_LAST", 12)
 # Hardcap on live sessions: a client spamming unique session_ids must not grow
 # the map unbounded between the per-turn TTL sweeps.
 CHAT_SESSION_MAX_SESSIONS = get_int("CHAT_SESSION_MAX_SESSIONS", 10000)
+
+
+# ── Plans ────────────────────────────────────────────────────────────
+# Free members get the base doctor (``LLM_MODEL``, the limits above). Plus and
+# Pro get a stronger one: their own model, more reasoning, a longer answer, a
+# longer memory of the conversation and roomier session caps. A model left
+# blank keeps the base model, so a deployment without these set behaves as
+# before; a plan model the backend refuses falls back to the base model for
+# that turn instead of silencing the doctor.
+CHAT_MODEL_PLUS = get_str("CHAT_MODEL_PLUS", "").strip()
+CHAT_MODEL_PRO = get_str("CHAT_MODEL_PRO", "").strip()
+CHAT_MAX_TOKENS_PLUS = get_int("CHAT_MAX_TOKENS_PLUS", 3072)
+CHAT_MAX_TOKENS_PRO = get_int("CHAT_MAX_TOKENS_PRO", 4096)
+CHAT_REASONING_EFFORT_PLUS = get_str("CHAT_REASONING_EFFORT_PLUS", "medium").strip().lower()
+CHAT_REASONING_EFFORT_PRO = get_str("CHAT_REASONING_EFFORT_PRO", "high").strip().lower()
+
+_PLUS_DEPTH = (
+    "## Depth for this owner\n\n"
+    "This owner has the Plus plan. Replace the 3-6 sentence limit with a complete, "
+    "well-organised answer: the most likely cause and why, what to do today, and what "
+    "to check over the next two weeks. Stay specific to their plant and symptoms."
+)
+_PRO_DEPTH = (
+    "## Depth for this owner\n\n"
+    "This owner has the Pro plan. Replace the 3-6 sentence limit with an expert, "
+    "thorough answer: rank the plausible causes and say how to tell them apart, give a "
+    "step-by-step treatment plan with timing, name the mistakes that would make it "
+    "worse, and say what recovery should look like and when to re-check. Ask one "
+    "sharp follow-up question when a missing detail would change the advice."
+)
+
+
+class _DoctorTier(NamedTuple):
+    """How one plan's doctor differs from the base one."""
+
+    name: str
+    model: str | None
+    max_tokens: int | None
+    reasoning_effort: str | None
+    history_keep: int
+    turn_cap: int
+    token_cap: int
+    total_timeout: float | None
+    depth: str
+
+    def call_kwargs(self) -> dict:
+        kwargs: dict = {}
+        if self.model:
+            kwargs["model"] = self.model
+        if self.max_tokens:
+            kwargs["max_tokens"] = self.max_tokens
+        if self.reasoning_effort:
+            kwargs["reasoning_effort"] = self.reasoning_effort
+        if self.total_timeout:
+            kwargs["total_timeout"] = self.total_timeout
+        return kwargs
+
+
+def _tier_for(plan: str | None) -> _DoctorTier:
+    """The doctor a plan gets; anything but ``plus`` or ``pro`` is the base one.
+    Read at call time so a test (or a hot config) can change the knobs."""
+    name = (plan or "").strip().lower()
+    if name == "pro":
+        return _DoctorTier(
+            "pro", CHAT_MODEL_PRO or None, CHAT_MAX_TOKENS_PRO,
+            CHAT_REASONING_EFFORT_PRO or None,
+            history_keep=max(CHAT_HISTORY_KEEP_LAST, 24),
+            turn_cap=max(CHAT_SESSION_TURN_CAP, 40),
+            token_cap=max(CHAT_SESSION_TOKEN_CAP, 80000),
+            total_timeout=60.0, depth=_PRO_DEPTH,
+        )
+    if name == "plus":
+        return _DoctorTier(
+            "plus", CHAT_MODEL_PLUS or None, CHAT_MAX_TOKENS_PLUS,
+            CHAT_REASONING_EFFORT_PLUS or None,
+            history_keep=max(CHAT_HISTORY_KEEP_LAST, 16),
+            turn_cap=max(CHAT_SESSION_TURN_CAP, 30),
+            token_cap=max(CHAT_SESSION_TOKEN_CAP, 48000),
+            total_timeout=45.0, depth=_PLUS_DEPTH,
+        )
+    return _DoctorTier(
+        "free", None, None, None,
+        history_keep=CHAT_HISTORY_KEEP_LAST,
+        turn_cap=CHAT_SESSION_TURN_CAP,
+        token_cap=CHAT_SESSION_TOKEN_CAP,
+        total_timeout=None, depth="",
+    )
 
 
 # The chat doctor's own task block. Everything it used to restate — the
@@ -113,15 +200,6 @@ class _ChatSession:
 
 _chat_sessions: dict[str, _ChatSession] = {}
 _chat_lock = threading.Lock()
-# Server-wide totals for the abuse log / Prometheus.
-_chat_totals = {
-    "requests": 0, "rejected": 0, "tokens_in": 0, "tokens_out": 0,
-    # Prompt-cache accounting. Both are subsets of tokens_in: cached tokens
-    # were read from the provider's cache (billed at a fraction of input
-    # price), cache_write tokens were stored into it (billed at or slightly
-    # above input price, once, and amortised by later reads).
-    "cached_tokens_in": 0, "cache_write_tokens_in": 0,
-}
 
 
 def _gc_chat_sessions(now: float) -> None:
@@ -192,10 +270,12 @@ def _sanitize_diagnosis_context(ctx: dict) -> dict:
     }
 
 
-def _build_system_text(locale: str, diagnosis_context: dict | None) -> str:
+def _build_system_text(
+    locale: str, diagnosis_context: dict | None, depth: str = "",
+) -> str:
     """Compose the doctor's system prompt: house preamble + doctor task +
     locale hint + optional structured diagnosis context. Plain string so
-    OpenRouter receives one clean system message.
+    the backend receives one clean system message.
 
     The two volatile parts trail the two stable ones deliberately — the
     diagnosis blob changes the moment the owner scans a different plant, and
@@ -210,7 +290,7 @@ def _build_system_text(locale: str, diagnosis_context: dict | None) -> str:
     if diagnosis_context:
         compact = _sanitize_diagnosis_context(diagnosis_context)
         diagnosis = "Latest classifier output:\n" + json.dumps(compact, ensure_ascii=False)
-    return ai_services._system_prompt(_DOCTOR_TASK, locale_hint, diagnosis)
+    return ai_services._system_prompt(_DOCTOR_TASK, locale_hint, diagnosis, depth)
 
 
 @ai_services._plain_punctuation_result
@@ -220,6 +300,7 @@ def chat_reply(
     user_message: str,
     locale: str = "en",
     diagnosis_context: dict | None = None,
+    plan: str | None = None,
 ) -> dict:
     """Reply to a single user turn within a session.
 
@@ -227,22 +308,25 @@ def chat_reply(
     the API call so a rogue client can't drain the budget by spamming
     long messages. ``diagnosis_context`` is the optional last analyse
     response so the doctor can ground the reply in actual classifier
-    output.
+    output. ``plan`` (``plus`` or ``pro``) selects the stronger doctor.
     """
     now = time.time()
+    tier = _tier_for(plan)
     user_message = (user_message or "").strip()
     if not user_message:
         return {"available": False, "reply": "", "reason": "empty_message"}
     if len(user_message) > 2000:
         return {"available": False, "reply": "", "reason": "message_too_long"}
 
-    if not ai_services._chat_api_key_present():
+    if not ai_services.llm_configured():
+        # "no_api_key" is the wire reason the app maps to its "not configured"
+        # message; it now means "no chat backend set", the same thing to a user.
         return {
             "available": False,
             "reply": "",
             "reason": "no_api_key",
             "fallback": (
-                "AI Plant Doctor is offline (no API key). "
+                "AI Plant Doctor is offline (not configured). "
                 "Use the diagnosis treatment list for now."
             ),
         }
@@ -253,47 +337,57 @@ def chat_reply(
         if sess is None:
             sess = _ChatSession(session_id)
             _chat_sessions[session_id] = sess
-        if sess.turn_count >= CHAT_SESSION_TURN_CAP:
-            _chat_totals["rejected"] += 1
+        if sess.turn_count >= tier.turn_cap:
             return {
                 "available": False,
                 "reply": "",
                 "reason": "session_turn_cap",
-                "turn_cap": CHAT_SESSION_TURN_CAP,
+                "turn_cap": tier.turn_cap,
             }
-        if sess.tokens_in + sess.tokens_out >= CHAT_SESSION_TOKEN_CAP:
-            _chat_totals["rejected"] += 1
+        if sess.tokens_in + sess.tokens_out >= tier.token_cap:
             return {
                 "available": False,
                 "reply": "",
                 "reason": "session_token_cap",
-                "token_cap": CHAT_SESSION_TOKEN_CAP,
+                "token_cap": tier.token_cap,
             }
         sess.last_active = now
-        history = sess.trim_for_context(keep_last=CHAT_HISTORY_KEEP_LAST)
+        history = sess.trim_for_context(keep_last=tier.history_keep)
 
-    system_text = _build_system_text(locale, diagnosis_context)
+    system_text = _build_system_text(locale, diagnosis_context, tier.depth)
     user_blocks = list(history) + [{"role": "user", "content": user_message}]
 
+    kwargs = tier.call_kwargs()
+    model_used = kwargs.get("model") or ai_services.LLM_MODEL
     try:
         # The surface where prompt caching pays MOST: the system prompt plus a
         # growing history is re-sent verbatim every turn, so each turn reads
-        # back what the last one wrote. `session_id` keeps the conversation
-        # pinned to the provider holding that cache, and `cache_prefix` asks
-        # OpenRouter to advance the breakpoint as the history grows.
-        reply_text, tin, tout, cache_stats = ai_services._call_openrouter(
-            system_text, user_blocks,
-            session_id=session_id, cache_prefix=True,
-        )
+        # back what the last one wrote; `prompt_cache_key` (set in `_call_llm`)
+        # routes every turn to the machine holding that prefix.
+        try:
+            reply_text, tin, tout, cache_stats = ai_services._call_llm(
+                system_text, user_blocks, **kwargs,
+            )
+        except Exception:  # noqa: BLE001 - one retry on the base model, see below
+            if "model" not in kwargs:
+                raise
+            # A plan model the backend does not know (or has no capacity for)
+            # must not cost a paying member their answer.
+            logger.warning("AI Plant Doctor plan model failed; retrying on the base model")
+            kwargs.pop("model")
+            model_used = ai_services.LLM_MODEL
+            reply_text, tin, tout, cache_stats = ai_services._call_llm(
+                system_text, user_blocks, **kwargs,
+            )
     except Exception:  # noqa: BLE001 - prompt/provider details stay out of logs
-        logger.warning("OpenRouter chat failed")
+        logger.warning("AI Plant Doctor chat failed")
         return {"available": False, "reply": "", "reason": "api_error"}
 
     if not reply_text:
         # Empty completion (provider stutter, content filter, etc.).
         # Don't burn the user's turn or token budget on it — the client
         # will resurface the prompt and retry.
-        logger.warning("OpenRouter returned empty reply")
+        logger.warning("AI Plant Doctor got an empty reply")
         return {"available": False, "reply": "", "reason": "empty_reply"}
 
     with _chat_lock:
@@ -303,27 +397,19 @@ def chat_reply(
         sess.tokens_out += tout
         sess.turn_count += 1
         sess.last_active = time.time()
-        _chat_totals["requests"] += 1
-        _chat_totals["tokens_in"] += tin
-        _chat_totals["tokens_out"] += tout
-        # Subsets of tokens_in, tracked separately so /api/metrics can show
-        # what share of input is actually being served from cache — the only
-        # way to tell whether prompt caching is working against a given model.
-        _chat_totals["cached_tokens_in"] += cache_stats["cached_tokens"]
-        _chat_totals["cache_write_tokens_in"] += cache_stats["cache_write_tokens"]
         # Snapshot session counters inside the lock — another concurrent
         # turn for the same session_id would otherwise mutate them
         # between the increment and the response build.
         turns_used = sess.turn_count
         tokens_used = sess.tokens_in + sess.tokens_out
-        budget_left_tokens = max(0, CHAT_SESSION_TOKEN_CAP - tokens_used)
-        budget_left_turns = max(0, CHAT_SESSION_TURN_CAP - turns_used)
+        budget_left_tokens = max(0, tier.token_cap - tokens_used)
+        budget_left_turns = max(0, tier.turn_cap - turns_used)
 
     return {
         "available": True,
         "reply": reply_text,
-        "model": ai_services.OPENROUTER_MODEL,
-        "provider": "openrouter",
+        "model": model_used,
+        "provider": "llm",
         # cached_input_tokens is a SUBSET of input_tokens (the part the
         # provider served from its prompt cache), not an addition to it.
         "usage": {
@@ -339,29 +425,3 @@ def chat_reply(
             "tokens_remaining": budget_left_tokens,
         },
     }
-
-
-def chat_metrics_snapshot() -> dict:
-    """Read-only snapshot of cross-session chat counters for /api/metrics.
-
-    ``cached_tokens_in`` / ``cache_write_tokens_in`` are subsets of
-    ``tokens_in``; ``cache_hit_ratio`` is the share of input tokens served from
-    the provider's prompt cache. These count the DOCTOR only — see
-    ``prompt_cache_metrics_snapshot`` for the same figures across every
-    OpenRouter caller, which is the number to read when asking whether caching
-    is engaging at all.
-    """
-    with _chat_lock:
-        tokens_in = _chat_totals["tokens_in"]
-        cached_in = _chat_totals["cached_tokens_in"]
-        return {
-            "active_sessions": len(_chat_sessions),
-            "requests": _chat_totals["requests"],
-            "rejected": _chat_totals["rejected"],
-            "tokens_in": tokens_in,
-            "tokens_out": _chat_totals["tokens_out"],
-            "prompt_caching": ai_services.OPENROUTER_PROMPT_CACHING,
-            "cached_tokens_in": cached_in,
-            "cache_write_tokens_in": _chat_totals["cache_write_tokens_in"],
-            "cache_hit_ratio": round(cached_in / tokens_in, 4) if tokens_in else 0.0,
-        }

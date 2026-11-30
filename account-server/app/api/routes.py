@@ -8,12 +8,14 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr
 
 from app.api.errors import AccountAPIError
 from app.api.schemas import (
     AuthenticatedResponse,
     DeletionResponse,
+    EmailCodeSentResponse,
+    EmailVerificationResponse,
     EntitlementsResponse,
     ErrorResponse,
     InternalEntitlementDecision,
@@ -23,6 +25,7 @@ from app.api.schemas import (
     LinkResponse,
     MeResponse,
     NicknameResponse,
+    PasswordResetRequestedResponse,
     PendingSignupResponse,
     PushRegistrationResponse,
     ReauthResponse,
@@ -33,6 +36,8 @@ from app.providers.base import ProviderName
 from app.services.accounts import AccountService, CurrentAccount
 from app.services.community_roles import CommunityRoleError, CommunityRoleService
 from app.services.entitlements import EntitlementService
+from app.services.ops_summary import OpsSummaryService, OpsSummaryUnavailable
+from app.services.plan_grants import MAX_GRANT_DAYS, NOTE_MAX, PlanGrantError, PlanGrantService
 from app.services.vendor_budgets import VendorBudgetService, VendorBudgetUnavailable
 
 router = APIRouter(
@@ -61,8 +66,46 @@ class ExchangeRequest(StrictRequest):
 
 class EmailCredentialRequest(StrictRequest):
     email: SecretStr = Field(min_length=3, max_length=254)
-    password: SecretStr = Field(min_length=1, max_length=128)
+    password: SecretStr = Field(
+        min_length=1,
+        max_length=128,
+        description="Password. New passwords must be 8 to 128 characters and not a common password.",
+    )
     installation_id: uuid.UUID
+
+
+class EmailVerifyRequest(StrictRequest):
+    pending_signup_token: SecretStr = Field(min_length=1, max_length=256)
+    code: SecretStr = Field(min_length=6, max_length=6)
+    installation_id: uuid.UUID
+
+
+class PasswordResetRequest(StrictRequest):
+    email: SecretStr = Field(min_length=3, max_length=254)
+
+
+class PasswordResetConfirmRequest(StrictRequest):
+    email: SecretStr = Field(min_length=3, max_length=254)
+    code: SecretStr = Field(min_length=6, max_length=6)
+    new_password: SecretStr = Field(
+        min_length=1,
+        max_length=128,
+        description="New password: 8 to 128 characters, not a common password.",
+    )
+
+
+class EmailAddRequest(StrictRequest):
+    email: SecretStr = Field(min_length=3, max_length=254)
+    password: SecretStr = Field(
+        min_length=1,
+        max_length=128,
+        description="New password: 8 to 128 characters, not a common password.",
+    )
+    reauth_token: SecretStr = Field(min_length=1, max_length=256)
+
+
+class EmailAddConfirmRequest(StrictRequest):
+    code: SecretStr = Field(min_length=6, max_length=6)
 
 
 class CompleteSignupRequest(StrictRequest):
@@ -96,7 +139,7 @@ class LogoutRequest(StrictRequest):
 class ReauthRequest(StrictRequest):
     provider: Literal["yandex", "vk"]
     provider_access_token: SecretStr = Field(min_length=1, max_length=8192)
-    scope: Literal["deletion", "link_yandex", "link_vk"]
+    scope: Literal["deletion", "link_yandex", "link_vk", "link_email"]
 
 
 class EmailReauthRequest(StrictRequest):
@@ -174,6 +217,26 @@ class InternalCommunityListRequest(StrictRequest):
     pass
 
 
+class InternalPlanGrantTarget(StrictRequest):
+    """A member by community actor id or by nickname: exactly one of them."""
+
+    actor_id: uuid.UUID | None = None
+    nickname: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class InternalPlanGrantChange(InternalPlanGrantTarget):
+    plan: Literal["plus", "pro"]
+    days: int | None = Field(default=None, ge=1, le=MAX_GRANT_DAYS)
+    expires_at: AwareDatetime | None = None
+    note: str = Field(min_length=1, max_length=NOTE_MAX)
+    by_actor_id: uuid.UUID
+
+
+class InternalPlanGrantRevoke(InternalPlanGrantTarget):
+    note: str = Field(min_length=1, max_length=NOTE_MAX)
+    by_actor_id: uuid.UUID
+
+
 class CommunityRewardResponse(BaseModel):
     achievement_count: int
     discount_percent: int
@@ -202,11 +265,32 @@ def _vendor_budgets(request: Request) -> VendorBudgetService:
     return service
 
 
+def _ops_summary(request: Request) -> OpsSummaryService:
+    service = getattr(request.app.state, "ops_summary_service", None)
+    if service is None:
+        raise AccountAPIError("service_unavailable", status_code=503)
+    return service
+
+
 def _community_roles(request: Request) -> CommunityRoleService:
     service = getattr(request.app.state, "community_role_service", None)
     if service is None:
         raise AccountAPIError("service_unavailable", status_code=503)
     return service
+
+
+def _plan_grants(request: Request) -> PlanGrantService:
+    service = getattr(request.app.state, "plan_grant_service", None)
+    if service is None:
+        raise AccountAPIError("service_unavailable", status_code=503)
+    return service
+
+
+def _grant_call(operation):
+    try:
+        return operation()
+    except PlanGrantError as exc:
+        raise AccountAPIError(exc.code, status_code=exc.status_code) from None
 
 
 def _role_call(operation):
@@ -234,21 +318,28 @@ def _current_account(
 
 
 def _limit_ip(request: Request, service: AccountService, operation: str) -> None:
-    address = request.client.host if request.client is not None else "unknown"
-    service.limit_ip(operation, address)
+    service.limit_ip(operation, _client_address(request))
 
 
 def _require_email_password_auth(request: Request) -> None:
     if not _email_password_auth_enabled(request):
-        # The implementation is intentionally available only in controlled
-        # beta environments until inbox verification, reset/recovery, and
-        # shared abuse controls close the documented production HOLD.
         raise AccountAPIError("email_auth_unavailable", status_code=503)
 
 
 def _email_password_auth_enabled(request: Request) -> bool:
+    """The operator switch is on and there is a way to mail codes."""
+
     settings = getattr(request.app.state, "settings", None)
-    return bool(settings is not None and settings.email_password_auth_enabled)
+    service = getattr(request.app.state, "account_service", None)
+    return bool(
+        settings is not None
+        and settings.email_password_auth_enabled
+        and getattr(service, "mail_available", False)
+    )
+
+
+def _client_address(request: Request) -> str:
+    return request.client.host if request.client is not None else "unknown"
 
 
 def _require_internal_service(request: Request) -> None:
@@ -313,7 +404,7 @@ async def exchange_vk(
 
 @router.post(
     "/v1/auth/email/register",
-    response_model=PendingSignupResponse,
+    response_model=EmailVerificationResponse,
     tags=["authentication"],
 )
 def register_email(
@@ -327,6 +418,110 @@ def register_email(
         email=body.email.get_secret_value(),
         password=body.password.get_secret_value(),
         installation_id=body.installation_id,
+        client_address=_client_address(request),
+    )
+
+
+@router.post(
+    "/v1/auth/email/verify",
+    response_model=PendingSignupResponse,
+    tags=["authentication"],
+)
+def verify_email(
+    body: EmailVerifyRequest,
+    request: Request,
+    service: Annotated[AccountService, Depends(_service)],
+) -> dict:
+    _require_email_password_auth(request)
+    _limit_ip(request, service, "email-verify")
+    return service.verify_email_signup(
+        pending_token=body.pending_signup_token.get_secret_value(),
+        code=body.code.get_secret_value(),
+        installation_id=body.installation_id,
+        client_address=_client_address(request),
+    )
+
+
+@router.post(
+    "/v1/auth/email/password-reset/request",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=PasswordResetRequestedResponse,
+    tags=["authentication"],
+)
+def request_password_reset(
+    body: PasswordResetRequest,
+    request: Request,
+    service: Annotated[AccountService, Depends(_service)],
+) -> dict:
+    _require_email_password_auth(request)
+    _limit_ip(request, service, "email-reset-request")
+    return service.request_password_reset(
+        email=body.email.get_secret_value(),
+        client_address=_client_address(request),
+    )
+
+
+@router.post(
+    "/v1/auth/email/password-reset/confirm",
+    status_code=status.HTTP_204_NO_CONTENT,
+    tags=["authentication"],
+)
+def confirm_password_reset(
+    body: PasswordResetConfirmRequest,
+    request: Request,
+    service: Annotated[AccountService, Depends(_service)],
+) -> Response:
+    _require_email_password_auth(request)
+    _limit_ip(request, service, "email-reset-confirm")
+    service.confirm_password_reset(
+        email=body.email.get_secret_value(),
+        code=body.code.get_secret_value(),
+        new_password=body.new_password.get_secret_value(),
+        client_address=_client_address(request),
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/v1/auth/email/add",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=EmailCodeSentResponse,
+    tags=["authentication"],
+)
+def add_email(
+    body: EmailAddRequest,
+    request: Request,
+    current: Annotated[CurrentAccount, Depends(_current_account)],
+    service: Annotated[AccountService, Depends(_service)],
+) -> dict:
+    _require_email_password_auth(request)
+    _limit_ip(request, service, "email-add")
+    return service.request_email_link(
+        current,
+        email=body.email.get_secret_value(),
+        password=body.password.get_secret_value(),
+        reauth_token=body.reauth_token.get_secret_value(),
+        client_address=_client_address(request),
+    )
+
+
+@router.post(
+    "/v1/auth/email/add/confirm",
+    response_model=LinkResponse,
+    tags=["authentication"],
+)
+def confirm_add_email(
+    body: EmailAddConfirmRequest,
+    request: Request,
+    current: Annotated[CurrentAccount, Depends(_current_account)],
+    service: Annotated[AccountService, Depends(_service)],
+) -> dict:
+    _require_email_password_auth(request)
+    _limit_ip(request, service, "email-add-confirm")
+    return service.confirm_email_link(
+        current,
+        code=body.code.get_secret_value(),
+        client_address=_client_address(request),
     )
 
 
@@ -478,6 +673,8 @@ async def reauth(
     current: Annotated[CurrentAccount, Depends(_current_account)],
     service: Annotated[AccountService, Depends(_service)],
 ) -> dict:
+    if body.scope == "link_email":
+        _require_email_password_auth(request)
     _limit_ip(request, service, "reauth")
     return await service.create_reauth_challenge(
         current,
@@ -720,11 +917,14 @@ def verify_internal_access(request: Request) -> dict:
     if separator != " " or scheme.lower() != "bearer" or not token or len(token) > 8192:
         raise AccountAPIError("auth_required", status_code=401)
     current = _service(request).authenticate(token)
+    entitlements = getattr(request.app.state, "entitlement_service", None)
     return {
         "session_id": str(current.session_id),
         "actor_id": str(current.community_actor_id),
         "nickname": current.nickname,
         "authorization_version": current.authorization_version,
+        # Lets the app API rank Plus and Pro questions higher in Community.
+        "plan": entitlements.plan_for(current.account_id) if entitlements else "free",
     }
 
 
@@ -798,6 +998,23 @@ def reserve_internal_plantnet_budget(
         raise AccountAPIError("vendor_budget_unavailable", status_code=503) from None
 
 
+@router.get("/v1/internal/ops/summary", include_in_schema=False)
+def internal_ops_summary(request: Request) -> dict:
+    """Aggregate counts and configured limits for the staff admin panel.
+
+    Read-only: it reserves, consumes and writes nothing. Only counts, plan and
+    state names, feature names, days and limits leave the service (active
+    accounts, signups and deletions are counts too); no account, actor,
+    session, purchase, order or request identifier.
+    """
+    _require_internal_service(request)
+    service = _ops_summary(request)
+    try:
+        return service.summary()
+    except OpsSummaryUnavailable:
+        raise AccountAPIError("service_unavailable", status_code=503) from None
+
+
 @router.post("/v1/internal/community/roles/lookup", include_in_schema=False)
 def lookup_internal_community_roles(
     body: InternalCommunityActorRequest,
@@ -863,5 +1080,67 @@ def set_internal_community_reward(
     return _role_call(
         lambda: service.set_reward(
             actor_id=body.actor_id, achievement_count=body.achievement_count
+        )
+    )
+
+
+# ── staff plan grants (admin panel) ─────────────────────────────────────
+# Plus or Pro given by an admin for a set time, apart from RuStore purchases.
+# The app API forwards the admin's actor id; the service checks the role.
+
+
+@router.post("/v1/internal/plan-grants/lookup", include_in_schema=False)
+def lookup_internal_plan_grant(
+    body: InternalPlanGrantTarget,
+    request: Request,
+    service: Annotated[PlanGrantService, Depends(_plan_grants)],
+) -> dict:
+    _require_internal_service(request)
+    return _grant_call(lambda: service.lookup(actor_id=body.actor_id, nickname=body.nickname))
+
+
+@router.post("/v1/internal/plan-grants/list", include_in_schema=False)
+def list_internal_plan_grants(
+    body: InternalCommunityListRequest,
+    request: Request,
+    service: Annotated[PlanGrantService, Depends(_plan_grants)],
+) -> dict:
+    _require_internal_service(request)
+    return {"items": service.active_grants()}
+
+
+@router.post("/v1/internal/plan-grants/grant", include_in_schema=False)
+def grant_internal_plan(
+    body: InternalPlanGrantChange,
+    request: Request,
+    service: Annotated[PlanGrantService, Depends(_plan_grants)],
+) -> dict:
+    _require_internal_service(request)
+    return _grant_call(
+        lambda: service.grant(
+            actor_id=body.actor_id,
+            nickname=body.nickname,
+            plan=body.plan,
+            days=body.days,
+            expires_at=body.expires_at,
+            note=body.note,
+            granted_by_actor_id=body.by_actor_id,
+        )
+    )
+
+
+@router.post("/v1/internal/plan-grants/revoke", include_in_schema=False)
+def revoke_internal_plan(
+    body: InternalPlanGrantRevoke,
+    request: Request,
+    service: Annotated[PlanGrantService, Depends(_plan_grants)],
+) -> dict:
+    _require_internal_service(request)
+    return _grant_call(
+        lambda: service.revoke(
+            actor_id=body.actor_id,
+            nickname=body.nickname,
+            note=body.note,
+            revoked_by_actor_id=body.by_actor_id,
         )
     )

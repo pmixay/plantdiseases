@@ -4,6 +4,7 @@ import com.plantdiseases.app.data.model.PopularResponse
 import com.plantdiseases.app.data.model.SpeciesDiseasesResponse
 import com.plantdiseases.app.data.model.SpeciesInfoResponse
 import com.plantdiseases.app.data.model.SpeciesProfileResponse
+import com.plantdiseases.app.util.AppVersionHeader
 import com.plantdiseases.app.util.ReachabilityReporter
 import com.plantdiseases.app.util.ServerConfig
 import io.ktor.client.HttpClient
@@ -167,6 +168,11 @@ class PlantApiClient(
                 chain.proceed(
                     chain.request().newBuilder()
                         .header("User-Agent", "PlantDiseases-Android")
+                        // App version as a dimension of the server's anonymous
+                        // daily totals (docs/USAGE_METRICS.md section 1). This
+                        // client only ever talks to the app API; the account
+                        // service has its own client without this header.
+                        .header(AppVersionHeader.NAME, AppVersionHeader.value)
                         .build(),
                 )
             }
@@ -206,7 +212,13 @@ class PlantApiClient(
      * phone, and the screens have their own handling for server errors.
      */
     suspend fun probeReachable(): Boolean = withContext(Dispatchers.IO) {
-        val request = Request.Builder().url("${baseUrl}api/health").get().build()
+        // The probe client drops the interceptors, so the version header the
+        // main client adds to every app API call is set here directly.
+        val request = Request.Builder()
+            .url("${baseUrl}api/health")
+            .header(AppVersionHeader.NAME, AppVersionHeader.value)
+            .get()
+            .build()
         // Any response at all is a success; only an IOException isn't.
         runCatching { probeClient.newCall(request).execute().close() }.isSuccess
     }

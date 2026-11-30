@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS forum_mod_actions (
 );
 CREATE INDEX IF NOT EXISTS ix_forum_mod_actions_created ON forum_mod_actions(created_at);
 CREATE INDEX IF NOT EXISTS ix_forum_mod_actions_target  ON forum_mod_actions(target_actor_id, created_at);
+CREATE INDEX IF NOT EXISTS ix_forum_mod_actions_post    ON forum_mod_actions(post_id, answer_id);
 
 CREATE TABLE IF NOT EXISTS forum_sanctions (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -274,8 +275,10 @@ def moderate_post(
     timestamp = _now(now)
     if action not in POST_ACTIONS:
         raise ForumError("invalid_action")
-    reason = _reason(reason_code) if action in {"remove", "move"} else (
-        _reason(reason_code) if reason_code else None
+    # Only a removal needs a reason; for the other actions it is optional and a
+    # blank one counts as absent.
+    reason = _reason(reason_code) if action == "remove" else (
+        _reason(reason_code) if (reason_code or "").strip() else None
     )
     with _tx() as conn:
         internal, author, state, locked, pinned, current_space = _post_row(conn, post_id)
@@ -453,6 +456,108 @@ def dismiss_reports(
     return {"action_id": public_id, "dismissed": int(closed or 0)}
 
 
+AI_PREJUDGE_REASON = "ai_prejudge"
+
+
+def ai_dismiss_in_tx(
+    conn: sqlite3.Connection,
+    *,
+    target_type: str,
+    post_internal: int,
+    answer_internal: int,
+    target_actor: str | None,
+    note: str | None,
+    now: int,
+) -> int:
+    """Close a target's pending reports for the AI pre-moderation.
+
+    Called by ``moderation_ai`` inside its own transaction, only for content
+    that is still visible, so it closes the reports exactly as
+    ``dismiss_reports`` does and has nothing to un-hide: content state is
+    never touched. The audit row is automatic (no moderator) with reason
+    ``ai_prejudge``. Returns how many reports were closed.
+    """
+    closed = conn.execute(
+        "UPDATE forum_reports SET state = 'dismissed', resolved_at = ?, ai_dismissed_at = ? "
+        "WHERE post_id = ? AND answer_id = ? AND state = 'pending'",
+        (now, now, post_internal, answer_internal),
+    ).rowcount
+    if closed:
+        _log(
+            conn,
+            moderator=None,
+            action="dismiss_reports",
+            target_type=target_type,
+            post_id=post_internal,
+            answer_id=answer_internal or None,
+            target_actor=target_actor,
+            reason_code=AI_PREJUDGE_REASON,
+            note=_note(note),
+            prev_state="visible",
+            now=now,
+        )
+    return int(closed or 0)
+
+
+def human_acted_on(conn: sqlite3.Connection, post_internal: int, answer_internal: int) -> bool:
+    """Whether any person (not an automatic action) has acted on this target."""
+    if answer_internal:
+        row = conn.execute(
+            "SELECT 1 FROM forum_mod_actions WHERE answer_id = ? "
+            "AND moderator_actor_id IS NOT NULL LIMIT 1",
+            (answer_internal,),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT 1 FROM forum_mod_actions WHERE post_id = ? AND COALESCE(answer_id, 0) = 0 "
+            "AND moderator_actor_id IS NOT NULL LIMIT 1",
+            (post_internal,),
+        ).fetchone()
+    return row is not None
+
+
+def reopen_ai_dismissed(
+    *, moderator_actor_id: str, target_type: str, target_id: str, now: int | None = None
+) -> dict:
+    """Put reports the AI closed back into the human queue, overriding its verdict.
+
+    The reopen is a human action on the target, so the AI never closes this
+    target's reports on its own again.
+    """
+    init_db()
+    timestamp = _now(now)
+    with _tx() as conn:
+        if target_type == "post":
+            internal, author, state, *_rest = _post_row(conn, target_id)
+            post_internal, answer_internal = internal, 0
+        elif target_type == "answer":
+            internal, author, state, post_internal, _space, _is_ai = _answer_row(conn, target_id)
+            answer_internal = internal
+        else:
+            raise ForumError("invalid_target_type")
+        reopened = conn.execute(
+            "UPDATE forum_reports SET state = 'pending', resolved_at = NULL, ai_overridden = 1 "
+            "WHERE post_id = ? AND answer_id = ? AND state = 'dismissed' "
+            "AND ai_dismissed_at IS NOT NULL AND ai_overridden = 0",
+            (post_internal, answer_internal),
+        ).rowcount
+        if not reopened:
+            raise ForumError("nothing_to_reopen", 409)
+        _action_id, public_id = _log(
+            conn,
+            moderator=moderator_actor_id,
+            action="reopen",
+            target_type=target_type,
+            post_id=post_internal,
+            answer_id=answer_internal or None,
+            target_actor=author,
+            reason_code=AI_PREJUDGE_REASON,
+            prev_state=state,
+            now=timestamp,
+        )
+    return {"action_id": public_id, "reopened": int(reopened)}
+
+
 def verify_answer(
     *, expert_actor_id: str, answer_id: str, verified: bool, now: int | None = None
 ) -> dict:
@@ -594,6 +699,31 @@ def record_role_change(
         )
 
 
+def record_plan_change(
+    *,
+    admin_actor_id: str,
+    actor_id: str,
+    summary: str,
+    granted: bool,
+    now: int | None = None,
+) -> None:
+    """Audit a Plus or Pro plan an admin granted, changed or revoked in the panel.
+
+    ``summary`` is the plan, the end date and the admin's note in one line.
+    """
+    init_db()
+    with _tx() as conn:
+        _log(
+            conn,
+            moderator=admin_actor_id,
+            action="grant_plan" if granted else "revoke_plan",
+            target_type="plan",
+            target_actor=actor_id,
+            note=_note(summary),
+            now=_now(now),
+        )
+
+
 # ── sanctions ───────────────────────────────────────────────────────────
 
 
@@ -729,43 +859,144 @@ def _space_filter(column: str, scopes: set[str] | None) -> tuple[str, tuple]:
     return f"{column} IN ({placeholders})", tuple(sorted(scopes))
 
 
-def queue(*, kind: str, scopes: set[str] | None = None, limit: int = 50) -> dict:
-    """Work for moderators: ``reports``, ``hidden`` or ``appeals``.
+# Report rows the AI pre-moderation closed on its own, and how long the
+# "AI dismissed" queue keeps showing them for a second look.
+AI_DISMISSED_SQL = (
+    "r.state = 'dismissed' AND r.ai_dismissed_at IS NOT NULL AND r.ai_overridden = 0"
+)
+AI_DISMISSED_WINDOW_DAYS = 30
+QUEUE_AI_FILTERS = ("needs_review", "all")
 
-    ``scopes`` limits results to those spaces (``None`` = all spaces).
+
+def _ai_views(
+    conn: sqlite3.Connection, keys: list[tuple[int, int]], state_sql: str, params: tuple
+) -> dict:
+    """The AI verdict per reported target, over the rows ``state_sql`` selects.
+
+    A target with any row still waiting reads ``pending``; otherwise the
+    newest judged row speaks for it. ``None`` when no row was ever handed to
+    the AI (it was off, or the report predates it).
+    """
+    views: dict[tuple[int, int], dict | None] = {}
+    for post_internal, answer_internal in keys:
+        rows = conn.execute(
+            "SELECT r.ai_state, r.ai_reason_code, r.ai_confidence, r.ai_summary, "
+            "r.ai_used_images, r.ai_judged_at, r.ai_overridden FROM forum_reports r "
+            f"WHERE r.post_id = ? AND r.answer_id = ? AND {state_sql} "  # nosec B608
+            "AND r.ai_state IS NOT NULL ORDER BY COALESCE(r.ai_judged_at, 0) DESC, r.id DESC",
+            (post_internal, answer_internal, *params),
+        ).fetchall()
+        if not rows:
+            views[(post_internal, answer_internal)] = None
+            continue
+        overridden = any(int(r[6] or 0) for r in rows)
+        if any(r[0] == "pending" for r in rows):
+            views[(post_internal, answer_internal)] = {
+                "state": "pending", "reason_code": None, "confidence": None,
+                "summary": None, "used_images": None, "judged_at": None,
+                "overridden": overridden,
+            }
+            continue
+        top = rows[0]
+        views[(post_internal, answer_internal)] = {
+            "state": top[0],
+            "reason_code": top[1],
+            "confidence": round(float(top[2]), 4) if top[2] is not None else None,
+            "summary": top[3],
+            "used_images": None if top[4] is None else bool(top[4]),
+            "judged_at": int(top[5]) if top[5] is not None else None,
+            "overridden": overridden,
+        }
+    return views
+
+
+def _report_items(
+    conn: sqlite3.Connection,
+    *,
+    state_sql: str,
+    params: tuple,
+    space_sql: str,
+    space_params: tuple,
+    limit: int,
+    dismissed: bool = False,
+) -> list[dict]:
+    rows = conn.execute(
+        "SELECT r.post_id, r.answer_id, r.target_type, COUNT(*), "
+        "GROUP_CONCAT(DISTINCT r.reason), MIN(r.created_at), p.public_id, p.title, "
+        "p.body, p.state, p.space, a.public_id, a.body, a.state, "
+        "COALESCE(a.nickname, p.nickname), COALESCE(a.author_token, p.author_token), "
+        "MAX(r.ai_dismissed_at) "
+        "FROM forum_reports r JOIN forum_posts p ON p.id = r.post_id "
+        "LEFT JOIN forum_answers a ON a.id = r.answer_id AND r.answer_id != 0 "
+        f"WHERE {state_sql} AND p.state != 'deleted' AND {space_sql} "  # nosec B608
+        "GROUP BY r.post_id, r.answer_id "
+        + ("ORDER BY MAX(r.ai_dismissed_at) DESC " if dismissed
+           else "ORDER BY COUNT(*) DESC, MIN(r.created_at) ")
+        + "LIMIT ?",
+        (*params, *space_params, limit),
+    ).fetchall()
+    views = _ai_views(conn, [(int(r[0]), int(r[1])) for r in rows], state_sql, params)
+    items = []
+    for r in rows:
+        item = {
+            "target_type": r[2],
+            "target_id": r[11] if r[2] == "answer" else r[6],
+            "post_id": r[6],
+            "report_count": int(r[3]),
+            "reasons": sorted((r[4] or "").split(",")),
+            "first_reported_at": int(r[5]),
+            "excerpt": ((r[12] if r[2] == "answer" else f"{r[7]}\n{r[8]}") or "")[:300],
+            "state": r[13] if r[2] == "answer" else r[9],
+            "space": r[10],
+            "author": {"nickname": r[14] or "", "author_token": r[15]},
+            "ai": views.get((int(r[0]), int(r[1]))),
+        }
+        if dismissed:
+            item["dismissed_at"] = int(r[16]) if r[16] is not None else None
+        items.append(item)
+    return items
+
+
+def queue(
+    *,
+    kind: str,
+    scopes: set[str] | None = None,
+    limit: int = 50,
+    ai: str = "needs_review",
+    now: int | None = None,
+) -> dict:
+    """Work for moderators: ``reports``, ``hidden``, ``appeals`` or ``ai_dismissed``.
+
+    ``scopes`` limits results to those spaces (``None`` = all spaces). Report
+    items carry the AI pre-moderation verdict as ``ai`` (``None`` when the AI
+    never saw them). ``ai="needs_review"`` (the default) lists the open
+    reports; ``ai="all"`` appends the targets the AI closed on its own within
+    ``AI_DISMISSED_WINDOW_DAYS``, which ``ai_dismissed`` lists alone.
     """
     init_db()
     bounded = max(1, min(int(limit), 100))
+    if ai not in QUEUE_AI_FILTERS:
+        raise ForumError("invalid_ai_filter")
     space_sql, space_params = _space_filter("p.space", scopes)
+    dismissed_since = _now(now) - AI_DISMISSED_WINDOW_DAYS * 86_400
     with community._connect() as conn:
         if kind == "reports":
-            rows = conn.execute(
-                "SELECT r.post_id, r.answer_id, r.target_type, COUNT(*), "
-                "GROUP_CONCAT(DISTINCT r.reason), MIN(r.created_at), p.public_id, p.title, "
-                "p.body, p.state, p.space, a.public_id, a.body, a.state, "
-                "COALESCE(a.nickname, p.nickname), COALESCE(a.author_token, p.author_token) "
-                "FROM forum_reports r JOIN forum_posts p ON p.id = r.post_id "
-                "LEFT JOIN forum_answers a ON a.id = r.answer_id AND r.answer_id != 0 "
-                f"WHERE r.state = 'pending' AND p.state != 'deleted' AND {space_sql} "  # nosec B608
-                "GROUP BY r.post_id, r.answer_id ORDER BY COUNT(*) DESC, MIN(r.created_at) "
-                "LIMIT ?",
-                (*space_params, bounded),
-            ).fetchall()
-            items = [
-                {
-                    "target_type": r[2],
-                    "target_id": r[11] if r[2] == "answer" else r[6],
-                    "post_id": r[6],
-                    "report_count": int(r[3]),
-                    "reasons": sorted((r[4] or "").split(",")),
-                    "first_reported_at": int(r[5]),
-                    "excerpt": ((r[12] if r[2] == "answer" else f"{r[7]}\n{r[8]}") or "")[:300],
-                    "state": r[13] if r[2] == "answer" else r[9],
-                    "space": r[10],
-                    "author": {"nickname": r[14] or "", "author_token": r[15]},
-                }
-                for r in rows
-            ]
+            items = _report_items(
+                conn, state_sql="r.state = 'pending'", params=(), space_sql=space_sql,
+                space_params=space_params, limit=bounded,
+            )
+            if ai == "all" and len(items) < bounded:
+                items += _report_items(
+                    conn, state_sql=f"{AI_DISMISSED_SQL} AND r.ai_dismissed_at >= ?",
+                    params=(dismissed_since,), space_sql=space_sql,
+                    space_params=space_params, limit=bounded - len(items), dismissed=True,
+                )
+        elif kind == "ai_dismissed":
+            items = _report_items(
+                conn, state_sql=f"{AI_DISMISSED_SQL} AND r.ai_dismissed_at >= ?",
+                params=(dismissed_since,), space_sql=space_sql,
+                space_params=space_params, limit=bounded, dismissed=True,
+            )
         elif kind == "hidden":
             rows = conn.execute(
                 "SELECT 'post', p.public_id, p.public_id, p.title || char(10) || p.body, p.space, "

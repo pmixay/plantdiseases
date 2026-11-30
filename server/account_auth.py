@@ -21,7 +21,7 @@ import urllib.error
 import urllib.request
 import uuid
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 from urllib.parse import urlparse
@@ -66,6 +66,9 @@ class AccountPrincipal:
     actor_id: str
     nickname: str
     authorization_version: int
+    # Only the live account check knows it, so it never takes part in the
+    # local-token-versus-introspection equality below.
+    plan: str = field(default="free", compare=False)
 
 
 class AccountAuthenticator(Protocol):
@@ -247,6 +250,18 @@ class RemoteAccountAuthenticator:
             # but every protected operation stays closed.
             return UnconfiguredAccountAuthenticator()
 
+    def cache_status(self) -> dict:
+        """Counts and ages of the JWKS cache only (never a key or a URL)."""
+        with self._refresh_lock:
+            now = time.monotonic()
+            loaded_at = self._keys_loaded_at
+            return {
+                "key_count": len(self._keys),
+                "age_seconds": round(now - loaded_at, 1) if loaded_at > 0 else None,
+                "ttl_seconds": self.jwks_ttl_seconds,
+                "refresh_backoff": now < self._refresh_failed_until,
+            }
+
     def authenticate(self, token: str) -> AccountPrincipal:
         if not token or len(token.encode("utf-8")) > _MAX_TOKEN_BYTES:
             raise AccountAuthenticationError
@@ -254,7 +269,7 @@ class RemoteAccountAuthenticator:
         confirmed = self._introspect(token)
         if confirmed != principal:
             raise AccountAuthenticationError
-        return principal
+        return confirmed
 
     def _verify_local(self, token: str) -> AccountPrincipal:
         try:
@@ -441,8 +456,13 @@ class RemoteAccountAuthenticator:
             raise AccountAuthenticationUnavailable
         try:
             document = json.loads(raw)
-            if set(document) != {"session_id", "actor_id", "nickname", "authorization_version"}:
+            required = {"session_id", "actor_id", "nickname", "authorization_version"}
+            # ``plan`` is optional so the two services can be deployed in either order.
+            if set(document) - {"plan"} != required:
                 raise ValueError
+            plan = document.get("plan", "free")
+            if plan not in {"free", "plus", "pro"}:
+                plan = "free"
             nickname = document["nickname"]
             authorization_version = document["authorization_version"]
             if not isinstance(nickname, str) or not 1 <= len(nickname) <= 64:
@@ -454,6 +474,7 @@ class RemoteAccountAuthenticator:
                 actor_id=str(uuid.UUID(document["actor_id"])),
                 nickname=nickname,
                 authorization_version=authorization_version,
+                plan=plan,
             )
         except (AttributeError, json.JSONDecodeError, KeyError, TypeError, ValueError):
             raise AccountAuthenticationUnavailable from None

@@ -60,60 +60,16 @@ def test_capabilities_model_contract(client):
     assert "int8_artifact" in model
 
 
-def test_metrics_json(client):
-    r = client.get("/api/metrics")
-    assert r.status_code == 200
-    body = r.json()
-    for key in (
-        "uptime_seconds",
-        "total_requests",
-        "total_analyses",
-        "total_errors",
-        "avg_latency_ms",
-        "class_counts",
-        "ai_doctor",
-        "plantnet",
-    ):
-        assert key in body
-    assert set(body["plantnet"]) == {
-        "cache_hits_total",
-        "upstream_attempts_total",
-        "upstream_retries_total",
-        "budget_denials_total",
-        "budget_unavailable_total",
-        "reserved_cost_micros_total",
-        "daily_cost_exposure_micros",
-    }
-    assert all(type(value) is int for value in body["plantnet"].values())
+def test_metrics_routes_are_gone(client):
+    """/api/health is the only operational endpoint; nothing exports counters."""
+    for path in ("/api/metrics", "/api/metrics/prometheus"):
+        assert client.get(path).status_code == 404, path
 
 
-def test_metrics_prometheus_format(client):
-    r = client.get("/api/metrics/prometheus")
-    assert r.status_code == 200
-    ctype = r.headers.get("content-type", "")
-    assert ctype.startswith("text/plain")
-    assert "version=0.0.4" in ctype
-
-    text = r.text
-    assert "# HELP plantdiseases_uptime_seconds" in text
-    assert "# TYPE plantdiseases_uptime_seconds gauge" in text
-    assert "plantdiseases_requests_total" in text
-    assert "plantdiseases_analyses_total" in text
-    assert "plantdiseases_build_info" in text
-    assert "plantdiseases_plantnet_upstream_attempts_total" in text
-    assert "plantdiseases_plantnet_upstream_retries_total" in text
-    assert "plantdiseases_plantnet_cache_hits_total" in text
-    assert "plantdiseases_plantnet_budget_denials_total" in text
-    assert "plantdiseases_plantnet_budget_unavailable_total" in text
-    assert "plantdiseases_plantnet_reserved_cost_micros_total" in text
-    assert "plantdiseases_plantnet_daily_cost_exposure_micros" in text
-    plantnet_samples = [
-        line
-        for line in text.splitlines()
-        if line.startswith("plantdiseases_plantnet_")
-    ]
-    assert len(plantnet_samples) == 7
-    assert all("{" not in line for line in plantnet_samples)
+def test_api_browser_and_schema_are_not_served(client):
+    """No interactive docs or live schema; server/openapi.json is the contract."""
+    for path in ("/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"):
+        assert client.get(path).status_code == 404, path
 
 
 def test_capabilities_int8_flag_read_from_bundle_analysis_dir(client, tmp_path, monkeypatch):

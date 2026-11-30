@@ -19,18 +19,54 @@
     <string name="account_privacy_open_failed">Не удалось открыть политику конфиденциальности.</string>
     <string name="account_continue_yandex">Войти с Яндекс ID</string>
     <string name="account_continue_vk">Продолжить с VK ID</string>
-    <string name="account_email_beta_label">Почта (бета)</string>
     <string name="account_email">Адрес электронной почты</string>
     <string name="account_password">Пароль</string>
-    <string name="account_password_requirements">От 15 до 128 символов</string>
+    <string name="account_password_requirements">Не менее 8 символов, не распространённый пароль.</string>
     <string name="account_email_sign_in">Войти по почте</string>
-    <string name="account_email_create">Создать по почте</string>
-    <string name="account_email_beta_warning">Важно для бета-версии: подтверждение почты, сброс и восстановление пароля ещё не готовы. Не используйте пароль от другого сервиса.</string>
     <string name="account_email_invalid">Введите корректный адрес электронной почты.</string>
-    <string name="account_password_invalid">Используйте пароль длиной от 15 до 128 символов.</string>
+    <string name="account_password_invalid">Введите не менее 8 символов, не распространённый пароль.</string>
     <string name="account_email_reauth_title">Подтвердите паролем</string>
     <string name="account_email_reauth_body">Введите пароль PlantDiseases. Приложение отправит его только для этого подтверждения и не сохранит.</string>
     <string name="account_email_reauth_confirm">Подтвердить</string>
+    <string name="email_auth_tab_sign_in">Вход</string>
+    <string name="email_auth_tab_sign_up">Регистрация</string>
+    <string name="email_auth_sign_in_title">Вход по почте</string>
+    <string name="email_auth_sign_in_subtitle">Введите адрес почты и пароль, чтобы продолжить.</string>
+    <string name="email_auth_sign_in_submit">Войти</string>
+    <string name="email_auth_forgot_password">Забыли пароль?</string>
+    <string name="email_auth_sign_up_title">Регистрация по почте</string>
+    <string name="email_auth_sign_up_subtitle">Мы отправим 6-значный код на почту для подтверждения адреса.</string>
+    <string name="email_auth_confirm_password">Повторите пароль</string>
+    <string name="email_auth_passwords_do_not_match">Пароли не совпадают.</string>
+    <string name="email_auth_send_code">Отправить код</string>
+    <string name="email_auth_verify_title">Введите код</string>
+    <string name="email_auth_verify_body">Введите 6-значный код, отправленный на %1$s. Код действует %2$d мин.</string>
+    <string name="email_auth_code_hint">6-значный код</string>
+    <string name="email_auth_code_caption">6 цифр из письма. Если письма нет, проверьте папку Спам.</string>
+    <string name="email_auth_code_invalid">Введите 6-значный код из письма.</string>
+    <string name="email_auth_verify_submit">Подтвердить код</string>
+    <string name="email_auth_change_email">Указать другую почту</string>
+    <string name="email_auth_reset_title">Сброс пароля</string>
+    <string name="email_auth_reset_subtitle">Введите адрес почты. Если аккаунт существует, мы отправим 6-значный код.</string>
+    <string name="email_auth_reset_send">Отправить код сброса</string>
+    <string name="email_auth_reset_have_code">У меня уже есть код</string>
+    <string name="email_auth_reset_confirm_title">Новый пароль</string>
+    <string name="email_auth_reset_confirm_body">Если адрес %1$s зарегистрирован, на него отправлен 6-значный код (действует %2$d мин.). Смена пароля завершит сессии на всех устройствах.</string>
+    <string name="email_auth_new_password">Новый пароль</string>
+    <string name="email_auth_reset_submit">Изменить пароль</string>
+    <string name="email_auth_reset_request_again">Запросить новый код</string>
+    <string name="email_auth_reset_done">Пароль обновлён. Войдите с новым паролем.</string>
+    <string name="email_auth_add_title">Добавить почту</string>
+    <string name="email_auth_add_subtitle">Добавьте почту и пароль как дополнительный способ входа в этот аккаунт. Когда вы продолжите, нужно будет подтвердить, что это вы, тем способом, которым вы вошли.</string>
+    <string name="email_auth_add_done">Вход по почте добавлен к аккаунту.</string>
+    <string name="email_auth_error_invalid_code">Код не подошёл. Проверьте 6 цифр или запросите новый код.</string>
+    <string name="email_auth_error_code_expired">Срок действия кода истёк. Начните заново, чтобы получить новый код.</string>
+    <string name="email_auth_error_rate_limited">Слишком много попыток. Подождите несколько минут и попробуйте снова.</string>
+    <string name="email_auth_error_already_registered">Эта почта уже зарегистрирована. Войдите с ней или сбросьте пароль, если забыли его.</string>
+    <string name="email_auth_error_unavailable">Вход по почте временно недоступен. Попробуйте позже.</string>
+    <string name="email_auth_error_deletion_pending">Этот аккаунт поставлен на удаление, вход недоступен.</string>
+    <string name="email_auth_error_reauth_cancelled">Подтверждение не получено. Нажмите кнопку ещё раз, когда будете готовы.</string>
+    <string name="email_auth_error_reauth_expired">Подтверждение истекло. Начните добавление почты заново.</string>
     <string name="account_finish_profile">Выберите псевдоним</string>
     <string name="account_finish_profile_body">Публичный псевдоним нужен до создания аккаунта. Можно отменить и остаться гостем.</string>
     <string name="account_nickname">Псевдоним</string>
@@ -50,6 +86,7 @@
     <string name="account_provider_vk">VK ID</string>
     <string name="account_provider_email">Почта</string>
     <string name="account_provider_unknown">Провайдер входа</string>
+    <string name="account_link_email">Добавить почту</string>
     <string name="account_link_yandex">Связать Яндекс ID</string>
     <string name="account_link_vk">Связать VK ID</string>
     <string name="account_devices">Устройства</string>
@@ -438,6 +475,10 @@
     <string name="warning_offline_scan">Рассчитано на телефоне, офлайн - без сервера. Пересканируйте онлайн для более точного диагноза.</string>
     <string name="improve_online">Улучшить онлайн-анализом</string>
     <string name="improve_online_no_network">Подключитесь к интернету, чтобы улучшить этот скан.</string>
+    <!-- Result screen: re-check an uncertain result with the frontier model -->
+    <string name="frontier_recheck">Проверить более мощной моделью</string>
+    <string name="frontier_recheck_unavailable">Более мощная модель сейчас недоступна.</string>
+    <string name="frontier_recheck_no_network">Подключитесь к интернету, чтобы проверить более мощной моделью.</string>
 
     <!-- Empty states -->
     <string name="first_scan_cta">Сделать первый скан</string>
@@ -760,8 +801,6 @@
     <string name="water_calc_entry_title">Калькулятор полива</string>
     <string name="water_calc_entry_subtitle">Оцените, сколько и как часто поливать это растение.</string>
 
-    <!-- Accessibility: state announced on the selected model-family row -->
-    <string name="cd_selected">Выбрано</string>
 
     <!-- Symptom checker (no-photo diagnosis fallback) -->
     <string name="symptom_checker_title">Подбор по симптомам</string>
@@ -967,22 +1006,10 @@
     <string name="light_meter_entry_subtitle_recorded">Последнее измерение здесь: %1$d лк, %2$s</string>
 
     <!-- Экран сканирования → выбор модели -->
-    <string name="model_family_title">Модель диагностики</string>
-    <string name="model_family_subtitle">Выберите, как анализировать снимок</string>
-    <string name="model_family_aqua">Aqua</string>
-    <string name="model_family_aqua_desc">Работает офлайн на телефоне. Быстро, без подключения.</string>
-    <string name="model_family_gamma">Gamma</string>
-    <string name="model_family_gamma_desc">Сбалансированная облачная модель. Рекомендуется по умолчанию.</string>
-    <string name="model_family_frontier">Frontier</string>
-    <string name="model_family_frontier_desc">Самая большая и точная облачная модель.</string>
-    <string name="model_family_unavailable">Недоступна на этом сервере</string>
     <string name="model_unavailable_title">Модель недоступна</string>
-    <string name="model_unavailable_detail">Этот вариант модели стал недоступен. Выберите Gamma и повторите попытку.</string>
+    <string name="model_unavailable_detail">Эта модель сейчас недоступна. Повторите попытку позже.</string>
     <string name="analysis_contract_error_title">Результат нельзя принять</string>
     <string name="analysis_contract_error_detail">Диагноз пришёл неполным или противоречивым. Сделайте резкое фото одного листа при хорошем освещении.</string>
-    <string name="model_family_offline_badge">Офлайн</string>
-    <string name="model_family_needs_connection">Нужен интернет</string>
-    <string name="model_family_cd">Выбрать модель диагностики</string>
 
 
     <!-- Главная -->
@@ -1325,10 +1352,10 @@
 <string name="about_difficulty_demanding">Требовательное</string>
 
 <!-- PlantDiseases PRO -->
-<string name="pro_title">PlantDiseases PRO</string>
+<string name="pro_title">PlantDiseases Plus и Pro</string>
 <string name="pro_eyebrow">РАСТИТЕ УВЕРЕННО</string>
 <string name="pro_hero_title">Больше знаний о каждом растении</string>
-<string name="pro_hero_body">Откройте полный лунный календарь и поддержите бережное и приватное развитие приложения.</string>
+<string name="pro_hero_body">Откройте полный лунный календарь и повышенные дневные лимиты облачных проверок и ИИ-ухода.</string>
 <string name="pro_status_free">Бесплатный тариф</string>
 <string name="pro_status_active">PRO активен</string>
 <string name="pro_status_active_until">PRO активен до %1$s</string>
@@ -1352,30 +1379,66 @@
 <string name="pro_manage_subscription">Управлять подпиской в RuStore</string>
 <string name="pro_manage_unavailable">Не удалось открыть управление подписками. Откройте RuStore → Профиль → Подписки.</string>
 <string name="pro_sign_in">Войти и продолжить</string>
-<string name="pro_sign_in_required">Войдите в аккаунт PlantDiseases перед подпиской, чтобы PRO можно было безопасно восстановить.</string>
+<string name="pro_sign_in_required">Войдите в аккаунт PlantDiseases перед подпиской, чтобы план можно было безопасно восстановить.</string>
 <string name="pro_pay_unconfigured">Подписки не настроены в этой сборке.</string>
 <string name="pro_pay_unavailable">Платежи RuStore сейчас недоступны. Бесплатным тарифом можно пользоваться как обычно.</string>
 <string name="pro_verification_unavailable">Безопасная проверка покупки сейчас недоступна. Попробуйте позже: локально обойти проверку нельзя.</string>
-<string name="pro_purchase_failed">Подписка не была оформлена. Доступ PRO не предоставлен.</string>
-<string name="pro_purchase_verified">Добро пожаловать в PlantDiseases PRO.</string>
-<string name="pro_purchase_pending">RuStore принял покупку, но PRO пока не активен. Обновите статус чуть позже: доступ подтверждается только сервером.</string>
+<string name="pro_purchase_failed">Подписка не была оформлена. Деньги не списаны, план не предоставлен.</string>
+<string name="pro_purchase_verified">Подписка активна. Спасибо!</string>
+<string name="pro_purchase_pending">RuStore принял покупку, но план пока не активен. Обновите статус чуть позже: доступ подтверждается только сервером.</string>
 <string name="pro_refresh_success">Статус тарифа обновлён.</string>
 <string name="pro_restore_empty">Подходящая подписка RuStore не найдена.</string>
 <string name="pro_restore_failed">Не удалось восстановить подписку прямо сейчас.</string>
-<string name="pro_restore_success">Подписка PRO восстановлена.</string>
+<string name="pro_restore_success">Подписка восстановлена.</string>
 <string name="pro_renewal_disclosure">Точная цена и период оплаты будут показаны в RuStore до покупки. Подписка продлевается автоматически, пока вы не отмените её в RuStore.</string>
-<string name="pro_locked_badge">PRO</string>
+<string name="pro_locked_badge">Plus</string>
 <string name="pro_lunar_locked_title">Откройте календарь на месяц</string>
-<string name="pro_lunar_locked_body">Сегодняшний день остаётся доступен. В PRO есть сетка месяца, персональные задачи и ближайшие благоприятные дни.</string>
-<string name="pro_unlock">Узнать о PRO</string>
+<string name="pro_lunar_locked_body">Сегодняшний день остаётся доступен. В Plus и Pro есть сетка месяца, персональные задачи и ближайшие благоприятные дни.</string>
+<string name="pro_unlock">Посмотреть планы</string>
 <string name="pro_profile_body">Полное лунное планирование и больше возможностей облачного ухода.</string>
-<string name="pro_profile_manage">Посмотреть PRO</string>
+<string name="pro_profile_manage">Посмотреть планы</string>
+<string name="plan_plus_title">Plus</string>
+<string name="plan_plus_tagline">Для повседневного ухода за растениями</string>
+<string name="plan_plus_benefit_lunar">Полный лунный календарь для каждого растения</string>
+<string name="plan_plus_benefit_scans">30 облачных проверок в день</string>
+<string name="plan_plus_benefit_doctor">30 вопросов ИИ-врачу растений в день</string>
+<string name="plan_plus_benefit_identify">60 определений вида в день</string>
+<string name="plan_plus_benefit_frontier">10 самых точных проверок в день</string>
+<string name="plan_plus_benefit_priority">Ваши вопросы выше в ленте сообщества</string>
+<string name="plan_pro_benefit_priority">Ваши вопросы выше всех в ленте сообщества</string>
+<string name="plan_price_soon">Цена скоро появится</string>
+<string name="plan_payments_soon">Оплата пока не открыта. Тарифы скоро можно будет купить здесь.</string>
+<string name="plan_plus_benefit_doctor_quality">Более умные ответы ИИ-врача растений</string>
+<string name="plan_pro_benefit_doctor_quality">Самый мощный ИИ-врач растений, с планом лечения по шагам</string>
+<string name="plan_benefit_future">Новые возможности по мере появления</string>
+<string name="plan_pro_title">Pro</string>
+<string name="plan_pro_tagline">Для коллекционеров и растений, которым нужна настоящая помощь</string>
+<string name="plan_pro_benefit_everything">Всё, что есть в Plus</string>
+<string name="plan_pro_benefit_scans">60 облачных проверок в день</string>
+<string name="plan_pro_benefit_doctor">60 вопросов ИИ-врачу растений в день</string>
+<string name="plan_pro_benefit_identify">120 определений вида в день</string>
+<string name="plan_pro_benefit_frontier">20 самых точных проверок в день</string>
+<string name="pro_yearly_hint">Годовая подписка выходит примерно вдвое дешевле в месяц.</string>
+<string name="plan_status_plus_active">Plus активен</string>
+<string name="plan_status_plus_active_until">Plus активен до %1$s</string>
+<string name="plan_upgrade_to_pro">Перейти на Pro в RuStore</string>
+<string name="plan_current">Ваш текущий план</string>
+<string name="plan_free_title">Бесплатный</string>
+<string name="plan_free_tagline">Входит в бесплатный аккаунт</string>
+<string name="plan_free_benefit_aqua">Проверки Aqua на телефоне без дневного лимита</string>
+<string name="plan_free_benefit_scans">15 облачных проверок в день</string>
+<string name="plan_free_benefit_doctor">15 вопросов ИИ-врачу растений в день</string>
+<string name="plan_free_benefit_identify">30 определений вида в день</string>
+<string name="plan_free_benefit_frontier">5 самых точных проверок в день</string>
+<string name="plan_free_guest_note">Без аккаунта: 5 облачных проверок, 1 самая точная проверка, 5 вопросов врачу и 10 определений вида в день.</string>
+<string name="plan_free_sign_in">Войти бесплатно</string>
+<string name="metered_quota_plus_body">Лимит Plus на сегодня исчерпан. Попробуйте после обновления дневного лимита или перейдите на Pro с повышенными лимитами.</string>
 <string name="metered_pro_required_title">Для этой облачной функции нужен PRO</string>
-<string name="metered_pro_required_body">Откройте PRO для доступа к функции или продолжайте пользоваться бесплатными инструментами.</string>
+<string name="metered_pro_required_body">Эта функция входит в Pro. Бесплатные инструменты остаются доступны.</string>
 <string name="metered_pro_active_unavailable_title">Облачная функция сейчас недоступна</string>
 <string name="metered_pro_required_active_body">PRO уже активен, дополнительное повышение тарифа не требуется. Попробуйте позже.</string>
 <string name="metered_quota_title">Дневной лимит исчерпан</string>
-<string name="metered_quota_free_body">Бесплатный лимит на сегодня исчерпан. Попробуйте после обновления дневного лимита или откройте PRO с повышенными лимитами.</string>
+<string name="metered_quota_free_body">Бесплатный лимит на сегодня исчерпан. Попробуйте после обновления дневного лимита или посмотрите Plus и Pro с повышенными лимитами.</string>
 <string name="metered_quota_pro_body">Лимит добросовестного использования PRO на сегодня исчерпан. Попробуйте после обновления дневного лимита.</string>
 <string name="metered_quota_body">Лимит этой функции на сегодня исчерпан.</string>
 <string name="metered_unavailable_body">Войдите в аккаунт PlantDiseases, чтобы получить дневной лимит для этой функции.</string>
@@ -1397,7 +1460,7 @@
     <string name="metered_duration_minutes">%1$d мин</string>
     <string name="metered_duration_soon">меньше минуты</string>
     <string name="metered_sign_in">Войти</string>
-<string name="metered_view_pro">Посмотреть PRO</string>
+<string name="metered_view_pro">Посмотреть тарифы</string>
 <string name="metered_not_now">Не сейчас</string>
 <string name="metered_retry_photo">Повторить с этим фото</string>
 </resources>

@@ -1072,25 +1072,6 @@ def test_community_thumb_404_for_missing(client, isolated_community):
     assert r.status_code == 404
 
 
-# ── /api/metrics surfaces the corpus ────────────────────────────────
-
-
-def test_metrics_surfaces_community_block(client, isolated_community):
-    client.post(
-        "/api/community/scan",
-        data=_form(
-            scan_id="scanmetric01",
-            user_pseudo_id="pseudo-metric",
-            region="Madrid", country="ES",
-            disease="healthy",
-        ),
-    )
-    m = client.get("/api/metrics").json()
-    assert "community" in m
-    assert m["community"]["total"] >= 1
-    assert m["community"]["regions"] >= 1
-
-
 def test_country_groups_with_region_breakdown(client, isolated_community):
     """The corpus stores country + city (in the ``region`` column). A
     country-scoped query returns every city and surfaces a top-cities

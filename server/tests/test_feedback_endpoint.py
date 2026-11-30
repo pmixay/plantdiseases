@@ -273,13 +273,3 @@ def test_feedback_daily_quota_is_memory_only(
     assert response.status_code == 429
     schema = isolated_training_store.schema_sql().lower()
     assert "client_ip" not in schema
-
-
-def test_metrics_surface_deidentified_training_inventory(
-    client, isolated_training_store
-):
-    receipt = isolated_training_store.issue_feedback_receipt(capture_pending=True)
-    _sample(isolated_training_store, receipt)
-    metrics = client.get("/api/metrics").json()
-    assert metrics["training"]["total"] == 1
-    assert "feedback" not in metrics

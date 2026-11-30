@@ -29,8 +29,8 @@ import java.util.Locale
  * identifications, AI Plant Doctor questions, care plans), one line on what
  * still works and when the allowance comes back ("Resets in 5 h 12 min, at
  * 03:00"). It never shows a "0 left" count. Guests are told that signing in
- * gives more. It offers PRO only while [ProUi.ENABLED]; otherwise the wording
- * is plan-neutral.
+ * gives more, and while plans are offered they get "Sign in" beside "See plans".
+ * It offers plans only while [ProUi.ENABLED]; otherwise the wording is plan-neutral.
  */
 object MeteredAccessUi {
     fun handles(error: Throwable): Boolean = meteredDialogPolicy(error) != null
@@ -73,10 +73,11 @@ object MeteredAccessUi {
             // An active PRO user has no higher plan to buy. A standard OK
             // action is truthful and remains localized/accessibility-friendly.
             builder.setPositiveButton(android.R.string.ok, null)
-            if (policy.offerSignIn && BuildConfig.ACCOUNT_UI_ENABLED) {
-                builder.setNeutralButton(R.string.metered_sign_in) { _, _ ->
-                    context.startActivity(AccountActivity.intent(context))
-                }
+        }
+        // A guest is offered sign-in beside the plans, not instead of them.
+        if (policy.offerSignIn && BuildConfig.ACCOUNT_UI_ENABLED) {
+            builder.setNeutralButton(R.string.metered_sign_in) { _, _ ->
+                context.startActivity(AccountActivity.intent(context))
             }
         }
         builder.show()
@@ -191,20 +192,27 @@ private fun proMeteredDialogPolicy(error: Throwable): MeteredDialogPolicy? = whe
             offerPro = !proPlan,
             remaining = error.remaining?.takeIf { it >= 0 },
             resetAt = error.resetAt?.trim()?.takeIf(String::isNotEmpty),
+            offerSignIn = error.guest,
         )
     }
     is QuotaExhaustedException -> {
         val proPlan = error.plan.isProPlan()
+        val copy = error.feature.limitCopy()
         MeteredDialogPolicy(
-            title = R.string.metered_quota_title,
-            message = if (proPlan) {
-                R.string.metered_quota_pro_body
-            } else {
-                R.string.metered_quota_free_body
+            // The title and icon still name the allowance that ran out; the
+            // body says what the plan can do about it.
+            title = copy.title,
+            icon = copy.icon,
+            message = when {
+                proPlan -> R.string.metered_quota_pro_body
+                error.plan.isPlusPlan() -> R.string.metered_quota_plus_body
+                else -> R.string.metered_quota_free_body
             },
             offerPro = !proPlan,
             remaining = error.remaining.takeIf { it >= 0 },
             resetAt = error.resetAt.trim().takeIf(String::isNotEmpty),
+            offerSignIn = error.guest,
+            hint = R.string.metered_quota_guest_hint.takeIf { error.guest },
         )
     }
     else -> null
@@ -248,3 +256,5 @@ internal fun formatMeteredResetLine(
 }
 
 private fun String?.isProPlan(): Boolean = this?.trim().equals("pro", ignoreCase = true)
+
+private fun String?.isPlusPlan(): Boolean = this?.trim().equals("plus", ignoreCase = true)

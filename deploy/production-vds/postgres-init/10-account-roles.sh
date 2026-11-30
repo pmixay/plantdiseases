@@ -121,7 +121,10 @@ WITH runtime_tables(tablename) AS (
         ('vendor_budget_daily'),
         ('vendor_budget_receipts'),
         ('community_roles'),
-        ('community_rewards')
+        ('community_rewards'),
+        ('email_codes'),
+        ('email_send_events'),
+        ('plan_grants')
 )
 SELECT format(
     'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE %I.%I TO account_runtime',

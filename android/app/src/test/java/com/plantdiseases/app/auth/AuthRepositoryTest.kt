@@ -3,6 +3,7 @@ package com.plantdiseases.app.auth
 import com.google.common.truth.Truth.assertThat
 import com.plantdiseases.app.data.account.AccountApiException
 import com.plantdiseases.app.data.account.AuthProvider
+import com.plantdiseases.app.data.account.EmailVerificationResponse
 import com.plantdiseases.app.data.account.ExchangeResult
 import com.plantdiseases.app.testutil.FakeAccountApi
 import kotlinx.coroutines.CancellationException
@@ -147,7 +148,13 @@ class AuthRepositoryTest {
     fun emailRegistrationUsesTheSameDurablePendingProfilePath() = runTest {
         val signupStore = FakeSignupStore()
         val api = FakeAccountApi().apply {
-            emailRegistrationResult = ExchangeResult.ProfileRequired(
+            emailRegistrationResult = EmailVerificationResponse(
+                status = "verification_required",
+                provider = AuthProvider.EMAIL.wireName,
+                pendingSignupToken = "email-pending",
+                expiresIn = 900,
+            )
+            emailVerifyResult = ExchangeResult.ProfileRequired(
                 AuthProvider.EMAIL,
                 "email-pending",
                 600,
@@ -155,17 +162,67 @@ class AuthRepositoryTest {
         }
         val repository = repository(api, signupCompletions = signupStore)
 
-        repository.registerWithEmail(
+        val verification = repository.registerWithEmail(
             "gardener@example.com",
             "correct horse garden staple",
         )
 
         assertThat(api.emailRegistrationCalls).isEqualTo(1)
         assertThat(api.lastEmailInstallationId).isEqualTo(FakeAccountApi.INSTALLATION_ID)
+        assertThat(verification.pendingSignupToken).isEqualTo("email-pending")
+        assertThat(signupStore.value).isNull()
+        assertThat(repository.state.value).isEqualTo(AuthState.Guest)
+
+        repository.verifyEmailSignup(verification.pendingSignupToken, "123456")
+
+        assertThat(api.emailVerifyCalls).isEqualTo(1)
+        assertThat(api.lastVerifyToken).isEqualTo("email-pending")
+        assertThat(api.lastVerifyCode).isEqualTo("123456")
         assertThat(signupStore.value?.provider).isEqualTo(AuthProvider.EMAIL)
         assertThat(signupStore.value?.pendingSignupToken).isEqualTo("email-pending")
         val state = repository.state.value as AuthState.ProfileRequired
         assertThat(state.provider).isEqualTo(AuthProvider.EMAIL)
+    }
+
+    @Test
+    fun emailPasswordResetRequestsAndConfirmsWithoutSession() = runTest {
+        val api = FakeAccountApi()
+        val repository = repository(api)
+
+        val requested = repository.requestPasswordReset("gardener@example.com")
+        repository.confirmPasswordReset(
+            "gardener@example.com",
+            "654321",
+            "fresh unique garden passphrase",
+        )
+
+        assertThat(requested.status).isEqualTo("code_sent_if_registered")
+        assertThat(api.passwordResetRequestCalls).isEqualTo(1)
+        assertThat(api.passwordResetConfirmCalls).isEqualTo(1)
+        assertThat(api.lastPasswordResetEmail).isEqualTo("gardener@example.com")
+        assertThat(api.lastPasswordResetCode).isEqualTo("654321")
+        assertThat(api.lastPasswordResetNewPassword).isEqualTo("fresh unique garden passphrase")
+    }
+
+    @Test
+    fun addEmailAndConfirmUseCurrentSession() = runTest {
+        val api = FakeAccountApi()
+        val repository = repository(api)
+        repository.signIn(AuthProvider.YANDEX, "provider-proof")
+
+        val sent = repository.addEmail(
+            "gardener@example.com",
+            "correct horse garden staple",
+            "reauth-link-email",
+        ).getOrThrow()
+        val linked = repository.confirmAddEmail("112233").getOrThrow()
+
+        assertThat(sent.status).isEqualTo("verification_required")
+        assertThat(linked.provider).isEqualTo("email")
+        assertThat(api.addEmailCalls).isEqualTo(1)
+        assertThat(api.lastAddEmailReauthToken).isEqualTo("reauth-link-email")
+        assertThat(api.confirmAddEmailCalls).isEqualTo(1)
+        assertThat(api.lastAddEmailCode).isEqualTo("112233")
     }
 
     @Test

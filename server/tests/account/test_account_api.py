@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -18,6 +19,8 @@ from app.db.models import (
     AccountNicknameClaim,
     AccountNicknameJob,
     AccountSecurityEvent,
+    EmailCode,
+    EmailSendEvent,
     PasswordCredential,
     PendingPasswordCredential,
     PendingSignup,
@@ -28,6 +31,7 @@ from app.db.models import (
     SignupCompletion,
 )
 from app.db.repository import AccountRepository
+from app.mail import MockMailer
 from app.main import create_app
 from app.providers.registry import build_provider_registry
 from app.rate_limit import InMemoryRateLimiter
@@ -39,6 +43,27 @@ from sqlalchemy import event, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session as OrmSession
 from sqlalchemy.orm import sessionmaker
+
+from tests import app_contract
+
+
+class _ContractTestClient(TestClient):
+    """Validates every 2xx JSON response on contracted routes against Android models."""
+
+    def request(self, method: str, url: str, **kwargs):
+        response = super().request(method, url, **kwargs)
+        path = str(url).split("?", 1)[0]
+        if (
+            200 <= response.status_code < 300
+            and "application/json" in response.headers.get("content-type", "")
+        ):
+            class_name = app_contract.class_for(method, path)
+            if class_name is not None:
+                problems = app_contract.violations(response.json(), class_name)
+                assert not problems, (
+                    f"{method} {path} would not decode in the app ({class_name}): {problems}"
+                )
+        return response
 
 
 class MutableClock:
@@ -72,6 +97,7 @@ class ApiHarness:
     service: AccountService
     engine: Engine
     clock: MutableClock
+    mailer: MockMailer
 
     def headers(self, access_token: str) -> dict[str, str]:
         return {"Authorization": f"Bearer {access_token}"}
@@ -102,6 +128,7 @@ def api(db_engine: Engine) -> Iterator[ApiHarness]:
     )
     providers = build_provider_registry(settings)
     clock = MutableClock()
+    mailer = MockMailer()
     token_service = TokenService(
         issuer=settings.issuer,
         audience=settings.audience,
@@ -116,6 +143,7 @@ def api(db_engine: Engine) -> Iterator[ApiHarness]:
         blocked_nicknames=settings.blocked_nicknames,
         clock=clock,
         notification_sink=lambda targets, _payload: len(targets),
+        mail_sender=mailer.send,
     )
     database = TestDatabase(factory)
     application = create_app(
@@ -124,8 +152,10 @@ def api(db_engine: Engine) -> Iterator[ApiHarness]:
         database=database,
         account_service=service,
     )
-    with TestClient(application) as client:
-        yield ApiHarness(client=client, service=service, engine=db_engine, clock=clock)
+    with _ContractTestClient(application) as client:
+        yield ApiHarness(
+            client=client, service=service, engine=db_engine, clock=clock, mailer=mailer
+        )
     assert database.closed is True
 
 
@@ -205,7 +235,9 @@ def _email_signup(
         },
     )
     assert registration.status_code == 200, registration.text
+    assert registration.json()["status"] == "verification_required"
     pending_token = registration.json()["pending_signup_token"]
+    _verify_email(api, pending_token, email=email, installation_id=installation)
     completion_id = uuid.uuid4()
     complete = api.client.post(
         "/v1/auth/signup/complete",
@@ -231,6 +263,26 @@ def _email_signup(
 
 def _error(response) -> str:
     return response.json()["error"]["code"]
+
+
+def _mailed_code(api: ApiHarness, email: str) -> str:
+    message = next(m for m in reversed(api.mailer.outbox) if m.to == email.lower())
+    return re.search(r"\b[0-9]{6}\b", message.body).group()
+
+
+def _verify_email(
+    api: ApiHarness, pending_token: str, *, email: str, installation_id: uuid.UUID
+) -> None:
+    verified = api.client.post(
+        "/v1/auth/email/verify",
+        json={
+            "pending_signup_token": pending_token,
+            "code": _mailed_code(api, email),
+            "installation_id": str(installation_id),
+        },
+    )
+    assert verified.status_code == 200, verified.text
+    assert verified.json()["status"] == "profile_required"
 
 
 def _set_email_password_auth(api: ApiHarness, *, enabled: bool) -> None:
@@ -268,7 +320,10 @@ def test_email_registration_login_and_storage_are_private(api: ApiHarness):
         assert staged.password_hash.startswith("$argon2id$")
         assert email.encode() not in staged.email_fingerprint
         assert password not in staged.password_hash
+        assert staged.email_verified_at is None
+        assert b"garden.fern" not in staged.email_ciphertext
 
+    _verify_email(api, pending_token, email=email, installation_id=installation_id)
     completion_id = uuid.uuid4()
     completed = api.client.post(
         "/v1/auth/signup/complete",
@@ -311,6 +366,15 @@ def test_email_registration_login_and_storage_are_private(api: ApiHarness):
         assert credential is not None and account is not None
         assert credential.account_id == account.id
         assert identities == []
+        assert credential.email_verified_at is not None
+        assert b"garden.fern" not in credential.email_ciphertext
+        assert (
+            api.service.push_protector.decrypt_email(
+                credential.email_ciphertext, fingerprint=credential.email_fingerprint
+            )
+            == "garden.fern@example.com"
+        )
+        assert transaction.scalar(select(PendingPasswordCredential)) is None
 
     login = api.client.post(
         "/v1/auth/email/login",
@@ -395,6 +459,12 @@ def test_disabling_email_auth_rolls_back_unconfirmed_completion(api: ApiHarness)
         },
     )
     pending_token = registration.json()["pending_signup_token"]
+    _verify_email(
+        api,
+        pending_token,
+        email="disabled-before-confirm@example.com",
+        installation_id=installation_id,
+    )
     completion_id = uuid.uuid4()
     completed = api.client.post(
         "/v1/auth/signup/complete",
@@ -466,7 +536,7 @@ def test_disabling_email_auth_does_not_block_oauth_signup_continuation(api: ApiH
     assert confirmed.status_code == 204
 
 
-def test_email_registration_validation_and_duplicate_errors_do_not_name_address_state(
+def test_email_registration_validation_and_duplicate_errors(
     api: ApiHarness,
 ):
     invalid_email = api.client.post(
@@ -481,14 +551,43 @@ def test_email_registration_validation_and_duplicate_errors_do_not_name_address_
         "/v1/auth/email/register",
         json={
             "email": "new@example.com",
-            "password": "too-short",
+            "password": "short7!",
             "installation_id": str(uuid.uuid4()),
         },
     )
-    assert invalid_email.status_code == short_password.status_code == 400
-    assert _error(invalid_email) == _error(short_password) == "invalid_registration"
+    common_password = api.client.post(
+        "/v1/auth/email/register",
+        json={
+            "email": "new@example.com",
+            "password": "password1",
+            "installation_id": str(uuid.uuid4()),
+        },
+    )
+    assert (
+        invalid_email.status_code
+        == short_password.status_code
+        == common_password.status_code
+        == 400
+    )
+    assert (
+        _error(invalid_email)
+        == _error(short_password)
+        == _error(common_password)
+        == "invalid_registration"
+    )
+
+    eight_char = api.client.post(
+        "/v1/auth/email/register",
+        json={
+            "email": "eight@example.com",
+            "password": "fern8!px",
+            "installation_id": str(uuid.uuid4()),
+        },
+    )
+    assert eight_char.status_code == 200
 
     _email_signup(api, email="taken@example.com")
+    sent_before = len(api.mailer.outbox)
     duplicate = api.client.post(
         "/v1/auth/email/register",
         json={
@@ -498,8 +597,9 @@ def test_email_registration_validation_and_duplicate_errors_do_not_name_address_
         },
     )
     assert duplicate.status_code == 409
-    assert _error(duplicate) == "registration_unavailable"
+    assert _error(duplicate) == "email_already_registered"
     assert "taken@example.com" not in duplicate.text.lower()
+    assert len(api.mailer.outbox) == sent_before
 
 
 def test_email_login_recovers_an_unconfirmed_signup_on_a_new_installation(api: ApiHarness):
@@ -514,6 +614,12 @@ def test_email_login_recovers_an_unconfirmed_signup_on_a_new_installation(api: A
             "installation_id": str(first_installation),
         },
     ).json()
+    _verify_email(
+        api,
+        registration["pending_signup_token"],
+        email=email,
+        installation_id=first_installation,
+    )
     completion_id = uuid.uuid4()
     completed = api.client.post(
         "/v1/auth/signup/complete",
@@ -2267,6 +2373,23 @@ def test_private_state_pruning_respects_expiry_and_refresh_family_lifetime(api: 
                     created_at=api.clock.now - timedelta(days=31),
                     expires_at=api.clock.now - timedelta(days=1),
                 ),
+                EmailCode(
+                    purpose="reset",
+                    email_fingerprint=b"f" * 32,
+                    code_mac=b"m" * 32,
+                    created_at=api.clock.now - timedelta(minutes=16),
+                    expires_at=api.clock.now - timedelta(minutes=1),
+                ),
+                EmailSendEvent(
+                    ip_fingerprint=b"i" * 32,
+                    address_fingerprint=b"a" * 32,
+                    created_at=api.clock.now - timedelta(hours=25),
+                ),
+                EmailSendEvent(
+                    ip_fingerprint=b"j" * 32,
+                    address_fingerprint=b"b" * 32,
+                    created_at=api.clock.now - timedelta(hours=23),
+                ),
                 AccountDeletionJob(
                     account_id=None,
                     community_actor_id=None,
@@ -2286,6 +2409,8 @@ def test_private_state_pruning_respects_expiry_and_refresh_family_lifetime(api: 
         # deliberately expired session can no longer be replayed safely.
         "pending_signups": 2,
         "reauth_challenges": 1,
+        "email_codes": 1,
+        "email_send_events": 1,
         "security_events": 1,
         "completed_deletion_jobs": 1,
         "sessions": 1,
@@ -2324,7 +2449,9 @@ def test_internal_introspection_requires_service_secret_and_live_session(api: Ap
         "actor_id",
         "nickname",
         "authorization_version",
+        "plan",
     }
+    assert verified.json()["plan"] == "free"
     assert tokens["access_token"] not in verified.text
 
     logout = api.client.post(

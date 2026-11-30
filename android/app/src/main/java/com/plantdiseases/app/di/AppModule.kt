@@ -25,6 +25,7 @@ import com.plantdiseases.app.data.account.AccountApi
 import com.plantdiseases.app.data.account.AccountApiClient
 import com.plantdiseases.app.data.local.AppDatabase
 import com.plantdiseases.app.data.remote.PlantApiClient
+import com.plantdiseases.app.data.remote.PlantApiUsageDailyApi
 import com.plantdiseases.app.data.repository.CareRepository
 import com.plantdiseases.app.data.repository.CommunityUploader
 import com.plantdiseases.app.data.repository.NotificationRepository
@@ -46,7 +47,12 @@ import com.plantdiseases.app.util.ReachabilityReporter
 import com.plantdiseases.app.util.SharedPreferencesFeedbackReceiptStore
 import com.plantdiseases.app.util.ServerConfig
 import com.plantdiseases.app.util.UploadImageSanitizer
+import com.plantdiseases.app.util.usage.AndroidUsageEnvironment
+import com.plantdiseases.app.util.usage.SharedPreferencesUsageStateStorage
+import com.plantdiseases.app.util.usage.UsageReporter
+import com.plantdiseases.app.util.usage.UsageStatsStore
 import com.plantdiseases.app.worker.WorkManagerLogoutRetryScheduler
+import com.plantdiseases.app.worker.WorkManagerUsageReportScheduler
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -83,6 +89,8 @@ object AppModule {
             monthlyProductId = BuildConfig.RUSTORE_PRO_MONTHLY_PRODUCT_ID,
             yearlyProductId = BuildConfig.RUSTORE_PRO_YEARLY_PRODUCT_ID,
             enabled = BuildConfig.RUSTORE_PAY_CONFIGURED,
+            plusMonthlyProductId = BuildConfig.RUSTORE_PLUS_MONTHLY_PRODUCT_ID,
+            plusYearlyProductId = BuildConfig.RUSTORE_PLUS_YEARLY_PRODUCT_ID,
         ),
     )
 
@@ -338,4 +346,20 @@ object AppModule {
     @Singleton
     fun provideNotificationRepository(database: AppDatabase): NotificationRepository =
         NotificationRepository(database.notificationDao())
+
+    // Anonymous daily usage report (docs/USAGE_METRICS.md section 2). The
+    // POST goes through the app API client without any bearer; the auth
+    // repository is read only for the signed-in boolean.
+    @Provides
+    @Singleton
+    fun provideUsageReporter(
+        @ApplicationContext context: Context,
+        apiClient: PlantApiClient,
+        authRepository: AuthRepository,
+    ): UsageReporter = UsageReporter(
+        store = UsageStatsStore(SharedPreferencesUsageStateStorage(context)),
+        api = PlantApiUsageDailyApi(apiClient),
+        environment = AndroidUsageEnvironment(context, authRepository),
+        scheduler = WorkManagerUsageReportScheduler(context),
+    )
 }

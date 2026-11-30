@@ -1,10 +1,10 @@
 """Care plan: the deterministic, rules-based plan and its optional LLM polish.
 
 ``generate_care_plan`` always returns a usable plan from the rule tables in
-``care_plan_content`` (no key needed); when OpenRouter is configured it can have
-the summary rewritten, guarded by the canonical-dosage check and cached in memory
-and on disk. The transport (``_call_openrouter``), the shared prompt prefix, the
-cache classes and the key check stay in ``ai_services`` and are reached as
+``care_plan_content`` (no backend needed); when the chat backend is configured it can
+have the summary rewritten, guarded by the canonical-dosage check and cached in memory
+and on disk. The transport (``_call_llm``), the shared prompt prefix, the
+cache classes and the configured check stay in ``ai_services`` and are reached as
 ``ai_services.name`` at call time, so a test that patches one there is seen here.
 """
 from __future__ import annotations
@@ -13,7 +13,6 @@ import datetime as _dt
 import json
 import logging
 import re
-import threading
 
 try:
     from . import ai_services
@@ -149,7 +148,7 @@ def _apply_season(plan: dict, season: str, locale: str = "en") -> dict:
 def _build_markdown_summary(plan: dict, locale: str) -> str:
     """Compose a deterministic Markdown summary from the rule output.
 
-    Used as a graceful fallback when no OpenRouter key is configured —
+    Used as a graceful fallback when no chat backend is configured —
     the client always gets a renderable plan, never a barebones JSON.
     The LLM polish, if it runs, replaces this string.
     """
@@ -267,7 +266,7 @@ def _enforce_canonical_dosages(text: str, plan: dict) -> bool:
 
 
 # Care-plan LLM polish is deterministic in its input (the rule-engine plan +
-# locale), so the ~10-20s OpenRouter rewrite is cached with the same long TTL
+# locale), so the ~10-20s LLM rewrite is cached with the same long TTL
 # and disk-persistence as species_common_diseases — otherwise every care-plan
 # request re-paid for an identical prose summary.
 CARE_PLAN_CACHE_SIZE = get_int("CARE_PLAN_CACHE_SIZE", 256)
@@ -312,33 +311,6 @@ Use ONLY facts present in the JSON: copy every interval, dosage, NPK ratio, temp
 and percentage exactly as written. Output the bullets and nothing else - no heading, no
 intro line, no closing remark."""
 
-# Polish outcome counters for /api/metrics. A polish that drifts off the
-# canonical dosages is dropped SILENTLY (the user still gets the deterministic
-# summary), so without a counter a model or prompt change that starts failing
-# the dosage guard on every call looks exactly like everything working. This is
-# the one direct quality signal we have on care-plan prose: watch `rejected`
-# against `accepted`.
-_care_plan_totals = {"attempts": 0, "accepted": 0, "rejected": 0, "failed": 0}
-_care_plan_lock = threading.Lock()
-
-
-def care_plan_metrics_snapshot() -> dict:
-    """Read-only snapshot of care-plan polish outcomes for /api/metrics.
-
-    ``rejected`` counts polishes the model returned but the canonical-dosage
-    guard refused (the plan's own numbers were contradicted); ``failed`` counts
-    calls that never produced text at all (API error / truncation). Both fall
-    back to the deterministic summary, so neither is user-visible directly.
-    """
-    with _care_plan_lock:
-        attempts = _care_plan_totals["attempts"]
-        rejected = _care_plan_totals["rejected"]
-        return {
-            **_care_plan_totals,
-            "reject_ratio": round(rejected / attempts, 4) if attempts else 0.0,
-        }
-
-
 def _polish_plan_with_llm(plan: dict, locale: str, *, cached_only: bool = False) -> dict:
     """Optional LLM polish step. Returns the plan with a friendly
     Markdown summary attached, or the input plan unchanged on failure.
@@ -348,9 +320,9 @@ def _polish_plan_with_llm(plan: dict, locale: str, *, cached_only: bool = False)
 
     The polished summary is cached (in-memory + disk) keyed on the
     deterministic plan content, so an identical (disease, species, light,
-    locale, season) tuple never re-pays for the OpenRouter rewrite.
+    locale, season) tuple never re-pays for the LLM rewrite.
     """
-    if not ai_services._chat_api_key_present():
+    if not ai_services.llm_configured():
         return plan
     # Key on the plan content itself: it's deterministic in the care-plan
     # inputs and already carries the resolved ``season`` and ``summary_md``,
@@ -405,12 +377,10 @@ def _polish_plan_with_llm(plan: dict, locale: str, *, cached_only: bool = False)
     # per-plan value ahead of every stable rule behind it — a guaranteed miss.
     system = ai_services._system_prompt(_CARE_PLAN_POLISH_TASK, canonical_hint, locale_hint)
     user_blocks = [{"role": "user", "content": json.dumps(plan, ensure_ascii=False)}]
-    with _care_plan_lock:
-        _care_plan_totals["attempts"] += 1
     try:
         # Also uncached upstream: short prompt, and identical plans are already
         # served from _CARE_PLAN_CACHE / _CARE_PLAN_DISK before we get here.
-        polish, _, _, _ = ai_services._call_openrouter(
+        polish, _, _, _ = ai_services._call_llm(
             system, user_blocks,
             max_tokens=CARE_PLAN_POLISH_MAX_TOKENS, require_complete=True,
             reasoning_effort=CARE_PLAN_POLISH_REASONING_EFFORT,
@@ -419,14 +389,12 @@ def _polish_plan_with_llm(plan: dict, locale: str, *, cached_only: bool = False)
             _CARE_PLAN_CACHE.put(cache_key, polish)
             _CARE_PLAN_DISK.put(cache_key, polish)
             plan = {**plan, "summary_md": polish}
-            with _care_plan_lock:
-                _care_plan_totals["accepted"] += 1
-        else:
-            with _care_plan_lock:
-                _care_plan_totals["rejected"] += 1
+        elif polish:
+            # Dropped silently for the user (the deterministic summary stays),
+            # so the log is the only sign a model or prompt change has started
+            # contradicting the plan's own numbers.
+            logger.info("Care-plan polish rejected by the dosage guard")
     except Exception:  # noqa: BLE001 - provider response details stay private
-        with _care_plan_lock:
-            _care_plan_totals["failed"] += 1
         logger.info("Care-plan polish skipped")
     return plan
 

@@ -12,9 +12,10 @@ Like the route modules, these factories receive the ``main`` module and reach
 ``main``'s names at call time, so a test that patches one is seen here.
 """
 
+import asyncio
 from collections.abc import Awaitable, Callable
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 
 
 def account_required(m) -> Callable[[Request], Awaitable[object]]:
@@ -28,3 +29,47 @@ def account_required(m) -> Callable[[Request], Awaitable[object]]:
         return await m._require_account(request)
 
     return require_account
+
+
+async def community_roles_of(m, actor_id: str) -> list:
+    """The actor's community roles from the account service, or 503.
+
+    ``m.community_roles`` is ``None`` when the account service is not
+    configured, and the lookup fails closed when it cannot be asked: both are
+    503 ``roles_unavailable``, never an empty role list.
+    """
+    client = m.community_roles
+    if client is None:
+        raise HTTPException(status_code=503, detail="roles_unavailable")
+    try:
+        return await asyncio.get_running_loop().run_in_executor(
+            m._get_net_executor(), client.roles_for, actor_id
+        )
+    except m.account_roles.RolesUnavailable:
+        raise HTTPException(status_code=503, detail="roles_unavailable") from None
+
+
+async def require_admin(m, request: Request):
+    """The signed-in principal when it holds the ``admin`` community role.
+
+    401/503 from the account check, 503 ``roles_unavailable`` when the roles
+    cannot be read, 403 ``admin_required`` for any other role (or none).
+    """
+    principal = await m._require_account(request)
+    roles = await community_roles_of(m, principal.actor_id)
+    if not any(role.role == "admin" for role in roles):
+        raise HTTPException(status_code=403, detail="admin_required")
+    return principal
+
+
+def admin_required(m) -> Callable[[Request], Awaitable[object]]:
+    """Dependency form of :func:`require_admin` for admin-only routes.
+
+    As a dependency it runs before query validation, so an unauthenticated
+    or non-admin request gets its 401/403/503 before any 422.
+    """
+
+    async def require_admin_role(request: Request):
+        return await require_admin(m, request)
+
+    return require_admin_role

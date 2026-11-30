@@ -16,6 +16,8 @@ import com.plantdiseases.app.util.AppJson
 import com.plantdiseases.app.util.AquaModelManager
 import com.plantdiseases.app.util.DefaultUploadImageSanitizer
 import com.plantdiseases.app.util.FeedbackReceiptStore
+import com.plantdiseases.app.util.ModelFamily
+import com.plantdiseases.app.util.ModelSelector
 import com.plantdiseases.app.util.NoOpFeedbackReceiptStore
 import com.plantdiseases.app.util.SanitizedImage
 import com.plantdiseases.app.util.UploadImageSanitizer
@@ -408,6 +410,11 @@ class ScanRepository(
                 // durable warning markers so old and new rows share one policy.
                 persistedWarnings += "abstained"
                 persistedWarnings += "abstention_reason:$effectiveAbstentionReason"
+            }
+            if (result.family.equals(ModelFamily.FRONTIER.id, ignoreCase = true)) {
+                // Same no-migration rule: the frontier re-check reads this
+                // marker so it is not offered on frontier's own result.
+                persistedWarnings += ModelSelector.SERVED_FRONTIER_MARKER
             }
             val warningsJson = persistedWarnings
                 .takeIf { it.isNotEmpty() }
@@ -809,12 +816,10 @@ class ScanRepository(
     }
 
     /** Parse pipeline warnings JSON array (flags like "uncertain_healthy"). */
-    fun parseWarnings(json: String?): List<String> {
-        if (json.isNullOrEmpty()) return emptyList()
-        return try {
-            AppJson.decodeFromString<List<String>>(json)
-        } catch (e: Exception) {
-            emptyList()
-        }
-    }
+    fun parseWarnings(json: String?): List<String> =
+        if (json.isNullOrEmpty()) emptyList() else parseStringList(json)
+
+    /** Classes of a scan's persisted conformal prediction set ("either of these"). */
+    fun parsePredictionSet(json: String?): List<String> =
+        if (json.isNullOrEmpty()) emptyList() else parseStringList(json)
 }

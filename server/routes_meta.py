@@ -1,4 +1,4 @@
-"""Service metadata: health, capabilities, metrics, client telemetry.
+"""Service metadata: health, capabilities, client telemetry, daily usage report.
 
 Moved out of ``main.py``. ``register(router, m)`` adds the routes to the
 ``/api`` router and receives the ``main`` module; every handler reaches shared
@@ -9,12 +9,14 @@ it) is seen by the routes exactly as before.
 
 import asyncio
 import json
+import re
 import time
+from datetime import UTC, date, datetime, timedelta
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
-from starlette.responses import Response as StarletteResponse
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # Imports work flat (``uvicorn main:app`` from ``server/``) or as ``server.*``.
 try:
@@ -25,13 +27,10 @@ try:
     from . import diseases_data
 except ImportError:
     import diseases_data
-
-
-_PROM_LABEL_ESCAPE = str.maketrans({"\\": r"\\", "\"": r"\"", "\n": r"\n"})
-
-
-def _prom_label(value: str) -> str:
-    return value.translate(_PROM_LABEL_ESCAPE)
+try:
+    from . import feedback_labels
+except ImportError:
+    import feedback_labels
 
 
 class TelemetryErrorRequest(BaseModel):
@@ -93,10 +92,115 @@ class TelemetryErrorRequest(BaseModel):
         return values
 
 
+# docs/USAGE_METRICS.md §2. The app version name matches the part of the
+# X-App-Version pattern before the ``+``.
+_USAGE_VERSION_NAME = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]{0,23}\Z")
+_USAGE_DAY = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
+USAGE_AQUA_MAX_DAYS = 7
+USAGE_AQUA_DAY_WINDOW = 8
+USAGE_AQUA_MAX_COUNT = 500
+USAGE_AQUA_CLASSES: frozenset[str] = frozenset(
+    {*feedback_labels.HEAD_CLASS_NAMES, "not_a_plant"}
+)
+USAGE_AQUA_OTHER_CLASS = "other"
+USAGE_AQUA_MAX_CLASSES = 64
+_USAGE_CLASS_KEY = re.compile(r"[a-z][a-z0-9_]{0,47}")
+
+
+class UsageAquaDay(BaseModel):
+    """On-device scans of one completed UTC day: counts per outcome and class."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    day: str = Field(..., min_length=10, max_length=10)
+    scans: int = Field(..., ge=0, le=USAGE_AQUA_MAX_COUNT)
+    abstained: int = Field(..., ge=0, le=USAGE_AQUA_MAX_COUNT)
+    classes: dict[str, int] = Field(default_factory=dict, max_length=USAGE_AQUA_MAX_CLASSES)
+
+    @field_validator("day")
+    @classmethod
+    def _recent_day(cls, value: str) -> str:
+        if _USAGE_DAY.fullmatch(value) is None:
+            raise ValueError("day must be YYYY-MM-DD")
+        try:
+            parsed = date.fromisoformat(value)
+        except ValueError:
+            raise ValueError("day must be a calendar date") from None
+        today = datetime.now(UTC).date()
+        if not today - timedelta(days=USAGE_AQUA_DAY_WINDOW) <= parsed <= today:
+            raise ValueError("day is outside the reporting window")
+        return value
+
+    @field_validator("classes")
+    @classmethod
+    def _known_classes(cls, value: dict[str, int]) -> dict[str, int]:
+        # An on-device model may ship a class the server head does not have
+        # (the Aqua bundle is versioned separately). Rejecting the report would
+        # make the app drop the whole day, so a well-formed unknown class is
+        # counted as "other"; only a malformed key is refused.
+        folded: dict[str, int] = {}
+        for name, count in value.items():
+            if not 0 <= count <= USAGE_AQUA_MAX_COUNT:
+                raise ValueError("class count is out of range")
+            if name in USAGE_AQUA_CLASSES:
+                key = name
+            elif _USAGE_CLASS_KEY.fullmatch(name):
+                key = USAGE_AQUA_OTHER_CLASS
+            else:
+                raise ValueError("class key is malformed")
+            folded[key] = min(USAGE_AQUA_MAX_COUNT, folded.get(key, 0) + count)
+        return folded
+
+
+class UsageDailyRequest(BaseModel):
+    """The anonymous once-a-day usage report. Counts and coarse dimensions only:
+    no identifier of any kind is accepted (``extra="forbid"``)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    schema_version: Literal[1] = Field(..., alias="schema")
+    app_version: str = Field(..., min_length=1, max_length=24)
+    app_build: int = Field(..., ge=0, le=999_999_999)
+    android_api: int = Field(..., ge=1, le=100)
+    signed_in: bool
+    locale: str = Field(..., min_length=1, max_length=16)
+    first_in_week: bool
+    first_in_month: bool
+    active_days_7: int = Field(..., ge=1, le=7)
+    active_days_28: int = Field(..., ge=1, le=28)
+    opens_prev_day: int = Field(..., ge=0, le=50)
+    install: bool
+    aqua_days: list[UsageAquaDay] = Field(default_factory=list, max_length=USAGE_AQUA_MAX_DAYS)
+
+    @field_validator("app_version")
+    @classmethod
+    def _version_name(cls, value: str) -> str:
+        if _USAGE_VERSION_NAME.fullmatch(value) is None:
+            raise ValueError("app_version is invalid")
+        return value
+
+    @field_validator("locale")
+    @classmethod
+    def _locale_token(cls, value: str) -> str:
+        if not all(character.isascii() and (character.isalnum() or character in "-_")
+                   for character in value):
+            raise ValueError("locale is invalid")
+        return value
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "UsageDailyRequest":
+        if self.active_days_7 > self.active_days_28:
+            raise ValueError("active_days_7 exceeds active_days_28")
+        days = [item.day for item in self.aqua_days]
+        if len(days) != len(set(days)):
+            raise ValueError("aqua_days repeats a day")
+        return self
+
+
 def register(router: APIRouter, m) -> None:
     @router.get("/health")
     async def health_check():
-        """Health check — server status, uptime, request count."""
+        """Health check — server status and uptime."""
         if m.pipeline is None:
             raise HTTPException(status_code=503, detail="Pipeline not ready")
         uptime = time.time() - m.SERVER_START_TIME if m.SERVER_START_TIME else 0
@@ -105,7 +209,6 @@ def register(router: APIRouter, m) -> None:
             "version": m.app_version.APP_VERSION,
             "num_classes": len(m.pipeline.classifier.CLASS_NAMES),
             "uptime_seconds": round(uptime, 1),
-            "total_requests": m._snapshot_metrics()["total_requests"],
             "account_feature_expected": m.ACCOUNT_FEATURE_EXPECTED,
             "account_auth_configured": bool(
                 getattr(m.account_authenticator, "configured", False)
@@ -210,103 +313,6 @@ def register(router: APIRouter, m) -> None:
         }
 
 
-    @router.get("/metrics")
-    async def metrics():
-        """Operational metrics (JSON). Useful for dashboards and jury demos."""
-        snap = m._snapshot_metrics()
-        uptime = time.time() - m.SERVER_START_TIME if m.SERVER_START_TIME else 0
-        # The two store snapshots run full-table scans, so they come from a
-        # short-lived shared snapshot; the in-process counters above are just
-        # dict reads.
-        training_snapshot, community_snapshot = await m._metrics_store_snapshots()
-        return {
-            "uptime_seconds": round(uptime, 1),
-            **snap,
-            "ai_doctor": m.plant_doctor.chat_metrics_snapshot(),
-            # Across every OpenRouter caller, not just the doctor — the number that
-            # answers "is prompt caching engaging at all" after a model switch.
-            "prompt_cache": m.ai_services.prompt_cache_metrics_snapshot(),
-            "care_plan_polish": m.care_plan.care_plan_metrics_snapshot(),
-            "plantnet": m.plantnet.plantnet_metrics_snapshot(),
-            "training": training_snapshot,
-            "community": community_snapshot,
-        }
-
-
-    @router.get("/metrics/prometheus")
-    async def metrics_prometheus():
-        """Prometheus text exposition (v0.0.4) of the same counters as /api/metrics."""
-        snap = m._snapshot_metrics()
-        plantnet = m.plantnet.plantnet_metrics_snapshot()
-        uptime = time.time() - m.SERVER_START_TIME if m.SERVER_START_TIME else 0
-        version = _prom_label(m.app_version.APP_VERSION)
-
-        lines = [
-            "# HELP plantdiseases_uptime_seconds Seconds since the server started.",
-            "# TYPE plantdiseases_uptime_seconds gauge",
-            f"plantdiseases_uptime_seconds {uptime:.3f}",
-            "# HELP plantdiseases_requests_total Total HTTP requests handled.",
-            "# TYPE plantdiseases_requests_total counter",
-            f"plantdiseases_requests_total {snap['total_requests']}",
-            "# HELP plantdiseases_analyses_total Total successful /api/analyze responses.",
-            "# TYPE plantdiseases_analyses_total counter",
-            f"plantdiseases_analyses_total {snap['total_analyses']}",
-            "# HELP plantdiseases_errors_total Total error responses from /api/analyze.",
-            "# TYPE plantdiseases_errors_total counter",
-            f"plantdiseases_errors_total {snap['total_errors']}",
-            "# HELP plantdiseases_inference_inflight Inference requests holding an admission slot.",
-            "# TYPE plantdiseases_inference_inflight gauge",
-            f"plantdiseases_inference_inflight {snap['inference_inflight']}",
-            "# HELP plantdiseases_inference_busy_rejections_total Inference requests turned away with 503 (server full).",
-            "# TYPE plantdiseases_inference_busy_rejections_total counter",
-            f"plantdiseases_inference_busy_rejections_total {snap['inference_busy_rejections']}",
-            "# HELP plantdiseases_analyze_latency_ms_avg Average analyse latency in milliseconds.",
-            "# TYPE plantdiseases_analyze_latency_ms_avg gauge",
-            f"plantdiseases_analyze_latency_ms_avg {snap['avg_latency_ms']}",
-            "# HELP plantdiseases_build_info Build version label.",
-            "# TYPE plantdiseases_build_info gauge",
-            f'plantdiseases_build_info{{version="{version}"}} 1',
-            "# HELP plantdiseases_class_predictions_total Count of predictions per class.",
-            "# TYPE plantdiseases_class_predictions_total counter",
-        ]
-        for class_name, count in sorted(snap["class_counts"].items()):
-            lines.append(
-                f'plantdiseases_class_predictions_total{{class="{_prom_label(class_name)}"}} {count}'
-            )
-
-        lines.extend(
-            [
-                "# HELP plantdiseases_plantnet_cache_hits_total PlantNet responses served from the local image cache.",
-                "# TYPE plantdiseases_plantnet_cache_hits_total counter",
-                f"plantdiseases_plantnet_cache_hits_total {plantnet['cache_hits_total']}",
-                "# HELP plantdiseases_plantnet_upstream_attempts_total Real PlantNet network attempts after budget authorization.",
-                "# TYPE plantdiseases_plantnet_upstream_attempts_total counter",
-                f"plantdiseases_plantnet_upstream_attempts_total {plantnet['upstream_attempts_total']}",
-                "# HELP plantdiseases_plantnet_upstream_retries_total Real PlantNet retry attempts after a transient failure.",
-                "# TYPE plantdiseases_plantnet_upstream_retries_total counter",
-                f"plantdiseases_plantnet_upstream_retries_total {plantnet['upstream_retries_total']}",
-                "# HELP plantdiseases_plantnet_budget_denials_total Attempts denied by a configured shared ceiling.",
-                "# TYPE plantdiseases_plantnet_budget_denials_total counter",
-                f"plantdiseases_plantnet_budget_denials_total {plantnet['budget_denials_total']}",
-                "# HELP plantdiseases_plantnet_budget_unavailable_total Attempts denied because the shared authority was unavailable.",
-                "# TYPE plantdiseases_plantnet_budget_unavailable_total counter",
-                f"plantdiseases_plantnet_budget_unavailable_total {plantnet['budget_unavailable_total']}",
-                "# HELP plantdiseases_plantnet_reserved_cost_micros_total Marginal-cost exposure reserved by this process.",
-                "# TYPE plantdiseases_plantnet_reserved_cost_micros_total counter",
-                f"plantdiseases_plantnet_reserved_cost_micros_total {plantnet['reserved_cost_micros_total']}",
-                "# HELP plantdiseases_plantnet_daily_cost_exposure_micros Latest shared UTC-day marginal-cost exposure observed.",
-                "# TYPE plantdiseases_plantnet_daily_cost_exposure_micros gauge",
-                f"plantdiseases_plantnet_daily_cost_exposure_micros {plantnet['daily_cost_exposure_micros']}",
-            ]
-        )
-
-        body = "\n".join(lines) + "\n"
-        return StarletteResponse(
-            content=body,
-            media_type="text/plain; version=0.0.4; charset=utf-8",
-        )
-
-
     @router.post("/telemetry/errors")
     async def telemetry_errors(payload: TelemetryErrorRequest, request: Request):
         """Record minimized error telemetry only under the current consent text."""
@@ -345,3 +351,54 @@ def register(router: APIRouter, m) -> None:
             m.logger.warning("Minimized telemetry write failed")
             return JSONResponse(content={"ok": True, "recorded": False})
         return JSONResponse(content={"ok": True, "recorded": rid is not None})
+
+
+    @router.post("/usage/daily")
+    async def usage_daily(payload: UsageDailyRequest, request: Request):
+        """Count one anonymous daily usage report (docs/USAGE_METRICS.md §2).
+
+        Only daily totals are kept: the client address is looked up in the
+        offline GeoIP database in memory for a country and region and then
+        dropped. Past ``USAGE_DAILY_CAP_PER_IP`` reports a day from one
+        address (NAT shares them) the answer is still 200, ``recorded: false``.
+        """
+        client_ip = m._client_ip(request)
+        if not m._consume_daily_write(
+            "usage_daily", m._client_key(client_ip), m.USAGE_DAILY_CAP_PER_IP
+        ):
+            return JSONResponse(content={"ok": True, "recorded": False})
+        try:
+            country, region = m.geoip.lookup(client_ip)
+            version = m.usage_metrics.client_version(payload.app_version, payload.app_build)
+            m.usage_metrics.add(
+                m.usage_metrics.daily_report_increments(
+                    app_version=version,
+                    signed_in=payload.signed_in,
+                    android_api_bucket=m.telemetry.android_api_bucket(payload.android_api)
+                    or m.usage_metrics.UNKNOWN,
+                    locale=payload.locale,
+                    first_in_week=payload.first_in_week,
+                    first_in_month=payload.first_in_month,
+                    active_days_7=payload.active_days_7,
+                    active_days_28=payload.active_days_28,
+                    opens_prev_day=payload.opens_prev_day,
+                    install=payload.install,
+                    country=country,
+                    region=region,
+                )
+            )
+            for item in payload.aqua_days:
+                m.usage_metrics.add(
+                    m.usage_metrics.aqua_day_increments(
+                        app_version=version,
+                        scans=item.scans,
+                        abstained=item.abstained,
+                        classes=item.classes,
+                    ),
+                    day=item.day,
+                )
+            m.usage_metrics.schedule_flush()
+        except Exception:  # noqa: BLE001 - counting never breaks the caller
+            m.logger.warning("Usage report could not be counted")
+            return JSONResponse(content={"ok": True, "recorded": False})
+        return JSONResponse(content={"ok": True, "recorded": True})
