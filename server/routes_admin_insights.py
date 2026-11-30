@@ -5,7 +5,8 @@ account, 403 ``admin_required`` without the admin role, 503
 ``roles_unavailable`` when roles cannot be read) and answers with
 ``Cache-Control: no-store``. Nothing here writes, reserves or consumes
 anything, and nothing calls a paid upstream: the LLM figures are what the
-backend's own replies already said (``ai_services.upstream_limits_snapshot``).
+backend's own replies already said (``ai_services.upstream_limits_snapshot``)
+plus codex-lb's free ``GET /v1/usage`` read (``ai_services.gateway_status``).
 
 Only aggregates leave: counts, configured limits and settings flags. No
 account, actor, installation or request id, IP address, email, token or free
@@ -142,55 +143,90 @@ def _plantnet_budget(ctx: LimitContext) -> list[dict]:
     ]
 
 
+# Gateway mode -> limit state. "down" is a state of its own: no figure can say
+# how much is left when the backend does not answer or refuses every call.
+_MODE_STATE = {
+    "off": "disabled",
+    "serving": "ok",
+    "low": "warning",
+    "exhausted": "exhausted",
+    "unreachable": "down",
+    "rejecting": "down",
+    "idle": "unknown",
+}
+_POOL_WINDOWS = (("primary", "5h", "5 h window"), ("secondary", "week", "weekly window"))
+
+
 def _llm_upstream(ctx: LimitContext) -> list[dict]:
+    """The chat backend (codex-lb): its live mode, then its account-pool windows."""
     ai = ctx.m.ai_services
     snapshot = ai.upstream_limits_snapshot()
+    gateway = ai.gateway_status(ctx.now)
+    usage = ai.gateway_usage_snapshot()
     headers = snapshot.get("headers") or {}
     details: dict[str, Detail] = {
+        "mode": gateway["mode"],
+        "summary": gateway["summary"],
         "configured": bool(ai.LLM_BASE_URL),
         "base_url_set": bool(ai.LLM_BASE_URL),
         "api_key_set": bool(ai.LLM_API_KEY),
         "model": ai.LLM_MODEL or None,
-        "total_timeout_seconds": float(ai.LLM_TOTAL_TIMEOUT),
-        "chat_max_tokens": int(ai.CHAT_MAX_TOKENS),
-        "token_limit_field": ai.LLM_TOKEN_LIMIT_FIELD,
+        "lowest_remaining_percent": gateway.get("lowest_remaining_percent"),
+        "usage_endpoint": (
+            None if not usage else "unreachable" if usage.get("reachable") is False
+            else "read" if usage.get("supported") else f"not served (HTTP {usage.get('http_status')})"
+        ),
         "last_status": snapshot.get("last_status"),
-        "last_response_at": _int_or_none(snapshot.get("last_response_at")),
+        "last_ok_at": _int_or_none(snapshot.get("last_ok_at")),
+        "last_error_at": _int_or_none(snapshot.get("last_error_at")),
+        "last_error_code": snapshot.get("last_error_code"),
         "last_429_at": _int_or_none(snapshot.get("last_429_at")),
         "count_429": int(snapshot.get("count_429", 0)),
-        "limit_tokens": headers.get("limit_tokens"),
-        "remaining_tokens": headers.get("remaining_tokens"),
-        "reset_tokens_seconds": headers.get("reset_tokens"),
-        "retry_after_seconds": headers.get("retry_after"),
+        "total_timeout_seconds": float(ai.LLM_TOTAL_TIMEOUT),
+        "token_limit_field": ai.LLM_TOKEN_LIMIT_FIELD,
     }
     limit = headers.get("limit_requests")
     remaining = headers.get("remaining_requests")
     used = None if limit is None or remaining is None else max(0, limit - remaining)
-    headers_at = snapshot.get("headers_at")
     resets_at = None
+    headers_at = snapshot.get("headers_at")
     if headers_at is not None and headers.get("reset_requests") is not None:
         resets_at = int(headers_at + headers["reset_requests"])
-    state = None
-    if not ai.LLM_BASE_URL:
-        state = "disabled"
-    elif not snapshot:
+    state = _MODE_STATE.get(gateway["mode"], "unknown")
+    if used is not None and state in ("ok", "unknown"):
+        # A backend that sends x-ratelimit-* headers: its request budget.
+        state = _state(limit, used, False)
+    if gateway["mode"] == "idle":
         details["note"] = "No reply from the LLM backend since this process started."
-    elif not headers:
-        details["note"] = "The LLM backend sent no rate-limit headers."
-    if state is None and used is None and snapshot.get("last_429_at") and (
-        snapshot.get("last_status") == 429
-    ):
-        state = "exhausted"
+    updated = max(
+        float(snapshot.get("last_response_at") or 0), float(usage.get("checked_at") or 0)
+    )
     item = limit_item(
-        "llm_upstream", service="codex-lb", name="LLM backend", kind="rate", window="request",
-        limit=limit, used=used, unit="requests", source="upstream_headers",
-        resets_at=resets_at,
-        updated_at=_int_or_none(snapshot.get("last_response_at")),
+        "llm_upstream", service="codex-lb", name="LLM backend",
+        kind="rate" if used is not None else "status",
+        window="request" if used is not None else "now",
+        limit=limit, used=used, unit="requests",
+        source="upstream_headers" if used is not None else "gateway",
+        resets_at=resets_at, updated_at=int(updated) if updated else None,
         details=details, state=state,
     )
     if remaining is not None:
         item["remaining"] = remaining
-    return [item]
+    items = [item]
+    resets = {w["window"]: w.get("reset_at") for w in usage.get("windows") or []}
+    for side, window, label in _POOL_WINDOWS:
+        left = usage.get(f"pool_{side}_remaining_percent")
+        if left is None:
+            continue
+        items.append(limit_item(
+            f"llm_pool_{side}", service="codex-lb", name=f"Account pool, {label}",
+            kind="quota", window=window, limit=100, used=round(100 - float(left), 1),
+            unit="% of account limits", source="gateway",
+            resets_at=resets.get("5h" if side == "primary" else "7d"),
+            updated_at=_int_or_none(usage.get("checked_at")),
+            details={"remaining_percent": float(left)},
+        ))
+    return items
 
 
 def _moderation_ai_daily(ctx: LimitContext) -> list[dict]:
@@ -200,8 +236,8 @@ def _moderation_ai_daily(ctx: LimitContext) -> list[dict]:
         "moderation_ai_daily", service=_API, name="AI report pre-moderation per day",
         kind="cap", window="day", limit=int(ai.DAILY_CAP), used=int(usage["judgments"]),
         unit="judgments", source="live", resets_at=_next_utc_midnight(ctx.now),
-        updated_at=int(ctx.now), disabled=not ai.ENABLED,
-        details={"model": ai.MODEL, "errors_today": int(usage["errors"]),
+        updated_at=int(ctx.now), disabled=not ai.active(),
+        details={"model": ai.current_model(), "errors_today": int(usage["errors"]),
                  "auto_dismissed_today": int(usage["dismissed"])},
     )]
 
@@ -439,6 +475,9 @@ def register(router: APIRouter, m) -> None:
     async def admin_limits():
         """Admin only. Every known limit, quota, budget and cap with its live use."""
         summary, problem = await ops_summary(m)
+        await asyncio.get_running_loop().run_in_executor(
+            m._get_net_executor(), m.ai_services.refresh_gateway_usage
+        )
         ctx = LimitContext(m=m, now=time.time(), summary=summary, summary_problem=problem)
         items = [item for source in LIMIT_SOURCES for item in source(ctx)]
         return JSONResponse(

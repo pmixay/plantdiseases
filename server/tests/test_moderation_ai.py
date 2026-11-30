@@ -233,7 +233,27 @@ def test_prompt_carries_no_identity(mai, forum, vision):
     text = vision.calls[0]["parts"][0]["text"]
     assert "Buy pots at my shop" in text and "Brown spots on my Monstera" in text
     assert "hate_or_harassment x1" in text and "spam_or_misleading x1" in text
-    assert vision.calls[0]["model"] == mai.MODEL
+    assert vision.calls[0]["model"] == mai.current_model()
+
+
+def test_defaults_ride_the_configured_llm_backend(mai, monkeypatch):
+    """On by default, judged by the app's own LLM_MODEL through LLM_BASE_URL."""
+    monkeypatch.setattr(mai, "MODEL", "")
+    monkeypatch.setattr(ai_services, "LLM_MODEL", "gpt-test-served")
+    assert mai.current_model() == "gpt-test-served"
+    assert mai.active() is True
+    monkeypatch.setattr(mai, "MODEL", "gpt-override")
+    assert mai.current_model() == "gpt-override"
+
+
+def test_module_defaults_are_on_with_no_model_override():
+    import inspect
+
+    import moderation_ai
+
+    source = inspect.getsource(moderation_ai)
+    assert 'get_bool("MODERATION_AI_ENABLED", True)' in source
+    assert 'get_str("MODERATION_AI_MODEL", "")' in source
 
 
 def test_rules_match_the_published_rules():
@@ -507,7 +527,7 @@ def test_unconfigured_backend_means_off(mai, forum, vision, monkeypatch):
     post = _post(forum)
     _report(forum, post["id"])
     assert mai.process_next() is False and _rows()[0][1] is None
-    assert mai.status("running")[0] == "degraded"
+    assert mai.status("running")[0] == "disabled"
 
 
 def test_new_report_after_ai_dismissal_is_judged_again(mai, forum, vision):
@@ -733,7 +753,7 @@ def test_status_and_limits_follow_the_switch(mai, monkeypatch):
     assert mai.status("off")[0] == "degraded"
     monkeypatch.setattr(mai, "ENABLED", False)
     state, summary, details = mai.status("off")
-    assert state == "disabled" and details["model"] == mai.MODEL
+    assert state == "disabled" and details["model"] == mai.current_model()
     assert "—" not in summary
 
 
@@ -743,7 +763,7 @@ def test_admin_status_and_limits_list_moderation_ai(client, staff, mai):
     assert keys.index("moderation_ai") == keys.index("llm") + 1
     component = next(c for c in status["components"] if c["key"] == "moderation_ai")
     assert component["group"] == "integrations"
-    assert component["details"]["model"] == mai.MODEL
+    assert component["details"]["model"] == mai.current_model()
     limits = client.get("/api/admin/limits", headers=_auth("admin")).json()["items"]
     item = next(i for i in limits if i["key"] == "moderation_ai_daily")
     assert item["kind"] == "cap" and item["window"] == "day"

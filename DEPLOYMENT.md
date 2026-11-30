@@ -191,7 +191,7 @@ the hardened unit in §5. Point every one of these at the state directory.
 | `chat_session_turn_cap` / `chat_session_token_cap` / `chat_session_ttl_sec` | `20` / `32000` / `3600` | Reasoning tokens draw down the token cap, which is why it is 32000 — lower values end a conversation before the turn cap does. |
 | `chat_session_max_messages` / `chat_history_keep_last` / `chat_session_max_sessions` | `60` / `12` / `10000` | |
 | `species_profile_cache_size` / `_ttl_seconds` | `256` / `2592000` (30 d) | `species_diseases_*` and `care_plan_*` take the same size with a `604800` (7 d) TTL. |
-| `moderation_ai_enabled` / `moderation_ai_model` | `false` / `gpt-6.1-terra` | AI pre-moderation of community reports (§5.1). Needs `llm_base_url`; the model must serve image input and be listed by the backend (codex-lb: `GET /v1/models`). |
+| `moderation_ai_enabled` / `moderation_ai_model` | `true` / blank | AI pre-moderation of community reports (§5.1). Runs wherever `llm_base_url` is set, through the same backend as the AI Doctor, and is off without it. A blank model uses `llm_model`; an override must be listed by the backend (codex-lb: `GET /v1/models`). A model without image input is asked about the text only, and photo reports then stay with moderators. |
 | `moderation_ai_dismiss_confidence` / `moderation_ai_max_reports_for_autodismiss` | `0.9` / `4` | A report closes on its own only for a `no_violation` verdict at or above the confidence, reported by at most this many members. |
 | `moderation_ai_max_images` / `moderation_ai_image_max_side` | `4` / `1024` | Photos per judgment, sent as metadata-free JPEG shrunk to this longer side. |
 | `moderation_ai_timeout` / `moderation_ai_daily_cap` | `60.0` / `500` | Per-judgment ceiling (retries included) and answered judgments per UTC day (failed calls do not count); past the cap reports go to moderators unjudged. |
@@ -453,10 +453,12 @@ The public criteria, response targets, retention, and Russian operator summary
 are in
 [docs/COMMUNITY_RULES_AND_MODERATION.md](docs/COMMUNITY_RULES_AND_MODERATION.md).
 
-**AI pre-moderation of reports (optional).** With `moderation_ai_enabled`
-and an LLM backend set, every reported forum post or answer is judged once by
-`moderation_ai_model` (default `gpt-6.1-terra`, check the exact id with the
-backend's `GET /v1/models`) in a background worker, never on the report
+**AI pre-moderation of reports.** Whenever an LLM backend is set
+(`llm_base_url`, the same codex-lb connection the AI Doctor uses;
+`moderation_ai_enabled` is on by default and turns it off), every reported
+forum post or answer is judged once by `llm_model` (or the
+`moderation_ai_model` override, an id the backend's `GET /v1/models` lists)
+in a background worker, never on the report
 request. Sent: the reported title and text (for an answer, also its thread
 title), up to `moderation_ai_max_images` of its photos and the report
 categories with counts. Never sent: account or actor ids, nicknames, author
@@ -599,10 +601,10 @@ cached 30 s); without it their account sections report unavailable:
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/admin/status` | Per-component `up` / `degraded` / `down` / `disabled` for models, integrations, accounts, SQLite stores and disk, and runtime (admission, rate limiter, telemetry, training capture, prune loop). In-process state only, plus the account service's `GET /ready` (cached 20 s) and a read-only `PRAGMA quick_check` per store (cached 10 min). It never calls PlantNet, the entitlement service or the LLM, and shows no keys, URLs or addresses. |
+| `GET /api/admin/status` | Per-component `up` / `degraded` / `down` / `disabled` for models, integrations, accounts, SQLite stores and disk, and runtime (admission, rate limiter, telemetry, training capture, prune loop). In-process state only, plus the account service's `GET /ready` (cached 20 s) and a read-only `PRAGMA quick_check` per store (cached 10 min). The LLM backend reports its live mode (serving, limits running low, no account with limits left, not answering, refusing calls) from the last chat replies (codex-lb's `error.code`, such as `no_accounts` or `usage_limit_reached`) and codex-lb's `GET /v1/usage` for the same key (cached 30 s; account-pool remaining share, numbers only). It never calls PlantNet or the entitlement service, never runs a completion, and shows no keys, URLs or addresses. |
 | `GET /api/admin/errors/summary` · `groups` · `reports` · `filters` | The de-identified client error telemetry (`days` 1-30, filters by stage, kind, family, app version, Android API bucket, fatal). |
 | `GET /api/admin/training` | Aggregate counts from the de-identified training store (`days` 1-90, default 30): totals by source, review and export status, per-day captures (zero-filled), class, model family and version, blur and severity breakdowns, feedback outcomes and correction pairs, live receipt states, plus the capture settings. Counts only: no sample, image, receipt or correction text. |
-| `GET /api/admin/limits` | Every limit, quota, budget and cap as one list (`key`, `kind`, `window`, `limit`, `used`, `remaining`, `state`, `source`, `details`): the PlantNet budget and per-plan feature quotas with today's aggregate use from the account service, the LLM backend's rate-limit headers as last seen on replies already made (no extra request), the per-IP daily quotas, rate limiter and bans, inference admission, write caps, guest allowances and chat-session caps. Per-client counters report only how many clients are tracked. |
+| `GET /api/admin/limits` | Every limit, quota, budget and cap as one list (`key`, `kind`, `window`, `limit`, `used`, `remaining`, `state`, `source`, `details`): the PlantNet budget and per-plan feature quotas with today's aggregate use from the account service, the LLM backend's live mode plus codex-lb's 5 h and weekly account-pool windows (from the cached `GET /v1/usage`; `x-ratelimit-*` headers when a backend sends them), the per-IP daily quotas, rate limiter and bans, inference admission, write caps, guest allowances and chat-session caps. Per-client counters report only how many clients are tracked. |
 | `GET /api/admin/subscriptions` | Subscription counts by state and plan and new ones per day, from the account service (`available: false` when it is not configured or not reachable). Staff only; nothing user-facing. |
 | `GET /api/admin/usage` · `scans` · `diseases` · `geo` · `community` | The anonymous usage totals (`docs/USAGE_METRICS.md` §6; `days` 1-465, default 30, oldest day first, zero-filled): daily active devices, versions, frequency, installs and active accounts; server and on-device scans, outcomes, families, latency and identify outcomes; diagnosed classes; countries and regions (any cell under 5 hidden, with the GeoLite2 attribution); community activity. Read from `usage_metrics.db`, which holds daily totals only: no request row, IP, IP hash or identifier. Account and community figures are snapshotted by the nightly prune pass (active accounts, signups and deletions from the account service's ops summary, counts only). |
 

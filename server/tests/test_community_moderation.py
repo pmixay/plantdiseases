@@ -133,6 +133,23 @@ def test_remove_restore_is_audited_and_notified(mod, forum):
     assert error.value.code == "invalid_reason"
 
 
+def test_reason_is_optional_except_for_removal(mod, forum):
+    post = _post(forum)
+    moderator = _actor("globalmod")
+    for action, reason in (("lock", ""), ("unlock", "  "), ("pin", None), ("move", "")):
+        mod.moderate_post(
+            moderator_actor_id=moderator, post_id=post["id"], action=action,
+            reason_code=reason, space="succulents" if action == "move" else None,
+        )
+    for blank in ("", "  ", None):
+        with pytest.raises(forum.ForumError) as error:
+            mod.moderate_post(
+                moderator_actor_id=moderator, post_id=post["id"], action="remove",
+                reason_code=blank,
+            )
+        assert error.value.code == "invalid_reason"
+
+
 def test_answer_removal_unaccepts_and_keeps_thread(mod, forum):
     post = _post(forum)
     answer = forum.create_answer(

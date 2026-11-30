@@ -65,6 +65,7 @@ function PostCard({ post, slugs, access, go, reload }: { post: ModPost; slugs: s
   const reports = post.pending_reports ?? [];
   const target = moveTargets.includes(space) ? space : (moveTargets[0] ?? post.space);
 
+  const needsReason = action === "remove" && !reason;
   const apply = () =>
     act(
       () =>
@@ -159,9 +160,10 @@ function PostCard({ post, slugs, access, go, reload }: { post: ModPost; slugs: s
             <textarea className="input" maxLength={1000} rows={2} value={note} onChange={(event) => setNote(event.target.value)} />
           </Field>
           <div className="form-row">
-            <Button tone={action === "remove" ? "danger" : "primary"} disabled={busy || (action === "move" && !moveTargets.length)} onClick={apply}>
+            <Button tone={action === "remove" ? "danger" : "primary"} disabled={busy || needsReason || (action === "move" && !moveTargets.length)} onClick={apply}>
               Apply: {words(action).toLowerCase()}
             </Button>
+            {needsReason ? <span className="queue-tools-note">Choose a reason to remove the post.</span> : null}
             {access.admin && !post.training_excluded ? (
               <Button
                 icon={DatabaseZap}

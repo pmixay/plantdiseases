@@ -12,6 +12,7 @@ const STATE: Record<LimitState, { label: string; icon: LucideIcon; tone: "green"
   ok: { label: "OK", icon: CircleCheck, tone: "green" },
   warning: { label: "Running low", icon: TriangleAlert, tone: "warn" },
   exhausted: { label: "Exhausted", icon: CircleX, tone: "bad" },
+  down: { label: "Down", icon: CircleX, tone: "bad" },
   unknown: { label: "Unknown", icon: CircleHelp, tone: "off" },
   disabled: { label: "Off", icon: CircleMinus, tone: "off" },
 };
@@ -22,6 +23,20 @@ const WINDOW: Record<string, string> = {
   request: "per request",
   concurrent: "at once",
   session: "per session",
+  now: "live",
+  "5h": "per 5 hours",
+  week: "per week",
+};
+
+// Gateway modes (server/ai_services.py gateway_status) as plain words.
+const MODE: Record<string, string> = {
+  off: "Off",
+  serving: "Serving",
+  low: "Serving, limits running low",
+  exhausted: "No account has limits left",
+  unreachable: "Not answering",
+  rejecting: "Refusing calls",
+  idle: "No traffic yet",
 };
 
 const SOURCE: Record<string, string> = {
@@ -29,10 +44,18 @@ const SOURCE: Record<string, string> = {
   live: "Live counter",
   account_service: "Account service",
   upstream_headers: "Upstream reply headers",
+  gateway: "Gateway usage and replies",
 };
 
-const SEVERITY: LimitState[] = ["exhausted", "warning", "ok", "unknown", "disabled"];
-const SUMMARY_WORD: Record<LimitState, string> = { ok: "OK", warning: "running low", exhausted: "exhausted", unknown: "unknown", disabled: "off" };
+const SEVERITY: LimitState[] = ["down", "exhausted", "warning", "ok", "unknown", "disabled"];
+const SUMMARY_WORD: Record<LimitState, string> = {
+  ok: "OK",
+  warning: "running low",
+  exhausted: "exhausted",
+  down: "down",
+  unknown: "unknown",
+  disabled: "off",
+};
 
 export function LimitsPage() {
   const state = useLoad(() => ops.limits(), [], REFRESH_MS);
@@ -73,7 +96,7 @@ function ServiceGroup({ service, items }: { service: string; items: LimitItem[] 
   const summary = SEVERITY.filter((value) => states.includes(value))
     .map((value) => `${states.filter((s) => s === value).length} ${SUMMARY_WORD[value]}`)
     .join(", ");
-  const problem = headline === "exhausted" || headline === "warning";
+  const problem = headline === "exhausted" || headline === "warning" || headline === "down";
   return (
     <GroupBlock
       id={"limits." + service}
@@ -96,8 +119,11 @@ function LimitRow({ item }: { item: LimitItem }) {
   const state = STATE[stateOf(item)];
   const metered = item.limit !== null && item.used !== null && item.limit > 0;
   const per = WINDOW[item.window] ?? words(item.window).toLowerCase();
+  const mode = typeof item.details?.mode === "string" ? item.details.mode : null;
   const figures =
-    item.used !== null && item.limit !== null
+    item.kind === "status" && mode
+      ? (MODE[mode] ?? words(mode))
+      : item.used !== null && item.limit !== null
       ? `${compact(item.used)} of ${compact(item.limit)} ${item.unit}`
       : item.limit !== null
         ? `${compact(item.limit)} ${item.unit}`

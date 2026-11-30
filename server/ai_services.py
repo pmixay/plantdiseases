@@ -26,11 +26,14 @@ import functools
 import hashlib
 import json
 import logging
+import math
 import os
+import re
 import tempfile
 import threading
 import time
 from collections import OrderedDict
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -608,6 +611,15 @@ _UPSTREAM_LIMIT_HEADERS = {
     "x-ratelimit-reset-tokens": "reset_tokens",
     "retry-after": "retry_after",
 }
+# codex-lb's own per-reply headers: the pool's used share of the 5 h (primary)
+# and weekly (secondary) account windows, and when each resets.
+_CODEX_LIMIT_HEADERS = {
+    "x-codex-primary-used-percent": "primary_used_percent",
+    "x-codex-secondary-used-percent": "secondary_used_percent",
+    "x-codex-primary-reset-at": "primary_reset_at",
+    "x-codex-secondary-reset-at": "secondary_reset_at",
+}
+_ERROR_CODE = re.compile(r"^[a-z0-9_.-]{1,64}$")
 _upstream_limits_lock = threading.Lock()
 _upstream_limits: dict[str, Any] = {}
 
@@ -670,17 +682,63 @@ def _record_upstream_limits(response: Any) -> None:
                 seconds = _duration_seconds(text)
                 if seconds is not None:
                     seen[field] = round(seconds, 3)
+        codex: dict[str, float] = {}
+        for header, field in _CODEX_LIMIT_HEADERS.items():
+            number = _finite(headers.get(header))
+            if number is not None:
+                codex[field] = number
+        error_code = _reply_error_code(response) if status >= 400 else None
         with _upstream_limits_lock:
             if seen:
                 _upstream_limits["headers"] = seen
                 _upstream_limits["headers_at"] = now
+            if codex:
+                _upstream_limits["codex"] = codex
+                _upstream_limits["codex_at"] = now
             _upstream_limits["last_status"] = status
             _upstream_limits["last_response_at"] = now
+            if 200 <= status < 300:
+                _upstream_limits["last_ok_at"] = now
+            elif status >= 400:
+                _upstream_limits["last_error_at"] = now
+                _upstream_limits["last_error_status"] = status
+                _upstream_limits["last_error_code"] = error_code
             if status == 429:
                 _upstream_limits["last_429_at"] = now
                 _upstream_limits["count_429"] = int(_upstream_limits.get("count_429", 0)) + 1
     except Exception:  # noqa: BLE001 - bookkeeping must never fail a call
         return
+
+
+def _record_upstream_unreachable() -> None:
+    """A call that got no reply at all (connection refused, DNS, timeout)."""
+    with _upstream_limits_lock:
+        _upstream_limits["last_unreachable_at"] = time.time()
+
+
+def _finite(raw: Any) -> float | None:
+    if raw is None:
+        return None
+    try:
+        number = float(str(raw).strip()[:32])
+    except ValueError:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _reply_error_code(response: Any) -> str | None:
+    """``error.code`` of an OpenAI-style error body (codex-lb: ``no_accounts``,
+    ``usage_limit_reached``, ...), if it is a short plain token. Nothing else
+    of the body is kept."""
+    try:
+        body = response.json()
+    except Exception:  # noqa: BLE001 - a non-JSON error page has no code
+        return None
+    error = body.get("error") if isinstance(body, dict) else None
+    code = error.get("code") if isinstance(error, dict) else None
+    if isinstance(code, str) and _ERROR_CODE.match(code.strip().lower()):
+        return code.strip().lower()
+    return None
 
 
 def upstream_limits_snapshot() -> dict[str, Any]:
@@ -695,6 +753,179 @@ def upstream_limits_snapshot() -> dict[str, Any]:
         if "headers" in snapshot:
             snapshot["headers"] = dict(snapshot["headers"])
         return snapshot
+
+
+# ── Gateway status (staff admin panel) ──────────────────────────────
+# codex-lb answers ``GET /v1/usage`` for the same API key the chat calls use:
+# the remaining share of the key's account pool in the 5 h and weekly windows
+# and the aggregate credit windows. Reading it costs no completion and no
+# quota. The admin pages refresh it at most every ``_GATEWAY_MAX_AGE`` seconds
+# and keep only numbers and reset times: no account, email, key or URL. A
+# backend without that route (the OpenAI API, another proxy) is "unsupported"
+# and the mode then comes from the replies alone.
+_GATEWAY_MAX_AGE = 30.0
+_GATEWAY_TIMEOUT = 4.0
+# Error codes codex-lb answers when it has no account left to route to.
+GATEWAY_EXHAUSTED_CODES = frozenset({
+    "no_accounts", "usage_limit_reached", "quota_exhausted", "rate_limit_exceeded",
+    "no_additional_quota_eligible_accounts", "insufficient_quota",
+})
+# The pool counts as running low under this remaining share (percent).
+GATEWAY_LOW_PERCENT = 10.0
+# A failed reply decides the mode for this long unless a later reply worked.
+_GATEWAY_ERROR_WINDOW = 30 * 60.0
+_gateway_lock = threading.Lock()
+_gateway_usage: dict[str, Any] = {}
+
+
+def _parse_gateway_usage(body: Any) -> dict[str, Any]:
+    pool = body.get("account_pool_usage") if isinstance(body, dict) else None
+    out: dict[str, Any] = {
+        "supported": True,
+        "pool_primary_remaining_percent": None,
+        "pool_secondary_remaining_percent": None,
+        "windows": [],
+    }
+    if isinstance(pool, dict):
+        for side in ("primary", "secondary"):
+            value = _finite(pool.get(side))
+            if value is not None:
+                out[f"pool_{side}_remaining_percent"] = round(min(100.0, max(0.0, value)), 1)
+    limits = body.get("upstream_limits") if isinstance(body, dict) else None
+    for item in limits if isinstance(limits, list) else []:
+        if not isinstance(item, dict):
+            continue
+        window = item.get("limit_window")
+        maximum = _finite(item.get("max_value"))
+        remaining = _finite(item.get("remaining_value"))
+        if not isinstance(window, str) or maximum is None or remaining is None:
+            continue
+        reset_at = None
+        raw_reset = item.get("reset_at")
+        if isinstance(raw_reset, str) and raw_reset:
+            try:
+                reset_at = int(datetime.fromisoformat(raw_reset.replace("Z", "+00:00")).timestamp())
+            except ValueError:
+                reset_at = None
+        out["windows"].append({
+            "window": window[:16],
+            "max": maximum,
+            "remaining": max(0.0, remaining),
+            "reset_at": reset_at,
+        })
+        if len(out["windows"]) >= 4:
+            break
+    return out
+
+
+def _fetch_gateway_usage() -> dict[str, Any]:
+    """One ``GET {LLM_BASE_URL}/usage``. Never raises."""
+    import requests
+
+    headers = {"Accept": "application/json"}
+    if LLM_API_KEY:
+        headers["Authorization"] = f"Bearer {LLM_API_KEY}"
+    try:
+        r = requests.get(f"{LLM_BASE_URL}/usage", headers=headers, timeout=_GATEWAY_TIMEOUT)
+    except (requests.ConnectionError, requests.Timeout):
+        return {"reachable": False, "supported": None}
+    except Exception:  # noqa: BLE001 - a status probe must never raise
+        return {"reachable": False, "supported": None}
+    if r.status_code != 200:
+        # 404/405: not codex-lb. 401/403: the key may not read usage.
+        return {"reachable": True, "supported": False, "http_status": int(r.status_code)}
+    try:
+        body = r.json()
+    except Exception:  # noqa: BLE001
+        return {"reachable": True, "supported": False, "http_status": 200}
+    return {"reachable": True, **_parse_gateway_usage(body)}
+
+
+def refresh_gateway_usage(*, force: bool = False) -> dict[str, Any]:
+    """Re-read the gateway's usage when the cached copy is stale. Blocking:
+    the async admin routes run it on an executor. ``{}`` when unconfigured."""
+    if not LLM_BASE_URL:
+        return {}
+    now = time.time()
+    with _gateway_lock:
+        fresh = _gateway_usage and now - float(_gateway_usage.get("checked_at", 0)) < _GATEWAY_MAX_AGE
+        if fresh and not force:
+            return dict(_gateway_usage)
+    result = _fetch_gateway_usage()
+    result["checked_at"] = time.time()
+    with _gateway_lock:
+        _gateway_usage.clear()
+        _gateway_usage.update(result)
+        return dict(_gateway_usage)
+
+
+def gateway_usage_snapshot() -> dict[str, Any]:
+    with _gateway_lock:
+        return dict(_gateway_usage)
+
+
+def gateway_status(now: float | None = None) -> dict[str, Any]:
+    """The chat backend's current mode, from the last replies and the cached
+    ``/v1/usage`` read (no network here).
+
+    ``mode`` is one of ``off``, ``serving``, ``low``, ``exhausted``,
+    ``unreachable``, ``rejecting`` (a non-limit error, such as a bad key or
+    model) or ``idle`` (no reply and no usage figures yet); ``state`` maps it
+    to the status page's ``up`` / ``degraded`` / ``down`` / ``disabled``.
+    """
+    moment = time.time() if now is None else now
+    if not LLM_BASE_URL:
+        return {"mode": "off", "state": "disabled",
+                "summary": "No chat backend is set, rules-based fallbacks serve."}
+    replies = upstream_limits_snapshot()
+    usage = gateway_usage_snapshot()
+    last_ok = float(replies.get("last_ok_at") or 0)
+    last_error = float(replies.get("last_error_at") or 0)
+    last_unreachable = float(replies.get("last_unreachable_at") or 0)
+    checked = float(usage.get("checked_at") or 0)
+    pool = [
+        usage.get("pool_primary_remaining_percent"),
+        usage.get("pool_secondary_remaining_percent"),
+    ]
+    pool += [
+        100.0 * w["remaining"] / w["max"] for w in usage.get("windows") or [] if w["max"] > 0
+    ]
+    known = [float(value) for value in pool if value is not None]
+    lowest = min(known) if known else None
+    code = replies.get("last_error_code")
+    error_is_current = last_error > last_ok and moment - last_error <= _GATEWAY_ERROR_WINDOW
+    limit_error = error_is_current and (
+        code in GATEWAY_EXHAUSTED_CODES
+        or (code is None and replies.get("last_error_status") in (429, 503))
+    )
+    # A usage read newer than the failure that shows capacity again clears it.
+    recovered = limit_error and checked > last_error and lowest is not None and lowest > 0
+    out: dict[str, Any] = {"lowest_remaining_percent": None if lowest is None else round(lowest, 1)}
+    if usage.get("reachable") is False and checked >= last_ok:
+        out.update(mode="unreachable", state="down",
+                   summary="The chat backend does not answer: the AI features use fallbacks.")
+    elif last_unreachable > max(last_ok, last_error) and moment - last_unreachable <= _GATEWAY_ERROR_WINDOW:
+        out.update(mode="unreachable", state="down",
+                   summary="The last call got no reply from the chat backend.")
+    elif (limit_error and not recovered) or (lowest is not None and lowest <= 0):
+        reason = f" ({code})" if limit_error and code else ""
+        out.update(mode="exhausted", state="degraded",
+                   summary="No account has limits left" + reason
+                   + ": AI calls fail until a window resets.")
+    elif error_is_current and not limit_error:
+        status = replies.get("last_error_status")
+        label = code or f"HTTP {status}"
+        out.update(mode="rejecting", state="degraded",
+                   summary=f"The last call was refused ({label}).")
+    elif lowest is not None and lowest < GATEWAY_LOW_PERCENT:
+        out.update(mode="low", state="up",
+                   summary=f"Serving, {lowest:.0f}% of the account limits left.")
+    elif last_ok or lowest is not None:
+        out.update(mode="serving", state="up", summary="Serving AI requests.")
+    else:
+        out.update(mode="idle", state="up",
+                   summary="Configured, no reply or usage figures since the server started.")
+    return out
 
 
 def _call_llm(
@@ -812,6 +1043,7 @@ def _call_llm(
             )
         except (requests.ConnectionError, requests.Timeout) as exc:
             last_exc = exc
+            _record_upstream_unreachable()
             if attempt + 1 == _LLM_MAX_RETRIES:
                 raise
             _sleep_for_retry(attempt, retry_after=None)

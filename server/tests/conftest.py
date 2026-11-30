@@ -162,6 +162,20 @@ def _reset_abuse_counters():
     # ``failed_at`` from an earlier test would mark background jobs degraded.
     for key in server_main._prune_last:
         server_main._prune_last[key] = None
+    # The admin pages read codex-lb's GET /v1/usage; tests never reach the
+    # network (``_real_fetch_gateway_usage`` stays for the tests of it), and
+    # the chat backend's last replies and usage read never leak between tests.
+    import ai_services
+
+    if not hasattr(ai_services, "_real_fetch_gateway_usage"):
+        ai_services._real_fetch_gateway_usage = ai_services._fetch_gateway_usage
+    ai_services._fetch_gateway_usage = lambda: {
+        "reachable": True, "supported": False, "http_status": 404,
+    }
+    with ai_services._gateway_lock:
+        ai_services._gateway_usage.clear()
+    with ai_services._upstream_limits_lock:
+        ai_services._upstream_limits.clear()
     yield
 
 

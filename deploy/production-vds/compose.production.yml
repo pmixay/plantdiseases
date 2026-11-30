@@ -249,7 +249,10 @@ services:
       APP_ROOT_PATH: ""
       POPULAR_WARM_ENABLED: "false"
       FRONTIER_ENABLED: "false"
-      TRAINING_CAPTURE_ENABLED: "false"
+      # Consented, de-identified scan photos for retraining (server/training_store.py;
+      # privacy policy: unreviewed scans kept 90 days, volume capped). Staging keeps
+      # this off; production records, like the error reports below.
+      TRAINING_CAPTURE_ENABLED: "true"
       TRAINING_CONSENT_VERSION: model-improvement-v1
       # Consented, minimized error reports (server/telemetry.py: enums, app version
       # and day only, no IP or IP hash). Staging keeps this off; production records.

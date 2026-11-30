@@ -5,10 +5,11 @@ Every route here needs the account access token of a member holding the
 ``Cache-Control: no-store``. Nothing is public: there is no metrics endpoint.
 
 ``/api/admin/status`` reads in-process state only, plus two cheap probes that
-are cached: the account service's unauthenticated ``GET /ready`` (20 s) and a
-read-only ``PRAGMA quick_check`` per SQLite store (10 minutes). It never calls
-PlantNet, the entitlement service, the LLM or anything else that costs money
-or changes state, and it reports flags, counts and versions, never a secret,
+are cached: the account service's unauthenticated ``GET /ready`` (20 s), a
+read-only ``PRAGMA quick_check`` per SQLite store (10 minutes) and codex-lb's
+``GET /v1/usage`` for the chat key (30 s, ``ai_services.gateway_status``). It
+never calls PlantNet, the entitlement service, a completion or anything else
+that costs money or changes state, and it reports flags, counts and versions, never a secret,
 key, URL, address, account id, path or file content.
 
 The ``/api/admin/errors/*`` reports read the de-identified telemetry store
@@ -523,16 +524,19 @@ def _integration_components(m) -> list[dict]:
             "plantnet", group, "PlantNet", "disabled", "Species identification is off.",
             plantnet_details,
         )
+    gateway = m.ai_services.gateway_status()
+    llm_details = {"mode": gateway["mode"]}
     if m.ai_services.llm_configured():
-        llm = _component(
-            "llm", group, "LLM backend", "up", "The AI features have a chat backend.",
-            {"model": m.ai_services.LLM_MODEL},
+        replies = m.ai_services.upstream_limits_snapshot()
+        llm_details.update(
+            model=m.ai_services.LLM_MODEL,
+            lowest_remaining_percent=gateway.get("lowest_remaining_percent"),
+            last_error_code=replies.get("last_error_code"),
+            last_ok_at=int(replies["last_ok_at"]) if replies.get("last_ok_at") else None,
         )
-    else:
-        llm = _component(
-            "llm", group, "LLM backend", "disabled",
-            "No chat backend is set, rules-based fallbacks serve.",
-        )
+    llm = _component(
+        "llm", group, "LLM backend", gateway["state"], gateway["summary"], llm_details
+    )
     return [plantnet, llm, _moderation_ai_component(m), _geoip_component(m)]
 
 
@@ -812,7 +816,9 @@ async def build_status(m) -> dict:
             ),
         )
 
-    aqua, community_db, training_db, telemetry_db, usage_db, disk, ready = await asyncio.gather(
+    (
+        aqua, community_db, training_db, telemetry_db, usage_db, disk, ready, _gateway,
+    ) = await asyncio.gather(
         _in_thread(None, m.routes_content.aqua_manifest_payload, Path(m.AQUA_STATIC_DIR)),
         store("db_community", "Community database", m.community.COMMUNITY_DB_PATH),
         store("db_training", "Training database", m.training_store.TRAINING_DB_PATH),
@@ -827,6 +833,8 @@ async def build_status(m) -> dict:
         _in_thread(m._get_net_executor(), account_ready, m, base_url)
         if base_url is not None
         else asyncio.sleep(0, result=None),
+        # codex-lb's GET /v1/usage (cached 30 s), read by the llm component.
+        _in_thread(m._get_net_executor(), m.ai_services.refresh_gateway_usage, fallback={}),
     )
     accounts = _account_components(base_url, ready)
     entitlements = (
