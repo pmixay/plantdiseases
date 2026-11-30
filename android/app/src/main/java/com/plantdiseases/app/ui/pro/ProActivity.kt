@@ -299,8 +299,9 @@ class ProActivity : AppCompatActivity() {
 
     /**
      * Never synthesize or hardcode a price: a price is RuStore's own
-     * localized, currency-formatted label. Without open payments the line says
-     * so instead of showing a spinner that never ends.
+     * localized, currency-formatted label, shown even before buying is open. If
+     * the store has no such product yet the line says the price is coming
+     * instead of showing a spinner that never ends.
      */
     private fun renderPrices() {
         binding.tvPlusPrice.text = priceText(SubscriptionTier.PLUS)
@@ -310,9 +311,10 @@ class ProActivity : AppCompatActivity() {
     private fun priceText(tier: SubscriptionTier): String {
         products[productFor(tier)]?.let { return it.amountLabel }
         return when {
-            !paymentsOpen() -> getString(R.string.plan_price_soon)
+            !paymentClient.configuration.isComplete -> getString(R.string.plan_price_soon)
             productsLoading || resolvedCatalogFor == null -> getString(R.string.pro_price_loading)
-            else -> getString(R.string.pro_price_unavailable)
+            paymentsOpen() -> getString(R.string.pro_price_unavailable)
+            else -> getString(R.string.plan_price_soon)
         }
     }
 
@@ -568,8 +570,9 @@ class ProActivity : AppCompatActivity() {
      * account sees only what the server's fresh entitlement response allows.
      */
     private fun offeredProductIds(): Set<String> = when {
-        !paymentsOpen() -> emptySet()
-        isGuest() -> paymentClient.configuration.productIds.toSet()
+        !paymentClient.configuration.isComplete -> emptySet()
+        // Until payments open, everyone sees the store's own prices, for display only.
+        isGuest() || !paymentsOpen() -> paymentClient.configuration.productIds.toSet()
         else -> billingReadySnapshot()?.let(::allowedProductIds).orEmpty()
     }
 
@@ -593,7 +596,7 @@ class ProActivity : AppCompatActivity() {
         resolvedCatalogFor = attemptedProductIds
         renderProductChoices()
         setBusy(false)
-        showBillingMessage(message)
+        showBillingMessage(if (paymentsOpen()) message else R.string.plan_payments_soon)
     }
 
     private fun openSubscriptionManagement() {

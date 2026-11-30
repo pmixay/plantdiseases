@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.plantdiseases.app.BuildConfig
@@ -26,6 +27,18 @@ class EmailAuthActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityEmailAuthBinding
     private lateinit var controller: EmailAuthController
+
+    // Opens the account screen only to confirm the user with a method they
+    // already have (Yandex ID, VK ID), and returns the one-time token.
+    private val reauthLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (!::controller.isInitialized) return@registerForActivityResult
+        val token = result.data
+            ?.getStringExtra(AccountActivity.EXTRA_REAUTH_TOKEN)
+            ?.takeIf { result.resultCode == RESULT_OK }
+        controller.onReauthResult(token)
+    }
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(LocaleHelper.applyLocale(newBase))
@@ -71,6 +84,9 @@ class EmailAuthActivity : AppCompatActivity() {
                 }
                 finish()
             },
+            onReauthNeeded = {
+                reauthLauncher.launch(AccountActivity.linkEmailReauthIntent(this))
+            },
         )
         controller.restoreState(savedInstanceState)
 
@@ -104,9 +120,10 @@ class EmailAuthActivity : AppCompatActivity() {
             Intent(context, EmailAuthActivity::class.java)
                 .putExtra(EXTRA_MODE, MODE_SIGN_IN)
 
-        fun addEmailIntent(context: Context, reauthToken: String): Intent =
+        /** Opens the form at once; the confirmation is asked for when the user continues. */
+        fun addEmailIntent(context: Context, reauthToken: String? = null): Intent =
             Intent(context, EmailAuthActivity::class.java)
                 .putExtra(EXTRA_MODE, MODE_ADD_EMAIL)
-                .putExtra(EXTRA_REAUTH_TOKEN, reauthToken)
+                .apply { reauthToken?.let { putExtra(EXTRA_REAUTH_TOKEN, it) } }
     }
 }

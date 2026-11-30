@@ -97,6 +97,11 @@ class AccountActivity : AppCompatActivity() {
     private val onboardingEntry: Boolean
         get() = intent.getBooleanExtra(EXTRA_ONBOARDING_ENTRY, false)
 
+    /** Opened only to confirm the user for "Add email" and hand the token back. */
+    private val reauthForEmail: Boolean
+        get() = intent.getBooleanExtra(EXTRA_LINK_EMAIL_REAUTH, false)
+    private var emailReauthStarted = false
+
     private val yandexLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { activityResult ->
@@ -170,6 +175,10 @@ class AccountActivity : AppCompatActivity() {
         if (interruptedTargetExchange) {
             Toast.makeText(this, R.string.account_link_restart_required, Toast.LENGTH_LONG).show()
         }
+        // Restored after a recreation: the provider result that follows is
+        // handled by the restored flow, so the confirmation must not start twice.
+        emailReauthStarted = savedInstanceState != null
+        if (reauthForEmail) binding.root.visibility = View.INVISIBLE
         binding.tvSyntheticNotice.isVisible = BuildConfig.SYNTHETIC_AUTH_ENABLED
         binding.toolbar.isVisible = !onboardingEntry
         configureSignInProviders()
@@ -203,7 +212,7 @@ class AccountActivity : AppCompatActivity() {
             }
         }
         binding.btnSaveNickname.setOnClickListener { changeNickname() }
-        binding.btnLinkEmail.setOnClickListener { beginLink(AuthProvider.EMAIL) }
+        binding.btnLinkEmail.setOnClickListener { beginAddEmail() }
         binding.btnLinkYandex.setOnClickListener { beginLink(AuthProvider.YANDEX) }
         binding.btnLinkVk.setOnClickListener { beginLink(AuthProvider.VK) }
         binding.btnLogout.setOnClickListener { logout() }
@@ -314,6 +323,10 @@ class AccountActivity : AppCompatActivity() {
             }
             if (currentSessionId() != expectedSessionId) return@launch
             privateProfile = profile
+            if (reauthForEmail && !emailReauthStarted) {
+                emailReauthStarted = true
+                beginLink(AuthProvider.EMAIL)
+            }
             val providerLabel = when (profile.primaryProvider.provider) {
                 AuthProvider.YANDEX.wireName -> getString(R.string.account_provider_yandex)
                 AuthProvider.VK.wireName -> getString(R.string.account_provider_vk)
@@ -423,6 +436,12 @@ class AccountActivity : AppCompatActivity() {
         }
     }
 
+    /** The email form opens straight away; the confirmation comes when the user continues. */
+    private fun beginAddEmail() {
+        if (!BuildConfig.EMAIL_PASSWORD_AUTH_ENABLED) return
+        emailAuthLauncher.launch(EmailAuthActivity.addEmailIntent(this))
+    }
+
     private fun beginLink(target: AuthProvider) {
         linkTarget = target
         chooseReauthProvider(OAuthAction.REAUTH_LINK)
@@ -474,8 +493,14 @@ class AccountActivity : AppCompatActivity() {
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.account_choose_reauth_provider)
             .setItems(labels) { _, index -> beginReauthentication(providers[index], action) }
-            .setNegativeButton(android.R.string.cancel) { _, _ -> resetOAuthFlow() }
-            .setOnCancelListener { resetOAuthFlow() }
+            .setNegativeButton(android.R.string.cancel) { _, _ ->
+                resetOAuthFlow()
+                abandonEmailReauth()
+            }
+            .setOnCancelListener {
+                resetOAuthFlow()
+                abandonEmailReauth()
+            }
             .show()
     }
 
@@ -641,12 +666,11 @@ class AccountActivity : AppCompatActivity() {
                         ).onSuccess { reauth ->
                             if (target == AuthProvider.EMAIL) {
                                 resetOAuthFlow()
-                                emailAuthLauncher.launch(
-                                    EmailAuthActivity.addEmailIntent(
-                                        this@AccountActivity,
-                                        reauth.reauthToken,
-                                    ),
+                                setResult(
+                                    RESULT_OK,
+                                    Intent().putExtra(EXTRA_REAUTH_TOKEN, reauth.reauthToken),
                                 )
+                                finish()
                             } else {
                                 linkReauthToken = reauth.reauthToken
                                 launchOAuth(target, OAuthAction.LINK_TARGET)
@@ -693,22 +717,32 @@ class AccountActivity : AppCompatActivity() {
     private fun providerCancelled() {
         resetOAuthFlow()
         Toast.makeText(this, R.string.account_oauth_cancelled, Toast.LENGTH_SHORT).show()
+        abandonEmailReauth()
     }
 
     private fun providerFailed() {
         resetOAuthFlow()
         showError(null)
+        abandonEmailReauth()
     }
 
     private fun resetBrokenOAuthFlow() {
         resetOAuthFlow()
         showError(null)
+        abandonEmailReauth()
     }
 
     private fun resetOAuthFlow() {
         linkTarget = null
         linkReauthToken = null
         oauthAction = OAuthAction.SIGN_IN
+    }
+
+    /** Back to the email form with nothing confirmed, when this screen was only a confirmation step. */
+    private fun abandonEmailReauth() {
+        if (!reauthForEmail) return
+        setResult(RESULT_CANCELED)
+        finish()
     }
 
     private fun getOrCreateYandexSdk(): YandexAuthSdk? {
@@ -1035,6 +1069,10 @@ class AccountActivity : AppCompatActivity() {
 
     companion object {
         private const val EXTRA_ONBOARDING_ENTRY = "account.onboarding_entry"
+        private const val EXTRA_LINK_EMAIL_REAUTH = "account.link_email_reauth"
+
+        /** Result extra: the one-time confirmation token for adding an email. */
+        const val EXTRA_REAUTH_TOKEN = "account.reauth_token"
         private const val STATE_OAUTH_ACTION = "account.oauth.action"
         private const val STATE_LINK_TARGET = "account.oauth.link_target"
         private const val STATE_AVATAR_ACCOUNT_ID = "account.avatar.account_id"
@@ -1042,6 +1080,10 @@ class AccountActivity : AppCompatActivity() {
         private const val STATE_AVATAR_OUTPUT = "account.avatar.output"
 
         fun intent(context: Context): Intent = Intent(context, AccountActivity::class.java)
+
+        /** Confirms the user with a method they already have and returns a token; shows no account page. */
+        fun linkEmailReauthIntent(context: Context): Intent =
+            intent(context).putExtra(EXTRA_LINK_EMAIL_REAUTH, true)
 
         fun onboardingIntent(context: Context): Intent = intent(context).putExtra(
             EXTRA_ONBOARDING_ENTRY,

@@ -213,7 +213,7 @@ are Free < Plus < Pro (`SubscriptionTier`; limits and the quota policy in
 `account-server/app/services/entitlements.py`, Plus = 2x Free, Pro = 2x Plus). They are on
 screen (`ProUi.ENABLED = true`: plans screen, the lunar calendar's glass overlay with a "See
 plans" button, limit dialogs) but cannot be bought: `ProUi.PAYMENTS_OPEN = false` keeps
-RuStore prices and the pay sheet off, and the achievement discount and the auto-renewal
+the pay sheet off (prices are RuStore's own, read from its catalog, never hardcoded), and the achievement discount and the auto-renewal
 deletion note follow that flag. The app
 API and Community only see an Ed25519 access token (random community actor + nickname),
 verify it locally against the service's JWKS, then confirm the session is still current

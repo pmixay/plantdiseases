@@ -284,6 +284,63 @@ class EmailAuthControllerTest {
         assertThat(restored.currentStep).isEqualTo(EmailAuthController.Step.SIGN_UP)
     }
 
+    @Test
+    fun addEmailAsksForConfirmationAtTheButtonThenSendsTheCode() = runTest {
+        val api = FakeAccountApi()
+        val repository = newRepository(api)
+        repository.signIn(AuthProvider.YANDEX, "provider-proof")
+        val binding = inflateBinding()
+        var asked = 0
+        val controller = createController(
+            binding = binding,
+            api = api,
+            repository = repository,
+            initialStep = EmailAuthController.Step.ADD_EMAIL,
+            onReauthNeeded = { asked++ },
+        )
+
+        binding.etAddEmail.setText("yandex-user@example.com")
+        binding.etAddPassword.setText("correct horse garden staple")
+        binding.etAddPasswordConfirm.setText("correct horse garden staple")
+        binding.btnAddEmailSubmit.performClick()
+
+        // The form was open first; only now is the user sent to confirm.
+        assertThat(asked).isEqualTo(1)
+        assertThat(api.addEmailCalls).isEqualTo(0)
+        assertThat(controller.currentStep).isEqualTo(EmailAuthController.Step.ADD_EMAIL)
+
+        controller.onReauthResult("fresh-token")
+
+        assertThat(api.addEmailCalls).isEqualTo(1)
+        assertThat(api.lastAddEmailReauthToken).isEqualTo("fresh-token")
+        assertThat(controller.currentStep).isEqualTo(EmailAuthController.Step.VERIFY_CODE)
+    }
+
+    @Test
+    fun addEmailStaysOnTheFormWhenTheConfirmationIsCancelled() = runTest {
+        val api = FakeAccountApi()
+        val repository = newRepository(api)
+        repository.signIn(AuthProvider.YANDEX, "provider-proof")
+        val binding = inflateBinding()
+        val controller = createController(
+            binding = binding,
+            api = api,
+            repository = repository,
+            initialStep = EmailAuthController.Step.ADD_EMAIL,
+            onReauthNeeded = {},
+        )
+
+        binding.etAddEmail.setText("yandex-user@example.com")
+        binding.etAddPassword.setText("correct horse garden staple")
+        binding.etAddPasswordConfirm.setText("correct horse garden staple")
+        binding.btnAddEmailSubmit.performClick()
+        controller.onReauthResult(null)
+
+        assertThat(api.addEmailCalls).isEqualTo(0)
+        assertThat(controller.currentStep).isEqualTo(EmailAuthController.Step.ADD_EMAIL)
+        assertThat(binding.etAddEmail.text?.toString()).isEqualTo("yandex-user@example.com")
+    }
+
     private fun inflateBinding(): ActivityEmailAuthBinding =
         ActivityEmailAuthBinding.inflate(LayoutInflater.from(themedContext))
 
@@ -295,6 +352,7 @@ class EmailAuthControllerTest {
         addEmailReauthToken: String? = null,
         onMessage: (Int) -> Unit = {},
         onFinished: (Boolean, Boolean) -> Unit = { _, _ -> },
+        onReauthNeeded: (() -> Unit)? = null,
     ): EmailAuthController = EmailAuthController(
         binding = binding,
         context = themedContext,
@@ -304,6 +362,7 @@ class EmailAuthControllerTest {
         addEmailReauthToken = addEmailReauthToken,
         onMessage = onMessage,
         onFinished = onFinished,
+        onReauthNeeded = onReauthNeeded,
     )
 
     private fun newRepository(api: FakeAccountApi): AuthRepository = AuthRepository(
