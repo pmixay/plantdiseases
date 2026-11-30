@@ -365,6 +365,7 @@ class ProActivity : AppCompatActivity() {
         val allowedProducts = offeredProductIds()
         val serverReady = billingReadySnapshot() != null && allowedProducts.isNotEmpty()
         val paymentsOpen = paymentsOpen()
+
         // Always tappable for a plan the account lacks: a guest's tap opens
         // sign-in, a tap before payments open says so, and only a real purchase
         // reaches the pay sheet (see startPurchase).
