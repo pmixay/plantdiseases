@@ -57,7 +57,7 @@
     <string name="email_auth_reset_request_again">Request a new code</string>
     <string name="email_auth_reset_done">Password updated. Sign in with your new password.</string>
     <string name="email_auth_add_title">Add email</string>
-    <string name="email_auth_add_subtitle">Add an email address and password as another way to sign in to this account. When you continue, you confirm it's you with the method you signed in with.</string>
+    <string name="email_auth_add_subtitle">Add an email address and password as another way to sign in to this account. When you continue, you confirm it\'s you with the method you signed in with.</string>
     <string name="email_auth_add_done">Email sign-in added to your account.</string>
     <string name="email_auth_error_invalid_code">That code did not work. Check the 6 digits or request a new code.</string>
     <string name="email_auth_error_code_expired">That code has expired. Start again to get a new code.</string>
