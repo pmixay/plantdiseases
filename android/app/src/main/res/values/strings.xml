@@ -1409,6 +1409,8 @@
 <string name="plan_pro_benefit_priority">Your questions rank highest in the Community</string>
 <string name="plan_price_soon">Price coming soon</string>
 <string name="plan_payments_soon">Payments are not open yet. Plans will be available to buy here soon.</string>
+<string name="plan_plus_benefit_doctor_quality">Smarter AI Plant Doctor answers</string>
+<string name="plan_pro_benefit_doctor_quality">The most capable AI Plant Doctor, with step-by-step plans</string>
 <string name="plan_benefit_future">New features as they arrive</string>
 <string name="plan_pro_title">Pro</string>
 <string name="plan_pro_tagline">For collectors and plants that need real help</string>

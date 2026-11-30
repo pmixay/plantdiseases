@@ -6,11 +6,15 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
+import android.view.MotionEvent
+import android.view.View
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnNextLayout
 import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
 import androidx.lifecycle.Lifecycle
@@ -37,6 +41,7 @@ import java.text.DateFormat
 import java.time.Instant
 import java.util.Date
 import javax.inject.Inject
+import kotlin.math.abs
 import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
@@ -62,6 +67,14 @@ class ProActivity : AppCompatActivity() {
     /** The billing period the plan cards show; yearly is the default offer. */
     private var yearly = true
 
+    /** One swipeable plan: its pill tab and its card. */
+    private class PlanPage(val tab: View, val card: View)
+
+    private lateinit var pages: List<PlanPage>
+    private var touchingPlans = false
+    private var plansPlaced = false
+    private val snapToPage = Runnable { snapToNearestPlan() }
+
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(LocaleHelper.applyLocale(newBase))
     }
@@ -85,16 +98,10 @@ class ProActivity : AppCompatActivity() {
         binding.toolbar.setNavigationOnClickListener { finish() }
         binding.btnFreeSignIn.setOnClickListener { startActivity(AccountActivity.intent(this)) }
         yearly = savedInstanceState?.getBoolean(STATE_YEARLY, true) ?: true
-        binding.togglePeriod.check(
-            if (yearly) R.id.btn_period_yearly else R.id.btn_period_monthly,
-        )
-        binding.togglePeriod.addOnButtonCheckedListener { _, checkedId, isChecked ->
-            if (!isChecked) return@addOnButtonCheckedListener
-            yearly = checkedId == R.id.btn_period_yearly
-            bindPlanPrices()
-            renderProductChoices()
-            updateActions()
-        }
+        renderPeriod()
+        binding.btnPeriodMonthly.setOnClickListener { setPeriod(false) }
+        binding.btnPeriodYearly.setOnClickListener { setPeriod(true) }
+        setUpPlanPager()
         binding.btnPlus.setOnClickListener { startPurchase(SubscriptionTier.PLUS) }
         binding.btnPro.setOnClickListener { startPurchase(SubscriptionTier.PRO) }
         binding.btnRestore.setOnClickListener { restorePurchase() }
@@ -116,6 +123,112 @@ class ProActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STATE_YEARLY, yearly)
+    }
+
+    private fun setPeriod(isYearly: Boolean) {
+        if (yearly == isYearly) return
+        yearly = isYearly
+        renderPeriod()
+        bindPlanPrices()
+        renderProductChoices()
+        updateActions()
+    }
+
+    private fun renderPeriod() {
+        binding.btnPeriodYearly.isSelected = yearly
+        binding.btnPeriodMonthly.isSelected = !yearly
+    }
+
+    /**
+     * The plans sit in a row you swipe sideways: each card snaps to the centre
+     * with its neighbour peeking in, and a pill tab above follows (and jumps to)
+     * the card in view. Cards the account already holds drop out of the row.
+     */
+    private fun setUpPlanPager() {
+        pages = listOf(
+            PlanPage(binding.tabFree, binding.cardFree),
+            PlanPage(binding.tabPlus, binding.cardPlus),
+            PlanPage(binding.tabPro, binding.cardPro),
+        )
+        pages.forEach { page -> page.tab.setOnClickListener { scrollToPage(page) } }
+        val scroller = binding.planScroller
+        scroller.setOnScrollChangeListener { _, _, _, _, _ ->
+            selectNearestTab()
+            scroller.removeCallbacks(snapToPage)
+            if (!touchingPlans) scroller.postDelayed(snapToPage, SNAP_DELAY_MS)
+        }
+        scroller.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> touchingPlans = true
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    touchingPlans = false
+                    scroller.removeCallbacks(snapToPage)
+                    scroller.postDelayed(snapToPage, SNAP_DELAY_MS)
+                }
+            }
+            false
+        }
+        scroller.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+            if (right - left != oldRight - oldLeft) layoutPlanPager()
+        }
+    }
+
+    private fun visiblePages(): List<PlanPage> = pages.filter { it.card.isVisible }
+
+    /** Sizes the cards so one fills most of the width and the next peeks in. */
+    private fun layoutPlanPager() {
+        val width = binding.planScroller.width
+        val shown = visiblePages()
+        binding.planTabs.isVisible = shown.size > 1
+        binding.planScroller.isVisible = shown.isNotEmpty()
+        pages.forEach { it.tab.isVisible = it.card.isVisible }
+        if (width <= 0 || shown.isEmpty()) return
+        val margin = resources.getDimensionPixelSize(R.dimen.space_xs)
+        val cardWidth = if (shown.size == 1) width - 2 * margin else (width * CARD_WIDTH_SHARE).toInt()
+        var changed = false
+        shown.forEach { page ->
+            val params = page.card.layoutParams as LinearLayout.LayoutParams
+            if (params.width != cardWidth) {
+                params.width = cardWidth
+                page.card.layoutParams = params
+                changed = true
+            }
+        }
+        val side = if (shown.size == 1) 0 else (width - cardWidth) / 2 - margin
+        binding.planRow.setPadding(side.coerceAtLeast(0), 0, side.coerceAtLeast(0), 0)
+        if (!plansPlaced) {
+            plansPlaced = true
+            fun showFirstPlan() {
+                binding.planScroller.scrollTo(pageTarget(shown.first()), 0)
+                selectNearestTab()
+            }
+            if (changed) binding.planRow.doOnNextLayout { showFirstPlan() } else showFirstPlan()
+        } else {
+            selectNearestTab()
+        }
+    }
+
+    private fun pageTarget(page: PlanPage): Int {
+        val width = binding.planScroller.width
+        val max = (binding.planRow.width - width).coerceAtLeast(0)
+        return (page.card.left + page.card.width / 2 - width / 2).coerceIn(0, max)
+    }
+
+    private fun nearestPage(): PlanPage? =
+        visiblePages().minByOrNull { abs(pageTarget(it) - binding.planScroller.scrollX) }
+
+    private fun selectNearestTab() {
+        val nearest = nearestPage()
+        pages.forEach { it.tab.isSelected = it === nearest }
+    }
+
+    private fun scrollToPage(page: PlanPage) {
+        binding.planScroller.smoothScrollTo(pageTarget(page), 0)
+    }
+
+    private fun snapToNearestPlan() {
+        val nearest = nearestPage() ?: return
+        if (abs(pageTarget(nearest) - binding.planScroller.scrollX) > SNAP_SLOP_PX) scrollToPage(nearest)
     }
 
     private fun productFor(tier: SubscriptionTier): String =
@@ -426,6 +539,7 @@ class ProActivity : AppCompatActivity() {
         binding.tvChoosePlan.isVisible = anyVisible || freeVisible
         binding.togglePeriod.isVisible = anyVisible
         binding.tvPeriodHint.isVisible = anyVisible && yearly
+        layoutPlanPager()
         renderPrices()
     }
 
@@ -540,6 +654,11 @@ class ProActivity : AppCompatActivity() {
 
     companion object {
         private const val STATE_YEARLY = "pro.yearly"
+
+        /** Share of the width one plan card takes; the rest lets the next card peek in. */
+        private const val CARD_WIDTH_SHARE = 0.82f
+        private const val SNAP_DELAY_MS = 90L
+        private const val SNAP_SLOP_PX = 2
 
         fun intent(context: Context): Intent = Intent(context, ProActivity::class.java)
     }

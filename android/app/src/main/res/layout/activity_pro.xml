@@ -101,29 +101,165 @@
                 android:text="@string/pro_choose_plan"
                 android:textAppearance="@style/TextAppearance.App.Headline" />
 
+
+            <LinearLayout
+                android:id="@+id/plan_tabs"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_md"
+                android:background="@drawable/bg_pill_track"
+                android:orientation="horizontal"
+                android:padding="4dp">
+                <TextView
+                    android:id="@+id/tab_free"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_pill_segment"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center"
+                    android:text="@string/plan_free_title"
+                    android:textColor="@color/on_surface"
+                    android:textSize="@dimen/text_body_sm"
+                    android:textStyle="bold" />
+                <TextView
+                    android:id="@+id/tab_plus"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_pill_segment"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center"
+                    android:text="@string/plan_plus_title"
+                    android:textColor="@color/on_surface"
+                    android:textSize="@dimen/text_body_sm"
+                    android:textStyle="bold" />
+                <TextView
+                    android:id="@+id/tab_pro"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_pill_segment"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center"
+                    android:text="@string/plan_pro_title"
+                    android:textColor="@color/on_surface"
+                    android:textSize="@dimen/text_body_sm"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/toggle_period"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_md"
+                android:background="@drawable/bg_pill_track"
+                android:orientation="horizontal"
+                android:padding="4dp">
+                <TextView
+                    android:id="@+id/btn_period_monthly"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_pill_segment"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center"
+                    android:text="@string/pro_monthly"
+                    android:textColor="@color/on_surface"
+                    android:textSize="@dimen/text_body_sm"
+                    android:textStyle="bold" />
+                <TextView
+                    android:id="@+id/btn_period_yearly"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_pill_segment"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center"
+                    android:text="@string/pro_yearly"
+                    android:textColor="@color/on_surface"
+                    android:textSize="@dimen/text_body_sm"
+                    android:textStyle="bold" />
+            </LinearLayout>
+            <TextView
+                android:id="@+id/tv_period_hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_sm"
+                android:fontFamily="sans-serif-medium"
+                android:text="@string/pro_yearly_hint"
+                android:textColor="@color/on_surface"
+                android:textSize="@dimen/text_caption"
+                android:textStyle="bold" />
+
+            <HorizontalScrollView
+                android:id="@+id/plan_scroller"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_md"
+                android:clipToPadding="false"
+                android:fillViewport="true"
+                android:overScrollMode="never"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/plan_row"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/card_free"
                 style="@style/App.GlassCard"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/space_md">
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:layout_marginHorizontal="@dimen/space_xs">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical">
-                    <TextView
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="@string/plan_free_title"
-                        android:textAppearance="@style/TextAppearance.App.Headline" />
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="@dimen/space_xs"
-                        android:text="@string/plan_free_tagline"
-                        android:textColor="@color/on_surface"
-                        android:textSize="@dimen/text_body_sm" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+                        <ImageView
+                            android:layout_width="52dp"
+                            android:layout_height="52dp"
+                            android:contentDescription="@null"
+                            android:importantForAccessibility="no"
+                            android:src="@drawable/ic_plan_free" />
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="@dimen/space_md"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="@string/plan_free_title"
+                                android:textAppearance="@style/TextAppearance.App.Headline" />
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="@dimen/space_xxs"
+                                android:text="@string/plan_free_tagline"
+                                android:textColor="@color/on_surface"
+                                android:textSize="@dimen/text_body_sm" />
+                        </LinearLayout>
+                    </LinearLayout>
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -203,67 +339,48 @@
                         android:textStyle="bold" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
-
-            <com.google.android.material.button.MaterialButtonToggleGroup
-                android:id="@+id/toggle_period"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/space_md"
-                app:checkedButton="@id/btn_period_yearly"
-                app:selectionRequired="true"
-                app:singleSelection="true">
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btn_period_monthly"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="@string/pro_monthly" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btn_period_yearly"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="@string/pro_yearly" />
-            </com.google.android.material.button.MaterialButtonToggleGroup>
-
-            <TextView
-                android:id="@+id/tv_period_hint"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/space_sm"
-                android:fontFamily="sans-serif-medium"
-                android:text="@string/pro_yearly_hint"
-                android:textColor="@color/on_surface"
-                android:textSize="@dimen/text_caption"
-                android:textStyle="bold" />
-
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/card_plus"
                 style="@style/App.GlassCard"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/space_md">
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:layout_marginHorizontal="@dimen/space_xs">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical">
-                    <TextView
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="@string/plan_plus_title"
-                        android:textAppearance="@style/TextAppearance.App.Headline" />
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="@dimen/space_xs"
-                        android:text="@string/plan_plus_tagline"
-                        android:textColor="@color/on_surface"
-                        android:textSize="@dimen/text_body_sm" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+                        <ImageView
+                            android:layout_width="52dp"
+                            android:layout_height="52dp"
+                            android:contentDescription="@null"
+                            android:importantForAccessibility="no"
+                            android:src="@drawable/ic_plan_plus" />
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="@dimen/space_md"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="@string/plan_plus_title"
+                                android:textAppearance="@style/TextAppearance.App.Headline" />
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="@dimen/space_xxs"
+                                android:text="@string/plan_plus_tagline"
+                                android:textColor="@color/on_surface"
+                                android:textSize="@dimen/text_body_sm" />
+                        </LinearLayout>
+                    </LinearLayout>
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -290,6 +407,16 @@
                         android:layout_marginTop="@dimen/space_sm"
                         android:drawablePadding="@dimen/space_sm"
                         android:text="@string/plan_plus_benefit_doctor"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body_sm"
+                        app:drawableStartCompat="@drawable/ic_check"
+                        app:drawableTint="@color/primary" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_sm"
+                        android:drawablePadding="@dimen/space_sm"
+                        android:text="@string/plan_plus_benefit_doctor_quality"
                         android:textColor="@color/on_surface"
                         android:textSize="@dimen/text_body_sm"
                         app:drawableStartCompat="@drawable/ic_check"
@@ -362,30 +489,48 @@
                         android:text="@string/pro_subscribe" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
-
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/card_pro"
                 style="@style/App.GlassCard"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/space_md">
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:layout_marginHorizontal="@dimen/space_xs">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical">
-                    <TextView
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="@string/plan_pro_title"
-                        android:textAppearance="@style/TextAppearance.App.Headline" />
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="@dimen/space_xs"
-                        android:text="@string/plan_pro_tagline"
-                        android:textColor="@color/on_surface"
-                        android:textSize="@dimen/text_body_sm" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+                        <ImageView
+                            android:layout_width="52dp"
+                            android:layout_height="52dp"
+                            android:contentDescription="@null"
+                            android:importantForAccessibility="no"
+                            android:src="@drawable/ic_plan_pro" />
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="@dimen/space_md"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="@string/plan_pro_title"
+                                android:textAppearance="@style/TextAppearance.App.Headline" />
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="@dimen/space_xxs"
+                                android:text="@string/plan_pro_tagline"
+                                android:textColor="@color/on_surface"
+                                android:textSize="@dimen/text_body_sm" />
+                        </LinearLayout>
+                    </LinearLayout>
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -412,6 +557,16 @@
                         android:layout_marginTop="@dimen/space_sm"
                         android:drawablePadding="@dimen/space_sm"
                         android:text="@string/plan_pro_benefit_doctor"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body_sm"
+                        app:drawableStartCompat="@drawable/ic_check"
+                        app:drawableTint="@color/primary" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_sm"
+                        android:drawablePadding="@dimen/space_sm"
+                        android:text="@string/plan_pro_benefit_doctor_quality"
                         android:textColor="@color/on_surface"
                         android:textSize="@dimen/text_body_sm"
                         app:drawableStartCompat="@drawable/ic_check"
@@ -484,6 +639,10 @@
                         android:text="@string/pro_subscribe" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
+                </LinearLayout>
+            </HorizontalScrollView>
+
+
 
             <ProgressBar
                 android:id="@+id/progress"

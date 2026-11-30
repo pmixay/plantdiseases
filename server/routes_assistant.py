@@ -90,8 +90,12 @@ def register(router: APIRouter, m) -> None:
         if diagnosis is not None and len(json.dumps(diagnosis, default=str)) > 8 * 1024:
             raise HTTPException(status_code=400, detail="diagnosis context too large")
         metered = m.ai_services.llm_configured()
+        plan = None
         if metered:
-            await m._authorize_metered_feature(request, feature="ai_doctor")
+            decision = await m._authorize_metered_feature(request, feature="ai_doctor")
+            # The plan the account service just reported picks the stronger
+            # doctor for Plus and Pro; guests and Free get the base one.
+            plan = decision.plan
         result = await asyncio.get_running_loop().run_in_executor(
             m._get_net_executor(),
             lambda: m.plant_doctor.chat_reply(
@@ -99,6 +103,7 @@ def register(router: APIRouter, m) -> None:
                 user_message=payload.message,
                 locale=payload.locale,
                 diagnosis_context=diagnosis,
+                plan=plan,
             ),
         )
         if metered and result.get("reason") in _CHAT_NO_COST_REASONS:
