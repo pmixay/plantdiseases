@@ -1417,6 +1417,15 @@
 <string name="plan_status_plus_active_until">Plus is active until %1$s</string>
 <string name="plan_upgrade_to_pro">Upgrade to Pro in RuStore</string>
 <string name="plan_current">Your current plan</string>
+<string name="plan_free_title">Free</string>
+<string name="plan_free_tagline">Included with a free account</string>
+<string name="plan_free_benefit_aqua">Aqua scans on your phone, no daily limit</string>
+<string name="plan_free_benefit_scans">15 cloud scans a day</string>
+<string name="plan_free_benefit_doctor">15 AI Plant Doctor questions a day</string>
+<string name="plan_free_benefit_identify">30 species identifications a day</string>
+<string name="plan_free_benefit_frontier">5 most accurate scans a day</string>
+<string name="plan_free_guest_note">Without an account: 5 cloud scans, 1 most accurate scan, 5 Plant Doctor questions and 10 identifications a day.</string>
+<string name="plan_free_sign_in">Sign in for free</string>
 <string name="metered_quota_plus_body">You have used today\'s Plus allowance. Try again after the daily reset or upgrade to Pro for higher limits.</string>
 <string name="metered_pro_required_title">This cloud feature needs PRO</string>
 <string name="metered_pro_required_body">Pro includes this feature. You can keep using the free tools.</string>
@@ -1445,7 +1454,7 @@
     <string name="metered_duration_minutes">%1$d min</string>
     <string name="metered_duration_soon">less than a minute</string>
     <string name="metered_sign_in">Sign in</string>
-<string name="metered_view_pro">View PRO</string>
+<string name="metered_view_pro">See plans</string>
 <string name="metered_not_now">Not now</string>
 <string name="metered_retry_photo">Try this photo again</string>
 </resources>

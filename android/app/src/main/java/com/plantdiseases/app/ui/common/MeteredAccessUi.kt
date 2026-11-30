@@ -29,8 +29,8 @@ import java.util.Locale
  * identifications, AI Plant Doctor questions, care plans), one line on what
  * still works and when the allowance comes back ("Resets in 5 h 12 min, at
  * 03:00"). It never shows a "0 left" count. Guests are told that signing in
- * gives more. It offers PRO only while [ProUi.ENABLED]; otherwise the wording
- * is plan-neutral.
+ * gives more, and while plans are offered they get "Sign in" beside "See plans".
+ * It offers plans only while [ProUi.ENABLED]; otherwise the wording is plan-neutral.
  */
 object MeteredAccessUi {
     fun handles(error: Throwable): Boolean = meteredDialogPolicy(error) != null
@@ -73,10 +73,11 @@ object MeteredAccessUi {
             // An active PRO user has no higher plan to buy. A standard OK
             // action is truthful and remains localized/accessibility-friendly.
             builder.setPositiveButton(android.R.string.ok, null)
-            if (policy.offerSignIn && BuildConfig.ACCOUNT_UI_ENABLED) {
-                builder.setNeutralButton(R.string.metered_sign_in) { _, _ ->
-                    context.startActivity(AccountActivity.intent(context))
-                }
+        }
+        // A guest is offered sign-in beside the plans, not instead of them.
+        if (policy.offerSignIn && BuildConfig.ACCOUNT_UI_ENABLED) {
+            builder.setNeutralButton(R.string.metered_sign_in) { _, _ ->
+                context.startActivity(AccountActivity.intent(context))
             }
         }
         builder.show()
@@ -191,6 +192,7 @@ private fun proMeteredDialogPolicy(error: Throwable): MeteredDialogPolicy? = whe
             offerPro = !proPlan,
             remaining = error.remaining?.takeIf { it >= 0 },
             resetAt = error.resetAt?.trim()?.takeIf(String::isNotEmpty),
+            offerSignIn = error.guest,
         )
     }
     is QuotaExhaustedException -> {
@@ -205,6 +207,8 @@ private fun proMeteredDialogPolicy(error: Throwable): MeteredDialogPolicy? = whe
             offerPro = !proPlan,
             remaining = error.remaining.takeIf { it >= 0 },
             resetAt = error.resetAt.trim().takeIf(String::isNotEmpty),
+            offerSignIn = error.guest,
+            hint = R.string.metered_quota_guest_hint.takeIf { error.guest },
         )
     }
     else -> null

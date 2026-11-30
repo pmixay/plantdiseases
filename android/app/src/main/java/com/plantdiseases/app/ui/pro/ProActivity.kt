@@ -83,7 +83,7 @@ class ProActivity : AppCompatActivity() {
             insets
         }
         binding.toolbar.setNavigationOnClickListener { finish() }
-        binding.btnSignIn.setOnClickListener { startActivity(AccountActivity.intent(this)) }
+        binding.btnFreeSignIn.setOnClickListener { startActivity(AccountActivity.intent(this)) }
         yearly = savedInstanceState?.getBoolean(STATE_YEARLY, true) ?: true
         binding.togglePeriod.check(
             if (yearly) R.id.btn_period_yearly else R.id.btn_period_monthly,
@@ -137,13 +137,7 @@ class ProActivity : AppCompatActivity() {
 
     private fun loadProductsWhenVerified() {
         if (EntitlementPolicy.isActivePro(entitlementState)) return
-        val snapshot = billingReadySnapshot()
-        if (snapshot == null) {
-            invalidateProductCatalog()
-            renderProductChoices()
-            return
-        }
-        val allowedProductIds = allowedProductIds(snapshot)
+        val allowedProductIds = offeredProductIds()
         if (allowedProductIds.isEmpty()) {
             invalidateProductCatalog()
             renderProductChoices()
@@ -198,8 +192,8 @@ class ProActivity : AppCompatActivity() {
         if (busy || EntitlementPolicy.tier(entitlementRepository.state.value).includes(target)) return
         val authenticated = authRepository.state.value as? AuthState.Authenticated
         if (authenticated == null) {
-            showMessage(R.string.pro_sign_in_required)
-            binding.btnSignIn.isVisible = true
+            // A guest may look at every plan; buying one asks for an account first.
+            if (isGuest()) requestSignIn() else showMessage(R.string.pro_verification_unavailable)
             return
         }
         val snapshot = billingReadySnapshot()
@@ -248,8 +242,7 @@ class ProActivity : AppCompatActivity() {
 
     private fun restorePurchase() {
         if (authRepository.state.value !is AuthState.Authenticated) {
-            showMessage(R.string.pro_sign_in_required)
-            binding.btnSignIn.isVisible = true
+            requestSignIn()
             return
         }
         val snapshot = billingReadySnapshot()
@@ -301,8 +294,7 @@ class ProActivity : AppCompatActivity() {
 
     private fun refreshEntitlement() {
         if (authRepository.state.value !is AuthState.Authenticated) {
-            showMessage(R.string.pro_sign_in_required)
-            binding.btnSignIn.isVisible = true
+            requestSignIn()
             return
         }
         if (busy) return
@@ -347,17 +339,17 @@ class ProActivity : AppCompatActivity() {
 
     private fun updateActions() {
         val tier = currentTier()
-        val active = tier == SubscriptionTier.PRO
+        val guest = isGuest()
         val signedIn = authRepository.state.value is AuthState.Authenticated
-        val snapshot = billingReadySnapshot()
-        val allowedProducts = snapshot?.let(::allowedProductIds).orEmpty()
-        val serverReady = snapshot != null && allowedProducts.isNotEmpty()
+        val allowedProducts = offeredProductIds()
+        val serverReady = billingReadySnapshot() != null && allowedProducts.isNotEmpty()
         fun canBuy(target: SubscriptionTier): Boolean {
             val productId = productFor(target)
+            // A guest's tap is allowed: it opens sign-in instead of the payment sheet.
+            val accountReady = guest || (signedIn && serverReady)
             return !busy &&
                 !tier.includes(target) &&
-                signedIn &&
-                serverReady &&
+                accountReady &&
                 productId in products &&
                 productId in allowedProducts
         }
@@ -372,11 +364,17 @@ class ProActivity : AppCompatActivity() {
             serverReady &&
             paymentClient.configuration.isComplete
         binding.btnRefresh.isEnabled = !busy && signedIn
-        binding.btnSignIn.isVisible = !active && !signedIn
+        // Restore and refresh only make sense for an account.
+        binding.btnRestore.isVisible = !guest
+        binding.btnRefresh.isVisible = !guest
+        // Free plan card: a guest signs in here; a member sees it is their plan.
+        binding.btnFreeSignIn.isVisible = guest
+        binding.tvFreeGuestNote.isVisible = guest
+        binding.tvFreeCurrent.isVisible = signedIn && entitlementState is EntitlementState.Ready
 
         when {
             !paymentClient.configuration.isComplete -> showBillingMessage(R.string.pro_pay_unconfigured)
-            !signedIn -> showBillingMessage(R.string.pro_sign_in_required)
+            guest -> showBillingMessage(R.string.pro_sign_in_required)
             entitlementState is EntitlementState.Checking ->
                 showBillingMessage(R.string.pro_status_checking)
             entitlementState is EntitlementState.Unavailable ->
@@ -388,7 +386,7 @@ class ProActivity : AppCompatActivity() {
 
     private fun renderProductChoices() {
         val tier = currentTier()
-        val allowedProducts = billingReadySnapshot()?.let(::allowedProductIds).orEmpty()
+        val allowedProducts = offeredProductIds()
         val catalogResolved = resolvedCatalogFor == allowedProducts
         val loadedProducts = products.keys
         fun visible(cardTier: SubscriptionTier) = shouldShowProProductCard(
@@ -404,7 +402,10 @@ class ProActivity : AppCompatActivity() {
         binding.cardPlus.isVisible = plusVisible
         binding.cardPro.isVisible = proVisible
         val anyVisible = plusVisible || proVisible
-        binding.tvChoosePlan.isVisible = anyVisible
+        // The Free card shows until a paid plan is active.
+        val freeVisible = tier == SubscriptionTier.FREE
+        binding.cardFree.isVisible = freeVisible
+        binding.tvChoosePlan.isVisible = anyVisible || freeVisible
         binding.togglePeriod.isVisible = anyVisible
         binding.tvPeriodHint.isVisible = anyVisible && yearly
     }
@@ -419,6 +420,27 @@ class ProActivity : AppCompatActivity() {
 
     private fun allowedProductIds(snapshot: EntitlementSnapshot): Set<String> =
         snapshot.products.toSet().intersect(paymentClient.configuration.productIds.toSet())
+
+    /** No account: not signed in, or signed in but still choosing a nickname. */
+    private fun isGuest(): Boolean = authRepository.state.value.let {
+        it is AuthState.Guest || it is AuthState.ProfileRequired
+    }
+
+    /**
+     * The products whose cards and prices are shown. A guest sees the build's
+     * own catalog, for display only: buying asks them to sign in first. An
+     * account sees only what the server's fresh entitlement response allows.
+     */
+    private fun offeredProductIds(): Set<String> = when {
+        !paymentClient.configuration.isComplete -> emptySet()
+        isGuest() -> paymentClient.configuration.productIds.toSet()
+        else -> billingReadySnapshot()?.let(::allowedProductIds).orEmpty()
+    }
+
+    private fun requestSignIn() {
+        showBillingMessage(R.string.pro_sign_in_required)
+        startActivity(AccountActivity.intent(this))
+    }
 
     private fun invalidateProductCatalog() {
         products = emptyMap()

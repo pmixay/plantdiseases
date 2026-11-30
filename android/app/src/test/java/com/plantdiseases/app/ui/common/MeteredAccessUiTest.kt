@@ -214,6 +214,45 @@ class MeteredAccessUiTest {
     }
 
     @Test
+    fun `a guest who runs out while plans are offered sees plans and sign-in`() {
+        val policy = requireNotNull(
+            meteredDialogPolicy(
+                QuotaExhaustedException(
+                    plan = "free",
+                    limit = 5,
+                    remaining = 0,
+                    resetAt = "2026-09-01T00:00:00Z",
+                    guest = true,
+                ),
+                proOffered = true,
+            ),
+        )
+
+        assertTrue(policy.offerPro)
+        assertTrue(policy.offerSignIn)
+        assertEquals(R.string.metered_quota_guest_hint, policy.hint)
+    }
+
+    @Test
+    fun `a signed-in member who runs out is not asked to sign in`() {
+        val policy = requireNotNull(
+            meteredDialogPolicy(
+                QuotaExhaustedException(
+                    plan = "free",
+                    limit = 15,
+                    remaining = 0,
+                    resetAt = "2026-09-01T00:00:00Z",
+                ),
+                proOffered = true,
+            ),
+        )
+
+        assertTrue(policy.offerPro)
+        assertFalse(policy.offerSignIn)
+        assertNull(policy.hint)
+    }
+
+    @Test
     fun `reset timestamp is localized in the device zone`() {
         val raw = "2026-09-01T00:30:00Z"
         val zone = ZoneId.of("Europe/Moscow")

@@ -1415,6 +1415,15 @@
 <string name="plan_status_plus_active_until">Plus активен до %1$s</string>
 <string name="plan_upgrade_to_pro">Перейти на Pro в RuStore</string>
 <string name="plan_current">Ваш текущий план</string>
+<string name="plan_free_title">Бесплатный</string>
+<string name="plan_free_tagline">Входит в бесплатный аккаунт</string>
+<string name="plan_free_benefit_aqua">Проверки Aqua на телефоне без дневного лимита</string>
+<string name="plan_free_benefit_scans">15 облачных проверок в день</string>
+<string name="plan_free_benefit_doctor">15 вопросов ИИ-врачу растений в день</string>
+<string name="plan_free_benefit_identify">30 определений вида в день</string>
+<string name="plan_free_benefit_frontier">5 самых точных проверок в день</string>
+<string name="plan_free_guest_note">Без аккаунта: 5 облачных проверок, 1 самая точная проверка, 5 вопросов врачу и 10 определений вида в день.</string>
+<string name="plan_free_sign_in">Войти бесплатно</string>
 <string name="metered_quota_plus_body">Лимит Plus на сегодня исчерпан. Попробуйте после обновления дневного лимита или перейдите на Pro с повышенными лимитами.</string>
 <string name="metered_pro_required_title">Для этой облачной функции нужен PRO</string>
 <string name="metered_pro_required_body">Эта функция входит в Pro. Бесплатные инструменты остаются доступны.</string>
@@ -1443,7 +1452,7 @@
     <string name="metered_duration_minutes">%1$d мин</string>
     <string name="metered_duration_soon">меньше минуты</string>
     <string name="metered_sign_in">Войти</string>
-<string name="metered_view_pro">Посмотреть PRO</string>
+<string name="metered_view_pro">Посмотреть тарифы</string>
 <string name="metered_not_now">Не сейчас</string>
 <string name="metered_retry_photo">Повторить с этим фото</string>
 </resources>

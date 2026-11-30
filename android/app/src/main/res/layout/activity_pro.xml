@@ -101,6 +101,109 @@
                 android:text="@string/pro_choose_plan"
                 android:textAppearance="@style/TextAppearance.App.Headline" />
 
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/card_free"
+                style="@style/App.GlassCard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_md">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/plan_free_title"
+                        android:textAppearance="@style/TextAppearance.App.Headline" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_xs"
+                        android:text="@string/plan_free_tagline"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body_sm" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_md"
+                        android:drawablePadding="@dimen/space_sm"
+                        android:text="@string/plan_free_benefit_aqua"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body_sm"
+                        app:drawableStartCompat="@drawable/ic_check"
+                        app:drawableTint="@color/primary" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_sm"
+                        android:drawablePadding="@dimen/space_sm"
+                        android:text="@string/plan_free_benefit_scans"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body_sm"
+                        app:drawableStartCompat="@drawable/ic_check"
+                        app:drawableTint="@color/primary" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_sm"
+                        android:drawablePadding="@dimen/space_sm"
+                        android:text="@string/plan_free_benefit_doctor"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body_sm"
+                        app:drawableStartCompat="@drawable/ic_check"
+                        app:drawableTint="@color/primary" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_sm"
+                        android:drawablePadding="@dimen/space_sm"
+                        android:text="@string/plan_free_benefit_identify"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body_sm"
+                        app:drawableStartCompat="@drawable/ic_check"
+                        app:drawableTint="@color/primary" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_sm"
+                        android:drawablePadding="@dimen/space_sm"
+                        android:text="@string/plan_free_benefit_frontier"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body_sm"
+                        app:drawableStartCompat="@drawable/ic_check"
+                        app:drawableTint="@color/primary" />
+                    <TextView
+                        android:id="@+id/tv_free_guest_note"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_md"
+                        android:fontFamily="sans-serif-medium"
+                        android:text="@string/plan_free_guest_note"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_caption"
+                        android:textStyle="bold" />
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_free_sign_in"
+                        style="@style/App.Button.Filled"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_md"
+                        android:text="@string/plan_free_sign_in" />
+                    <TextView
+                        android:id="@+id/tv_free_current"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_md"
+                        android:fontFamily="sans-serif-medium"
+                        android:text="@string/plan_current"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body_sm"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
             <com.google.android.material.button.MaterialButtonToggleGroup
                 android:id="@+id/toggle_period"
                 android:layout_width="match_parent"
@@ -360,14 +463,6 @@
                 android:textSize="@dimen/text_body_sm"
                 android:visibility="gone" />
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btn_sign_in"
-                style="@style/App.Button.Filled"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/space_md"
-                android:text="@string/pro_sign_in"
-                android:visibility="gone" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_restore"
