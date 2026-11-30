@@ -59,15 +59,15 @@
     "chat_session_ttl_sec": 3600,
     "chat_session_max_messages": 60,
     "chat_history_keep_last": 12,
-    "moderation_ai_enabled": false,
-    "moderation_ai_model": "gpt-6.1-terra",
+    "moderation_ai_enabled": true,
+    "moderation_ai_model": "",
     "moderation_ai_dismiss_confidence": 0.9,
     "moderation_ai_max_reports_for_autodismiss": 4,
     "moderation_ai_max_images": 4,
     "moderation_ai_image_max_side": 1024,
     "moderation_ai_timeout": 60.0,
     "moderation_ai_daily_cap": 500,
-    "_moderation_ai_note": "AI pre-moderation of community reports (needs llm_base_url). Each reported post or answer is sent once, off the request path, with its title, text, up to moderation_ai_max_images photos (downscaled to moderation_ai_image_max_side, no metadata) and the report categories with counts; never an account id, nickname, email, IP address or reporter. A no_violation verdict at or above moderation_ai_dismiss_confidence closes the reports automatically only if at most moderation_ai_max_reports_for_autodismiss members reported it, no moderator has acted on it and it is still visible; everything else stays in the human queue with the verdict attached. The AI never removes, hides or sanctions. Off, failing or past moderation_ai_daily_cap (judgments per UTC day): reports go to moderators and nothing closes. moderation_ai_model must be an id the backend serves."
+    "_moderation_ai_note": "AI pre-moderation of community reports: on by default wherever llm_base_url is set (it goes through the same chat backend as the AI Doctor), off without it. Each reported post or answer is sent once, off the request path, with its title, text, up to moderation_ai_max_images photos (downscaled to moderation_ai_image_max_side, no metadata) and the report categories with counts; never an account id, nickname, email, IP address or reporter. A no_violation verdict at or above moderation_ai_dismiss_confidence closes the reports automatically only if at most moderation_ai_max_reports_for_autodismiss members reported it, no moderator has acted on it and it is still visible; everything else stays in the human queue with the verdict attached. The AI never removes, hides or sanctions. Off, failing or past moderation_ai_daily_cap (judgments per UTC day): reports go to moderators and nothing closes. A blank moderation_ai_model uses llm_model; set it only to judge reports on another id the backend serves."
   },
   "plantnet": {
     "plantnet_api_key": "",

@@ -56,19 +56,23 @@ function MemberLoader({ token, access }: { token: string; access: Access }) {
   return <Load state={state}>{(actor) => <MemberCard actor={actor} access={access} reload={state.reload} loading={state.loading} />}</Load>;
 }
 
+const MUTE_HOURS = ["24", "168"] as const;
+type MuteHours = (typeof MUTE_HOURS)[number];
+
 function MemberCard({ actor, access, reload, loading }: { actor: ActorSummary; access: Access; reload: () => void; loading: boolean }) {
   const { act, busy } = useFeedback();
   const token = actor.author_token;
   // Ban and unban are the admin's; warn and mute need a forum-wide moderator.
   const kinds: SanctionKind[] = access.admin ? ["warn", "mute", "unmute", "ban", "unban"] : ["warn", "mute", "unmute"];
   const [kind, setKind] = useState<SanctionKind>("warn");
-  const [hours, setHours] = useState("24");
+  const [hours, setHours] = useState<MuteHours>("24");
   const [reason, setReason] = useState<Reason>("");
   const [note, setNote] = useState("");
   const [banAvatar, setBanAvatar] = useState(true);
   const active = actor.active_sanction;
   const history = actor.sanctions ?? [];
   const lifts = kind === "unmute" || kind === "unban";
+  const needsReason = !lifts && !reason;
 
   return (
     <div className="stack">
@@ -119,7 +123,7 @@ function MemberCard({ actor, access, reload, loading }: { actor: ActorSummary; a
               </Field>
               {kind === "mute" ? (
                 <Field label="Hours">
-                  <input className="input input-hours" type="number" min={1} max={8760} value={hours} onChange={(event) => setHours(event.target.value)} />
+                  <Select<MuteHours> value={hours} options={MUTE_HOURS} onChange={setHours} labelOf={(value) => (value === "24" ? "24 hours" : "7 days")} />
                 </Field>
               ) : null}
               <Field label="Reason">
@@ -132,7 +136,7 @@ function MemberCard({ actor, access, reload, loading }: { actor: ActorSummary; a
             <div className="form-row">
               <Button
                 tone={lifts ? "primary" : "danger"}
-                disabled={busy}
+                disabled={busy || needsReason}
                 onClick={() =>
                   act(
                     () =>
@@ -156,6 +160,7 @@ function MemberCard({ actor, access, reload, loading }: { actor: ActorSummary; a
               >
                 Apply: {words(kind).toLowerCase()}
               </Button>
+              {needsReason ? <span className="queue-tools-note">Choose a reason for this sanction.</span> : null}
             </div>
           </div>
         </Card>

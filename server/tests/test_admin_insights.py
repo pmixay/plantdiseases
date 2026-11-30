@@ -296,10 +296,14 @@ def test_limits_registry_has_every_source_with_the_contract_shape(client, staff,
     assert len(items) == len(body["items"])
     for item in body["items"]:
         assert set(item) == _LIMIT_KEYS
-        assert item["kind"] in {"budget", "quota", "rate", "cap", "concurrency"}
-        assert item["window"] in {"day", "second", "request", "concurrent", "session"}
-        assert item["state"] in {"ok", "warning", "exhausted", "unknown", "disabled"}
-        assert item["source"] in {"config", "live", "account_service", "upstream_headers"}
+        assert item["kind"] in {"budget", "quota", "rate", "cap", "concurrency", "status"}
+        assert item["window"] in {
+            "day", "second", "request", "concurrent", "session", "now", "5h", "week",
+        }
+        assert item["state"] in {"ok", "warning", "exhausted", "unknown", "disabled", "down"}
+        assert item["source"] in {
+            "config", "live", "account_service", "upstream_headers", "gateway",
+        }
         for value in item["details"].values():
             assert value is None or isinstance(value, (str, int, float, bool))
     for key in (
@@ -400,15 +404,153 @@ def test_llm_item_unknown_until_a_reply_is_seen(client, staff, ops, monkeypatch)
     monkeypatch.setattr(ai_services, "_upstream_limits", {})
     llm = {item["key"]: item for item in _limits(client)["items"]}["llm_upstream"]
     assert llm["state"] == "unknown"
-    assert llm["updated_at"] is None
+    assert llm["details"]["mode"] == "idle"
+    assert llm["kind"] == "status" and llm["window"] == "now"
     assert "note" in llm["details"]
     assert llm["details"]["base_url_set"] is True
+    # The stubbed usage read answered 404: not a codex-lb, nothing to show.
+    assert llm["details"]["usage_endpoint"] == "not served (HTTP 404)"
 
 
 def test_llm_item_disabled_when_unconfigured(client, staff, ops, monkeypatch):
     monkeypatch.setattr(ai_services, "LLM_BASE_URL", "")
     llm = {item["key"]: item for item in _limits(client)["items"]}["llm_upstream"]
     assert llm["state"] == "disabled"
+
+
+class _JsonResponse:
+    def __init__(self, status_code: int, body, headers: dict | None = None):
+        self.status_code = status_code
+        self._body = body
+        self.headers = headers or {}
+
+    def json(self):
+        if isinstance(self._body, Exception):
+            raise self._body
+        return self._body
+
+
+_CODEX_USAGE = {
+    "request_count": 3, "total_tokens": 10, "cached_input_tokens": 0, "total_cost_usd": 0.0,
+    "limits": [],
+    "upstream_limits": [
+        {"limit_type": "credits", "limit_window": "5h", "max_value": 1000,
+         "current_value": 960, "remaining_value": 40, "model_filter": None,
+         "reset_at": "2026-11-30T20:00:00Z", "source": "aggregate"},
+        {"limit_type": "credits", "limit_window": "7d", "max_value": 5000,
+         "current_value": 1000, "remaining_value": 4000, "model_filter": None,
+         "reset_at": "2026-12-03T00:00:00Z", "source": "aggregate"},
+    ],
+    "account_pool_usage": {"primary": 4.0, "secondary": 80.0},
+}
+
+
+def _use_gateway(monkeypatch, reply):
+    import requests
+
+    seen = []
+
+    def fake_get(url, headers=None, timeout=None):
+        seen.append({"url": url, "headers": headers})
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(ai_services, "LLM_BASE_URL", "http://llm.test/v1")
+    monkeypatch.setattr(ai_services, "LLM_API_KEY", "sk-clb-test")
+    monkeypatch.setattr(ai_services, "_fetch_gateway_usage", ai_services._real_fetch_gateway_usage)
+    monkeypatch.setattr(requests, "get", fake_get)
+    return seen
+
+
+def test_gateway_usage_is_read_with_the_chat_key_and_kept_as_numbers(monkeypatch):
+    seen = _use_gateway(monkeypatch, _JsonResponse(200, _CODEX_USAGE))
+    usage = ai_services.refresh_gateway_usage()
+    assert seen == [{"url": "http://llm.test/v1/usage", "headers": {
+        "Accept": "application/json", "Authorization": "Bearer sk-clb-test",
+    }}]
+    assert usage["supported"] is True and usage["reachable"] is True
+    assert usage["pool_primary_remaining_percent"] == 4.0
+    assert usage["pool_secondary_remaining_percent"] == 80.0
+    assert [w["window"] for w in usage["windows"]] == ["5h", "7d"]
+    assert usage["windows"][0]["reset_at"] == 1796068800
+    # Cached: a second read within the window makes no request.
+    ai_services.refresh_gateway_usage()
+    assert len(seen) == 1
+    assert "sk-clb" not in json.dumps(ai_services.gateway_usage_snapshot())
+
+
+def test_gateway_mode_low_then_exhausted_by_figures(client, staff, ops, monkeypatch):
+    _use_gateway(monkeypatch, _JsonResponse(200, _CODEX_USAGE))
+    items = {item["key"]: item for item in _limits(client)["items"]}
+    llm = items["llm_upstream"]
+    assert llm["details"]["mode"] == "low" and llm["state"] == "warning"
+    assert llm["details"]["lowest_remaining_percent"] == 4.0
+    primary = items["llm_pool_primary"]
+    assert (primary["limit"], primary["used"], primary["remaining"]) == (100, 96.0, 4.0)
+    assert primary["window"] == "5h" and primary["resets_at"] == 1796068800
+    assert items["llm_pool_secondary"]["state"] == "ok"
+
+    empty = json.loads(json.dumps(_CODEX_USAGE))
+    empty["account_pool_usage"] = {"primary": 0.0, "secondary": 80.0}
+    _use_gateway(monkeypatch, _JsonResponse(200, empty))
+    ai_services.refresh_gateway_usage(force=True)
+    import main
+    import routes_admin_ops
+
+    component = next(
+        c for c in routes_admin_ops._integration_components(main) if c["key"] == "llm"
+    )
+    assert component["state"] == "degraded" and component["details"]["mode"] == "exhausted"
+    assert "No account has limits left" in component["summary"]
+
+
+def test_gateway_mode_stays_exhausted_after_no_accounts_until_a_reply_works(monkeypatch):
+    monkeypatch.setattr(ai_services, "LLM_BASE_URL", "http://llm.test/v1")
+    ai_services._record_upstream_limits(_JsonResponse(200, {}))
+    assert ai_services.gateway_status()["mode"] == "serving"
+    ai_services._record_upstream_limits(_JsonResponse(503, {"error": {
+        "message": "No active accounts available", "type": "server_error",
+        "code": "no_accounts",
+    }}))
+    gateway = ai_services.gateway_status()
+    assert gateway["mode"] == "exhausted" and gateway["state"] == "degraded"
+    assert "no_accounts" in gateway["summary"]
+    assert ai_services.upstream_limits_snapshot()["last_error_code"] == "no_accounts"
+    # Still exhausted later, with no traffic in between...
+    assert ai_services.gateway_status(time.time() + 600)["mode"] == "exhausted"
+    # ...until a reply works again.
+    ai_services._record_upstream_limits(_JsonResponse(200, {}))
+    assert ai_services.gateway_status()["mode"] == "serving"
+
+
+def test_gateway_mode_clears_when_the_usage_read_shows_capacity(monkeypatch):
+    _use_gateway(monkeypatch, _JsonResponse(200, _CODEX_USAGE))
+    ai_services._record_upstream_limits(_JsonResponse(429, {"error": {
+        "code": "usage_limit_reached", "type": "usage_limit_reached", "message": "x",
+    }}))
+    assert ai_services.gateway_status()["mode"] == "exhausted"
+    ai_services.refresh_gateway_usage(force=True)
+    assert ai_services.gateway_status()["mode"] == "low"
+
+
+def test_gateway_mode_unreachable_and_rejecting(monkeypatch):
+    import requests
+
+    _use_gateway(monkeypatch, requests.ConnectionError("refused"))
+    ai_services.refresh_gateway_usage()
+    gateway = ai_services.gateway_status()
+    assert gateway["mode"] == "unreachable" and gateway["state"] == "down"
+    with ai_services._gateway_lock:
+        ai_services._gateway_usage.clear()
+    ai_services._record_upstream_limits(_JsonResponse(401, {"error": {"code": "invalid_api_key"}}))
+    gateway = ai_services.gateway_status()
+    assert gateway["mode"] == "rejecting" and "invalid_api_key" in gateway["summary"]
+    # Junk codes are never stored verbatim.
+    ai_services._record_upstream_limits(_JsonResponse(400, {"error": {"code": "<b>x</b>"}}))
+    assert ai_services.upstream_limits_snapshot()["last_error_code"] is None
+    ai_services._record_upstream_limits(_JsonResponse(500, ValueError("html")))
+    assert ai_services.gateway_status()["summary"] == "The last call was refused (HTTP 500)."
 
 
 class _HeaderResponse:

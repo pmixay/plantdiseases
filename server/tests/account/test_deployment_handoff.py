@@ -276,6 +276,26 @@ def test_production_records_consented_error_reports():
     assert "prod_telemetry:/data/telemetry" in app_service["volumes"]
 
 
+def test_production_records_consented_training_samples():
+    # Cut from the staging file like telemetry above, production kept capture
+    # off and the panel's Training data page said "Capture is off".
+    app_service = _yaml(PRODUCTION_COMPOSE)["services"]["prod-app-api"]
+    app = app_service["environment"]
+    assert app["TRAINING_CAPTURE_ENABLED"] == "true"
+    consent_prefs = (
+        REPOSITORY_ROOT / "android" / "app" / "src" / "main" / "java" / "com"
+        / "plantdiseases" / "app" / "util" / "PrivacyConsentPrefs.kt"
+    ).read_text(encoding="utf-8")
+    app_version = re.search(r'TRAINING_CONSENT_VERSION = "([^"]+)"', consent_prefs)
+    assert app_version, "PrivacyConsentPrefs.TRAINING_CONSENT_VERSION not found"
+    # A mismatch keeps every consented scan out of the store.
+    assert app["TRAINING_CONSENT_VERSION"] == app_version.group(1)
+    assert app["TRAINING_DB_PATH"] == "/data/training/training.db"
+    assert app["TRAINING_IMAGE_DIR"] == "/data/training-images"
+    assert "prod_training:/data/training" in app_service["volumes"]
+    assert "prod_training_images:/data/training-images" in app_service["volumes"]
+
+
 def test_composes_configure_the_llm_backend_not_openrouter():
     # The server reads LLM_BASE_URL / LLM_API_KEY_FILE now; a leftover
     # OPENROUTER_* key would do nothing, and would read as if it did.

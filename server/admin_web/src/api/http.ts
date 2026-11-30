@@ -42,19 +42,58 @@ export class RequestError extends Error {
     if (data && typeof data === "object") {
       const record = data as Record<string, unknown>;
       const detail = record.detail;
-      if (typeof detail === "string") return detail;
+      if (typeof detail === "string") return known(detail);
+      if (Array.isArray(detail)) {
+        // FastAPI validation errors: [{loc, msg, ...}]
+        const parts = detail
+          .map((item) => {
+            if (!item || typeof item !== "object") return "";
+            const entry = item as Record<string, unknown>;
+            const loc = Array.isArray(entry.loc) ? entry.loc.filter((part) => part !== "body").join(".") : "";
+            const msg = typeof entry.msg === "string" ? entry.msg : "";
+            return loc && msg ? loc + ": " + msg : msg || loc;
+          })
+          .filter(Boolean);
+        if (parts.length) return parts.join("; ");
+      }
       if (detail && typeof detail === "object") {
         const code = (detail as Record<string, unknown>).code;
-        if (typeof code === "string") return code;
+        if (typeof code === "string") return known(code);
       }
       const error = record.error;
       if (error && typeof error === "object") {
         const code = (error as Record<string, unknown>).code;
-        if (typeof code === "string") return code;
+        if (typeof code === "string") return known(code);
       }
     }
     return String(status);
   }
+}
+
+/** A readable sentence for the codes the moderation routes answer with. */
+const ERROR_TEXT: Record<string, string> = {
+  invalid_reason: "Choose a reason first",
+  invalid_duration: "Choose a valid duration",
+  invalid_action: "That action is not available",
+  forbidden: "Your role does not allow this",
+  global_moderator_required: "Only a forum-wide moderator or an admin can do this",
+  already_removed: "It is already removed",
+  not_removed: "It is not removed, so there is nothing to restore",
+  self_target: "You cannot do this to yourself",
+  no_active_sanction: "The member has no active sanction of that kind",
+  post_not_found: "The post was not found",
+  answer_not_found: "The answer was not found",
+  actor_not_found: "The member was not found",
+  avatar_not_found: "The member has no profile photo",
+  appeal_resolved: "The appeal is already resolved",
+  same_moderator: "Another moderator must decide this appeal",
+  nothing_to_reopen: "There is nothing to reopen",
+  roles_unavailable: "The account service is unavailable, try again",
+  auth_required: "Sign in again",
+};
+
+function known(code: string): string {
+  return ERROR_TEXT[code] ?? code;
 }
 
 export function errorText(error: unknown): string {

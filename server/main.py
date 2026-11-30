@@ -1914,7 +1914,7 @@ async def lifespan(app: FastAPI):
     # Judges new community reports off the request path, one at a time.
     moderation_task = _moderation_ai_task = (
         asyncio.create_task(moderation_ai.run_worker(_get_net_executor))
-        if moderation_ai.ENABLED
+        if moderation_ai.active()
         else None
     )
     try:

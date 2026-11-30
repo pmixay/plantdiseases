@@ -1,7 +1,8 @@
 """AI pre-moderation of community reports.
 
 When a member reports a forum post or answer, the report goes into the human
-moderation queue as always. With ``MODERATION_AI_ENABLED`` the reported
+moderation queue as always. While the chat backend is configured
+(``LLM_BASE_URL``; ``MODERATION_AI_ENABLED`` is on by default) the reported
 target is also queued for an AI first look: a background worker sends the
 reported content (title and text, up to ``MODERATION_AI_MAX_IMAGES`` of its
 photos) and the selected report categories with their counts to the chat
@@ -75,9 +76,17 @@ logger = logging.getLogger(__name__)
 
 # ── configuration (config.json > env > default; read once at import) ──
 
-ENABLED = get_bool("MODERATION_AI_ENABLED", False)
-DEFAULT_MODEL = "gpt-6.1-terra"
-MODEL = get_str("MODERATION_AI_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
+# On by default: it runs wherever the chat backend is configured (LLM_BASE_URL,
+# the same codex-lb connection the AI Doctor uses) and stays off without one.
+ENABLED = get_bool("MODERATION_AI_ENABLED", True)
+# Blank (the default) uses the app's own LLM_MODEL, the id the configured
+# backend is known to serve; set it only to judge reports on another model.
+MODEL = get_str("MODERATION_AI_MODEL", "").strip()
+
+
+def current_model() -> str:
+    """The model id reports are judged with (read at call time)."""
+    return MODEL or ai_services.LLM_MODEL
 DISMISS_CONFIDENCE = get_float("MODERATION_AI_DISMISS_CONFIDENCE", 0.9)
 MAX_REPORTS_FOR_AUTODISMISS = get_int("MODERATION_AI_MAX_REPORTS_FOR_AUTODISMISS", 4)
 MAX_IMAGES = max(0, get_int("MODERATION_AI_MAX_IMAGES", 4))
@@ -330,7 +339,7 @@ def judge(case: Case) -> Verdict:
         reply = ai_services.call_llm_vision(
             system_prompt(),
             build_parts(case, images),
-            model=MODEL,
+            model=current_model(),
             total_timeout=TIMEOUT,
             max_tokens=MAX_TOKENS,
         )
@@ -552,7 +561,7 @@ def _set_state(
         "UPDATE forum_reports SET ai_state = ?, ai_model = ?, ai_judged_at = ?, "
         "ai_next_at = NULL WHERE post_id = ? AND answer_id = ? AND state = 'pending'"
         + (" AND ai_state = 'pending'" if only_pending_ai else ""),
-        (state, MODEL, now, post_internal, answer_internal),
+        (state, current_model(), now, post_internal, answer_internal),
     )
 
 
@@ -668,7 +677,7 @@ def _apply(case: Case, verdict: Verdict, now: int) -> str:
                     "UPDATE forum_reports SET ai_state = 'error', ai_model = ?, "
                     "ai_judged_at = ?, ai_attempts = ?, ai_next_at = NULL "
                     "WHERE post_id = ? AND answer_id = ? AND state = 'pending'",
-                    (MODEL, now, attempts, *key),
+                    (current_model(), now, attempts, *key),
                 )
             else:
                 conn.execute(
@@ -683,7 +692,7 @@ def _apply(case: Case, verdict: Verdict, now: int) -> str:
             "ai_next_at = NULL WHERE post_id = ? AND answer_id = ? AND state = 'pending'",
             (
                 verdict.state, verdict.reason_code, verdict.confidence, verdict.summary,
-                MODEL, now, 1 if verdict.used_images else 0, *key,
+                current_model(), now, 1 if verdict.used_images else 0, *key,
             ),
         )
         if may_auto_dismiss(conn, case, verdict):
@@ -777,7 +786,7 @@ def status(task_state: str, now: float | None = None) -> tuple[str, str, dict[st
         last_run = _last_run_at
     details: dict[str, Any] = {
         "enabled": bool(ENABLED),
-        "model": MODEL,
+        "model": current_model(),
         "worker": task_state,
         "pending": _pending_targets,
         "judged_today": usage["judgments"],
@@ -790,7 +799,7 @@ def status(task_state: str, now: float | None = None) -> tuple[str, str, dict[st
     if not ENABLED:
         return "disabled", "AI report pre-moderation is off, reports go to moderators.", details
     if not ai_services.llm_configured():
-        return "degraded", "Enabled, but no LLM backend is set: reports go to moderators.", details
+        return "disabled", "No LLM backend is set (llm_base_url): reports go to moderators.", details
     if task_state != "running":
         return "degraded", "The pre-moderation worker is not running.", details
     if usage["judgments"] >= DAILY_CAP:
@@ -798,7 +807,7 @@ def status(task_state: str, now: float | None = None) -> tuple[str, str, dict[st
     errors = recent.count("error")
     if errors:
         return "degraded", f"{errors} recent judgment(s) failed and went to moderators.", details
-    return "up", f"Judging new reports with {MODEL}.", details
+    return "up", f"Judging new reports with {current_model()}.", details
 
 
 community_forum.report_hooks.append(_on_report_filed)

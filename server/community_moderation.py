@@ -275,8 +275,10 @@ def moderate_post(
     timestamp = _now(now)
     if action not in POST_ACTIONS:
         raise ForumError("invalid_action")
-    reason = _reason(reason_code) if action in {"remove", "move"} else (
-        _reason(reason_code) if reason_code else None
+    # Only a removal needs a reason; for the other actions it is optional and a
+    # blank one counts as absent.
+    reason = _reason(reason_code) if action == "remove" else (
+        _reason(reason_code) if (reason_code or "").strip() else None
     )
     with _tx() as conn:
         internal, author, state, locked, pinned, current_space = _post_row(conn, post_id)

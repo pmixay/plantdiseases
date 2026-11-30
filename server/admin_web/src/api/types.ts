@@ -258,21 +258,21 @@ export interface TrainingReply {
   receipts: { pending: number; available: number; no_sample: number; updated: number; consumed: number };
 }
 
-export type LimitState = "ok" | "warning" | "exhausted" | "unknown" | "disabled";
+export type LimitState = "ok" | "warning" | "exhausted" | "down" | "unknown" | "disabled";
 
 export interface LimitItem {
   key: string;
   service: string;
   name: string;
-  kind: "budget" | "quota" | "rate" | "cap" | "concurrency" | string;
-  window: "day" | "second" | "request" | "concurrent" | "session" | string;
+  kind: "budget" | "quota" | "rate" | "cap" | "concurrency" | "status" | string;
+  window: "day" | "second" | "request" | "concurrent" | "session" | "now" | "5h" | "week" | string;
   limit: number | null;
   used: number | null;
   remaining: number | null;
   unit: string;
   resets_at: number | null;
   state: LimitState;
-  source: "config" | "live" | "account_service" | "upstream_headers" | string;
+  source: "config" | "live" | "account_service" | "upstream_headers" | "gateway" | string;
   updated_at: number | null;
   details: Record<string, Detail>;
 }
