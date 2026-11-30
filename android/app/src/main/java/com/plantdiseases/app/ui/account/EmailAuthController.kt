@@ -34,6 +34,13 @@ internal class EmailAuthController(
     private var addEmailReauthToken: String? = null,
     private val onMessage: (Int) -> Unit,
     private val onFinished: (completed: Boolean, authenticated: Boolean) -> Unit,
+    /**
+     * Adding an email needs a fresh confirmation from a method the account
+     * already has. When there is no token yet, the form asks the host for one
+     * at the moment the user presses the button, then continues by itself
+     * through [onReauthResult].
+     */
+    private val onReauthNeeded: (() -> Unit)? = null,
 ) {
     enum class Step {
         SIGN_IN,
@@ -498,11 +505,20 @@ internal class EmailAuthController(
         }
         val token = addEmailReauthToken
         if (token.isNullOrBlank()) {
-            showBannerError(R.string.email_auth_error_reauth_expired)
+            val askForConfirmation = onReauthNeeded
+            if (askForConfirmation == null) {
+                showBannerError(R.string.email_auth_error_reauth_expired)
+            } else {
+                askForConfirmation()
+            }
             return
         }
         runRequest(EmailAuthFlowAction.ADD_EMAIL) {
-            val response = authRepository.addEmail(email, password, token).getOrThrow()
+            // A confirmation is good for one attempt: whatever the outcome, the
+            // next press asks for a fresh one.
+            val response = authRepository.addEmail(email, password, token)
+                .also { addEmailReauthToken = null }
+                .getOrThrow()
             addEmailReauthToken = null
             pendingEmail = email
             codeExpiresMinutes = expiresInMinutes(response.expiresIn)
@@ -510,6 +526,17 @@ internal class EmailAuthController(
             binding.etCode.text?.clear()
             showStep(Step.VERIFY_CODE)
         }
+    }
+
+    /** The host's answer to [onReauthNeeded]: a fresh token, or null when it was cancelled. */
+    fun onReauthResult(token: String?) {
+        if (currentStep != Step.ADD_EMAIL) return
+        if (token.isNullOrBlank()) {
+            showBannerError(R.string.email_auth_error_reauth_cancelled)
+            return
+        }
+        addEmailReauthToken = token
+        submitAddEmail()
     }
 
     private fun runRequest(

@@ -57,7 +57,7 @@
     <string name="email_auth_reset_request_again">Request a new code</string>
     <string name="email_auth_reset_done">Password updated. Sign in with your new password.</string>
     <string name="email_auth_add_title">Add email</string>
-    <string name="email_auth_add_subtitle">Add an email address and password as another way to sign in to this account.</string>
+    <string name="email_auth_add_subtitle">Add an email address and password as another way to sign in to this account. When you continue, you confirm it's you with the method you signed in with.</string>
     <string name="email_auth_add_done">Email sign-in added to your account.</string>
     <string name="email_auth_error_invalid_code">That code did not work. Check the 6 digits or request a new code.</string>
     <string name="email_auth_error_code_expired">That code has expired. Start again to get a new code.</string>
@@ -65,6 +65,7 @@
     <string name="email_auth_error_already_registered">This email is already registered. Sign in with it, or reset the password if you forgot it.</string>
     <string name="email_auth_error_unavailable">Email sign-in is temporarily unavailable. Try again later.</string>
     <string name="email_auth_error_deletion_pending">This account is scheduled for deletion and cannot sign in.</string>
+    <string name="email_auth_error_reauth_cancelled">Not confirmed. Press the button again when you are ready.</string>
     <string name="email_auth_error_reauth_expired">Confirmation expired. Start adding your email again.</string>
     <string name="account_finish_profile">Choose a nickname</string>
     <string name="account_finish_profile_body">A public nickname is required before the account is created. You can cancel and return to Guest.</string>

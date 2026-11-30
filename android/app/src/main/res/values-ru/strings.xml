@@ -57,7 +57,7 @@
     <string name="email_auth_reset_request_again">Запросить новый код</string>
     <string name="email_auth_reset_done">Пароль обновлён. Войдите с новым паролем.</string>
     <string name="email_auth_add_title">Добавить почту</string>
-    <string name="email_auth_add_subtitle">Добавьте почту и пароль как дополнительный способ входа в этот аккаунт.</string>
+    <string name="email_auth_add_subtitle">Добавьте почту и пароль как дополнительный способ входа в этот аккаунт. Когда вы продолжите, нужно будет подтвердить, что это вы, тем способом, которым вы вошли.</string>
     <string name="email_auth_add_done">Вход по почте добавлен к аккаунту.</string>
     <string name="email_auth_error_invalid_code">Код не подошёл. Проверьте 6 цифр или запросите новый код.</string>
     <string name="email_auth_error_code_expired">Срок действия кода истёк. Начните заново, чтобы получить новый код.</string>
@@ -65,6 +65,7 @@
     <string name="email_auth_error_already_registered">Эта почта уже зарегистрирована. Войдите с ней или сбросьте пароль, если забыли его.</string>
     <string name="email_auth_error_unavailable">Вход по почте временно недоступен. Попробуйте позже.</string>
     <string name="email_auth_error_deletion_pending">Этот аккаунт поставлен на удаление, вход недоступен.</string>
+    <string name="email_auth_error_reauth_cancelled">Подтверждение не получено. Нажмите кнопку ещё раз, когда будете готовы.</string>
     <string name="email_auth_error_reauth_expired">Подтверждение истекло. Начните добавление почты заново.</string>
     <string name="account_finish_profile">Выберите псевдоним</string>
     <string name="account_finish_profile_body">Публичный псевдоним нужен до создания аккаунта. Можно отменить и остаться гостем.</string>
