@@ -95,6 +95,7 @@ try:
         routes_admin_insights,
         routes_admin_ops,
         routes_admin_panel,
+        routes_admin_subscriptions,
         routes_admin_usage,
         routes_assistant,
         routes_community,
@@ -149,6 +150,7 @@ except ImportError:
     import routes_admin_insights
     import routes_admin_ops
     import routes_admin_panel
+    import routes_admin_subscriptions
     import routes_admin_usage
     import routes_assistant
     import routes_community
@@ -2372,6 +2374,7 @@ for _routes in (
     routes_legacy_app,
     routes_admin_ops,
     routes_admin_insights,
+    routes_admin_subscriptions,
     routes_admin_usage,
 ):
     _registered = len(api_router.routes)

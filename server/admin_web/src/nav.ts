@@ -1,6 +1,7 @@
 import {
   Activity,
   Bug,
+  CreditCard,
   Database,
   Gauge,
   Globe,
@@ -28,6 +29,7 @@ export type PageKey =
   | "errors"
   | "limits"
   | "training"
+  | "subscriptions"
   | "queues"
   | "member"
   | "audit"
@@ -66,6 +68,7 @@ export const NAV: NavGroup[] = [
       { key: "errors", label: "Errors", icon: Bug, allowed: admin },
       { key: "limits", label: "Limits", icon: Gauge, allowed: admin },
       { key: "training", label: "Training data", icon: Database, allowed: admin },
+      { key: "subscriptions", label: "Subscriptions", icon: CreditCard, allowed: admin },
     ],
   },
   {

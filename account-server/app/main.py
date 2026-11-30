@@ -30,6 +30,7 @@ from app.services.accounts import AccountService
 from app.services.community_roles import CommunityRoleService
 from app.services.entitlements import EntitlementService, QuotaPolicy
 from app.services.ops_summary import OpsSummaryService
+from app.services.plan_grants import PlanGrantService
 from app.services.vendor_budgets import PlantNetBudgetPolicy, VendorBudgetService
 
 logger = logging.getLogger("plantdiseases.account")
@@ -46,6 +47,7 @@ def create_app(
     vendor_budget_service: VendorBudgetService | None = None,
     community_role_service: CommunityRoleService | None = None,
     ops_summary_service: OpsSummaryService | None = None,
+    plan_grant_service: PlanGrantService | None = None,
 ) -> FastAPI:
     config = settings or Settings.from_env()
     internal_service_token = load_internal_service_token(config)
@@ -100,6 +102,16 @@ def create_app(
     ):
         domain_community_role_service = CommunityRoleService(
             repository=AccountRepository(database_handle.session_factory),
+        )
+
+    # Plans an admin grants by hand; quotas read them through the entitlements.
+    domain_plan_grant_service = plan_grant_service
+    if domain_plan_grant_service is None and hasattr(
+        database_handle, "session_factory"
+    ):
+        domain_plan_grant_service = PlanGrantService(
+            repository=AccountRepository(database_handle.session_factory),
+            entitlements=domain_entitlement_service,
         )
 
     # Read-only aggregates for the staff panel, behind the service token.
@@ -196,6 +208,7 @@ def create_app(
     application.state.vendor_budget_service = domain_vendor_budget_service
     application.state.community_role_service = domain_community_role_service
     application.state.ops_summary_service = domain_ops_summary_service
+    application.state.plan_grant_service = domain_plan_grant_service
     application.state.internal_service_token = internal_service_token
 
     if config.cors_origins:

@@ -28,7 +28,7 @@ PRODUCTION_COMPOSE = (
     REPOSITORY_ROOT / "deploy" / "production-vds" / "compose.production.yml"
 )
 
-ACCOUNT_SCHEMA_HEAD = "0014_plus_plan"
+ACCOUNT_SCHEMA_HEAD = "0015_plan_grants"
 ACCOUNT_TABLES = {
     "account_consents",
     "account_deletion_jobs",
@@ -46,6 +46,7 @@ ACCOUNT_TABLES = {
     "password_credentials",
     "pending_password_credentials",
     "pending_signups",
+    "plan_grants",
     "push_devices",
     "reauth_challenges",
     "refresh_tokens",

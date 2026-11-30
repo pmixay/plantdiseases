@@ -994,6 +994,47 @@ class CommunityReward(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class PlanGrant(Base):
+    """A Plus or Pro plan an admin gave an account by hand, for a set time.
+
+    Kept apart from ``subscriptions`` on purpose: that table mirrors RuStore
+    purchases and is rewritten by verification, callbacks and the reconcile
+    job, none of which ever reads this one. At most one row per account has
+    ``revoked_at`` unset; a new grant for the same account closes the old row
+    first, so the table doubles as the grant history. A grant counts while
+    ``granted_at <= now < expires_at`` and it is not revoked; expiry needs no
+    job. ``note`` is the admin's reason, staff-only.
+    """
+
+    __tablename__ = "plan_grants"
+    __table_args__ = (
+        CheckConstraint("plan IN ('plus', 'pro')", name="plan_allowed"),
+        CheckConstraint("granted_at < expires_at", name="expiry_order"),
+        CheckConstraint("length(note) BETWEEN 1 AND 500", name="note_length"),
+        CheckConstraint(
+            "revoke_note IS NULL OR length(revoke_note) BETWEEN 1 AND 500",
+            name="revoke_note_length",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False
+    )
+    plan: Mapped[str] = mapped_column(String(8), nullable=False)
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    note: Mapped[str] = mapped_column(String(500), nullable=False)
+    granted_by_account_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("accounts.id", ondelete="SET NULL")
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_by_account_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("accounts.id", ondelete="SET NULL")
+    )
+    revoke_note: Mapped[str | None] = mapped_column(String(500))
+
+
 class AccountSecurityEvent(Base):
     __tablename__ = "account_security_events"
     __table_args__ = (
@@ -1022,6 +1063,8 @@ class AccountSecurityEvent(Base):
 
 Index("ix_identity_account_id", AccountIdentity.account_id)
 Index("ix_community_roles_account", CommunityRole.account_id, CommunityRole.revoked_at)
+Index("ix_plan_grants_account", PlanGrant.account_id, PlanGrant.revoked_at)
+Index("ix_plan_grants_expires_at", PlanGrant.expires_at)
 Index("ix_sessions_absolute_expires_at", Session.absolute_expires_at)
 Index("ix_deletion_jobs_state_next_attempt", AccountDeletionJob.state, AccountDeletionJob.next_attempt_at)
 Index("ix_nickname_jobs_state_next_attempt", AccountNicknameJob.state, AccountNicknameJob.next_attempt_at)

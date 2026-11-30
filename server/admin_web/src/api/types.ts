@@ -291,6 +291,74 @@ export interface SubscriptionsReply {
   new_by_day: { day: string; n: number }[];
 }
 
+// ── staff plan grants (/api/admin/subscriptions/...) ────────────────────
+// Plus or Pro an admin gives a member by hand, apart from store purchases.
+
+export type Plan = "free" | "plus" | "pro";
+export type GrantPlan = "plus" | "pro";
+export type PlanSource = "free" | "rustore" | "staff_grant";
+
+export interface PlanGrant {
+  plan: GrantPlan;
+  granted_at: string;
+  expires_at: string;
+  note: string;
+  granted_by: AuthorRef | null;
+  revoked_at: string | null;
+  revoked_by: AuthorRef | null;
+  revoke_note: string | null;
+  active: boolean;
+}
+
+export interface PlanGrantItem extends AuthorRef {
+  plan: GrantPlan;
+  granted_at: string;
+  expires_at: string;
+  note: string;
+  granted_by: AuthorRef | null;
+}
+
+export interface PlanGrantsReply {
+  available: boolean;
+  reason: string | null;
+  items: PlanGrantItem[];
+}
+
+export interface PlanMemberReply {
+  available: boolean;
+  reason: string | null;
+  member?: AuthorRef;
+  plan?: Plan;
+  source?: PlanSource;
+  valid_until?: string | null;
+  purchase?: { plan: Plan; status: string; valid_until: string | null };
+  grant?: PlanGrant | null;
+  history?: PlanGrant[];
+}
+
+/** A member by author token or by nickname: exactly one is set. */
+export interface PlanTarget {
+  author_token?: string;
+  nickname?: string;
+}
+
+export interface PlanGrantBody extends PlanTarget {
+  plan: GrantPlan;
+  days?: number;
+  expires_at?: string;
+  note: string;
+}
+
+export interface PlanRevokeBody extends PlanTarget {
+  note: string;
+}
+
+export interface PlanChangeReply {
+  available: boolean;
+  ok: boolean;
+  reason?: string | null;
+}
+
 // ── usage metrics (docs/USAGE_METRICS.md section 6) ─────────────────────
 // Every list is oldest day first and zero-filled. Geo and the per-country
 // disease cells withhold counts under 5: the value is null and `hidden` is true.

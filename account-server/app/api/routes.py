@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr
 
 from app.api.errors import AccountAPIError
 from app.api.schemas import (
@@ -37,6 +37,7 @@ from app.services.accounts import AccountService, CurrentAccount
 from app.services.community_roles import CommunityRoleError, CommunityRoleService
 from app.services.entitlements import EntitlementService
 from app.services.ops_summary import OpsSummaryService, OpsSummaryUnavailable
+from app.services.plan_grants import MAX_GRANT_DAYS, NOTE_MAX, PlanGrantError, PlanGrantService
 from app.services.vendor_budgets import VendorBudgetService, VendorBudgetUnavailable
 
 router = APIRouter(
@@ -216,6 +217,26 @@ class InternalCommunityListRequest(StrictRequest):
     pass
 
 
+class InternalPlanGrantTarget(StrictRequest):
+    """A member by community actor id or by nickname: exactly one of them."""
+
+    actor_id: uuid.UUID | None = None
+    nickname: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class InternalPlanGrantChange(InternalPlanGrantTarget):
+    plan: Literal["plus", "pro"]
+    days: int | None = Field(default=None, ge=1, le=MAX_GRANT_DAYS)
+    expires_at: AwareDatetime | None = None
+    note: str = Field(min_length=1, max_length=NOTE_MAX)
+    by_actor_id: uuid.UUID
+
+
+class InternalPlanGrantRevoke(InternalPlanGrantTarget):
+    note: str = Field(min_length=1, max_length=NOTE_MAX)
+    by_actor_id: uuid.UUID
+
+
 class CommunityRewardResponse(BaseModel):
     achievement_count: int
     discount_percent: int
@@ -256,6 +277,20 @@ def _community_roles(request: Request) -> CommunityRoleService:
     if service is None:
         raise AccountAPIError("service_unavailable", status_code=503)
     return service
+
+
+def _plan_grants(request: Request) -> PlanGrantService:
+    service = getattr(request.app.state, "plan_grant_service", None)
+    if service is None:
+        raise AccountAPIError("service_unavailable", status_code=503)
+    return service
+
+
+def _grant_call(operation):
+    try:
+        return operation()
+    except PlanGrantError as exc:
+        raise AccountAPIError(exc.code, status_code=exc.status_code) from None
 
 
 def _role_call(operation):
@@ -1045,5 +1080,67 @@ def set_internal_community_reward(
     return _role_call(
         lambda: service.set_reward(
             actor_id=body.actor_id, achievement_count=body.achievement_count
+        )
+    )
+
+
+# ── staff plan grants (admin panel) ─────────────────────────────────────
+# Plus or Pro given by an admin for a set time, apart from RuStore purchases.
+# The app API forwards the admin's actor id; the service checks the role.
+
+
+@router.post("/v1/internal/plan-grants/lookup", include_in_schema=False)
+def lookup_internal_plan_grant(
+    body: InternalPlanGrantTarget,
+    request: Request,
+    service: Annotated[PlanGrantService, Depends(_plan_grants)],
+) -> dict:
+    _require_internal_service(request)
+    return _grant_call(lambda: service.lookup(actor_id=body.actor_id, nickname=body.nickname))
+
+
+@router.post("/v1/internal/plan-grants/list", include_in_schema=False)
+def list_internal_plan_grants(
+    body: InternalCommunityListRequest,
+    request: Request,
+    service: Annotated[PlanGrantService, Depends(_plan_grants)],
+) -> dict:
+    _require_internal_service(request)
+    return {"items": service.active_grants()}
+
+
+@router.post("/v1/internal/plan-grants/grant", include_in_schema=False)
+def grant_internal_plan(
+    body: InternalPlanGrantChange,
+    request: Request,
+    service: Annotated[PlanGrantService, Depends(_plan_grants)],
+) -> dict:
+    _require_internal_service(request)
+    return _grant_call(
+        lambda: service.grant(
+            actor_id=body.actor_id,
+            nickname=body.nickname,
+            plan=body.plan,
+            days=body.days,
+            expires_at=body.expires_at,
+            note=body.note,
+            granted_by_actor_id=body.by_actor_id,
+        )
+    )
+
+
+@router.post("/v1/internal/plan-grants/revoke", include_in_schema=False)
+def revoke_internal_plan(
+    body: InternalPlanGrantRevoke,
+    request: Request,
+    service: Annotated[PlanGrantService, Depends(_plan_grants)],
+) -> dict:
+    _require_internal_service(request)
+    return _grant_call(
+        lambda: service.revoke(
+            actor_id=body.actor_id,
+            nickname=body.nickname,
+            note=body.note,
+            revoked_by_actor_id=body.by_actor_id,
         )
     )

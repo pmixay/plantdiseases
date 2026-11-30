@@ -231,9 +231,10 @@ UNION ALL SELECT 'community_roles=' || count(*) FROM community_roles
 UNION ALL SELECT 'community_rewards=' || count(*) FROM community_rewards
 UNION ALL SELECT 'email_codes=' || count(*) FROM email_codes
 UNION ALL SELECT 'email_send_events=' || count(*) FROM email_send_events
+UNION ALL SELECT 'plan_grants=' || count(*) FROM plan_grants
 ORDER BY 1;"
 
-expected_schema_revision=0014_plus_plan
+expected_schema_revision=0015_plan_grants
 source_revision=$(compose exec -T beta-postgres psql \
     -X -A -t -v ON_ERROR_STOP=1 -U beta_account_backup -d plantdisease_beta \
     -c "SELECT version_num FROM alembic_version;")
@@ -266,6 +267,7 @@ feature_usage_receipts
 password_credentials
 pending_password_credentials
 pending_signups
+plan_grants
 push_devices
 reauth_challenges
 refresh_tokens

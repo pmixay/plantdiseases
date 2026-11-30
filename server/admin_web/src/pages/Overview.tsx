@@ -210,6 +210,8 @@ function Tiles({ usage, scans, diseases, geo, subs, days, open }: TileProps) {
                     : undefined
         }
         spark={sub?.available && sub.total > 0 && sub.new_by_day.length > 1 ? sub.new_by_day.map((item) => item.n) : undefined}
+        onOpen={open("subscriptions")}
+        openLabel="Open Subscriptions"
       />
     </div>
   );

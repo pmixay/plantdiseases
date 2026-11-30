@@ -699,6 +699,31 @@ def record_role_change(
         )
 
 
+def record_plan_change(
+    *,
+    admin_actor_id: str,
+    actor_id: str,
+    summary: str,
+    granted: bool,
+    now: int | None = None,
+) -> None:
+    """Audit a Plus or Pro plan an admin granted, changed or revoked in the panel.
+
+    ``summary`` is the plan, the end date and the admin's note in one line.
+    """
+    init_db()
+    with _tx() as conn:
+        _log(
+            conn,
+            moderator=admin_actor_id,
+            action="grant_plan" if granted else "revoke_plan",
+            target_type="plan",
+            target_actor=actor_id,
+            note=_note(summary),
+            now=_now(now),
+        )
+
+
 # ── sanctions ───────────────────────────────────────────────────────────
 
 

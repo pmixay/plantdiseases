@@ -7,6 +7,12 @@ import type {
   ErrorReportsReply,
   ErrorSummary,
   LimitsReply,
+  PlanChangeReply,
+  PlanGrantBody,
+  PlanGrantsReply,
+  PlanMemberReply,
+  PlanRevokeBody,
+  PlanTarget,
   StatusReply,
   SubscriptionsReply,
   TrainingReply,
@@ -45,3 +51,22 @@ export const training = (days: number) => api<TrainingReply>("/admin/training", 
 export const limits = () => api<LimitsReply>("/admin/limits");
 
 export const subscriptions = () => api<SubscriptionsReply>("/admin/subscriptions");
+
+export const planGrants = () => api<PlanGrantsReply>("/admin/subscriptions/grants");
+
+export const planMember = (target: PlanTarget) =>
+  api<PlanMemberReply>("/admin/subscriptions/member", {
+    query: { author_token: target.author_token, nickname: target.nickname },
+  });
+
+// A write the server could not pass on (no account service) answers 200 with
+// ok false: report it as a refusal, not as done.
+async function planChange(path: string, body: PlanGrantBody | PlanRevokeBody): Promise<PlanChangeReply> {
+  const reply = await api<PlanChangeReply>(path, { method: "POST", body });
+  if (!reply.ok) throw new Error("the account service is not set up on this server");
+  return reply;
+}
+
+export const grantPlan = (body: PlanGrantBody) => planChange("/admin/subscriptions/grant", body);
+
+export const revokePlan = (body: PlanRevokeBody) => planChange("/admin/subscriptions/revoke", body);

@@ -31,6 +31,7 @@ EXPECTED_TABLES = {
     "vendor_budget_receipts",
     "community_roles",
     "community_rewards",
+    "plan_grants",
 }
 
 FORBIDDEN_COLUMN_NAMES = {

@@ -31,6 +31,7 @@ import { QueuesPage } from "./pages/Queues";
 import { RolesPage } from "./pages/Roles";
 import { ScansPage } from "./pages/Scans";
 import { StatusPage } from "./pages/Status";
+import { SubscriptionsPage } from "./pages/Subscriptions";
 import { TrainingPage } from "./pages/Training";
 import { UsagePage } from "./pages/Usage";
 import { Brand } from "./ui/brand";
@@ -231,6 +232,9 @@ function Shell({ roles, themeButton, onSignOut }: { roles: StaffRole[]; themeBut
       break;
     case "training":
       content = <TrainingPage />;
+      break;
+    case "subscriptions":
+      content = <SubscriptionsPage />;
       break;
     case "queues":
       content = postId ? (

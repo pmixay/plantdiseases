@@ -36,6 +36,7 @@ from app.db.models import (
 )
 from app.db.repository import AccountRepository
 from app.services.accounts import CurrentAccount
+from app.services.plan_grants import PLAN_RANK, active_plan_grant, stronger_plan
 
 logger = logging.getLogger("plantdiseases.account.billing")
 
@@ -237,35 +238,52 @@ class EntitlementService:
                 now=now,
             )
 
+    @staticmethod
+    def _account_subscriptions(transaction, account_id: uuid.UUID) -> list[Subscription]:
+        customer = transaction.scalar(
+            select(BillingCustomer).where(BillingCustomer.account_id == account_id)
+        )
+        if customer is None:
+            return []
+        return list(
+            transaction.scalars(
+                select(Subscription).where(Subscription.billing_customer_id == customer.id)
+            )
+        )
+
     def plan_for(self, account_id: uuid.UUID) -> str:
         """The plan an account holds right now: ``free``, ``plus`` or ``pro``.
 
-        Read-only and cheap, for callers that only rank by plan (the app API's
-        Community boost). Any failure reads as ``free``: a ranking hint must
-        never break a sign-in check.
+        The stronger of the RuStore purchases and a staff grant. Read-only and
+        cheap, for callers that only rank by plan (the app API's Community
+        boost). Any failure reads as ``free``: a ranking hint must never break
+        a sign-in check.
         """
 
         try:
             now = self.clock()
             with self.repository.transaction() as transaction:
-                customer = transaction.scalar(
-                    select(BillingCustomer).where(
-                        BillingCustomer.account_id == account_id
-                    )
+                subscriptions = self._account_subscriptions(transaction, account_id)
+                grant = active_plan_grant(transaction, account_id, now=now)
+                return stronger_plan(
+                    self._access(subscriptions, now=now)[0],
+                    grant.plan if grant is not None else None,
                 )
-                if customer is None:
-                    return "free"
-                subscriptions = list(
-                    transaction.scalars(
-                        select(Subscription).where(
-                            Subscription.billing_customer_id == customer.id
-                        )
-                    )
-                )
-                return self._access(subscriptions, now=now)[0]
         except Exception:  # noqa: BLE001 - a hint, never a failure
             logger.warning("Plan lookup failed; treating the account as free")
             return "free"
+
+    def paid_access(self, account_id: uuid.UUID) -> tuple[str, str, datetime | None]:
+        """Plan, status and expiry from RuStore purchases alone (no staff grant).
+
+        For the staff panel, which shows where a member's plan comes from.
+        """
+
+        now = self.clock()
+        with self.repository.transaction() as transaction:
+            subscriptions = self._account_subscriptions(transaction, account_id)
+            plan, status, selected = self._access(subscriptions, now=now)
+            return plan, status, (_as_utc(selected.expires_at) if selected is not None else None)
 
     def verify_purchase(
         self,
@@ -375,6 +393,9 @@ class EntitlementService:
                 else []
             )
             plan, _status, _selected = self._access(subscriptions, now=now)
+            # A staff grant counts like a purchase; the stronger plan decides.
+            grant = active_plan_grant(transaction, account.id, now=now)
+            plan = stronger_plan(plan, grant.plan if grant is not None else None)
             daily_limit = self.quota_policy.limits_for(plan)[feature]
             usage = transaction.scalar(
                 select(FeatureUsage).where(
@@ -1683,6 +1704,16 @@ class EntitlementService:
         now: datetime,
     ) -> dict:
         plan, status_value, selected = self._access(subscriptions, now=now)
+        valid_until = _as_utc(selected.expires_at) if selected is not None else None
+        auto_renewing = selected.auto_renewing if selected is not None else False
+        grant = active_plan_grant(transaction, account.id, now=now)
+        if grant is not None and PLAN_RANK[grant.plan] > PLAN_RANK[plan]:
+            # A staff grant above the purchased plan: active until it ends,
+            # never renewing. An equal or weaker grant leaves the purchase shown.
+            plan = grant.plan
+            status_value = "active"
+            valid_until = _as_utc(grant.expires_at)
+            auto_renewing = False
         usage_date = now.date()
         usage_by_feature = {
             row.feature: row.used
@@ -1698,10 +1729,8 @@ class EntitlementService:
         return {
             "plan": plan,
             "status": status_value,
-            "valid_until": (
-                _as_utc(selected.expires_at) if selected is not None else None
-            ),
-            "auto_renewing": selected.auto_renewing if selected is not None else False,
+            "valid_until": valid_until,
+            "auto_renewing": auto_renewing,
             "billing_available": self.billing_available,
             "billing_external_id": customer.external_account_id,
             "products": list(self.allowed_products) if self.billing_available else [],

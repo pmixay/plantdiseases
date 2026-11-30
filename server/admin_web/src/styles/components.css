@@ -182,6 +182,14 @@ textarea.input {
   width: 150px;
 }
 
+.input-days {
+  width: 110px;
+}
+
+.input-date {
+  width: 170px;
+}
+
 .field {
   display: inline-flex;
   flex-direction: column;

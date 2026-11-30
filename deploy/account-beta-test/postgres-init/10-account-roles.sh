@@ -123,7 +123,8 @@ WITH runtime_tables(tablename) AS (
         ('community_roles'),
         ('community_rewards'),
         ('email_codes'),
-        ('email_send_events')
+        ('email_send_events'),
+        ('plan_grants')
 )
 SELECT format(
     'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE %I.%I TO beta_account_runtime',
