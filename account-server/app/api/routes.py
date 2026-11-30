@@ -882,11 +882,14 @@ def verify_internal_access(request: Request) -> dict:
     if separator != " " or scheme.lower() != "bearer" or not token or len(token) > 8192:
         raise AccountAPIError("auth_required", status_code=401)
     current = _service(request).authenticate(token)
+    entitlements = getattr(request.app.state, "entitlement_service", None)
     return {
         "session_id": str(current.session_id),
         "actor_id": str(current.community_actor_id),
         "nickname": current.nickname,
         "authorization_version": current.authorization_version,
+        # Lets the app API rank Plus and Pro questions higher in Community.
+        "plan": entitlements.plan_for(current.account_id) if entitlements else "free",
     }
 
 

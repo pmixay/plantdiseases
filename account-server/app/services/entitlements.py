@@ -237,6 +237,36 @@ class EntitlementService:
                 now=now,
             )
 
+    def plan_for(self, account_id: uuid.UUID) -> str:
+        """The plan an account holds right now: ``free``, ``plus`` or ``pro``.
+
+        Read-only and cheap, for callers that only rank by plan (the app API's
+        Community boost). Any failure reads as ``free``: a ranking hint must
+        never break a sign-in check.
+        """
+
+        try:
+            now = self.clock()
+            with self.repository.transaction() as transaction:
+                customer = transaction.scalar(
+                    select(BillingCustomer).where(
+                        BillingCustomer.account_id == account_id
+                    )
+                )
+                if customer is None:
+                    return "free"
+                subscriptions = list(
+                    transaction.scalars(
+                        select(Subscription).where(
+                            Subscription.billing_customer_id == customer.id
+                        )
+                    )
+                )
+                return self._access(subscriptions, now=now)[0]
+        except Exception:  # noqa: BLE001 - a hint, never a failure
+            logger.warning("Plan lookup failed; treating the account as free")
+            return "free"
+
     def verify_purchase(
         self,
         current: CurrentAccount,

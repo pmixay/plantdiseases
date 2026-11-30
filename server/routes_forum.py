@@ -374,6 +374,7 @@ def register(router: APIRouter, m) -> None:
             parent_post_id=payload.parent_post_id,
             training_consent=payload.training_consent,
             locale=payload.locale,
+            plan=getattr(principal, "plan", None),
         )
         return JSONResponse(content=result, status_code=201, headers=_NO_STORE)
 

@@ -125,6 +125,28 @@ def test_valid_token_is_verified_locally_then_confirmed_live(monkeypatch):
     ]
 
 
+def _authenticate_with(monkeypatch, **extra):
+    token, jwks, introspection, _public = _fixture_token()
+    introspection.update(extra)
+
+    def urlopen(request, timeout):
+        return _Response(jwks if request.full_url.endswith("jwks.json") else introspection)
+
+    monkeypatch.setattr("account_auth._open_no_redirect", urlopen)
+    return _authenticator().authenticate(token)
+
+
+def test_principal_carries_the_plan_from_the_live_check(monkeypatch):
+    assert _authenticate_with(monkeypatch, plan="pro").plan == "pro"
+    assert _authenticate_with(monkeypatch, plan="plus").plan == "plus"
+
+
+def test_missing_or_unknown_plan_reads_as_free(monkeypatch):
+    # An older account service sends no plan; a garbled one must not rank anyone up.
+    assert _authenticate_with(monkeypatch).plan == "free"
+    assert _authenticate_with(monkeypatch, plan="platinum").plan == "free"
+
+
 def test_unknown_kid_gets_exactly_one_bounded_refresh(monkeypatch):
     token, jwks, introspection, _public = _fixture_token(kid="rotated-v2")
     authenticator = _authenticator()

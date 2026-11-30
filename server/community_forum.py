@@ -85,6 +85,10 @@ ANSWER_MEDIA_MAX = 3
 SPECIES_MAX = 80
 MAX_ANSWER_DEPTH = 2  # 0 = top level; replies nest at most three levels.
 NEEDS_HELP_WINDOW_DAYS = 14
+# A Plus or Pro member's question is lifted, never pinned: the Hot boost decays
+# with age like every other term, and the queue only breaks ties after urgency.
+PLAN_PRIORITY = {"plus": 1, "pro": 2}
+PRIORITY_HOT_BOOST = 3.0
 TOP_WINDOW_DAYS = 7
 PAGE_MAX = 50
 OFFSET_MAX = 1_000
@@ -158,6 +162,9 @@ CREATE TABLE IF NOT EXISTS forum_posts (
     species_key        TEXT,
     condition          TEXT,
     urgent             INTEGER NOT NULL DEFAULT 0,
+    -- 0 free, 1 Plus, 2 Pro: the author's plan when the post was written. It
+    -- only lifts a question in the Hot feed and the helpers' queue.
+    priority           INTEGER NOT NULL DEFAULT 0,
     -- SHA-256 of the analysis token; the raw publication capability is never
     -- stored here. One forum post per analysed photo.
     scan_ref           TEXT    UNIQUE,
@@ -406,6 +413,7 @@ def init_db() -> None:
             for table, column, decl in (
                 ("forum_posts", "training_excluded", "INTEGER NOT NULL DEFAULT 0"),
                 ("forum_posts", "accepted_at", "INTEGER"),
+                ("forum_posts", "priority", "INTEGER NOT NULL DEFAULT 0"),
                 ("forum_answers", "verified_by_actor_id", "TEXT"),
                 ("forum_answers", "verified_at", "INTEGER"),
                 *(("forum_reports", column, decl) for column, decl in _REPORT_AI_COLUMNS),
@@ -1317,9 +1325,14 @@ def create_post(
     parent_post_id: str | None = None,
     training_consent: bool = False,
     locale: str | None = None,
+    plan: str | None = None,
     now: int | None = None,
 ) -> dict:
-    """Publish a post and return it as ``get_post`` would."""
+    """Publish a post and return it as ``get_post`` would.
+
+    ``plan`` is the author's plan (``plus`` or ``pro`` raise the post's
+    priority); anything else is a free member.
+    """
     init_db()
     actor = _actor(actor_id)
     timestamp = _now(now)
@@ -1371,8 +1384,8 @@ def create_post(
                 "INSERT INTO forum_posts (public_id, author_actor_id, author_token, nickname, "
                 "kind, space, title, body, species, species_key, condition, urgent, scan_ref, "
                 "ai_disease, ai_confidence, ai_species, parent_post_id, plant_group, "
-                "training_consent, locale, created_at, last_activity_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "training_consent, locale, priority, created_at, last_activity_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     public_id,
                     actor,
@@ -1394,6 +1407,7 @@ def create_post(
                     plant_group,
                     1 if training_consent else 0,
                     _clean_locale(locale),
+                    PLAN_PRIORITY.get((plan or "").strip().lower(), 0),
                     timestamp,
                     timestamp,
                 ),
@@ -2044,7 +2058,7 @@ def feed(
             "AND p.accepted_answer_id IS NULL AND p.locked = 0 AND p.created_at >= ?"
         )
         params.append(timestamp - NEEDS_HELP_WINDOW_DAYS * 86_400)
-        order = "p.urgent DESC, p.created_at ASC, p.id ASC"
+        order = "p.urgent DESC, p.priority DESC, p.created_at ASC, p.id ASC"
     else:
         if tab_value == "solved":
             where.append("p.accepted_answer_id IS NOT NULL")
@@ -2061,7 +2075,8 @@ def feed(
                 "(? IS NOT NULL AND p.pinned = 1) DESC, "
                 "((p.like_count + 2.0 * p.answer_count + 1.0"
                 " + CASE WHEN p.answer_count = 0 AND p.kind IN ('question', 'scan') THEN 3.0 ELSE 0 END"
-                " + CASE WHEN p.urgent = 1 THEN 2.0 ELSE 0 END)"
+                " + CASE WHEN p.urgent = 1 THEN 2.0 ELSE 0 END"
+                f" + CASE WHEN p.kind IN ('question', 'scan') THEN {PRIORITY_HOT_BOOST} * p.priority ELSE 0 END)"
                 " / (((? - p.created_at) / 3600.0 + 2.0) * ((? - p.created_at) / 3600.0 + 2.0))) DESC, "
                 "p.id DESC"
             )

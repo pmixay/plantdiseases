@@ -2449,7 +2449,9 @@ def test_internal_introspection_requires_service_secret_and_live_session(api: Ap
         "actor_id",
         "nickname",
         "authorization_version",
+        "plan",
     }
+    assert verified.json()["plan"] == "free"
     assert tokens["access_token"] not in verified.text
 
     logout = api.client.post(

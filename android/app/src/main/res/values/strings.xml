@@ -1405,6 +1405,8 @@
 <string name="plan_plus_benefit_doctor">30 AI Plant Doctor questions a day</string>
 <string name="plan_plus_benefit_identify">60 species identifications a day</string>
 <string name="plan_plus_benefit_frontier">10 most accurate scans a day</string>
+<string name="plan_plus_benefit_priority">Your questions rank higher in the Community</string>
+<string name="plan_pro_benefit_priority">Your questions rank highest in the Community</string>
 <string name="plan_benefit_future">New features as they arrive</string>
 <string name="plan_pro_title">Pro</string>
 <string name="plan_pro_tagline">For collectors and plants that need real help</string>

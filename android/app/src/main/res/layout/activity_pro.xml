@@ -319,6 +319,16 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="@dimen/space_sm"
                         android:drawablePadding="@dimen/space_sm"
+                        android:text="@string/plan_plus_benefit_priority"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body_sm"
+                        app:drawableStartCompat="@drawable/ic_check"
+                        app:drawableTint="@color/primary" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_sm"
+                        android:drawablePadding="@dimen/space_sm"
                         android:text="@string/plan_benefit_future"
                         android:textColor="@color/on_surface"
                         android:textSize="@dimen/text_body_sm"
@@ -422,6 +432,16 @@
                         android:layout_marginTop="@dimen/space_sm"
                         android:drawablePadding="@dimen/space_sm"
                         android:text="@string/plan_pro_benefit_frontier"
+                        android:textColor="@color/on_surface"
+                        android:textSize="@dimen/text_body_sm"
+                        app:drawableStartCompat="@drawable/ic_check"
+                        app:drawableTint="@color/primary" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_sm"
+                        android:drawablePadding="@dimen/space_sm"
+                        android:text="@string/plan_pro_benefit_priority"
                         android:textColor="@color/on_surface"
                         android:textSize="@dimen/text_body_sm"
                         app:drawableStartCompat="@drawable/ic_check"

@@ -1403,6 +1403,8 @@
 <string name="plan_plus_benefit_doctor">30 вопросов ИИ-врачу растений в день</string>
 <string name="plan_plus_benefit_identify">60 определений вида в день</string>
 <string name="plan_plus_benefit_frontier">10 самых точных проверок в день</string>
+<string name="plan_plus_benefit_priority">Ваши вопросы выше в ленте сообщества</string>
+<string name="plan_pro_benefit_priority">Ваши вопросы выше всех в ленте сообщества</string>
 <string name="plan_benefit_future">Новые возможности по мере появления</string>
 <string name="plan_pro_title">Pro</string>
 <string name="plan_pro_tagline">Для коллекционеров и растений, которым нужна настоящая помощь</string>
