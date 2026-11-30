@@ -442,10 +442,10 @@ class AccountActivity : AppCompatActivity() {
     private fun withAccountDisclosure(continueSignIn: () -> Unit) =
         withAccountDisclosure(this, accountDisclosurePrefs, continueSignIn)
 
-    /** The auto-renewal note only applies once subscriptions are offered. */
+    /** The auto-renewal note only applies once subscriptions can be bought. */
     private fun deletionWarning(): CharSequence {
         val warning = getString(R.string.account_delete_warning)
-        if (!ProUi.ENABLED) return warning
+        if (!ProUi.PAYMENTS_OPEN) return warning
         return warning + " " + getString(R.string.account_delete_subscription_note)
     }
 

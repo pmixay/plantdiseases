@@ -197,8 +197,12 @@ private fun proMeteredDialogPolicy(error: Throwable): MeteredDialogPolicy? = whe
     }
     is QuotaExhaustedException -> {
         val proPlan = error.plan.isProPlan()
+        val copy = error.feature.limitCopy()
         MeteredDialogPolicy(
-            title = R.string.metered_quota_title,
+            // The title and icon still name the allowance that ran out; the
+            // body says what the plan can do about it.
+            title = copy.title,
+            icon = copy.icon,
             message = when {
                 proPlan -> R.string.metered_quota_pro_body
                 error.plan.isPlusPlan() -> R.string.metered_quota_plus_body

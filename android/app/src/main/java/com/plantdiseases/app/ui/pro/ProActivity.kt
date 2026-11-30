@@ -95,8 +95,8 @@ class ProActivity : AppCompatActivity() {
             renderProductChoices()
             updateActions()
         }
-        binding.btnPlus.setOnClickListener { startPurchase(productFor(SubscriptionTier.PLUS)) }
-        binding.btnPro.setOnClickListener { startPurchase(productFor(SubscriptionTier.PRO)) }
+        binding.btnPlus.setOnClickListener { startPurchase(SubscriptionTier.PLUS) }
+        binding.btnPro.setOnClickListener { startPurchase(SubscriptionTier.PRO) }
         binding.btnRestore.setOnClickListener { restorePurchase() }
         binding.btnRefresh.setOnClickListener { refreshEntitlement() }
         binding.btnManageSubscription.setOnClickListener { openSubscriptionManagement() }
@@ -173,21 +173,37 @@ class ProActivity : AppCompatActivity() {
 
     private fun bindPlanPrices() {
         if (resolvedCatalogFor == null) return
-        bindProduct(productFor(SubscriptionTier.PLUS), binding.tvPlusDescription, binding.tvPlusPrice)
-        bindProduct(productFor(SubscriptionTier.PRO), binding.tvProDescription, binding.tvProPrice)
+        bindDescription(productFor(SubscriptionTier.PLUS), binding.tvPlusDescription)
+        bindDescription(productFor(SubscriptionTier.PRO), binding.tvProDescription)
+        renderPrices()
     }
 
-    private fun bindProduct(productId: String, description: TextView, price: TextView) {
+    private fun bindDescription(productId: String, description: TextView) {
         val product = products[productId]
         description.text = product?.description.orEmpty()
         description.isVisible = !product?.description.isNullOrBlank()
-        // Never synthesize or hardcode a price: amountLabel is already
-        // localized and currency-formatted by RuStore.
-        price.text = product?.amountLabel ?: getString(R.string.pro_price_unavailable)
     }
 
-    private fun startPurchase(productId: String) {
-        val target = paymentClient.configuration.tierOf(productId) ?: return
+    /**
+     * Never synthesize or hardcode a price: a price is RuStore's own
+     * localized, currency-formatted label. Without open payments the line says
+     * so instead of showing a spinner that never ends.
+     */
+    private fun renderPrices() {
+        binding.tvPlusPrice.text = priceText(SubscriptionTier.PLUS)
+        binding.tvProPrice.text = priceText(SubscriptionTier.PRO)
+    }
+
+    private fun priceText(tier: SubscriptionTier): String {
+        products[productFor(tier)]?.let { return it.amountLabel }
+        return when {
+            !paymentsOpen() -> getString(R.string.plan_price_soon)
+            productsLoading || resolvedCatalogFor == null -> getString(R.string.pro_price_loading)
+            else -> getString(R.string.pro_price_unavailable)
+        }
+    }
+
+    private fun startPurchase(target: SubscriptionTier) {
         // Only a step up the ladder can be bought: Plus to Pro, never down.
         if (busy || EntitlementPolicy.tier(entitlementRepository.state.value).includes(target)) return
         val authenticated = authRepository.state.value as? AuthState.Authenticated
@@ -196,6 +212,11 @@ class ProActivity : AppCompatActivity() {
             if (isGuest()) requestSignIn() else showMessage(R.string.pro_verification_unavailable)
             return
         }
+        if (!paymentsOpen()) {
+            showMessage(R.string.plan_payments_soon)
+            return
+        }
+        val productId = productFor(target)
         val snapshot = billingReadySnapshot()
         val externalId = snapshot?.billingExternalId
         if (
@@ -343,16 +364,11 @@ class ProActivity : AppCompatActivity() {
         val signedIn = authRepository.state.value is AuthState.Authenticated
         val allowedProducts = offeredProductIds()
         val serverReady = billingReadySnapshot() != null && allowedProducts.isNotEmpty()
-        fun canBuy(target: SubscriptionTier): Boolean {
-            val productId = productFor(target)
-            // A guest's tap is allowed: it opens sign-in instead of the payment sheet.
-            val accountReady = guest || (signedIn && serverReady)
-            return !busy &&
-                !tier.includes(target) &&
-                accountReady &&
-                productId in products &&
-                productId in allowedProducts
-        }
+        val paymentsOpen = paymentsOpen()
+        // Always tappable for a plan the account lacks: a guest's tap opens
+        // sign-in, a tap before payments open says so, and only a real purchase
+        // reaches the pay sheet (see startPurchase).
+        fun canBuy(target: SubscriptionTier): Boolean = !busy && !tier.includes(target)
         binding.btnPlus.isEnabled = canBuy(SubscriptionTier.PLUS)
         binding.btnPro.isEnabled = canBuy(SubscriptionTier.PRO)
         binding.btnPro.setText(
@@ -365,7 +381,7 @@ class ProActivity : AppCompatActivity() {
             paymentClient.configuration.isComplete
         binding.btnRefresh.isEnabled = !busy && signedIn
         // Restore and refresh only make sense for an account.
-        binding.btnRestore.isVisible = !guest
+        binding.btnRestore.isVisible = !guest && paymentsOpen
         binding.btnRefresh.isVisible = !guest
         // Free plan card: a guest signs in here; a member sees it is their plan.
         binding.btnFreeSignIn.isVisible = guest
@@ -373,7 +389,7 @@ class ProActivity : AppCompatActivity() {
         binding.tvFreeCurrent.isVisible = signedIn && entitlementState is EntitlementState.Ready
 
         when {
-            !paymentClient.configuration.isComplete -> showBillingMessage(R.string.pro_pay_unconfigured)
+            !paymentsOpen -> showBillingMessage(R.string.plan_payments_soon)
             guest -> showBillingMessage(R.string.pro_sign_in_required)
             entitlementState is EntitlementState.Checking ->
                 showBillingMessage(R.string.pro_status_checking)
@@ -389,10 +405,11 @@ class ProActivity : AppCompatActivity() {
         val allowedProducts = offeredProductIds()
         val catalogResolved = resolvedCatalogFor == allowedProducts
         val loadedProducts = products.keys
-        fun visible(cardTier: SubscriptionTier) = shouldShowProProductCard(
-            // A card for a plan the account already has (or exceeds) never shows.
-            activePro = tier.includes(cardTier),
+        fun visible(cardTier: SubscriptionTier) = shouldShowPlanCard(
+            hasPlan = tier.includes(cardTier),
             productId = productFor(cardTier),
+            // Without payments there is no catalog, but the plan is still shown.
+            paymentsOpen = paymentsOpen(),
             allowedProductIds = allowedProducts,
             catalogResolved = catalogResolved,
             loadedProductIds = loadedProducts,
@@ -408,6 +425,7 @@ class ProActivity : AppCompatActivity() {
         binding.tvChoosePlan.isVisible = anyVisible || freeVisible
         binding.togglePeriod.isVisible = anyVisible
         binding.tvPeriodHint.isVisible = anyVisible && yearly
+        renderPrices()
     }
 
     /** Only a fresh, canonical response may authorize a charge or restore. */
@@ -421,6 +439,9 @@ class ProActivity : AppCompatActivity() {
     private fun allowedProductIds(snapshot: EntitlementSnapshot): Set<String> =
         snapshot.products.toSet().intersect(paymentClient.configuration.productIds.toSet())
 
+    /** Whether a plan can be bought at all: the switch is on and the build knows RuStore. */
+    private fun paymentsOpen(): Boolean = ProUi.PAYMENTS_OPEN && paymentClient.configuration.isComplete
+
     /** No account: not signed in, or signed in but still choosing a nickname. */
     private fun isGuest(): Boolean = authRepository.state.value.let {
         it is AuthState.Guest || it is AuthState.ProfileRequired
@@ -432,7 +453,7 @@ class ProActivity : AppCompatActivity() {
      * account sees only what the server's fresh entitlement response allows.
      */
     private fun offeredProductIds(): Set<String> = when {
-        !paymentClient.configuration.isComplete -> emptySet()
+        !paymentsOpen() -> emptySet()
         isGuest() -> paymentClient.configuration.productIds.toSet()
         else -> billingReadySnapshot()?.let(::allowedProductIds).orEmpty()
     }
@@ -449,15 +470,12 @@ class ProActivity : AppCompatActivity() {
         binding.tvPlusDescription.isVisible = false
         binding.tvProDescription.text = ""
         binding.tvProDescription.isVisible = false
-        binding.tvPlusPrice.setText(R.string.pro_price_loading)
-        binding.tvProPrice.setText(R.string.pro_price_loading)
+        renderPrices()
     }
 
     private fun showProductFailure(message: Int, attemptedProductIds: Set<String>) {
         products = emptyMap()
         resolvedCatalogFor = attemptedProductIds
-        binding.tvPlusPrice.setText(R.string.pro_price_unavailable)
-        binding.tvProPrice.setText(R.string.pro_price_unavailable)
         renderProductChoices()
         setBusy(false)
         showBillingMessage(message)
@@ -526,14 +544,24 @@ class ProActivity : AppCompatActivity() {
     }
 }
 
-internal fun shouldShowProProductCard(
-    activePro: Boolean,
+/**
+ * A plan's card shows until the account holds it. With payments open it also
+ * follows the store: only products the server allows, and, once the catalog is
+ * resolved, only those RuStore returned. With payments closed there is no
+ * catalog to wait for, so the plan is simply listed.
+ */
+internal fun shouldShowPlanCard(
+    hasPlan: Boolean,
     productId: String,
+    paymentsOpen: Boolean,
     allowedProductIds: Set<String>,
     catalogResolved: Boolean,
     loadedProductIds: Set<String>,
-): Boolean =
-    !activePro &&
+): Boolean = when {
+    hasPlan -> false
+    !paymentsOpen -> true
+    else ->
         productId.isNotBlank() &&
-        productId in allowedProductIds &&
-        (!catalogResolved || productId in loadedProductIds)
+            productId in allowedProductIds &&
+            (!catalogResolved || productId in loadedProductIds)
+}

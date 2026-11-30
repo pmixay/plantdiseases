@@ -267,12 +267,15 @@ Run-to-run noise is ~2 pp at `SEED=0`; read any single-knob delta inside it as n
   works unverified.
 - **VK ID and subscriptions wait in "Later"**, blocked on an owner with a
   confirmed Gosuslugi account (2026-11-28). VK ID stays switched off.
-- **PRO is a distant-future idea, not a plan** (owner's decision, 2026-11-16).
-  The app and server show no PRO wording and lock nothing behind it; only
-  documents may mention it, and only as something far off. Signed-in accounts
-  share one set of daily limits (2026-11-22: 15 standard and 5 larger-model
-  analyses, 30 identifications, 15 Plant Doctor messages, 30 care plans; guests
-  5, 1, 10, 5, 10). Only uncached work counts against them.
+- **Plus and Pro are shown, not yet sold** (owner's decision, 2026-11-30,
+  replacing "PRO is a distant-future idea" of 2026-11-16). The app lists Free,
+  Plus and Pro, and the lunar calendar sits behind a glass overlay whose button
+  opens the plans; payment stays off (`ProUi.PAYMENTS_OPEN = false`) until
+  RuStore billing is live. Daily limits (analyses, larger-model analyses,
+  identifications, Plant Doctor messages, care plans): guests 5, 1, 10, 5, 10;
+  Free 15, 5, 30, 15, 30; Plus 30, 10, 60, 30, 60; Pro 60, 20, 120, 60, 120.
+  Plus and Pro questions rank higher in Community (`forum_posts.priority`).
+  Only uncached work counts against the limits.
 - **Account data stays on the German VDS** (owner's decision, 2026-11-13).
 - **Scans by area are for community members** (owner's decision, 2026-11-22).
   Joining means location access plus sharing; there is no separate sharing switch.

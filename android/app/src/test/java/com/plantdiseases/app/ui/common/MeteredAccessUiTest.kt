@@ -119,6 +119,7 @@ class MeteredAccessUiTest {
                     remaining = 0,
                     resetAt = "2026-09-01T00:00:00Z",
                 ),
+                proOffered = false,
             ),
         )
 
@@ -138,6 +139,7 @@ class MeteredAccessUiTest {
                     remaining = 0,
                     resetAt = null,
                 ),
+                proOffered = false,
             ),
         )
 
@@ -186,6 +188,7 @@ class MeteredAccessUiTest {
             val policy = requireNotNull(
                 meteredDialogPolicy(
                     QuotaExhaustedException("free", 5, 0, "2026-09-01T00:00:00Z", feature),
+                    proOffered = false,
                 ),
             )
             assertEquals(feature.name, copy.first, policy.title)
@@ -206,6 +209,7 @@ class MeteredAccessUiTest {
                     feature = MeteredFeature.CHAT,
                     guest = true,
                 ),
+                proOffered = false,
             ),
         )
 
@@ -250,6 +254,26 @@ class MeteredAccessUiTest {
         assertTrue(policy.offerPro)
         assertFalse(policy.offerSignIn)
         assertNull(policy.hint)
+    }
+
+    @Test
+    fun `while plans are offered the title still names the allowance that ran out`() {
+        val policy = requireNotNull(
+            meteredDialogPolicy(
+                QuotaExhaustedException(
+                    plan = "free",
+                    limit = 15,
+                    remaining = 0,
+                    resetAt = "2026-09-01T00:00:00Z",
+                    feature = MeteredFeature.CHAT,
+                ),
+                proOffered = true,
+            ),
+        )
+
+        assertEquals(R.string.metered_quota_title_chat, policy.title)
+        assertEquals(R.drawable.ic_doctor_chat, policy.icon)
+        assertEquals(R.string.metered_quota_free_body, policy.message)
     }
 
     @Test

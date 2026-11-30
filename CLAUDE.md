@@ -8,7 +8,7 @@ Guidance for Claude Code (claude.ai/code) when working in this repository.
 |---|---|---|
 | `server/` | Python, FastAPI, ONNX Runtime | ML inference API + the two-stage pipeline. |
 | `server/admin_web/` | React, TypeScript, Vite | Source of the staff panel at `/admin/`; its built bundle is committed to `server/admin_panel/`. |
-| `account-server/` | Python, FastAPI, SQLAlchemy/Alembic, PostgreSQL | Separate account service: sign-in, sessions, deletion, daily quotas (PRO entitlements exist but are dormant). |
+| `account-server/` | Python, FastAPI, SQLAlchemy/Alembic, PostgreSQL | Separate account service: sign-in, sessions, deletion, daily quotas (Plus/Pro entitlements exist; payment is not open yet). |
 | `android/` | Kotlin, Gradle, Material 3 | Phone client (CameraX, Room, Ktor + kotlinx.serialization, Hilt). |
 | `site/` | Static HTML | One self-contained `index.html`; figures copied by hand from docs (`site/README.md` lists which). |
 | `docs/` | Markdown, SVG | Roadmap, model ledger, labeling plan. `docs/assets/*.svg` come from `docs/assets/generate_assets.py` — edit that, not the SVGs. |
@@ -208,10 +208,13 @@ URLs are baked at build time into `BuildConfig.APP_API_BASE_URL` / `ACCOUNT_API_
 no in-app override.
 
 **Accounts.** Identity lives in `account-server/` (own PostgreSQL), not the app API. It owns
-provider identities, sessions/refresh tokens, deletion state and quotas. PRO is a
-distant-future idea: its billing/entitlement code stays in place but is switched off and
-invisible (`ProUi.ENABLED = false` in the app, `RUSTORE_*` off), and no user-facing text in
-the app or server may mention it. The app
+provider identities, sessions/refresh tokens, deletion state and quotas. Plans
+are Free < Plus < Pro (`SubscriptionTier`; limits and the quota policy in
+`account-server/app/services/entitlements.py`, Plus = 2x Free, Pro = 2x Plus). They are on
+screen (`ProUi.ENABLED = true`: plans screen, the lunar calendar's glass overlay with a "See
+plans" button, limit dialogs) but cannot be bought: `ProUi.PAYMENTS_OPEN = false` keeps
+RuStore prices and the pay sheet off, and the achievement discount and the auto-renewal
+deletion note follow that flag. The app
 API and Community only see an Ed25519 access token (random community actor + nickname),
 verify it locally against the service's JWKS, then confirm the session is still current
 with the account service. Diagnosis and Community reading need no account; Community
