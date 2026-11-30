@@ -165,7 +165,7 @@ def test_free_entitlements_create_only_an_opaque_billing_identity(db_engine):
     assert isinstance(result["billing_external_id"], uuid.UUID)
     limits = {item["feature"]: item["daily_limit"] for item in result["quotas"]}
     assert limits == dict(DEFAULT_FREE_LIMITS)
-    assert result["quota_policy_version"] == "launch-2026-11-v2"
+    assert result["quota_policy_version"] == "launch-2026-11-v3"
 
 
 def test_free_quota_is_atomic_in_shape_and_idempotent_for_retries(db_engine):
@@ -241,7 +241,7 @@ def test_purchase_requires_exact_server_issued_external_account_id(db_engine):
     assert result["status"] == "active"
     assert {item["feature"]: item["daily_limit"] for item in result["quotas"]}[
         "gamma_analysis"
-    ] == 50
+    ] == DEFAULT_PRO_LIMITS["gamma_analysis"]
 
     rustore.result = _verified(
         now=now,

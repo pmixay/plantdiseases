@@ -54,20 +54,20 @@ DEFAULT_FREE_LIMITS: Mapping[str, int] = {
     "ai_doctor": 15,
     "care_plan": 30,
 }
-DEFAULT_PRO_LIMITS: Mapping[str, int] = {
-    "gamma_analysis": 50,
-    "frontier_analysis": 10,
-    "plant_identification": 50,
-    "ai_doctor": 30,
-    "care_plan": 50,
-}
-# Plus sits just above Free; Pro above both.
+# Plus is twice Free; Pro is twice Plus.
 DEFAULT_PLUS_LIMITS: Mapping[str, int] = {
-    "gamma_analysis": 20,
-    "frontier_analysis": 5,
-    "plant_identification": 30,
-    "ai_doctor": 15,
-    "care_plan": 30,
+    "gamma_analysis": 30,
+    "frontier_analysis": 10,
+    "plant_identification": 60,
+    "ai_doctor": 30,
+    "care_plan": 60,
+}
+DEFAULT_PRO_LIMITS: Mapping[str, int] = {
+    "gamma_analysis": 60,
+    "frontier_analysis": 20,
+    "plant_identification": 120,
+    "ai_doctor": 60,
+    "care_plan": 120,
 }
 PLANS = ("free", "plus", "pro")
 ACCESS_STATUSES = frozenset({"trial", "active", "grace"})
@@ -104,7 +104,7 @@ class QuotaPolicy:
     @classmethod
     def default(cls) -> QuotaPolicy:
         return cls(
-            version="launch-2026-11-v2",
+            version="launch-2026-11-v3",
             free=dict(DEFAULT_FREE_LIMITS),
             pro=dict(DEFAULT_PRO_LIMITS),
             plus=dict(DEFAULT_PLUS_LIMITS),

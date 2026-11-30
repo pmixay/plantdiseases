@@ -55,10 +55,10 @@ x-account-environment: &account-environment
   RUSTORE_NOTIFICATION_KEY_EPOCH: production-v1
   RUSTORE_NOTIFICATION_MAX_ATTEMPTS: "8"
   RUSTORE_NOTIFICATION_MAX_AGE_HOURS: "168"
-  ENTITLEMENT_QUOTA_POLICY_VERSION: launch-2026-11-v2
+  ENTITLEMENT_QUOTA_POLICY_VERSION: launch-2026-11-v3
   ENTITLEMENT_FREE_DAILY_LIMITS: gamma_analysis=15,frontier_analysis=5,plant_identification=30,ai_doctor=15,care_plan=30
-  ENTITLEMENT_PRO_DAILY_LIMITS: gamma_analysis=50,frontier_analysis=10,plant_identification=50,ai_doctor=30,care_plan=50
-  ENTITLEMENT_PLUS_DAILY_LIMITS: gamma_analysis=20,frontier_analysis=5,plant_identification=30,ai_doctor=15,care_plan=30
+  ENTITLEMENT_PRO_DAILY_LIMITS: gamma_analysis=60,frontier_analysis=20,plant_identification=120,ai_doctor=60,care_plan=120
+  ENTITLEMENT_PLUS_DAILY_LIMITS: gamma_analysis=30,frontier_analysis=10,plant_identification=60,ai_doctor=30,care_plan=60
   # PlantNet is on (owner decision, 2026-11-29). The shared daily ceiling is the
   # PlantNet free tier's 500 identifications; cost is counted as one unit per
   # attempt, so the attempt limit is the binding cap. Raise both together for a
