@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import NullPool
 
-SCHEMA_HEAD = "0011_community_roles_rewards"
+SCHEMA_HEAD = "0012_yookassa_orders"
 APPLICATION_TABLES = (
     "account_consents",
     "account_deletion_jobs",
@@ -38,6 +38,8 @@ APPLICATION_TABLES = (
     "vendor_budget_receipts",
     "community_roles",
     "community_rewards",
+    "yookassa_orders",
+    "yookassa_refunds",
 )
 DATABASE_TABLES = frozenset((*APPLICATION_TABLES, "alembic_version"))
 

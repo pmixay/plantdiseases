@@ -27,7 +27,7 @@ PRODUCTION_COMPOSE = (
     REPOSITORY_ROOT / "deploy" / "production-vds" / "compose.production.yml"
 )
 
-ACCOUNT_SCHEMA_HEAD = "0011_community_roles_rewards"
+ACCOUNT_SCHEMA_HEAD = "0012_yookassa_orders"
 ACCOUNT_TABLES = {
     "account_consents",
     "account_deletion_jobs",
@@ -56,6 +56,8 @@ ACCOUNT_TABLES = {
     "vendor_budget_receipts",
     "community_roles",
     "community_rewards",
+    "yookassa_orders",
+    "yookassa_refunds",
 }
 
 
@@ -605,14 +607,20 @@ def test_android_ci_signs_with_the_permanent_key_and_proves_it():
         if "uses" in step:
             assert "RELEASE_" not in json.dumps(step)
     names = [step.get("name", "") for step in steps]
+    decode = names.index("Decode the release keystore")
     build = names.index("Build, test and sign (production server, permanent key)")
+    preparation = names.index("Build and test the payment preparation branch")
     verify = names.index("Verify the signing certificate")
     upload = names.index("Upload signed APK (release)")
-    assert build < verify < upload
+    assert decode < build < verify < upload
     assert steps[verify]["env"]["EXPECTED_CERT_SHA256"] == (
         "ef9563c5db397924c1f81239b9ed5fa1e9b233f034ce10eb75f16efd36a26367"
     )
-    assert "if" not in steps[verify] and "if" not in steps[upload]
+    signed_gate = "github.ref_name != 'feature/yookassa-payment-preparation'"
+    assert all(steps[index]["if"] == signed_gate for index in (decode, build, verify, upload))
+    assert steps[preparation]["if"] == "github.ref_name == 'feature/yookassa-payment-preparation'"
+    assert "RELEASE_" not in json.dumps(steps[preparation])
+    assert "assembleDebug" in steps[preparation]["run"] and "assembleRelease" not in steps[preparation]["run"]
     command = steps[build]["run"]
     assert "assembleRelease" in command
     assert "assembleRecoveryProduction" not in command

@@ -562,6 +562,58 @@ class Subscription(TimestampMixin, Base):
     provider_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class YooKassaOrder(TimestampMixin, Base):
+    """One prepaid period, isolated from the RuStore lifecycle and purchase IDs."""
+
+    __tablename__ = "yookassa_orders"
+    __table_args__ = (
+        UniqueConstraint("account_id", "request_id", name="uq_yookassa_orders_account_request"),
+        UniqueConstraint("provider", "provider_payment_id", name="uq_yookassa_orders_payment"),
+        CheckConstraint("provider = 'yookassa' AND sandbox", name="sandbox_only"),
+        CheckConstraint("plan = 'pro' AND period IN ('month', 'year')", name="offer_allowed"),
+        CheckConstraint("currency = 'RUB' AND amount_minor > 0", name="amount_valid"),
+        CheckConstraint("refunded_minor BETWEEN 0 AND amount_minor", name="refund_range"),
+        CheckConstraint(
+            "status IN ('pending', 'waiting_for_capture', 'succeeded', 'canceled')",
+            name="status_allowed",
+        ),
+        Index("ix_yookassa_orders_owner_status", "account_id", "status", "access_until"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False
+    )
+    request_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    provider: Mapped[str] = mapped_column(String(16), nullable=False)
+    provider_payment_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
+    sandbox: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    plan: Mapped[str] = mapped_column(String(8), nullable=False)
+    period: Mapped[str] = mapped_column(String(8), nullable=False)
+    amount_minor: Mapped[int] = mapped_column(Integer, nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    refunded_minor: Mapped[int] = mapped_column(Integer, nullable=False)
+    access_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class YooKassaRefund(Base):
+    """An immutable, canonically confirmed refund notification."""
+
+    __tablename__ = "yookassa_refunds"
+    __table_args__ = (CheckConstraint("amount_minor > 0", name="amount_positive"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    order_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("yookassa_orders.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    amount_minor: Mapped[int] = mapped_column(Integer, nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class BillingNotificationReceipt(Base):
     """Authenticated RuStore event inbox and durable deduplication record."""
 

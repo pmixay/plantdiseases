@@ -18,6 +18,7 @@ from app.api.errors import AccountAPIError
 from app.api.routes import router as account_router
 from app.billing.notifications import build_notification_decoder
 from app.billing.rustore import build_rustore_client
+from app.billing.yookassa import YooKassaProvider
 from app.config import Settings
 from app.db.database import Database, DatabaseHandle
 from app.db.repository import AccountRepository
@@ -29,6 +30,7 @@ from app.services.accounts import AccountService
 from app.services.community_roles import CommunityRoleService
 from app.services.entitlements import EntitlementService, QuotaPolicy
 from app.services.vendor_budgets import VendorBudgetService
+from app.services.yookassa_checkout import YooKassaCheckout
 
 logger = logging.getLogger("plantdiseases.account")
 _MAINTENANCE_INTERVAL_SECONDS = 60
@@ -43,6 +45,7 @@ def create_app(
     entitlement_service: EntitlementService | None = None,
     vendor_budget_service: VendorBudgetService | None = None,
     community_role_service: CommunityRoleService | None = None,
+    yookassa_sandbox_provider: YooKassaProvider | None = None,
 ) -> FastAPI:
     config = settings or Settings.from_env()
     internal_service_token = load_internal_service_token(config)
@@ -53,6 +56,17 @@ def create_app(
     domain_service = account_service
     domain_entitlement_service = entitlement_service
     domain_vendor_budget_service = vendor_budget_service
+    domain_yookassa_checkout = None
+    if (
+        config.environment == "test"
+        and config.yookassa_sandbox_enabled
+        and not config.rustore_checkout_enabled
+        and yookassa_sandbox_provider is not None
+        and hasattr(database_handle, "session_factory")
+    ):
+        domain_yookassa_checkout = YooKassaCheckout(
+            AccountRepository(database_handle.session_factory), yookassa_sandbox_provider
+        )
     if domain_service is None and hasattr(database_handle, "session_factory"):
         domain_service = build_account_service(
             config,
@@ -70,6 +84,7 @@ def create_app(
             allowed_products=config.rustore_products,
             allow_sandbox=config.rustore_allow_sandbox,
             checkout_enabled=config.rustore_checkout_enabled,
+            allow_yookassa_sandbox=domain_yookassa_checkout is not None,
             quota_policy=QuotaPolicy.from_settings(config),
             notification_max_attempts=config.rustore_notification_max_attempts,
             notification_max_age=timedelta(
@@ -158,6 +173,7 @@ def create_app(
     application.state.database = database_handle
     application.state.account_service = domain_service
     application.state.entitlement_service = domain_entitlement_service
+    application.state.yookassa_checkout = domain_yookassa_checkout
     application.state.vendor_budget_service = domain_vendor_budget_service
     application.state.community_role_service = domain_community_role_service
     application.state.internal_service_token = internal_service_token

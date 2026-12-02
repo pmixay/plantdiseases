@@ -25,6 +25,9 @@ EXPECTED_PATHS = {
     "/v1/auth/vk/link",
     "/v1/billing/rustore/notifications",
     "/v1/billing/rustore/verify",
+    "/v1/billing/yookassa/notifications",
+    "/v1/billing/yookassa/payments",
+    "/v1/billing/yookassa/payments/{order_id}",
     "/v1/entitlements",
     "/v1/me",
     "/v1/me/nickname",
@@ -59,6 +62,8 @@ def test_protected_routes_declare_bearer_auth_and_requests_forbid_extra_fields()
 
     protected_operations = (
         ("/v1/me", "get"),
+        ("/v1/billing/yookassa/payments", "post"),
+        ("/v1/billing/yookassa/payments/{order_id}", "get"),
         ("/v1/me/community-reward", "get"),
         ("/v1/me/nickname", "patch"),
         ("/v1/auth/sessions", "get"),

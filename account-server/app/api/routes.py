@@ -29,11 +29,13 @@ from app.api.schemas import (
     SessionListResponse,
     SignupCompletionResponse,
 )
+from app.billing.yookassa import PaymentStatus, Period
 from app.providers.base import ProviderName
 from app.services.accounts import AccountService, CurrentAccount
 from app.services.community_roles import CommunityRoleError, CommunityRoleService
 from app.services.entitlements import EntitlementService
 from app.services.vendor_budgets import VendorBudgetService, VendorBudgetUnavailable
+from app.services.yookassa_checkout import YooKassaCheckout
 
 router = APIRouter(
     responses={
@@ -122,6 +124,28 @@ class PushDeviceRequest(StrictRequest):
     platform: Literal["android"] = "android"
 
 
+class YooKassaPaymentRequest(StrictRequest):
+    plan: Literal["pro"]
+    period: Period
+    request_id: uuid.UUID
+
+
+class YooKassaPaymentResponse(BaseModel):
+    order_id: uuid.UUID
+    status: PaymentStatus
+    confirmation_url: str | None = None
+
+
+class YooKassaNotificationObject(BaseModel):
+    id: uuid.UUID
+
+
+class YooKassaNotification(StrictRequest):
+    type: Literal["notification"]
+    event: Literal["payment.waiting_for_capture", "payment.succeeded", "payment.canceled", "refund.succeeded"]
+    object: YooKassaNotificationObject
+
+
 class RuStoreVerificationRequest(StrictRequest):
     product_id: str = Field(min_length=1, max_length=128)
     purchase_id: uuid.UUID
@@ -192,6 +216,13 @@ def _entitlements(request: Request) -> EntitlementService:
     service = getattr(request.app.state, "entitlement_service", None)
     if service is None:
         raise AccountAPIError("service_unavailable", status_code=503)
+    return service
+
+
+def _yookassa_checkout(request: Request) -> YooKassaCheckout:
+    service = getattr(request.app.state, "yookassa_checkout", None)
+    if service is None:
+        raise AccountAPIError("yookassa_unavailable", status_code=503)
     return service
 
 
@@ -603,6 +634,44 @@ def verify_rustore_purchase(
         purchase_id=body.purchase_id,
         sandbox=body.sandbox,
     )
+
+
+@router.post("/v1/billing/yookassa/payments", response_model=YooKassaPaymentResponse, tags=["billing"])
+def start_yookassa_payment(
+    body: YooKassaPaymentRequest,
+    request: Request,
+    current: Annotated[CurrentAccount, Depends(_current_account)],
+    account_service: Annotated[AccountService, Depends(_service)],
+    checkout: Annotated[YooKassaCheckout, Depends(_yookassa_checkout)],
+) -> dict:
+    _limit_ip(request, account_service, "yookassa-create")
+    return checkout.start(current.account_id, plan=body.plan, period=body.period, request_id=body.request_id)
+
+
+@router.get(
+    "/v1/billing/yookassa/payments/{order_id}", response_model=YooKassaPaymentResponse, tags=["billing"]
+)
+def yookassa_payment_status(
+    order_id: uuid.UUID,
+    request: Request,
+    current: Annotated[CurrentAccount, Depends(_current_account)],
+    account_service: Annotated[AccountService, Depends(_service)],
+    checkout: Annotated[YooKassaCheckout, Depends(_yookassa_checkout)],
+) -> dict:
+    _limit_ip(request, account_service, "yookassa-status")
+    return checkout.status(current.account_id, order_id)
+
+
+@router.post("/v1/billing/yookassa/notifications", tags=["billing"])
+def yookassa_notification(
+    body: YooKassaNotification,
+    request: Request,
+    account_service: Annotated[AccountService, Depends(_service)],
+    checkout: Annotated[YooKassaCheckout, Depends(_yookassa_checkout)],
+) -> Response:
+    _limit_ip(request, account_service, "yookassa-notification")
+    checkout.notify(body.event, body.object.id)
+    return Response(status_code=200)
 
 
 @router.post(

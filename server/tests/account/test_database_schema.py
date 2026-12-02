@@ -29,6 +29,8 @@ EXPECTED_TABLES = {
     "vendor_budget_receipts",
     "community_roles",
     "community_rewards",
+    "yookassa_orders",
+    "yookassa_refunds",
 }
 
 FORBIDDEN_COLUMN_NAMES = {

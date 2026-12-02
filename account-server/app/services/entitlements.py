@@ -36,6 +36,7 @@ from app.db.models import (
 )
 from app.db.repository import AccountRepository
 from app.services.accounts import CurrentAccount
+from app.services.yookassa_checkout import access_until as yookassa_access_until
 
 logger = logging.getLogger("plantdiseases.account.billing")
 
@@ -130,7 +131,7 @@ def _reset_at(now: datetime) -> datetime:
 
 
 class EntitlementService:
-    """Owns the only durable mapping from RuStore purchases to app access."""
+    """Resolves app access from server-owned subscription records."""
 
     def __init__(
         self,
@@ -142,6 +143,7 @@ class EntitlementService:
         allow_sandbox: bool,
         checkout_enabled: bool | None = None,
         quota_policy: QuotaPolicy | None = None,
+        allow_yookassa_sandbox: bool = False,
         notification_max_attempts: int = 8,
         notification_max_age: timedelta = timedelta(days=7),
         clock=lambda: datetime.now(UTC),
@@ -159,6 +161,7 @@ class EntitlementService:
             else bool(checkout_enabled)
         )
         self.quota_policy = quota_policy or QuotaPolicy.default()
+        self.allow_yookassa_sandbox = allow_yookassa_sandbox
         if not 1 <= notification_max_attempts <= 100:
             raise ValueError("notification max attempts must be between 1 and 100")
         if not timedelta(hours=1) <= notification_max_age <= timedelta(days=90):
@@ -315,6 +318,10 @@ class EntitlementService:
                 else []
             )
             plan, _status, _selected = self._access(subscriptions, now=now)
+            if self.allow_yookassa_sandbox and (
+                yookassa_access_until(transaction, account.id, now) is not None
+            ):
+                plan = "pro"
             daily_limit = (
                 self.quota_policy.pro if plan == "pro" else self.quota_policy.free
             )[feature]
@@ -1609,6 +1616,14 @@ class EntitlementService:
         now: datetime,
     ) -> dict:
         plan, status_value, selected = self._access(subscriptions, now=now)
+        valid_until = _as_utc(selected.expires_at) if selected is not None else None
+        if self.allow_yookassa_sandbox:
+            test_expiry = yookassa_access_until(transaction, account.id, now)
+            if test_expiry is not None:
+                test_expiry = _as_utc(test_expiry)
+                if plan != "pro" or valid_until is None or test_expiry > valid_until:
+                    plan, status_value, selected = "pro", "active", None
+                    valid_until = test_expiry
         usage_date = now.date()
         usage_by_feature = {
             row.feature: row.used
@@ -1624,9 +1639,7 @@ class EntitlementService:
         return {
             "plan": plan,
             "status": status_value,
-            "valid_until": (
-                _as_utc(selected.expires_at) if selected is not None else None
-            ),
+            "valid_until": valid_until,
             "auto_renewing": selected.auto_renewing if selected is not None else False,
             "billing_available": self.billing_available,
             "billing_external_id": customer.external_account_id,

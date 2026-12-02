@@ -147,7 +147,7 @@ def _load_billing_lifecycle_migration() -> ModuleType:
 def test_single_linear_migration_head():
     config = Config(str(ACCOUNT_SERVER_DIR / "alembic.ini"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["0011_community_roles_rewards"]
+    assert scripts.get_heads() == ["0012_yookassa_orders"]
 
 
 def test_long_signup_revision_widens_alembic_version_and_freezes_check_name():
@@ -209,6 +209,8 @@ def test_migration_upgrade_matches_model_columns_and_downgrades_cleanly():
                 "vendor_budget_receipts",
                 "community_roles",
                 "community_rewards",
+                "yookassa_orders",
+                "yookassa_refunds",
             }
             assert set(inspector.get_table_names()) == baseline_tables
             for table_name in baseline_tables:

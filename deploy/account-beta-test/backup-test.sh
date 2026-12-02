@@ -186,7 +186,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
     refresh_tokens,
     sessions,
     signup_completions,
-    subscriptions
+    subscriptions,
+    yookassa_orders,
+    yookassa_refunds
 TO beta_account_runtime;
 GRANT SELECT ON TABLE alembic_version TO beta_account_runtime;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO beta_account_backup;
@@ -228,9 +230,11 @@ UNION ALL SELECT 'vendor_budget_daily=' || count(*) FROM vendor_budget_daily
 UNION ALL SELECT 'vendor_budget_receipts=' || count(*) FROM vendor_budget_receipts
 UNION ALL SELECT 'community_roles=' || count(*) FROM community_roles
 UNION ALL SELECT 'community_rewards=' || count(*) FROM community_rewards
+UNION ALL SELECT 'yookassa_orders=' || count(*) FROM yookassa_orders
+UNION ALL SELECT 'yookassa_refunds=' || count(*) FROM yookassa_refunds
 ORDER BY 1;"
 
-expected_schema_revision=0011_community_roles_rewards
+expected_schema_revision=0012_yookassa_orders
 source_revision=$(compose exec -T beta-postgres psql \
     -X -A -t -v ON_ERROR_STOP=1 -U beta_account_backup -d plantdisease_beta \
     -c "SELECT version_num FROM alembic_version;")
@@ -269,7 +273,9 @@ signup_completions
 subscriptions
 vendor_budget_authorities
 vendor_budget_daily
-vendor_budget_receipts"
+vendor_budget_receipts
+yookassa_orders
+yookassa_refunds"
 table_inventory_sql="SELECT table_name
 FROM information_schema.tables
 WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
