@@ -680,7 +680,7 @@ class AuthRepository(
     suspend fun <T> authenticatedCall(block: suspend (accessToken: String) -> T): Result<T> =
         authenticatedCall(expectedSessionId = null, block)
 
-    private suspend fun <T> authenticatedCall(
+    internal suspend fun <T> authenticatedCall(
         expectedSessionId: String?,
         block: suspend (accessToken: String) -> T,
     ): Result<T> {

@@ -76,12 +76,14 @@ interface AccountApi {
      * client preference or an unverified store callback. */
     suspend fun entitlements(accessToken: String): EntitlementsResponse
 
-    suspend fun verifyRustorePurchase(
+    suspend fun startYooKassaCheckout(
         accessToken: String,
-        productId: String,
-        purchaseId: String,
-        sandbox: Boolean,
-    ): EntitlementsResponse
+        plan: String,
+        period: String,
+        requestId: String,
+    ): YooKassaCheckout
+
+    suspend fun yooKassaCheckoutStatus(accessToken: String, orderId: String): YooKassaCheckout
 
     suspend fun changeNickname(accessToken: String, nickname: String): NicknameResponse
 

@@ -1,13 +1,12 @@
 package com.plantdiseases.app.billing
 
 /**
- * PRO is not offered yet. While [ENABLED] is false no screen, badge, dialog or
- * text mentions it and nothing in the app is locked behind it. The billing and
- * entitlement code underneath stays in place for a later release; flipping
- * this switch is what brings its entry points back.
+ * The price preview has its own profile entry. The feature gate stays off,
+ * so the preview does not restrict any existing tools.
  */
 object ProUi {
     const val ENABLED = false
+    const val PREVIEW_VISIBLE = true
 
     /** The gate as screens apply it: every feature is open until PRO is offered. */
     fun allows(

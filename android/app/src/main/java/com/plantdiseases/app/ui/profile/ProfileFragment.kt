@@ -145,7 +145,7 @@ class ProfileFragment : Fragment() {
         binding.root.applyStatusBarTopInset()
         binding.tvAppVersion.text = "v${BuildConfig.VERSION_NAME}"
         binding.proCard.visibility =
-            if (ProUi.ENABLED && BuildConfig.ACCOUNT_UI_ENABLED) View.VISIBLE else View.GONE
+            if (ProUi.PREVIEW_VISIBLE && BuildConfig.ACCOUNT_UI_ENABLED) View.VISIBLE else View.GONE
         binding.proCard.setOnClickListener { startActivity(ProActivity.intent(requireContext())) }
         if (BuildConfig.ACCOUNT_UI_ENABLED) {
             val openAccount = View.OnClickListener {

@@ -203,10 +203,17 @@ internal data class NicknameRequest(val nickname: String)
 internal data class DeletionRequest(@SerialName("reauth_token") val reauthToken: String)
 
 @Serializable
-internal data class RustoreVerificationRequest(
-    @SerialName("product_id") val productId: String,
-    @SerialName("purchase_id") val purchaseId: String,
-    val sandbox: Boolean,
+internal data class YooKassaCheckoutRequest(
+    val plan: String,
+    val period: String,
+    @SerialName("request_id") val requestId: String,
+)
+
+@Serializable
+data class YooKassaCheckout(
+    @SerialName("order_id") val orderId: String,
+    val status: String,
+    @SerialName("confirmation_url") val confirmationUrl: String? = null,
 )
 
 @Serializable

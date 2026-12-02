@@ -19,8 +19,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Process-wide, server-authoritative entitlement state. Store callbacks only
- * become access after [AccountApi.verifyRustorePurchase] succeeds.
+ * Process-wide entitlement state, refreshed from the authoritative account API.
  */
 @Singleton
 class EntitlementRepository @Inject constructor(
@@ -105,35 +104,6 @@ class EntitlementRepository @Inject constructor(
             }
     }
 
-    suspend fun verifyRustorePurchase(
-        productId: String,
-        purchaseId: String,
-        sandbox: Boolean,
-    ): Result<EntitlementSnapshot> {
-        val expectedSessionId = authenticatedSessionId()
-            ?: return Result.failure(AuthenticationRequiredException())
-        val previous = sessionState.snapshotFor(expectedSessionId)
-            ?.takeUnless { it == EntitlementSnapshot.FREE }
-        return authRepository.authenticatedCall { token ->
-            accountApi.verifyRustorePurchase(token, productId, purchaseId, sandbox)
-        }.map { response -> response.toEntitlementSnapshot() }
-            .onSuccess {
-                if (authenticatedSessionId() == expectedSessionId) {
-                    sessionState.publish(expectedSessionId, EntitlementState.Ready(it))
-                }
-            }
-            // A failed canonical verification must also close the purchase
-            // surface until a fresh server entitlement request succeeds.
-            .onFailure {
-                if (authenticatedSessionId() == expectedSessionId) {
-                    sessionState.publish(
-                        expectedSessionId,
-                        EntitlementState.Unavailable(previous),
-                    )
-                }
-            }
-    }
-
     private fun authenticatedSessionId(): String? =
         (authRepository.state.value as? AuthState.Authenticated)?.session?.sessionId
 }
@@ -187,10 +157,6 @@ internal class SessionBoundEntitlementState {
         val previous = snapshotLocked()?.takeUnless { it == EntitlementSnapshot.FREE }
         mutableState.value = EntitlementState.Checking(previous)
         RefreshStart(previous)
-    }
-
-    fun snapshotFor(expectedSessionId: String): EntitlementSnapshot? = synchronized(lock) {
-        snapshotLocked().takeIf { sessionId == expectedSessionId }
     }
 
     fun publish(expectedSessionId: String, value: EntitlementState): Boolean = synchronized(lock) {

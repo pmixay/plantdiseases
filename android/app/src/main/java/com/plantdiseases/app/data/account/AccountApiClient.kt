@@ -207,16 +207,19 @@ class AccountApiClient(
     override suspend fun entitlements(accessToken: String): EntitlementsResponse =
         client.get("v1/entitlements") { bearer(accessToken) }.decode()
 
-    override suspend fun verifyRustorePurchase(
+    override suspend fun startYooKassaCheckout(
         accessToken: String,
-        productId: String,
-        purchaseId: String,
-        sandbox: Boolean,
-    ): EntitlementsResponse = client.post("v1/billing/rustore/verify") {
+        plan: String,
+        period: String,
+        requestId: String,
+    ): YooKassaCheckout = client.post("v1/billing/yookassa/payments") {
         bearer(accessToken)
         contentType(ContentType.Application.Json)
-        setBody(RustoreVerificationRequest(productId, purchaseId, sandbox))
+        setBody(YooKassaCheckoutRequest(plan, period, requestId))
     }.decode()
+
+    override suspend fun yooKassaCheckoutStatus(accessToken: String, orderId: String): YooKassaCheckout =
+        client.get("v1/billing/yookassa/payments/$orderId") { bearer(accessToken) }.decode()
 
     override suspend fun changeNickname(accessToken: String, nickname: String): NicknameResponse =
         client.patch("v1/me/nickname") {
