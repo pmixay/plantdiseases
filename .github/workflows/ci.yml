@@ -285,6 +285,13 @@ jobs:
           assembleRelease
           --build-cache --configuration-cache --stacktrace --warning-mode all
 
+      - name: Generate the YooKassa debug key
+        if: github.ref_name == 'feature/yookassa-payment-v2'
+        run: |
+          keytool -genkeypair -storetype PKCS12 -keystore "$RUNNER_TEMP/plantdiseases-debug.p12" \
+            -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
+            -dname 'CN=Android Debug,O=Android,C=US' -validity 90
+
       - name: Build and test the YooKassa port
         if: github.ref_name == 'feature/yookassa-payment-v2'
         run: >-
@@ -293,6 +300,11 @@ jobs:
           testReleaseUnitTest
           testRecoveryProductionUnitTest --tests '*RecoveryBuildIdentityTest'
           :app:assembleDebug
+          "-Pandroid.injected.signing.store.file=$RUNNER_TEMP/plantdiseases-debug.p12"
+          -Pandroid.injected.signing.store.type=PKCS12
+          -Pandroid.injected.signing.store.password=android
+          -Pandroid.injected.signing.key.alias=androiddebugkey
+          -Pandroid.injected.signing.key.password=android
           --build-cache --configuration-cache --stacktrace --warning-mode all
 
       - name: Verify Debug APK uses the runner debug key
@@ -303,7 +315,7 @@ jobs:
           apk=app/build/outputs/apk/debug/app-debug.apk
           report=$("$apksigner" verify --print-certs "$apk")
           certs=$(printf '%s\n' "$report" | sed -n 's/^.*Signer.*certificate SHA-256 digest: //p' | sort -u)
-          keytool -exportcert -keystore "$HOME/.android/debug.keystore" -storepass android \
+          keytool -exportcert -storetype PKCS12 -keystore "$RUNNER_TEMP/plantdiseases-debug.p12" -storepass android \
             -alias androiddebugkey -file "$RUNNER_TEMP/plantdiseases-debug.der"
           expected=$(sha256sum "$RUNNER_TEMP/plantdiseases-debug.der" | cut -d ' ' -f 1)
           test "$certs" = "$expected"

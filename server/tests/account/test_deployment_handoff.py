@@ -712,10 +712,14 @@ def test_android_ci_signs_with_the_permanent_key_and_proves_it():
     assert steps[port]["if"] == "github.ref_name == 'feature/yookassa-payment-v2'"
     assert "RELEASE_" not in json.dumps(steps[port])
     assert "assembleDebug" in steps[port]["run"] and "assembleRelease" not in steps[port]["run"]
+    generate_debug = names.index("Generate the YooKassa debug key")
     verify_debug = names.index("Verify Debug APK uses the runner debug key")
     upload_debug = names.index("Upload Debug APK for YooKassa V2")
-    assert port < verify_debug < upload_debug
-    assert steps[verify_debug]["if"] == steps[upload_debug]["if"] == steps[port]["if"]
+    assert generate_debug < port < verify_debug < upload_debug
+    assert all(steps[index]["if"] == steps[port]["if"] for index in (generate_debug, verify_debug, upload_debug))
+    store = "$RUNNER_TEMP/plantdiseases-debug.p12"
+    assert all(store in steps[index]["run"] for index in (generate_debug, port, verify_debug))
+    assert "android.injected.signing.store.file" in steps[port]["run"]
     assert "androiddebugkey" in steps[verify_debug]["run"]
     assert steps[upload_debug]["with"]["path"] == "android/app/build/outputs/apk/debug/app-debug.apk"
     assert steps[upload_debug]["with"]["if-no-files-found"] == "error"
