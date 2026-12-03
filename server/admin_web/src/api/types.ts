@@ -296,7 +296,7 @@ export interface SubscriptionsReply {
 
 export type Plan = "free" | "plus" | "pro";
 export type GrantPlan = "plus" | "pro";
-export type PlanSource = "free" | "rustore" | "staff_grant";
+export type PlanSource = "free" | "rustore" | "staff_grant" | "yookassa";
 
 export interface PlanGrant {
   plan: GrantPlan;

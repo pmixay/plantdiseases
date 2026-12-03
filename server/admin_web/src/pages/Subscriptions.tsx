@@ -21,6 +21,7 @@ const DAY_MS = 86_400_000;
 const SOURCE_LABEL: Record<PlanSource, string> = {
   free: "Free",
   rustore: "Store purchase",
+  yookassa: "YooKassa",
   staff_grant: "Staff grant",
 };
 

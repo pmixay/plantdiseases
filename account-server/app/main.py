@@ -18,6 +18,7 @@ from app.api.errors import AccountAPIError
 from app.api.routes import router as account_router
 from app.billing.notifications import build_notification_decoder
 from app.billing.rustore import build_rustore_client
+from app.billing.yookassa import YooKassaProvider
 from app.config import Settings
 from app.db.database import Database, DatabaseHandle
 from app.db.repository import AccountRepository
@@ -32,6 +33,7 @@ from app.services.entitlements import EntitlementService, QuotaPolicy
 from app.services.ops_summary import OpsSummaryService
 from app.services.plan_grants import PlanGrantService
 from app.services.vendor_budgets import PlantNetBudgetPolicy, VendorBudgetService
+from app.services.yookassa_checkout import YooKassaCheckout
 
 logger = logging.getLogger("plantdiseases.account")
 _MAINTENANCE_INTERVAL_SECONDS = 60
@@ -48,6 +50,7 @@ def create_app(
     community_role_service: CommunityRoleService | None = None,
     ops_summary_service: OpsSummaryService | None = None,
     plan_grant_service: PlanGrantService | None = None,
+    yookassa_sandbox_provider: YooKassaProvider | None = None,
 ) -> FastAPI:
     config = settings or Settings.from_env()
     internal_service_token = load_internal_service_token(config)
@@ -59,6 +62,17 @@ def create_app(
     domain_service = account_service
     domain_entitlement_service = entitlement_service
     domain_vendor_budget_service = vendor_budget_service
+    domain_yookassa_checkout = None
+    if (
+        config.environment == "test"
+        and config.yookassa_sandbox_enabled
+        and not config.rustore_checkout_enabled
+        and yookassa_sandbox_provider is not None
+        and hasattr(database_handle, "session_factory")
+    ):
+        domain_yookassa_checkout = YooKassaCheckout(
+            AccountRepository(database_handle.session_factory), yookassa_sandbox_provider
+        )
     if domain_service is None and hasattr(database_handle, "session_factory"):
         if config.email_password_auth_enabled:
             # None when mail is not usable: the email routes then answer 503.
@@ -81,6 +95,7 @@ def create_app(
             allowed_products=config.rustore_products + config.rustore_plus_products,
             plus_products=config.rustore_plus_products,
             allow_sandbox=config.rustore_allow_sandbox,
+            allow_yookassa_sandbox=domain_yookassa_checkout is not None,
             checkout_enabled=config.rustore_checkout_enabled,
             quota_policy=QuotaPolicy.from_settings(config),
             notification_max_attempts=config.rustore_notification_max_attempts,
@@ -205,6 +220,7 @@ def create_app(
     application.state.database = database_handle
     application.state.account_service = domain_service
     application.state.entitlement_service = domain_entitlement_service
+    application.state.yookassa_checkout = domain_yookassa_checkout
     application.state.vendor_budget_service = domain_vendor_budget_service
     application.state.community_role_service = domain_community_role_service
     application.state.ops_summary_service = domain_ops_summary_service

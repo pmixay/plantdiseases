@@ -37,6 +37,7 @@ from app.db.models import (
 from app.db.repository import AccountRepository
 from app.services.accounts import CurrentAccount
 from app.services.plan_grants import PLAN_RANK, active_plan_grant, stronger_plan
+from app.services.yookassa_checkout import active_order
 
 logger = logging.getLogger("plantdiseases.account.billing")
 
@@ -156,8 +157,17 @@ def _reset_at(now: datetime) -> datetime:
     return datetime.combine(now.date() + timedelta(days=1), time.min, tzinfo=UTC)
 
 
+@dataclass(frozen=True, slots=True)
+class PaidAccess:
+    plan: str
+    status: str
+    valid_until: datetime | None
+    auto_renewing: bool = False
+    source: str = "free"
+
+
 class EntitlementService:
-    """Owns the only durable mapping from RuStore purchases to app access."""
+    """Resolves server-owned purchases and staff grants into app access."""
 
     def __init__(
         self,
@@ -167,6 +177,7 @@ class EntitlementService:
         notification_decoder: RuStoreNotificationDecoder | None,
         allowed_products: tuple[str, ...],
         allow_sandbox: bool,
+        allow_yookassa_sandbox: bool = False,
         plus_products: tuple[str, ...] = (),
         checkout_enabled: bool | None = None,
         quota_policy: QuotaPolicy | None = None,
@@ -184,6 +195,7 @@ class EntitlementService:
         self.allowed_products = allowed_products
         self.plus_products = frozenset(plus_products)
         self.allow_sandbox = allow_sandbox
+        self.allow_yookassa_sandbox = allow_yookassa_sandbox
         self.checkout_enabled = (
             rustore_client is not None and notification_decoder is not None
             if checkout_enabled is None
@@ -254,7 +266,7 @@ class EntitlementService:
     def plan_for(self, account_id: uuid.UUID) -> str:
         """The plan an account holds right now: ``free``, ``plus`` or ``pro``.
 
-        The stronger of the RuStore purchases and a staff grant. Read-only and
+        The stronger of the purchases and a staff grant. Read-only and
         cheap, for callers that only rank by plan (the app API's Community
         boost). Any failure reads as ``free``: a ranking hint must never break
         a sign-in check.
@@ -266,15 +278,15 @@ class EntitlementService:
                 subscriptions = self._account_subscriptions(transaction, account_id)
                 grant = active_plan_grant(transaction, account_id, now=now)
                 return stronger_plan(
-                    self._access(subscriptions, now=now)[0],
+                    self._paid_access(transaction, account_id, subscriptions, now=now).plan,
                     grant.plan if grant is not None else None,
                 )
         except Exception:  # noqa: BLE001 - a hint, never a failure
             logger.warning("Plan lookup failed; treating the account as free")
             return "free"
 
-    def paid_access(self, account_id: uuid.UUID) -> tuple[str, str, datetime | None]:
-        """Plan, status and expiry from RuStore purchases alone (no staff grant).
+    def paid_access(self, account_id: uuid.UUID) -> PaidAccess:
+        """Plan, status and expiry from purchases alone (no staff grant).
 
         For the staff panel, which shows where a member's plan comes from.
         """
@@ -282,8 +294,7 @@ class EntitlementService:
         now = self.clock()
         with self.repository.transaction() as transaction:
             subscriptions = self._account_subscriptions(transaction, account_id)
-            plan, status, selected = self._access(subscriptions, now=now)
-            return plan, status, (_as_utc(selected.expires_at) if selected is not None else None)
+            return self._paid_access(transaction, account_id, subscriptions, now=now)
 
     def verify_purchase(
         self,
@@ -392,7 +403,7 @@ class EntitlementService:
                 if customer is not None
                 else []
             )
-            plan, _status, _selected = self._access(subscriptions, now=now)
+            plan = self._paid_access(transaction, account.id, subscriptions, now=now).plan
             # A staff grant counts like a purchase; the stronger plan decides.
             grant = active_plan_grant(transaction, account.id, now=now)
             plan = stronger_plan(plan, grant.plan if grant is not None else None)
@@ -1694,6 +1705,27 @@ class EntitlementService:
         selected = max(eligible, key=lambda item: _as_utc(item.expires_at))
         return "free", "expired", selected
 
+    def _paid_access(
+        self, transaction, account_id: uuid.UUID, subscriptions: list[Subscription], *, now: datetime
+    ) -> PaidAccess:
+        plan, status, selected = self._access(subscriptions, now=now)
+        valid_until = _as_utc(selected.expires_at) if selected is not None else None
+        if self.allow_yookassa_sandbox:
+            order = active_order(transaction, account_id, now)
+            if order is not None and order.access_until is not None:
+                until = _as_utc(order.access_until)
+                if PLAN_RANK[order.plan] > PLAN_RANK[plan] or (
+                    order.plan == plan and (valid_until is None or until > valid_until)
+                ):
+                    return PaidAccess(order.plan, "active", until, source="yookassa")
+        return PaidAccess(
+            plan,
+            status,
+            valid_until,
+            auto_renewing=selected.auto_renewing if selected is not None else False,
+            source="rustore" if plan != "free" else "free",
+        )
+
     def _payload(
         self,
         transaction,
@@ -1703,9 +1735,9 @@ class EntitlementService:
         subscriptions: list[Subscription],
         now: datetime,
     ) -> dict:
-        plan, status_value, selected = self._access(subscriptions, now=now)
-        valid_until = _as_utc(selected.expires_at) if selected is not None else None
-        auto_renewing = selected.auto_renewing if selected is not None else False
+        paid = self._paid_access(transaction, account.id, subscriptions, now=now)
+        plan, status_value = paid.plan, paid.status
+        valid_until, auto_renewing = paid.valid_until, paid.auto_renewing
         grant = active_plan_grant(transaction, account.id, now=now)
         if grant is not None and PLAN_RANK[grant.plan] > PLAN_RANK[plan]:
             # A staff grant above the purchased plan: active until it ends,

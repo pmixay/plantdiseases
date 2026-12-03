@@ -197,6 +197,7 @@ class Settings:
     rustore_notification_key_epoch: str = "legacy-v1"
     rustore_notification_max_attempts: int = 8
     rustore_notification_max_age_hours: int = 168
+    yookassa_sandbox_enabled: bool = False
     entitlement_quota_policy_version: str = _DEFAULT_QUOTA_POLICY_VERSION
     entitlement_free_daily_limits: tuple[int, ...] = _DEFAULT_FREE_DAILY_LIMITS
     entitlement_pro_daily_limits: tuple[int, ...] = _DEFAULT_PRO_DAILY_LIMITS
@@ -251,6 +252,7 @@ class Settings:
 
         settings = cls(
             environment=_required(source, "ENVIRONMENT").lower(),
+            yookassa_sandbox_enabled=source.get("YOOKASSA_MODE", "off").strip().lower() == "sandbox",
             auth_provider_mode=_required(source, "AUTH_PROVIDER_MODE").lower(),
             issuer=_required(source, "ACCOUNT_ISSUER").rstrip("/"),
             audience=_required(source, "ACCOUNT_AUDIENCE"),

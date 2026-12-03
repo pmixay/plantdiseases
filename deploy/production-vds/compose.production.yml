@@ -44,6 +44,7 @@ x-account-environment: &account-environment
   INTERNAL_SERVICE_TOKEN_FILE: /run/internal-token/internal.token
   RUSTORE_LIFECYCLE_ENABLED: "false"
   RUSTORE_CHECKOUT_ENABLED: "false"
+  YOOKASSA_MODE: "off"
   RUSTORE_APPLICATION_ID: ""
   RUSTORE_KEY_ID: ""
   RUSTORE_PRIVATE_KEY_FILE: /run/rustore-secrets/private-key.b64

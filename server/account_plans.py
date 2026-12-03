@@ -34,7 +34,7 @@ _MAX_ITEMS = 1_000
 _HISTORY_MAX = 10
 PLANS = frozenset({"plus", "pro"})
 _ALL_PLANS = frozenset({"free", "plus", "pro"})
-_SOURCES = frozenset({"free", "rustore", "staff_grant"})
+_SOURCES = frozenset({"free", "rustore", "staff_grant", "yookassa"})
 _STATUS = re.compile(r"[a-z_]{1,16}\Z")
 _REFUSALS = {403, 404, 409, 422}
 

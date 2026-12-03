@@ -32,6 +32,8 @@ EXPECTED_TABLES = {
     "community_roles",
     "community_rewards",
     "plan_grants",
+    "yookassa_orders",
+    "yookassa_refunds",
 }
 
 FORBIDDEN_COLUMN_NAMES = {

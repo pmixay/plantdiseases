@@ -37,7 +37,6 @@ if TYPE_CHECKING:
 PLAN_RANK = {"free": 0, "plus": 1, "pro": 2}
 GRANTABLE_PLANS = ("plus", "pro")
 SOURCE_STAFF = "staff_grant"
-SOURCE_RUSTORE = "rustore"
 SOURCE_FREE = "free"
 MAX_GRANT_DAYS = 730
 NOTE_MAX = 500
@@ -236,14 +235,17 @@ class PlanGrantService:
             account_id = account.id
             identity = {"actor_id": str(account.community_actor_id), "nickname": account.nickname}
         if self._entitlements is not None:
-            paid_plan, paid_status, paid_until = self._entitlements.paid_access(account_id)
+            paid = self._entitlements.paid_access(account_id)
+            paid_plan, paid_status, paid_until = paid.plan, paid.status, paid.valid_until
+            paid_source = paid.source
         else:
             paid_plan, paid_status, paid_until = "free", "none", None
+            paid_source = SOURCE_FREE
         plan = stronger_plan(paid_plan, grant.plan if grant is not None else None)
         if grant is not None and PLAN_RANK[grant.plan] > PLAN_RANK[paid_plan]:
             source, valid_until = SOURCE_STAFF, _iso(grant.expires_at)
         elif paid_plan != "free":
-            source, valid_until = SOURCE_RUSTORE, _iso(paid_until)
+            source, valid_until = paid_source, _iso(paid_until)
         else:
             source, valid_until = SOURCE_FREE, None
         return {
