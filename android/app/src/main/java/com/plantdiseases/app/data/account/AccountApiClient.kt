@@ -264,6 +264,20 @@ class AccountApiClient(
     override suspend fun entitlements(accessToken: String): EntitlementsResponse =
         client.get("v1/entitlements") { bearer(accessToken) }.decode()
 
+    override suspend fun startYooKassaCheckout(
+        accessToken: String,
+        plan: String,
+        period: String,
+        requestId: String,
+    ): YooKassaCheckout = client.post("v1/billing/yookassa/payments") {
+        bearer(accessToken)
+        contentType(ContentType.Application.Json)
+        setBody(YooKassaCheckoutRequest(plan, period, requestId))
+    }.decode()
+
+    override suspend fun yooKassaCheckoutStatus(accessToken: String, orderId: String): YooKassaCheckout =
+        client.get("v1/billing/yookassa/payments/$orderId") { bearer(accessToken) }.decode()
+
     override suspend fun verifyRustorePurchase(
         accessToken: String,
         productId: String,

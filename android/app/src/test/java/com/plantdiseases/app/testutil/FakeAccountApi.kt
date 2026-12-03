@@ -14,6 +14,7 @@ import com.plantdiseases.app.data.account.NicknameResponse
 import com.plantdiseases.app.data.account.PasswordResetRequestedResponse
 import com.plantdiseases.app.data.account.ReauthResponse
 import com.plantdiseases.app.data.account.TokenProfile
+import com.plantdiseases.app.data.account.YooKassaCheckout
 
 open class FakeAccountApi : AccountApi {
     var exchangeResult: ExchangeResult = authenticated()
@@ -272,6 +273,18 @@ open class FakeAccountApi : AccountApi {
 
     override suspend fun entitlements(accessToken: String): EntitlementsResponse =
         EntitlementsResponse()
+
+    override suspend fun startYooKassaCheckout(
+        accessToken: String,
+        plan: String,
+        period: String,
+        requestId: String,
+    ): YooKassaCheckout = error("Unexpected checkout")
+
+    override suspend fun yooKassaCheckoutStatus(
+        accessToken: String,
+        orderId: String,
+    ): YooKassaCheckout = error("Unexpected checkout status")
 
     override suspend fun verifyRustorePurchase(
         accessToken: String,

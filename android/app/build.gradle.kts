@@ -1,5 +1,6 @@
 import java.net.URI
 import java.security.MessageDigest
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -48,8 +49,25 @@ val rustoreConsoleAppIdValid = rustoreConsoleAppId.isNotBlank() &&
     rustoreConsoleAppId.all { it in '0'..'9' } &&
     rustoreConsoleAppId.any { it in '1'..'9' }
 val rustorePayConfigured = rustoreConsoleAppIdValid &&
-    (rustoreProMonthlyProductId.isNotBlank() || rustoreProYearlyProductId.isNotBlank())
+    listOf(
+        rustoreProMonthlyProductId,
+        rustoreProYearlyProductId,
+        rustorePlusMonthlyProductId,
+        rustorePlusYearlyProductId,
+    ).any(String::isNotBlank)
 val rustorePayScheme = "plantdiseases-rustore-pay"
+val subscriptionCatalogFile = rootProject.layout.projectDirectory
+    .file("../account-server/app/billing/subscription_catalog.properties")
+val subscriptionCatalog = Properties().apply {
+    load(providers.fileContents(subscriptionCatalogFile).asText.get().reader())
+}
+val subscriptionCurrency = subscriptionCatalog.getProperty("currency")
+require(subscriptionCurrency == "RUB") { "The subscription catalog must use RUB" }
+
+fun paidPrice(key: String): Int =
+    subscriptionCatalog.getProperty(key)?.toIntOrNull()?.takeIf { it > 0 }
+        ?: throw GradleException("Missing or invalid subscription catalog price: $key")
+
 val yandexOAuthConfigured = yandexClientId.isNotBlank()
 val vkOAuthConfigured = vkClientId.isNotBlank() && vkClientSecret.isNotBlank()
 // Every build talks to the production server. Override both URLs together
@@ -85,32 +103,6 @@ if (distributionChannel.isNotBlank() && distributionChannel !in distributionChan
 }
 if (unsignedDistributionBuild && distributionChannel.isBlank()) {
     throw GradleException("ANDROID_DISTRIBUTION_CHANNEL is required for an unsigned distribution build")
-}
-if (distributionChannel == "production") {
-    val missingRuStoreValues = buildList {
-        if (rustoreConsoleAppId.isBlank()) add("RUSTORE_CONSOLE_APP_ID")
-        if (rustoreProMonthlyProductId.isBlank()) add("RUSTORE_PRO_MONTHLY_PRODUCT_ID")
-        if (rustoreProYearlyProductId.isBlank()) add("RUSTORE_PRO_YEARLY_PRODUCT_ID")
-        if (rustorePlusMonthlyProductId.isBlank()) add("RUSTORE_PLUS_MONTHLY_PRODUCT_ID")
-        if (rustorePlusYearlyProductId.isBlank()) add("RUSTORE_PLUS_YEARLY_PRODUCT_ID")
-    }
-    if (missingRuStoreValues.isNotEmpty()) {
-        throw GradleException(
-            "PRO-enabled distribution requires: ${missingRuStoreValues.joinToString()}",
-        )
-    }
-    if (!rustoreConsoleAppIdValid) {
-        throw GradleException("RUSTORE_CONSOLE_APP_ID must be a non-zero decimal RuStore application ID")
-    }
-    if (rustoreProMonthlyProductId != "plantdiseases_pro_monthly" ||
-        rustoreProYearlyProductId != "plantdiseases_pro_yearly" ||
-        rustorePlusMonthlyProductId != "plantdiseases_plus_monthly" ||
-        rustorePlusYearlyProductId != "plantdiseases_plus_yearly"
-    ) {
-        throw GradleException(
-            "RuStore PRO product IDs must match the account-server allowlist",
-        )
-    }
 }
 val emailPasswordAuthOverride = when (
     val raw = configuredValue("EMAIL_PASSWORD_AUTH_ENABLED").lowercase()
@@ -269,6 +261,11 @@ android {
             quotedPublicIdentifier(rustorePlusYearlyProductId),
         )
         buildConfigField("boolean", "RUSTORE_PAY_CONFIGURED", rustorePayConfigured.toString())
+        buildConfigField("String", "SUBSCRIPTION_CURRENCY", "\"$subscriptionCurrency\"")
+        buildConfigField("int", "SUBSCRIPTION_PLUS_MONTH_MINOR", paidPrice("plus.month").toString())
+        buildConfigField("int", "SUBSCRIPTION_PLUS_YEAR_MINOR", paidPrice("plus.year").toString())
+        buildConfigField("int", "SUBSCRIPTION_PRO_MONTH_MINOR", paidPrice("pro.month").toString())
+        buildConfigField("int", "SUBSCRIPTION_PRO_YEAR_MINOR", paidPrice("pro.year").toString())
         manifestPlaceholders += mapOf(
             "YANDEX_CLIENT_ID" to yandexClientId.ifBlank { "0" },
             "YANDEX_OAUTH_ENABLED" to yandexOAuthConfigured.toString(),
@@ -627,9 +624,7 @@ dependencies {
     // (RuStoreRequestLimitReached) and we throttle further locally.
     implementation("ru.rustore.sdk:review:10.0.0")
 
-    // Current RuStore Pay SDK. This is intentionally the Pay API, not the
-    // retired billingClient API. Its public Product.amountLabel is the sole
-    // source of displayed subscription prices.
+    // Optional legacy restore. New checkout and the catalog do not use this SDK.
     implementation("ru.rustore.sdk:pay:11.1.0")
 
     // Glide for images. On 5.x — the app only uses the plain

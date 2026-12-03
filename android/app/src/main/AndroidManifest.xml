@@ -70,16 +70,8 @@
 
         <activity
             android:name=".ui.pro.ProActivity"
-            android:exported="true"
-            android:launchMode="singleTop"
-            android:screenOrientation="portrait">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="${RUSTORE_PAY_SCHEME}" />
-            </intent-filter>
-        </activity>
+            android:exported="false"
+            android:screenOrientation="portrait" />
 
         <!-- The SDK dependencies remain compile-time available, but every
              provider component is disabled unless that provider's own mobile

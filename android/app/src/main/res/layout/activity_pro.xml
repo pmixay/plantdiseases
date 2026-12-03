@@ -424,7 +424,6 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="@dimen/space_md"
                         android:fontFamily="sans-serif-black"
-                        android:text="@string/pro_price_loading"
                         android:textColor="@color/primary"
                         android:textSize="24sp" />
                     <com.google.android.material.button.MaterialButton
@@ -574,7 +573,6 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="@dimen/space_md"
                         android:fontFamily="sans-serif-black"
-                        android:text="@string/pro_price_loading"
                         android:textColor="@color/primary"
                         android:textSize="24sp" />
                     <com.google.android.material.button.MaterialButton

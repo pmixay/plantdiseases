@@ -3,13 +3,11 @@ package com.plantdiseases.app.ui.pro
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.View
 import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -27,12 +25,15 @@ import com.plantdiseases.app.billing.EntitlementPolicy
 import com.plantdiseases.app.billing.EntitlementRepository
 import com.plantdiseases.app.billing.EntitlementSnapshot
 import com.plantdiseases.app.billing.EntitlementState
-import com.plantdiseases.app.billing.PaySheetTheme
 import com.plantdiseases.app.billing.ProPaymentClient
-import com.plantdiseases.app.billing.ProStoreProduct
 import com.plantdiseases.app.billing.ProStorePurchase
 import com.plantdiseases.app.billing.ProUi
+import com.plantdiseases.app.billing.SubscriptionCatalog
+import com.plantdiseases.app.billing.SubscriptionPeriod
 import com.plantdiseases.app.billing.SubscriptionTier
+import com.plantdiseases.app.data.account.AccountApi
+import com.plantdiseases.app.data.account.AccountApiException
+import com.plantdiseases.app.data.account.YooKassaCheckout
 import com.plantdiseases.app.databinding.ActivityProBinding
 import com.plantdiseases.app.ui.account.AccountActivity
 import com.plantdiseases.app.util.LocaleHelper
@@ -40,9 +41,11 @@ import dagger.hilt.android.AndroidEntryPoint
 import java.text.DateFormat
 import java.time.Instant
 import java.util.Date
+import java.util.Locale
 import javax.inject.Inject
 import kotlin.math.abs
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @AndroidEntryPoint
 class ProActivity : AppCompatActivity() {
@@ -55,12 +58,11 @@ class ProActivity : AppCompatActivity() {
     @Inject
     lateinit var paymentClient: ProPaymentClient
 
-    private lateinit var binding: ActivityProBinding
-    private var products: Map<String, ProStoreProduct> = emptyMap()
+    @Inject
+    lateinit var accountApi: AccountApi
 
-    /** The exact server allowlist for which the RuStore catalog was resolved. */
-    private var resolvedCatalogFor: Set<String>? = null
-    private var productsLoading = false
+    private lateinit var binding: ActivityProBinding
+    private var checkout: CheckoutAttempt? = null
     private var entitlementState: EntitlementState = EntitlementState.Checking()
     private var busy = false
 
@@ -79,8 +81,6 @@ class ProActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!ProUi.ENABLED) {
-            // Reachable through the exported pay-return link even with every
-            // in-app entry point hidden.
             finish()
             return
         }
@@ -96,6 +96,8 @@ class ProActivity : AppCompatActivity() {
         binding.btnFreeSignIn.setOnClickListener { startActivity(AccountActivity.intent(this)) }
         yearly = savedInstanceState?.getBoolean(STATE_YEARLY, true) ?: true
         renderPeriod()
+        checkout = CheckoutAttempt.restore(savedInstanceState)
+        renderPrices()
         binding.btnPeriodMonthly.setOnClickListener { setPeriod(false) }
         binding.btnPeriodYearly.setOnClickListener { setPeriod(true) }
         setUpPlanPager()
@@ -110,23 +112,21 @@ class ProActivity : AppCompatActivity() {
                 entitlementRepository.state.collect { state ->
                     entitlementState = state
                     renderEntitlement()
-                    loadProductsWhenVerified()
                 }
             }
         }
-        if (savedInstanceState == null) paymentClient.proceedIntent(intent, payTheme())
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STATE_YEARLY, yearly)
+        checkout?.save(outState)
     }
 
     private fun setPeriod(isYearly: Boolean) {
         if (yearly == isYearly) return
         yearly = isYearly
         renderPeriod()
-        bindPlanPrices()
         renderProductChoices()
         updateActions()
     }
@@ -134,6 +134,7 @@ class ProActivity : AppCompatActivity() {
     private fun renderPeriod() {
         binding.btnPeriodYearly.isSelected = yearly
         binding.btnPeriodMonthly.isSelected = !yearly
+        binding.tvPeriodHint.setText(if (yearly) R.string.pro_yearly_hint else R.string.plan_monthly_hint)
     }
 
     /**
@@ -204,153 +205,126 @@ class ProActivity : AppCompatActivity() {
         if (abs(target - scroller.scrollX) > SNAP_SLOP_PX) scroller.smoothScrollTo(target, 0)
     }
 
-    private fun productFor(tier: SubscriptionTier): String =
-        paymentClient.configuration.productId(tier, yearly)
-
     private fun currentTier(): SubscriptionTier = EntitlementPolicy.tier(entitlementState)
+
+    private fun sessionId(): String? =
+        (authRepository.state.value as? AuthState.Authenticated)?.session?.sessionId
 
     override fun onResume() {
         super.onResume()
-        entitlementRepository.refreshInBackground()
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        paymentClient.proceedIntent(intent, payTheme())
-        entitlementRepository.refreshInBackground()
-    }
-
-    private fun loadProductsWhenVerified() {
-        if (EntitlementPolicy.isActivePro(entitlementState)) return
-        val allowedProductIds = offeredProductIds()
-        if (allowedProductIds.isEmpty()) {
-            invalidateProductCatalog()
-            renderProductChoices()
-            return
-        }
-        if (productsLoading || resolvedCatalogFor == allowedProductIds) return
-        productsLoading = true
-        setBusy(true)
-        paymentClient.loadProducts { result ->
-            onUi {
-                productsLoading = false
-                setBusy(false)
-                result.onSuccess { storeProducts ->
-                    products = storeProducts
-                        .filter {
-                            it.productId in allowedProductIds && it.amountLabel.isNotBlank()
-                        }
-                        .associateBy(ProStoreProduct::productId)
-                    resolvedCatalogFor = allowedProductIds
-                    bindPlanPrices()
-                    renderProductChoices()
-                    if (products.isEmpty()) {
-                        showProductFailure(R.string.pro_pay_unavailable, allowedProductIds)
-                    } else {
-                        updateActions()
-                    }
-                }.onFailure {
-                    showProductFailure(R.string.pro_pay_unavailable, allowedProductIds)
-                }
-            }
+        if (!::binding.isInitialized) return
+        val current = checkout
+        if (current?.orderId != null && current.sessionId == sessionId() && !busy) {
+            refreshEntitlement()
+        } else {
+            entitlementRepository.refreshInBackground()
         }
     }
 
-    private fun bindPlanPrices() {
-        if (resolvedCatalogFor == null) return
-        bindDescription(productFor(SubscriptionTier.PLUS), binding.tvPlusDescription)
-        bindDescription(productFor(SubscriptionTier.PRO), binding.tvProDescription)
-        renderPrices()
-    }
+    private fun billingPeriod(): SubscriptionPeriod =
+        if (yearly) SubscriptionPeriod.YEAR else SubscriptionPeriod.MONTH
 
-    private fun bindDescription(productId: String, description: TextView) {
-        val product = products[productId]
-        description.text = product?.description.orEmpty()
-        description.isVisible = !product?.description.isNullOrBlank()
-    }
-
-    /**
-     * Never synthesize or hardcode a price: a price is RuStore's own
-     * localized, currency-formatted label, shown even before buying is open. If
-     * the store has no such product yet the line says the price is coming
-     * instead of showing a spinner that never ends.
-     */
     private fun renderPrices() {
-        binding.tvPlusPrice.text = priceText(SubscriptionTier.PLUS)
-        binding.tvProPrice.text = priceText(SubscriptionTier.PRO)
-    }
-
-    private fun priceText(tier: SubscriptionTier): String {
-        products[productFor(tier)]?.let { return it.amountLabel }
-        return when {
-            !paymentClient.configuration.isComplete -> getString(R.string.plan_price_soon)
-            productsLoading || resolvedCatalogFor == null -> getString(R.string.pro_price_loading)
-            paymentsOpen() -> getString(R.string.pro_price_unavailable)
-            else -> getString(R.string.plan_price_soon)
-        }
+        val locale = Locale.forLanguageTag(LocaleHelper.getSavedLanguage(this))
+        binding.tvPlusPrice.text = SubscriptionCatalog.price(SubscriptionTier.PLUS, billingPeriod(), locale)
+        binding.tvProPrice.text = SubscriptionCatalog.price(SubscriptionTier.PRO, billingPeriod(), locale)
     }
 
     private fun startPurchase(target: SubscriptionTier) {
-        // Only a step up the ladder can be bought: Plus to Pro, never down.
         if (busy || EntitlementPolicy.tier(entitlementRepository.state.value).includes(target)) return
-        val authenticated = authRepository.state.value as? AuthState.Authenticated
-        if (authenticated == null) {
-            // A guest may look at every plan; buying one asks for an account first.
+        val owner = sessionId()
+        if (owner == null) {
             if (isGuest()) requestSignIn() else showMessage(R.string.pro_verification_unavailable)
             return
         }
-        if (!paymentsOpen()) {
+        if (!ProUi.PAYMENTS_OPEN) {
             showMessage(R.string.plan_payments_soon)
             return
         }
-        val productId = productFor(target)
-        val snapshot = billingReadySnapshot()
-        val externalId = snapshot?.billingExternalId
-        if (
-            snapshot == null ||
-            externalId.isNullOrBlank() ||
-            productId !in allowedProductIds(snapshot) ||
-            productId !in products
-        ) {
-            showMessage(R.string.pro_verification_unavailable)
+        val period = billingPeriod()
+        val prior = checkout?.takeIf { it.sessionId == owner }
+        if (prior?.orderId != null && (prior.tier != target || prior.period != period)) {
+            showMessage(R.string.plan_payment_conflict)
             return
         }
-        setBusy(true)
-        paymentClient.purchase(productId, externalId, payTheme()) { result ->
-            onUi {
-                result.onSuccess(::verifyPurchase)
-                    .onFailure {
-                        setBusy(false)
-                        showMessage(R.string.pro_purchase_failed)
-                    }
+        val attempt = prior?.takeIf { it.tier == target && it.period == period }
+            ?: CheckoutAttempt(owner, target, period).also { checkout = it }
+        runCheckout {
+            val result = withTimeoutOrNull(PAYMENT_TIMEOUT_MS) {
+                authRepository.authenticatedCall(owner) { token ->
+                    accountApi.startYooKassaCheckout(token, target.name.lowercase(), period.wireName, attempt.requestId)
+                }
             }
+            handleCheckout(attempt, result, openConfirmation = true)
         }
     }
 
-    private fun verifyPurchase(purchase: ProStorePurchase) {
-        lifecycleScope.launch {
-            entitlementRepository.verifyRustorePurchase(
-                productId = purchase.productId,
-                purchaseId = purchase.purchaseId,
-                sandbox = purchase.sandbox,
-            ).onSuccess { snapshot ->
-                showMessage(
-                    if (EntitlementPolicy.isActivePaid(EntitlementState.Ready(snapshot))) {
-                        R.string.pro_purchase_verified
-                    } else {
-                        R.string.pro_purchase_pending
-                    },
-                )
-            }.onFailure {
-                showMessage(R.string.pro_verification_unavailable)
+    private suspend fun handleCheckout(
+        attempt: CheckoutAttempt,
+        result: Result<YooKassaCheckout>?,
+        openConfirmation: Boolean,
+    ) {
+        if (sessionId() != attempt.sessionId) return
+        val response = result?.getOrNull()
+        if (response == null) {
+            val error = result?.exceptionOrNull() as? AccountApiException
+            val message = when {
+                error?.errorCode == "yookassa_unavailable" || (openConfirmation && error?.statusCode == 404) ->
+                    R.string.plan_payments_soon
+                error?.statusCode == 409 -> R.string.plan_payment_conflict
+                else -> R.string.pro_purchase_failed
             }
-            setBusy(false)
+            showMessage(message)
+            return
+        }
+        val orderId = checkoutOrderId(response.orderId)
+        if (orderId == null || (attempt.orderId != null && orderId != attempt.orderId)) {
+            showMessage(R.string.pro_purchase_failed)
+            return
+        }
+        checkout = attempt.copy(orderId = orderId)
+        when (response.status) {
+            "pending", "waiting_for_capture" -> {
+                showMessage(R.string.pro_purchase_pending)
+                if (openConfirmation && response.status == "pending") {
+                    checkoutConfirmationUrl(response.confirmationUrl)?.let(::openCheckout)
+                }
+            }
+            "canceled" -> {
+                checkout = null
+                showMessage(R.string.plan_payment_canceled)
+            }
+            "succeeded" -> {
+                // A successful order is not the entitlement. Refresh it from the account API.
+                if (refreshAccess(attempt.tier)) checkout = null
+            }
+            else -> showMessage(R.string.pro_purchase_failed)
+        }
+    }
+
+    private fun openCheckout(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: ActivityNotFoundException) {
+            showMessage(R.string.pro_purchase_failed)
+        }
+    }
+
+    private fun runCheckout(action: suspend () -> Unit) {
+        setBusy(true)
+        lifecycleScope.launch {
+            try {
+                action()
+            } finally {
+                setBusy(false)
+            }
         }
     }
 
     private fun restorePurchase() {
-        if (authRepository.state.value !is AuthState.Authenticated) {
+        if (busy) return
+        val owner = sessionId()
+        if (owner == null) {
             requestSignIn()
             return
         }
@@ -367,6 +341,10 @@ class ProActivity : AppCompatActivity() {
         setBusy(true)
         paymentClient.restore { result ->
             onUi {
+                if (sessionId() != owner) {
+                    setBusy(false)
+                    return@onUi
+                }
                 result.onSuccess { purchases ->
                     val candidates = purchases
                         .filter { it.productId in allowedProductIds }
@@ -375,7 +353,7 @@ class ProActivity : AppCompatActivity() {
                         setBusy(false)
                         showMessage(R.string.pro_restore_empty)
                     } else {
-                        verifyRestoredPurchases(candidates)
+                        verifyRestoredPurchases(owner, candidates)
                     }
                 }.onFailure {
                     setBusy(false)
@@ -385,37 +363,62 @@ class ProActivity : AppCompatActivity() {
         }
     }
 
-    private fun verifyRestoredPurchases(purchases: List<ProStorePurchase>) {
+    private fun verifyRestoredPurchases(owner: String, purchases: List<ProStorePurchase>) {
         lifecycleScope.launch {
-            val restored = purchases.any { purchase ->
+            var restored = false
+            for (purchase in purchases) {
+                if (sessionId() != owner) break
                 val snapshot = entitlementRepository.verifyRustorePurchase(
+                    expectedSessionId = owner,
                     productId = purchase.productId,
                     purchaseId = purchase.purchaseId,
                     sandbox = purchase.sandbox,
                 ).getOrNull()
-                snapshot != null &&
-                    EntitlementPolicy.isActivePaid(EntitlementState.Ready(snapshot))
+                if (snapshot != null && EntitlementPolicy.isActivePaid(EntitlementState.Ready(snapshot))) {
+                    restored = true
+                }
             }
             setBusy(false)
-            showMessage(if (restored) R.string.pro_restore_success else R.string.pro_restore_failed)
+            if (sessionId() == owner) {
+                showMessage(if (restored) R.string.pro_restore_success else R.string.pro_restore_failed)
+            }
         }
     }
 
     private fun refreshEntitlement() {
-        if (authRepository.state.value !is AuthState.Authenticated) {
-            requestSignIn()
+        if (busy) return
+        val owner = sessionId()
+        if (owner == null) {
+            if (isGuest()) requestSignIn()
             return
         }
-        if (busy) return
-        invalidateProductCatalog()
-        renderProductChoices()
-        setBusy(true)
-        lifecycleScope.launch {
-            entitlementRepository.refresh()
-                .onSuccess { showMessage(R.string.pro_refresh_success) }
-                .onFailure { showMessage(R.string.pro_verification_unavailable) }
-            setBusy(false)
+        val attempt = checkout
+        val orderId = attempt?.orderId
+        runCheckout {
+            if (attempt?.sessionId == owner && orderId != null) {
+                val result = withTimeoutOrNull(PAYMENT_TIMEOUT_MS) {
+                    authRepository.authenticatedCall(owner) { token ->
+                        accountApi.yooKassaCheckoutStatus(token, orderId)
+                    }
+                }
+                handleCheckout(attempt, result, openConfirmation = false)
+            } else {
+                refreshAccess()
+            }
         }
+    }
+
+    private suspend fun refreshAccess(target: SubscriptionTier? = null): Boolean {
+        val result = withTimeoutOrNull(PAYMENT_TIMEOUT_MS) { entitlementRepository.refresh() }
+        val snapshot = result?.getOrNull()
+        val message = when {
+            snapshot == null -> R.string.pro_verification_unavailable
+            target == null -> R.string.pro_refresh_success
+            EntitlementPolicy.tier(EntitlementState.Ready(snapshot)).includes(target) -> R.string.pro_purchase_verified
+            else -> R.string.pro_purchase_pending
+        }
+        showMessage(message)
+        return snapshot != null && (target == null || message == R.string.pro_purchase_verified)
     }
 
     private fun renderEntitlement() {
@@ -450,9 +453,7 @@ class ProActivity : AppCompatActivity() {
         val tier = currentTier()
         val guest = isGuest()
         val signedIn = authRepository.state.value is AuthState.Authenticated
-        val allowedProducts = offeredProductIds()
-        val serverReady = billingReadySnapshot() != null && allowedProducts.isNotEmpty()
-        val paymentsOpen = paymentsOpen()
+        val canRestore = billingReadySnapshot()?.let(::allowedProductIds).orEmpty().isNotEmpty()
 
         // Always tappable for a plan the account lacks: a guest's tap opens
         // sign-in, a tap before payments open says so, and only a real purchase
@@ -463,14 +464,10 @@ class ProActivity : AppCompatActivity() {
         binding.btnPro.setText(
             if (tier == SubscriptionTier.PLUS) R.string.plan_upgrade_to_pro else R.string.pro_subscribe,
         )
-        binding.btnRestore.isEnabled =
-            !busy &&
-            signedIn &&
-            serverReady &&
-            paymentClient.configuration.isComplete
+        binding.btnRestore.isEnabled = !busy && signedIn && canRestore
         binding.btnRefresh.isEnabled = !busy && signedIn
         // Restore and refresh only make sense for an account.
-        binding.btnRestore.isVisible = !guest && paymentsOpen
+        binding.btnRestore.isVisible = signedIn && canRestore
         binding.btnRefresh.isVisible = !guest
         // Free plan card: a guest signs in here; a member sees it is their plan.
         binding.btnFreeSignIn.isVisible = guest
@@ -478,33 +475,20 @@ class ProActivity : AppCompatActivity() {
         binding.tvFreeCurrent.isVisible = signedIn && entitlementState is EntitlementState.Ready
 
         when {
-            !paymentsOpen -> showBillingMessage(R.string.plan_payments_soon)
+            !ProUi.PAYMENTS_OPEN -> showBillingMessage(R.string.plan_payments_soon)
             guest -> showBillingMessage(R.string.pro_sign_in_required)
             entitlementState is EntitlementState.Checking ->
                 showBillingMessage(R.string.pro_status_checking)
             entitlementState is EntitlementState.Unavailable ->
                 showBillingMessage(R.string.pro_verification_unavailable)
-            !serverReady -> showBillingMessage(R.string.pro_pay_unavailable)
             else -> binding.tvBillingMessage.isVisible = false
         }
     }
 
     private fun renderProductChoices() {
         val tier = currentTier()
-        val allowedProducts = offeredProductIds()
-        val catalogResolved = resolvedCatalogFor == allowedProducts
-        val loadedProducts = products.keys
-        fun visible(cardTier: SubscriptionTier) = shouldShowPlanCard(
-            hasPlan = tier.includes(cardTier),
-            productId = productFor(cardTier),
-            // Without payments there is no catalog, but the plan is still shown.
-            paymentsOpen = paymentsOpen(),
-            allowedProductIds = allowedProducts,
-            catalogResolved = catalogResolved,
-            loadedProductIds = loadedProducts,
-        )
-        val plusVisible = visible(SubscriptionTier.PLUS)
-        val proVisible = visible(SubscriptionTier.PRO)
+        val plusVisible = shouldShowPlanCard(tier, SubscriptionTier.PLUS)
+        val proVisible = shouldShowPlanCard(tier, SubscriptionTier.PRO)
         binding.cardPlus.isVisible = plusVisible
         binding.cardPro.isVisible = proVisible
         val anyVisible = plusVisible || proVisible
@@ -513,7 +497,7 @@ class ProActivity : AppCompatActivity() {
         binding.cardFree.isVisible = freeVisible
         binding.tvChoosePlan.isVisible = anyVisible || freeVisible
         binding.togglePeriod.isVisible = anyVisible
-        binding.tvPeriodHint.isVisible = anyVisible && yearly
+        binding.tvPeriodHint.isVisible = anyVisible
         layoutPlanPager()
         renderPrices()
     }
@@ -529,47 +513,14 @@ class ProActivity : AppCompatActivity() {
     private fun allowedProductIds(snapshot: EntitlementSnapshot): Set<String> =
         snapshot.products.toSet().intersect(paymentClient.configuration.productIds.toSet())
 
-    /** Whether a plan can be bought at all: the switch is on and the build knows RuStore. */
-    private fun paymentsOpen(): Boolean = ProUi.PAYMENTS_OPEN && paymentClient.configuration.isComplete
-
     /** No account: not signed in, or signed in but still choosing a nickname. */
     private fun isGuest(): Boolean = authRepository.state.value.let {
         it is AuthState.Guest || it is AuthState.ProfileRequired
     }
 
-    /**
-     * The products whose cards and prices are shown. A guest sees the build's
-     * own catalog, for display only: buying asks them to sign in first. An
-     * account sees only what the server's fresh entitlement response allows.
-     */
-    private fun offeredProductIds(): Set<String> = when {
-        !paymentClient.configuration.isComplete -> emptySet()
-        // Until payments open, everyone sees the store's own prices, for display only.
-        isGuest() || !paymentsOpen() -> paymentClient.configuration.productIds.toSet()
-        else -> billingReadySnapshot()?.let(::allowedProductIds).orEmpty()
-    }
-
     private fun requestSignIn() {
         showBillingMessage(R.string.pro_sign_in_required)
         startActivity(AccountActivity.intent(this))
-    }
-
-    private fun invalidateProductCatalog() {
-        products = emptyMap()
-        resolvedCatalogFor = null
-        binding.tvPlusDescription.text = ""
-        binding.tvPlusDescription.isVisible = false
-        binding.tvProDescription.text = ""
-        binding.tvProDescription.isVisible = false
-        renderPrices()
-    }
-
-    private fun showProductFailure(message: Int, attemptedProductIds: Set<String>) {
-        products = emptyMap()
-        resolvedCatalogFor = attemptedProductIds
-        renderProductChoices()
-        setBusy(false)
-        showBillingMessage(if (paymentsOpen()) message else R.string.plan_payments_soon)
     }
 
     private fun openSubscriptionManagement() {
@@ -613,15 +564,6 @@ class ProActivity : AppCompatActivity() {
         updateActions()
     }
 
-    private fun payTheme(): PaySheetTheme = if (
-        resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
-        Configuration.UI_MODE_NIGHT_YES
-    ) {
-        PaySheetTheme.DARK
-    } else {
-        PaySheetTheme.LIGHT
-    }
-
     private fun onUi(block: () -> Unit) {
         runOnUiThread {
             if (!isFinishing && !isDestroyed) block()
@@ -630,6 +572,7 @@ class ProActivity : AppCompatActivity() {
 
     companion object {
         private const val STATE_YEARLY = "pro.yearly"
+        private const val PAYMENT_TIMEOUT_MS = 10_000L
 
         /** Share of the width one plan card takes; the rest lets the next card peek in. */
         private const val CARD_WIDTH_SHARE = 0.82f
@@ -640,24 +583,5 @@ class ProActivity : AppCompatActivity() {
     }
 }
 
-/**
- * A plan's card shows until the account holds it. With payments open it also
- * follows the store: only products the server allows, and, once the catalog is
- * resolved, only those RuStore returned. With payments closed there is no
- * catalog to wait for, so the plan is simply listed.
- */
-internal fun shouldShowPlanCard(
-    hasPlan: Boolean,
-    productId: String,
-    paymentsOpen: Boolean,
-    allowedProductIds: Set<String>,
-    catalogResolved: Boolean,
-    loadedProductIds: Set<String>,
-): Boolean = when {
-    hasPlan -> false
-    !paymentsOpen -> true
-    else ->
-        productId.isNotBlank() &&
-            productId in allowedProductIds &&
-            (!catalogResolved || productId in loadedProductIds)
-}
+internal fun shouldShowPlanCard(current: SubscriptionTier, target: SubscriptionTier): Boolean =
+    !current.includes(target)
