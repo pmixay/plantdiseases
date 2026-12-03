@@ -1374,7 +1374,7 @@
 <string name="pro_monthly">Monthly</string>
 <string name="pro_yearly">Yearly</string>
 <string name="pro_subscribe">Continue to payment</string>
-<string name="plan_confirm_payment">%1$s · %2$s\nOne-time payment of %3$s. No automatic renewal.</string>
+<string name="plan_confirm_payment">%1$s, %2$s\nOne-time payment of %3$s. No automatic renewal.</string>
 <string name="pro_restore">Restore subscription</string>
 <string name="pro_refresh">Refresh plan status</string>
 <string name="pro_manage_subscription">Manage subscription in RuStore</string>

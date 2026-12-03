@@ -21,7 +21,7 @@ class CheckoutPreviewTest {
             requestId = "28dd1ca8-0ac1-4e42-8749-069f46a2a409",
             plan = "plus",
             period = "month",
-            amountMinor = 21950,
+            amountMinor = 21957,
             currency = "RUB",
         )
         val attempt = requireNotNull(CheckoutAttempt.fromOrder("new-session", order))
@@ -29,8 +29,8 @@ class CheckoutPreviewTest {
         assertEquals(order.requestId, attempt.requestId)
         assertEquals(order.orderId, attempt.orderId)
         val amount = requireNotNull(order.confirmationAmount(attempt))
-        assertEquals(21950, amount)
-        assertEquals("21950", SubscriptionCatalog.formatRubles(amount, Locale.forLanguageTag("ru")).filter(Char::isDigit))
+        assertEquals(21957, amount)
+        assertEquals("21957", SubscriptionCatalog.formatRubles(amount, Locale.forLanguageTag("ru")).filter(Char::isDigit))
         assertNull(order.copy(amountMinor = null).confirmationAmount(attempt))
         assertNull(order.copy(currency = "USD").confirmationAmount(attempt))
         assertNull(order.copy(period = "year").confirmationAmount(attempt))
