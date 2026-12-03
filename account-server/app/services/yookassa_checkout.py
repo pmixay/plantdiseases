@@ -55,26 +55,77 @@ class YooKassaCheckout:
         if offer is None:
             raise AccountAPIError("invalid_subscription_offer", status_code=422)
         order = self._reserve(account_id, request_id, offer)
-        if order.provider_payment_id is not None:
+        if order.status in _OPEN and self._stale(order):
+            reconciled = self._reconcile(account_id, order.id)
+            if reconciled["status"] != "canceled" or order.request_id == request_id:
+                self._same_offer(order, offer)
+                return reconciled
+            order = self._reserve(account_id, request_id, offer)
+        self._same_offer(order, offer)
+        if order.status not in _OPEN or order.provider_payment_id is not None:
             return self.status(account_id, order.id)
-        if self.clock() - order.created_at.replace(tzinfo=UTC) >= _CREATE_RETRY_WINDOW:
-            raise AccountAPIError("payment_reconciliation_required", status_code=409)
-        try:
-            payment_id = self.provider.create_payment(
-                order_id=order.id,
-                offer=replace(offer, amount_minor=order.amount_minor, currency=order.currency),
-            )
-        except YooKassaProviderUnavailable:
-            raise AccountAPIError("payment_provider_unavailable", status_code=503) from None
-        payment = self._get_payment(payment_id)
-        return self._apply(account_id, order.id, payment)
+        return self._submit(account_id, order.id, offer)
 
     def status(self, account_id: uuid.UUID, order_id: uuid.UUID) -> dict:
         with self.repository.transaction() as transaction:
             order = self._owned_order(transaction, account_id, order_id)
+        if order.status in _OPEN and self._stale(order):
+            return self._reconcile(account_id, order_id)
         if order.provider_payment_id is None:
             return self._payload(order)
         return self._apply(account_id, order_id, self._get_payment(order.provider_payment_id))
+
+    def current(self, account_id: uuid.UUID) -> dict | None:
+        with self.repository.transaction() as transaction:
+            order = self._open_order(transaction, account_id)
+        return self.status(account_id, order.id) if order is not None else None
+
+    def _stale(self, order: YooKassaOrder) -> bool:
+        created_at = order.created_at
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=UTC)
+        return self.clock() - created_at >= _CREATE_RETRY_WINDOW
+
+    def _submit(self, account_id: uuid.UUID, order_id: uuid.UUID, offer: Offer) -> dict:
+        # The reservation is already durable. Submission and reconciliation
+        # serialize on the account and recheck the window before provider IO.
+        with self.repository.transaction() as transaction:
+            self._lock_account(transaction, account_id)
+            order = self._owned_order(transaction, account_id, order_id)
+            if order.status not in _OPEN:
+                return self._payload(order)
+            if self._stale(order):
+                return self._reconcile_order(transaction, order)
+            payment_id = order.provider_payment_id
+            if payment_id is None:
+                try:
+                    payment_id = self.provider.create_payment(
+                        order_id=order.id,
+                        offer=replace(offer, amount_minor=order.amount_minor, currency=order.currency),
+                    )
+                except YooKassaProviderUnavailable:
+                    raise AccountAPIError("payment_provider_unavailable", status_code=503) from None
+            return self._apply_payment(transaction, order, self._get_payment(payment_id))
+
+    def _reconcile(self, account_id: uuid.UUID, order_id: uuid.UUID) -> dict:
+        with self.repository.transaction() as transaction:
+            self._lock_account(transaction, account_id)
+            return self._reconcile_order(transaction, self._owned_order(transaction, account_id, order_id))
+
+    def _reconcile_order(self, transaction: Session, order: YooKassaOrder) -> dict:
+        if order.status not in _OPEN:
+            return self._payload(order)
+        try:
+            payment = self.provider.reconcile_payment(order_id=order.id, payment_id=order.provider_payment_id)
+        except YooKassaProviderUnavailable:
+            raise AccountAPIError("payment_reconciliation_required", status_code=503) from None
+        if payment is not None:
+            self._validate_provider(payment)
+            return self._apply_payment(transaction, order, payment)
+        if order.provider_payment_id is not None:
+            raise AccountAPIError("payment_provider_mismatch", status_code=503)
+        order.status = "canceled"
+        return self._payload(order)
 
     def notify(self, event: str, object_id: uuid.UUID) -> None:
         refund = None
@@ -109,13 +160,9 @@ class YooKassaCheckout:
                 active is not None and PLAN_RANK[active.plan] >= PLAN_RANK[offer.plan]
             ):
                 raise AccountAPIError("subscription_already_active", status_code=409)
-            pending = transaction.scalar(
-                select(YooKassaOrder).where(
-                    YooKassaOrder.account_id == account_id, YooKassaOrder.status.in_(_OPEN)
-                )
-            )
+            pending = self._open_order(transaction, account_id)
             if pending is not None:
-                return self._same_offer(pending, offer)
+                return pending
             order = YooKassaOrder(
                 id=uuid.uuid4(),
                 request_id=request_id,
@@ -133,6 +180,15 @@ class YooKassaCheckout:
             )
             transaction.add(order)
             return order
+
+    @staticmethod
+    def _open_order(transaction: Session, account_id: uuid.UUID) -> YooKassaOrder | None:
+        return transaction.scalar(
+            select(YooKassaOrder)
+            .where(YooKassaOrder.account_id == account_id, YooKassaOrder.status.in_(_OPEN))
+            .order_by(YooKassaOrder.created_at, YooKassaOrder.id)
+            .limit(1)
+        )
 
     @staticmethod
     def _same_offer(order: YooKassaOrder, offer: Offer) -> YooKassaOrder:
@@ -182,13 +238,14 @@ class YooKassaCheckout:
             payment = self.provider.get_payment(payment_id)
         except YooKassaProviderUnavailable:
             raise AccountAPIError("payment_provider_unavailable", status_code=503) from None
-        if (
-            payment.id != payment_id
-            or payment.test is not True
-            or payment.merchant_id != self.provider.merchant_id
-        ):
+        if payment.id != payment_id:
             raise AccountAPIError("payment_provider_mismatch", status_code=503)
+        self._validate_provider(payment)
         return payment
+
+    def _validate_provider(self, payment: VerifiedPayment) -> None:
+        if payment.test is not True or payment.merchant_id != self.provider.merchant_id:
+            raise AccountAPIError("payment_provider_mismatch", status_code=503)
 
     def _apply(
         self,
@@ -201,25 +258,36 @@ class YooKassaCheckout:
         with self.repository.transaction() as transaction:
             self._lock_account(transaction, account_id)
             order = self._owned_order(transaction, account_id, order_id)
-            self._validate(order, payment)
-            order.provider_payment_id = payment.id
-            order.refunded_minor = max(order.refunded_minor, payment.refunded_minor)
-            if refund is not None:
-                if payment.status != "succeeded":
-                    raise AccountAPIError("payment_provider_mismatch", status_code=503)
-                self._record_refund(transaction, order, refund)
-            if order.status in _OPEN:
-                if order.status == "pending" or payment.status != "pending":
-                    order.status = payment.status
-                if order.status == "succeeded" and order.refunded_minor < order.amount_minor:
-                    order.access_until = OFFERS[order.plan, order.period].access_until(self.clock())
-            return self._payload(order, payment.confirmation_url)
+            return self._apply_payment(transaction, order, payment, refund=refund)
+
+    def _apply_payment(
+        self,
+        transaction: Session,
+        order: YooKassaOrder,
+        payment: VerifiedPayment,
+        *,
+        refund: VerifiedRefund | None = None,
+    ) -> dict:
+        self._validate(order, payment)
+        order.provider_payment_id = payment.id
+        order.refunded_minor = max(order.refunded_minor, payment.refunded_minor)
+        if refund is not None:
+            if payment.status != "succeeded":
+                raise AccountAPIError("payment_provider_mismatch", status_code=503)
+            self._record_refund(transaction, order, refund)
+        if order.status in _OPEN:
+            if order.status == "pending" or payment.status != "pending":
+                order.status = payment.status
+            if order.status == "succeeded" and order.refunded_minor < order.amount_minor:
+                order.access_until = OFFERS[order.plan, order.period].access_until(self.clock())
+        return self._payload(order, payment.confirmation_url)
 
     @staticmethod
     def _validate(order: YooKassaOrder, payment: VerifiedPayment) -> None:
         if (
             payment.order_id != order.id
             or order.provider_payment_id not in (None, payment.id)
+            or (order.status == "canceled" and order.provider_payment_id is None)
             or type(payment.amount_minor) is not int
             or payment.amount_minor != order.amount_minor
             or payment.currency != order.currency
@@ -263,6 +331,11 @@ class YooKassaCheckout:
     def _payload(order: YooKassaOrder, url: str | None = None) -> dict:
         return {
             "order_id": order.id,
+            "request_id": order.request_id,
+            "plan": order.plan,
+            "period": order.period,
+            "amount_minor": order.amount_minor,
+            "currency": order.currency,
             "status": order.status,
             "confirmation_url": confirmation_url(url) if order.status == "pending" else None,
         }

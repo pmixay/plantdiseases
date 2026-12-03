@@ -178,6 +178,8 @@ class EntitlementsResponse(StrictResponse):
     billing_available: bool
     billing_external_id: uuid.UUID
     products: list[str]
+    rustore_restore_products: list[str]
+    rustore_active: bool
     quota_policy_version: str
     quotas: list[EntitlementQuota]
 

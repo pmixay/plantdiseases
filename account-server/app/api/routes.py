@@ -175,6 +175,11 @@ class YooKassaPaymentRequest(StrictRequest):
 
 class YooKassaPaymentResponse(BaseModel):
     order_id: uuid.UUID
+    request_id: uuid.UUID
+    plan: PaidPlan
+    period: Period
+    amount_minor: int = Field(gt=0)
+    currency: Literal["RUB"]
     status: PaymentStatus
     confirmation_url: str | None = None
 
@@ -843,6 +848,19 @@ def start_yookassa_payment(
 ) -> dict:
     _limit_ip(request, account_service, "yookassa-create")
     return checkout.start(current.account_id, plan=body.plan, period=body.period, request_id=body.request_id)
+
+
+@router.get(
+    "/v1/billing/yookassa/payments/current", response_model=YooKassaPaymentResponse | None, tags=["billing"]
+)
+def current_yookassa_payment(
+    request: Request,
+    current: Annotated[CurrentAccount, Depends(_current_account)],
+    account_service: Annotated[AccountService, Depends(_service)],
+    checkout: Annotated[YooKassaCheckout, Depends(_yookassa_checkout)],
+) -> dict | None:
+    _limit_ip(request, account_service, "yookassa-status")
+    return checkout.current(current.account_id)
 
 
 @router.get(

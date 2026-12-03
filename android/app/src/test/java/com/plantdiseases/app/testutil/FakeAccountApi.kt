@@ -274,6 +274,8 @@ open class FakeAccountApi : AccountApi {
     override suspend fun entitlements(accessToken: String): EntitlementsResponse =
         EntitlementsResponse()
 
+    override suspend fun currentYooKassaCheckout(accessToken: String): YooKassaCheckout? = null
+
     override suspend fun startYooKassaCheckout(
         accessToken: String,
         plan: String,

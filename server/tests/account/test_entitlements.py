@@ -278,6 +278,25 @@ def test_partial_billing_configuration_cannot_start_checkout_verification(db_eng
     assert result["products"] == []
     assert failure.value.code == "billing_unavailable"
     assert rustore.calls == 0
+    assert result["rustore_restore_products"] == []
+
+
+def test_first_rustore_verification_restores_purchase_with_checkout_off(db_engine):
+    now = datetime(2026, 8, 26, 12, tzinfo=UTC)
+    rustore = _RuStore()
+    repository, service = _service(db_engine, now=now, rustore=rustore, checkout_enabled=False)
+    member = _account(repository, "RestoreFern")
+    before = service.get_entitlements(member)
+    assert before["billing_available"] is False
+    assert before["products"] == []
+    assert MONTHLY in before["rustore_restore_products"]
+    assert before["rustore_active"] is False
+    purchase_id = uuid.uuid4()
+    rustore.result = _verified(now=now, purchase_id=purchase_id, external_account_id=str(before["billing_external_id"]))
+    after = service.verify_purchase(member, product_id=MONTHLY, purchase_id=purchase_id, sandbox=True)
+    assert after["plan"] == "pro"
+    assert after["rustore_active"] is True
+    assert after["billing_available"] is False
 
 
 def test_a_purchase_cannot_be_replayed_into_another_account(db_engine):
@@ -861,16 +880,7 @@ def test_checkout_rollback_keeps_callbacks_and_reconciliation_active(db_engine):
     rolled_back = service.get_entitlements(current)
     assert rolled_back["billing_available"] is False
     assert rolled_back["products"] == []
-    calls_before_rejected_verify = rustore.calls
-    with pytest.raises(AccountAPIError) as failure:
-        service.verify_purchase(
-            current,
-            product_id=MONTHLY,
-            purchase_id=uuid.uuid4(),
-            sandbox=True,
-        )
-    assert failure.value.code == "billing_unavailable"
-    assert rustore.calls == calls_before_rejected_verify
+    assert MONTHLY in rolled_back["rustore_restore_products"]
 
     rustore.result = _verified(
         now=now,

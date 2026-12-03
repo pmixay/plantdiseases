@@ -39,6 +39,8 @@ data class EntitlementSnapshot(
     /** Version of the server-side quota policy that produced [quotas]. */
     val quotaPolicyVersion: String?,
     val quotas: Map<String, EntitlementQuotaResponse>,
+    val rustoreRestoreProducts: List<String> = if (billingAvailable) products else emptyList(),
+    val rustoreActive: Boolean = false,
 ) {
     companion object {
         val FREE = EntitlementSnapshot(
@@ -100,6 +102,11 @@ object EntitlementPolicy {
             entitlement.billingAvailable &&
                 !entitlement.billingExternalId.isNullOrBlank() &&
                 entitlement.products.isNotEmpty()
+        }
+
+    fun rustoreRestoreSnapshotOrNull(state: EntitlementState): EntitlementSnapshot? =
+        (state as? EntitlementState.Ready)?.entitlement?.takeIf { entitlement ->
+            !entitlement.billingExternalId.isNullOrBlank() && entitlement.rustoreRestoreProducts.isNotEmpty()
         }
 
     private fun EntitlementSnapshot.activeTier(now: Instant): SubscriptionTier {

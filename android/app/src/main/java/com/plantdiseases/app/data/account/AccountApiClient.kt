@@ -278,6 +278,9 @@ class AccountApiClient(
     override suspend fun yooKassaCheckoutStatus(accessToken: String, orderId: String): YooKassaCheckout =
         client.get("v1/billing/yookassa/payments/$orderId") { bearer(accessToken) }.decode()
 
+    override suspend fun currentYooKassaCheckout(accessToken: String): YooKassaCheckout? =
+        client.get("v1/billing/yookassa/payments/current") { bearer(accessToken) }.decode()
+
     override suspend fun verifyRustorePurchase(
         accessToken: String,
         productId: String,

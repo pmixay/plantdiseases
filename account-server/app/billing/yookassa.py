@@ -95,6 +95,17 @@ class YooKassaProvider(Protocol):
 
     def get_payment(self, payment_id: uuid.UUID) -> VerifiedPayment: ...
 
+    def reconcile_payment(
+        self, *, order_id: uuid.UUID, payment_id: uuid.UUID | None
+    ) -> VerifiedPayment | None:
+        """Resolve a stale order without creating a payment.
+
+        Return the canonical payment, or None only when no payment exists and
+        an outstanding create for this order can no longer reach the provider.
+        An inconclusive lookup must raise YooKassaProviderUnavailable.
+        """
+        ...
+
     def get_refund(self, refund_id: uuid.UUID) -> VerifiedRefund: ...
 
 

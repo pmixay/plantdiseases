@@ -18,6 +18,7 @@ import androidx.core.view.updatePadding
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.plantdiseases.app.R
 import com.plantdiseases.app.auth.AuthRepository
 import com.plantdiseases.app.auth.AuthState
@@ -213,8 +214,7 @@ class ProActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (!::binding.isInitialized) return
-        val current = checkout
-        if (current?.orderId != null && current.sessionId == sessionId() && !busy) {
+        if (ProUi.PAYMENTS_OPEN && sessionId() != null && !busy) {
             refreshEntitlement()
         } else {
             entitlementRepository.refreshInBackground()
@@ -243,10 +243,6 @@ class ProActivity : AppCompatActivity() {
         }
         val period = billingPeriod()
         val prior = checkout?.takeIf { it.sessionId == owner }
-        if (prior?.orderId != null && (prior.tier != target || prior.period != period)) {
-            showMessage(R.string.plan_payment_conflict)
-            return
-        }
         val attempt = prior?.takeIf { it.tier == target && it.period == period }
             ?: CheckoutAttempt(owner, target, period).also { checkout = it }
         runCheckout {
@@ -287,7 +283,7 @@ class ProActivity : AppCompatActivity() {
             "pending", "waiting_for_capture" -> {
                 showMessage(R.string.pro_purchase_pending)
                 if (openConfirmation && response.status == "pending") {
-                    checkoutConfirmationUrl(response.confirmationUrl)?.let(::openCheckout)
+                    confirmCheckout(attempt, response)
                 }
             }
             "canceled" -> {
@@ -300,6 +296,29 @@ class ProActivity : AppCompatActivity() {
             }
             else -> showMessage(R.string.pro_purchase_failed)
         }
+    }
+
+    private fun confirmCheckout(attempt: CheckoutAttempt, response: YooKassaCheckout) {
+        val url = checkoutConfirmationUrl(response.confirmationUrl)
+        val amount = response.confirmationAmount(attempt)
+        if (url == null || amount == null) {
+            showMessage(R.string.pro_purchase_failed)
+            return
+        }
+        val period = getString(
+            if (attempt.period == SubscriptionPeriod.YEAR) R.string.pro_yearly else R.string.pro_monthly,
+        )
+        val locale = Locale.forLanguageTag(LocaleHelper.getSavedLanguage(this))
+        val price = SubscriptionCatalog.formatRubles(amount, locale)
+        val planName = attempt.tier.name.lowercase().replaceFirstChar(Char::uppercase)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.pro_subscribe)
+            .setMessage(getString(R.string.plan_confirm_payment, planName, period, price))
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.pro_subscribe) { _, _ ->
+                if (sessionId() == attempt.sessionId && checkout?.orderId == response.orderId) openCheckout(url)
+            }
+            .show()
     }
 
     private fun openCheckout(url: String) {
@@ -395,7 +414,9 @@ class ProActivity : AppCompatActivity() {
         val attempt = checkout
         val orderId = attempt?.orderId
         runCheckout {
-            if (attempt?.sessionId == owner && orderId != null) {
+            if (!ProUi.PAYMENTS_OPEN) {
+                refreshAccess()
+            } else if (attempt?.sessionId == owner && orderId != null) {
                 val result = withTimeoutOrNull(PAYMENT_TIMEOUT_MS) {
                     authRepository.authenticatedCall(owner) { token ->
                         accountApi.yooKassaCheckoutStatus(token, orderId)
@@ -403,7 +424,17 @@ class ProActivity : AppCompatActivity() {
                 }
                 handleCheckout(attempt, result, openConfirmation = false)
             } else {
-                refreshAccess()
+                val result = withTimeoutOrNull(PAYMENT_TIMEOUT_MS) {
+                    authRepository.authenticatedCall(owner) { token -> accountApi.currentYooKassaCheckout(token) }
+                }
+                val response = result?.getOrNull()
+                val restored = response?.let { CheckoutAttempt.fromOrder(owner, it) }
+                if (sessionId() != owner) return@runCheckout
+                if (response != null && restored != null) {
+                    handleCheckout(restored, Result.success(response), openConfirmation = false)
+                } else {
+                    refreshAccess()
+                }
             }
         }
     }
@@ -437,10 +468,7 @@ class ProActivity : AppCompatActivity() {
             else -> getString(R.string.pro_status_free)
         }
         renderProductChoices()
-        binding.btnManageSubscription.isVisible = snapshot?.let { entitlement ->
-            SubscriptionTier.fromPlan(entitlement.plan) != SubscriptionTier.FREE &&
-                entitlement.status.lowercase() !in setOf("none", "pending")
-        } == true
+        binding.btnManageSubscription.isVisible = snapshot?.rustoreActive == true
         updateActions()
     }
 
@@ -502,16 +530,16 @@ class ProActivity : AppCompatActivity() {
         renderPrices()
     }
 
-    /** Only a fresh, canonical response may authorize a charge or restore. */
+    /** Only a fresh, canonical response may authorize restoration. */
     private fun billingReadySnapshot(): EntitlementSnapshot? =
         // Read the repository synchronously at the action boundary. The UI's
         // collected copy can be one main-loop turn behind a refresh that just
         // moved Ready to Checking/Unavailable.
-        EntitlementPolicy.billingSnapshotOrNull(entitlementRepository.state.value)
+        EntitlementPolicy.rustoreRestoreSnapshotOrNull(entitlementRepository.state.value)
             ?.takeIf { paymentClient.configuration.isComplete }
 
     private fun allowedProductIds(snapshot: EntitlementSnapshot): Set<String> =
-        snapshot.products.toSet().intersect(paymentClient.configuration.productIds.toSet())
+        snapshot.rustoreRestoreProducts.toSet().intersect(paymentClient.configuration.productIds.toSet())
 
     /** No account: not signed in, or signed in but still choosing a nickname. */
     private fun isGuest(): Boolean = authRepository.state.value.let {

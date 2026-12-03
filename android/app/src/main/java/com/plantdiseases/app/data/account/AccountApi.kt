@@ -111,6 +111,8 @@ interface AccountApi {
 
     suspend fun yooKassaCheckoutStatus(accessToken: String, orderId: String): YooKassaCheckout
 
+    suspend fun currentYooKassaCheckout(accessToken: String): YooKassaCheckout?
+
     suspend fun verifyRustorePurchase(
         accessToken: String,
         productId: String,

@@ -1371,7 +1371,8 @@
 <string name="pro_choose_plan">Выберите тариф</string>
 <string name="pro_monthly">На месяц</string>
 <string name="pro_yearly">На год</string>
-<string name="pro_subscribe">Перейти к оплате</string>
+    <string name="pro_subscribe">Перейти к оплате</string>
+    <string name="plan_confirm_payment">%1$s · %2$s\nРазовый платёж %3$s. Автоматического продления нет.</string>
 <string name="pro_restore">Восстановить подписку</string>
 <string name="pro_refresh">Обновить статус тарифа</string>
 <string name="pro_manage_subscription">Управлять подпиской в RuStore</string>

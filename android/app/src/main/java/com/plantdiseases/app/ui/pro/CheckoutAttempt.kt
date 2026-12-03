@@ -3,6 +3,7 @@ package com.plantdiseases.app.ui.pro
 import android.os.Bundle
 import com.plantdiseases.app.billing.SubscriptionPeriod
 import com.plantdiseases.app.billing.SubscriptionTier
+import com.plantdiseases.app.data.account.YooKassaCheckout
 import java.net.URI
 import java.util.UUID
 
@@ -22,6 +23,16 @@ internal data class CheckoutAttempt(
     }
 
     companion object {
+        fun fromOrder(session: String, order: YooKassaCheckout): CheckoutAttempt? {
+            val tier = SubscriptionTier.entries.find {
+                it != SubscriptionTier.FREE && it.name.lowercase() == order.plan
+            } ?: return null
+            val period = SubscriptionPeriod.entries.find { it.wireName == order.period } ?: return null
+            val request = checkoutOrderId(order.requestId) ?: return null
+            val id = checkoutOrderId(order.orderId) ?: return null
+            return CheckoutAttempt(session, tier, period, request, id)
+        }
+
         fun restore(bundle: Bundle?): CheckoutAttempt? {
             val session = bundle?.getString("checkout_session") ?: return null
             val tier = SubscriptionTier.entries.find {
@@ -34,6 +45,11 @@ internal data class CheckoutAttempt(
         }
     }
 }
+
+internal fun YooKassaCheckout.confirmationAmount(attempt: CheckoutAttempt): Int? =
+    amountMinor?.takeIf {
+        it > 0 && currency == "RUB" && plan == attempt.tier.name.lowercase() && period == attempt.period.wireName
+    }
 
 internal fun checkoutOrderId(value: String?): String? =
     value?.takeIf { runCatching { UUID.fromString(it).toString() == it }.getOrDefault(false) }

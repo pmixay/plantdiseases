@@ -215,6 +215,8 @@ internal fun EntitlementsResponse.toEntitlementSnapshot() = EntitlementSnapshot(
     billingAvailable = billingAvailable,
     billingExternalId = billingExternalId,
     products = products,
+    rustoreRestoreProducts = rustoreRestoreProducts ?: if (billingAvailable) products else emptyList(),
+    rustoreActive = rustoreActive,
     quotaPolicyVersion = quotaPolicyVersion,
     quotas = quotas.associateBy { it.feature },
 )

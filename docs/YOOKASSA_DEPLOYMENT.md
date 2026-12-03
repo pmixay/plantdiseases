@@ -45,9 +45,9 @@ export PROD_ACCOUNT_IMAGE="pdis-account-api:prod-$APPROVED_SHA"
 export PROD_APP_IMAGE="pdis-app-api:prod-$APPROVED_SHA"
 "${compose[@]}" -f /opt/pd-account-prod/deploy/compose.build.yml build prod-account-api prod-app-api
 "${compose[@]}" run --rm --no-deps prod-account-migrate
-"${compose[@]}" up -d --no-build --no-deps --force-recreate prod-account-api
+"${compose[@]}" up -d --wait --wait-timeout 120 --no-build --no-deps --force-recreate prod-account-api
 curl -fsS http://127.0.0.1:18201/ready
-"${compose[@]}" up -d --no-build --no-deps --force-recreate prod-app-api
+"${compose[@]}" up -d --wait --wait-timeout 120 --no-build --no-deps --force-recreate prod-app-api
 curl -fsS https://pdis.arbuz.lol/health >/dev/null
 curl -fsS https://pdis.arbuz.lol/id/.well-known/jwks.json >/dev/null
 "${compose[@]}" exec -T prod-account-api python -m alembic current
@@ -61,7 +61,7 @@ curl -fsS https://pdis.arbuz.lol/id/.well-known/jwks.json >/dev/null
 
 ```bash
 PROD_ACCOUNT_IMAGE="$PREVIOUS_ACCOUNT_IMAGE" PROD_APP_IMAGE="$PREVIOUS_APP_IMAGE" \
-  "${compose[@]}" up -d --no-build --no-deps --force-recreate prod-account-api prod-app-api
+  "${compose[@]}" up -d --wait --wait-timeout 120 --no-build --no-deps --force-recreate prod-account-api prod-app-api
 curl -fsS http://127.0.0.1:18201/ready
 curl -fsS https://pdis.arbuz.lol/health >/dev/null
 ```

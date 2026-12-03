@@ -97,6 +97,8 @@ data class EntitlementsResponse(
     @SerialName("billing_available") val billingAvailable: Boolean = false,
     @SerialName("billing_external_id") val billingExternalId: String? = null,
     val products: List<String> = emptyList(),
+    @SerialName("rustore_restore_products") val rustoreRestoreProducts: List<String>? = null,
+    @SerialName("rustore_active") val rustoreActive: Boolean = false,
     @SerialName("quota_policy_version") val quotaPolicyVersion: String? = null,
     val quotas: List<EntitlementQuotaResponse> = emptyList(),
 )
@@ -266,6 +268,11 @@ data class YooKassaCheckout(
     @SerialName("order_id") val orderId: String,
     val status: String,
     @SerialName("confirmation_url") val confirmationUrl: String? = null,
+    @SerialName("request_id") val requestId: String? = null,
+    val plan: String? = null,
+    val period: String? = null,
+    @SerialName("amount_minor") val amountMinor: Int? = null,
+    val currency: String? = null,
 )
 
 @Serializable

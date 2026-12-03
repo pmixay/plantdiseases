@@ -14,6 +14,21 @@ class EntitlementPolicyTest {
     private val now = Instant.parse("2026-08-26T10:00:00Z")
 
     @Test
+    fun `restore uses fresh legacy products even when checkout is closed`() {
+        val snapshot = EntitlementsResponse(
+            billingAvailable = false,
+            billingExternalId = "billing-account",
+            rustoreRestoreProducts = listOf("legacy-plus"),
+            rustoreActive = true,
+        ).toEntitlementSnapshot()
+        val ready = EntitlementState.Ready(snapshot)
+        assertSame(snapshot, EntitlementPolicy.rustoreRestoreSnapshotOrNull(ready))
+        assertTrue(snapshot.rustoreActive)
+        assertNull(EntitlementPolicy.billingSnapshotOrNull(ready))
+        assertNull(EntitlementPolicy.rustoreRestoreSnapshotOrNull(EntitlementState.Unavailable(snapshot)))
+    }
+
+    @Test
     fun `active trial and grace unlock pro lunar features`() {
         listOf("active", "trial", "grace").forEach { status ->
             val state = EntitlementState.Ready(pro(status, "2026-08-27T10:00:00Z"))

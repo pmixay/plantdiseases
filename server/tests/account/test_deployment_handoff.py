@@ -712,6 +712,13 @@ def test_android_ci_signs_with_the_permanent_key_and_proves_it():
     assert steps[port]["if"] == "github.ref_name == 'feature/yookassa-payment-v2'"
     assert "RELEASE_" not in json.dumps(steps[port])
     assert "assembleDebug" in steps[port]["run"] and "assembleRelease" not in steps[port]["run"]
+    verify_debug = names.index("Verify Debug APK uses the runner debug key")
+    upload_debug = names.index("Upload Debug APK for YooKassa V2")
+    assert port < verify_debug < upload_debug
+    assert steps[verify_debug]["if"] == steps[upload_debug]["if"] == steps[port]["if"]
+    assert "androiddebugkey" in steps[verify_debug]["run"]
+    assert steps[upload_debug]["with"]["path"] == "android/app/build/outputs/apk/debug/app-debug.apk"
+    assert steps[upload_debug]["with"]["if-no-files-found"] == "error"
     command = steps[build]["run"]
     assert "assembleRelease" in command
     assert "assembleRecoveryProduction" not in command
@@ -735,6 +742,21 @@ def test_account_schema_constants_follow_the_models_and_migrations():
     ).read_text(encoding="utf-8")
     for table in ACCOUNT_TABLES - {"alembic_version"}:
         assert f"('{table}')" in production_roles, table
+
+
+def test_yookassa_runbook_waits_for_both_services_on_release_and_rollback():
+    runbook = (REPOSITORY_ROOT / "docs" / "YOOKASSA_DEPLOYMENT.md").read_text(encoding="utf-8")
+    commands = [line for line in runbook.splitlines() if '"${compose[@]}" up -d' in line]
+    assert len(commands) == 3
+    assert all("--wait --wait-timeout 120" in command for command in commands)
+    assert commands[0].endswith("prod-account-api")
+    assert commands[1].endswith("prod-app-api")
+    assert commands[2].endswith("prod-account-api prod-app-api")
+
+
+def test_subscription_toolbar_uses_themed_navigation_tint():
+    layout = ANDROID_BUILD_GRADLE.parent / "src" / "main" / "res" / "layout" / "activity_pro.xml"
+    assert 'app:navigationIconTint="?attr/colorOnSurface"' in layout.read_text(encoding="utf-8")
 
 
 def test_production_mail_settings_default_to_email_sign_in_off():

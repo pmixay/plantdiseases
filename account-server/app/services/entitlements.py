@@ -164,6 +164,7 @@ class PaidAccess:
     valid_until: datetime | None
     auto_renewing: bool = False
     source: str = "free"
+    rustore_active: bool = False
 
 
 class EntitlementService:
@@ -305,7 +306,7 @@ class EntitlementService:
         sandbox: bool,
     ) -> dict:
         self._validate_purchase_context(product_id=product_id, sandbox=sandbox)
-        if not self.billing_available:
+        if not self.lifecycle_available:
             raise AccountAPIError("billing_unavailable", status_code=503)
         fetch_generation = self._reserve_canonical_fetch(
             product_id=product_id,
@@ -1717,13 +1718,16 @@ class EntitlementService:
                 if PLAN_RANK[order.plan] > PLAN_RANK[plan] or (
                     order.plan == plan and (valid_until is None or until > valid_until)
                 ):
-                    return PaidAccess(order.plan, "active", until, source="yookassa")
+                    return PaidAccess(
+                        order.plan, "active", until, source="yookassa", rustore_active=plan != "free"
+                    )
         return PaidAccess(
             plan,
             status,
             valid_until,
             auto_renewing=selected.auto_renewing if selected is not None else False,
             source="rustore" if plan != "free" else "free",
+            rustore_active=plan != "free",
         )
 
     def _payload(
@@ -1766,6 +1770,8 @@ class EntitlementService:
             "billing_available": self.billing_available,
             "billing_external_id": customer.external_account_id,
             "products": list(self.allowed_products) if self.billing_available else [],
+            "rustore_restore_products": list(self.allowed_products) if self.lifecycle_available else [],
+            "rustore_active": paid.rustore_active,
             "quota_policy_version": self.quota_policy.version,
             "quotas": [
                 {

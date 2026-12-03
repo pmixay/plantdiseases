@@ -492,6 +492,17 @@
             "title": "Quotas",
             "type": "array"
           },
+          "rustore_active": {
+            "title": "Rustore Active",
+            "type": "boolean"
+          },
+          "rustore_restore_products": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Rustore Restore Products",
+            "type": "array"
+          },
           "status": {
             "enum": [
               "none",
@@ -525,6 +536,8 @@
           "billing_available",
           "billing_external_id",
           "products",
+          "rustore_restore_products",
+          "rustore_active",
           "quota_policy_version",
           "quotas"
         ],
@@ -1421,6 +1434,11 @@
       },
       "YooKassaPaymentResponse": {
         "properties": {
+          "amount_minor": {
+            "exclusiveMinimum": 0.0,
+            "title": "Amount Minor",
+            "type": "integer"
+          },
           "confirmation_url": {
             "anyOf": [
               {
@@ -1432,9 +1450,35 @@
             ],
             "title": "Confirmation Url"
           },
+          "currency": {
+            "const": "RUB",
+            "title": "Currency",
+            "type": "string"
+          },
           "order_id": {
             "format": "uuid",
             "title": "Order Id",
+            "type": "string"
+          },
+          "period": {
+            "enum": [
+              "month",
+              "year"
+            ],
+            "title": "Period",
+            "type": "string"
+          },
+          "plan": {
+            "enum": [
+              "plus",
+              "pro"
+            ],
+            "title": "Plan",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
             "type": "string"
           },
           "status": {
@@ -1450,6 +1494,11 @@
         },
         "required": [
           "order_id",
+          "request_id",
+          "plan",
+          "period",
+          "amount_minor",
+          "currency",
           "status"
         ],
         "title": "YooKassaPaymentResponse",
@@ -4256,6 +4305,120 @@
           }
         ],
         "summary": "Start Yookassa Payment",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/v1/billing/yookassa/payments/current": {
+      "get": {
+        "operationId": "current_yookassa_payment_v1_billing_yookassa_payments_current_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/YooKassaPaymentResponse"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Current Yookassa Payment V1 Billing Yookassa Payments Current Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Stable request/domain error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required or expired"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Caller-owned resource unavailable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "State or uniqueness conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Non-reflective request validation error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "In-memory beta rate limit"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Redacted response-contract failure"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Provider or service unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Current Yookassa Payment",
         "tags": [
           "billing"
         ]

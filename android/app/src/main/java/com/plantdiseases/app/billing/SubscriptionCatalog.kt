@@ -22,10 +22,13 @@ object SubscriptionCatalog {
                 if (monthly) BuildConfig.SUBSCRIPTION_PRO_MONTH_MINOR else BuildConfig.SUBSCRIPTION_PRO_YEAR_MINOR
             SubscriptionTier.FREE -> error("The free plan has no checkout price")
         }
-        return NumberFormat.getCurrencyInstance(locale).apply {
+        return formatRubles(minor, locale)
+    }
+
+    internal fun formatRubles(minor: Int, locale: Locale): String =
+        NumberFormat.getCurrencyInstance(locale).apply {
             currency = Currency.getInstance(BuildConfig.SUBSCRIPTION_CURRENCY)
             minimumFractionDigits = 0
             maximumFractionDigits = 2
         }.format(BigDecimal.valueOf(minor.toLong(), 2))
-    }
 }
