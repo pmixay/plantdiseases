@@ -384,6 +384,7 @@ def _polish_plan_with_llm(plan: dict, locale: str, *, cached_only: bool = False)
             system, user_blocks,
             max_tokens=CARE_PLAN_POLISH_MAX_TOKENS, require_complete=True,
             reasoning_effort=CARE_PLAN_POLISH_REASONING_EFFORT,
+            feature="care_plan",
         )
         if polish and _enforce_canonical_dosages(polish, plan):
             _CARE_PLAN_CACHE.put(cache_key, polish)

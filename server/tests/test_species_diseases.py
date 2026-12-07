@@ -112,7 +112,7 @@ def test_structured_success_and_cache(monkeypatch):
 
     def fake_call(system_text, history, *, max_tokens=None, require_complete=False,
                   reasoning_effort=None, json_schema=None, schema_name="response",
-                  session_id=None, cache_prefix=False):
+                  session_id=None, cache_prefix=False, **_):
         calls["n"] += 1
         # The shape is a provider-enforced schema now, not prose in the prompt.
         assert json_schema is not None
@@ -150,7 +150,7 @@ def test_disk_cache_survives_inmemory_wipe(monkeypatch):
 
     def fake_call(system_text, history, *, max_tokens=None, require_complete=False,
                   reasoning_effort=None, json_schema=None, schema_name="response",
-                  session_id=None, cache_prefix=False):
+                  session_id=None, cache_prefix=False, **_):
         calls["n"] += 1
         return (json.dumps({"diseases": [
             {"name": "Root rot", "note": "Soggy soil; let it dry."},

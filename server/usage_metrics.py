@@ -52,6 +52,13 @@ Identification (``/api/identify``):
 - ``identify``: outcome, organ, caller
 - ``identify_misc``: dimension name (``app_version``, ``country``), value
 
+LLM completions (``ai_services.record_prompt_cache``, read by the staff
+panel's "Prompt cache" check):
+
+- ``llm_cache``: feature (``doctor``/``species``/``care_plan``/``moderation``/
+  ``other``), field (``requests``, ``eligible`` (prompt long enough to cache),
+  ``hits``, ``input_tokens``, ``cached_tokens``); counts only
+
 Nightly snapshots (set, not added; see ``usage_snapshot``):
 
 - ``accounts_active``: window (``1``, ``7``, ``30``)

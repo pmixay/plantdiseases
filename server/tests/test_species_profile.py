@@ -276,7 +276,7 @@ def test_structured_success_and_cache(monkeypatch):
     calls = {"n": 0}
 
     def fake_call(system_text, history, *, max_tokens=None, require_complete=False,
-                  reasoning_effort=None, json_schema=None, schema_name="response"):
+                  reasoning_effort=None, json_schema=None, schema_name="response", **_):
         calls["n"] += 1
         # The shape is a provider-enforced schema now, not prose in the prompt.
         assert json_schema is not None
@@ -328,7 +328,7 @@ def test_disk_cache_survives_inmemory_wipe(monkeypatch):
     calls = {"n": 0}
 
     def fake_call(system_text, history, *, max_tokens=None, require_complete=False,
-                  reasoning_effort=None, json_schema=None, schema_name="response"):
+                  reasoning_effort=None, json_schema=None, schema_name="response", **_):
         calls["n"] += 1
         return (_valid_profile_json(), 5, 5, {})
 

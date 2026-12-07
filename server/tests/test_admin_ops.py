@@ -26,6 +26,7 @@ STATUS_KEYS = [
     ("plantnet", "integrations"),
     ("llm", "integrations"),
     ("moderation_ai", "integrations"),
+    ("prompt_cache", "integrations"),
     ("geoip", "integrations"),
     ("account_service", "accounts"),
     ("account_auth", "accounts"),

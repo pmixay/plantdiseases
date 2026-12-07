@@ -233,6 +233,7 @@ def species_common_diseases(
             max_tokens=SPECIES_DISEASES_MAX_TOKENS,
             require_complete=True,
             reasoning_effort=SPECIES_DISEASES_REASONING_EFFORT,
+            feature="species",
             json_schema=_SPECIES_DISEASES_SCHEMA,
             schema_name="species_diseases",
         )
@@ -716,6 +717,7 @@ def species_profile(
             max_tokens=SPECIES_PROFILE_MAX_TOKENS,
             require_complete=True,
             reasoning_effort=SPECIES_PROFILE_REASONING_EFFORT,
+            feature="species",
             json_schema=_SPECIES_PROFILE_SCHEMA,
             schema_name="species_profile",
         )

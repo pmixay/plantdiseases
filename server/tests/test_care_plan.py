@@ -89,7 +89,7 @@ def test_care_plan_polish_is_cached(tmp_path, monkeypatch):
     calls = {"n": 0}
 
     def fake_call(system, blocks, max_tokens=None, require_complete=False,
-                  reasoning_effort=None, session_id=None, cache_prefix=False):
+                  reasoning_effort=None, session_id=None, cache_prefix=False, **_):
         calls["n"] += 1
         return ("- Water every 5 days\n- Bright indirect light", 5, 10,
                 {"cached_tokens": 0, "cache_write_tokens": 0})
@@ -122,7 +122,7 @@ def test_care_plan_polish_prompt_echoes_canonical_numbers(tmp_path, monkeypatch)
     captured = {}
 
     def fake_call(system, blocks, max_tokens=None, require_complete=False,
-                  reasoning_effort=None, session_id=None, cache_prefix=False):
+                  reasoning_effort=None, session_id=None, cache_prefix=False, **_):
         captured["system"] = system
         captured["reasoning_effort"] = reasoning_effort
         return ("- polished", 5, 10, {"cached_tokens": 0, "cache_write_tokens": 0})
@@ -161,7 +161,7 @@ def test_care_plan_polish_rejection_is_logged(tmp_path, monkeypatch, caplog):
     care_plan._CARE_PLAN_CACHE._d.clear()
 
     def fake_call(system, blocks, max_tokens=None, require_complete=False,
-                  reasoning_effort=None, session_id=None, cache_prefix=False):
+                  reasoning_effort=None, session_id=None, cache_prefix=False, **_):
         # Contradicts the canonical watering cadence for any plan.
         return ("- Water every 99 days", 5, 10,
                 {"cached_tokens": 0, "cache_write_tokens": 0})

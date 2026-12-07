@@ -22,25 +22,21 @@ as last recorded. Line counts are approximate; re-measure before acting on one.
 | **Model** | 2.7.5 deployed (dataset v8). Weak spot: scorch read as healthy. A statistical tie with 2.7.2 on the shared holdout. |
 | **Accounts backend** | Live on the production VDS under `/id/`; real Yandex flow and deletion verified; privacy policy served at `/privacy.html`; a Telegram alert watches for stuck deletions. No backup job (owner's decision). |
 | **Data** | Supplement v9 is published (Kaggle revision of the same handle, 2026-12-07): 3,910 rows after `filter_supplement`, 214 early-scorch and 118 houseplant `leaf_spot` families agreed by agent review, 77 v8 brown-tip negatives relabelled to scorch, leaf boxes on 419 rows. No model has trained on it yet. Locked test set T and OOD benchmark v3 are specified, not started. |
-| **Code / CI** | `main` is at #190. Work since 2026-11-24 is on `claude/likikikpa` (PR #191, open): OpenRouter replaced by an OpenAI-compatible backend (codex-lb), consented error reports enabled in production, the dataset round tool (`server/tools/dataset_round.py`), the in-app Community Rules accepted at sign-in, Android UI polish. The server job gates on ruff, mypy (every server module) and pytest; every app response is checked against the app's own models (`tests/app_contract.py`). |
+| **Code / CI** | `main` is at #190. Work since 2026-11-24 is on `claude/likikikpa` (PR #191, open): OpenRouter replaced by an OpenAI-compatible backend (codex-lb), consented error reports enabled in production, the dataset round tool (`server/tools/dataset_round.py`), the in-app Community Rules accepted at sign-in, a prompt-cache check on the staff panel's Status page, Android UI polish. The server job gates on ruff, mypy (every server module) and pytest; every app response is checked against the app's own models (`tests/app_contract.py`). |
 
 ---
 
 ## P0 — Production
 
-- [ ] ★ **Finish the desktop moderation panel: the owner's Yandex step.** The panel
-      is on since 2026-11-28 (`admin_panel_yandex_client_id` is set and
-      `/admin/config.json` reports it available). Left: add a Web services platform
-      with the redirect URL `https://pdis.arbuz.lol/admin/` to the Android app's
-      Yandex OAuth app, then sign in once and work a real queue
-      (`DEPLOYMENT.md` §5.1).
 - [ ] **PR #191's app API: check the prompt cache.** The code is live (`35da1c5`,
       `plantdiseases.service`; `deploy/production-vds/README.md`). On 2026-11-28
       codex-lb required a key and served `gpt-5.6-luna`, doctor output and
       care-plan polishes were counted, and a test error report was stored and then
-      removed. Left: the cache hit ratio stayed 0.0 (16 requests before the
-      13:47 UTC restart, 4 after it). `/api/metrics` is gone; check instead that a
-      second `/api/chat` turn reports `usage.cached_input_tokens` above 0.
+      removed. The cache hit ratio then stayed 0.0 (16 requests before the
+      13:47 UTC restart, 4 after it). Left: deploy this branch and read the staff
+      panel's Status page, "Prompt cache" (Integrations): it totals every
+      completion's cached prompt tokens per feature over 7 days and turns
+      degraded after 5 cacheable requests (prompt of 1024+ tokens) with no hit.
 
 ---
 

@@ -341,6 +341,7 @@ def judge(case: Case) -> Verdict:
             model=current_model(),
             total_timeout=TIMEOUT,
             max_tokens=MAX_TOKENS,
+            feature="moderation",
         )
     except Exception:  # noqa: BLE001 - any failure leaves the report with humans
         logger.warning("Report pre-moderation call failed")

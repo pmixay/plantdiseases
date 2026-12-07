@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 try:
+    from . import usage_metrics
     from .config import (
         get_bool,
         get_float,
@@ -47,6 +48,7 @@ try:
     )
     from .text_style import plain_punctuation_deep
 except ImportError:
+    import usage_metrics
     from config import get_bool, get_float, get_int, get_secret, get_str
     from text_style import plain_punctuation_deep
 
@@ -597,6 +599,38 @@ def _usage_counts(usage: dict) -> tuple[int, int, dict]:
     return tin, tout, cache_stats
 
 
+# ── Prompt-cache totals (staff admin panel) ─────────────────────────
+# Every completion adds its prompt and cached-prompt token counts to the daily
+# usage totals (usage_metrics ``llm_cache``: k1 = feature, k2 = field), so the
+# panel's "Prompt cache" check survives restarts and needs no extra request.
+# The rows are counts only: no prompt text, model reply, account or session.
+PROMPT_CACHE_METRIC = "llm_cache"
+PROMPT_CACHE_FEATURES = ("doctor", "species", "care_plan", "moderation", "other")
+PROMPT_CACHE_FIELDS = ("requests", "eligible", "hits", "input_tokens", "cached_tokens")
+# OpenAI-style backends cache only prompts of at least this many tokens; a
+# shorter prompt can never hit, so it is counted but not held against the cache.
+PROMPT_CACHE_MIN_TOKENS = 1024
+
+
+def record_prompt_cache(feature: str, prompt_tokens: int, cache_stats: dict) -> None:
+    """Add one completion to the daily prompt-cache totals. Never raises."""
+    try:
+        name = feature if feature in PROMPT_CACHE_FEATURES else "other"
+        cached = _int_or_zero(cache_stats.get("cached_tokens"))
+        rows: list[tuple[str, str, str, int]] = [(PROMPT_CACHE_METRIC, name, "requests", 1)]
+        if prompt_tokens >= PROMPT_CACHE_MIN_TOKENS:
+            rows.append((PROMPT_CACHE_METRIC, name, "eligible", 1))
+        if prompt_tokens > 0:
+            rows.append((PROMPT_CACHE_METRIC, name, "input_tokens", prompt_tokens))
+        if cached > 0:
+            rows.append((PROMPT_CACHE_METRIC, name, "hits", 1))
+            rows.append((PROMPT_CACHE_METRIC, name, "cached_tokens", cached))
+        usage_metrics.add(rows)
+        usage_metrics.schedule_flush()
+    except Exception:  # noqa: BLE001 - counting never breaks a reply
+        logger.warning("Prompt-cache totals update failed")
+
+
 # ── Passive upstream rate-limit snapshot (staff admin panel) ─────────
 # Whatever rate-limit headers the chat backend already sends on the replies
 # ``_call_llm`` receives are copied here, with the time they were seen. Nothing
@@ -935,6 +969,7 @@ def _call_llm(
     json_schema: dict | None = None, schema_name: str = "response",
     model: str | None = None, total_timeout: float | None = None,
     response_format: dict | None = None,
+    feature: str = "other",
 ) -> tuple[str, int, int, dict]:
     """Run one Chat Completions request against ``LLM_BASE_URL`` with bounded retry.
 
@@ -982,6 +1017,9 @@ def _call_llm(
     prompt tokens served from (and written to) the provider's cache. Both are
     subsets of ``prompt_tokens``, not extra tokens, so they are reported
     alongside the totals rather than added to them.
+
+    ``feature`` (one of ``PROMPT_CACHE_FEATURES``) labels the call in the daily
+    prompt-cache totals the staff panel checks (:func:`record_prompt_cache`).
     """
     import requests
 
@@ -1082,6 +1120,7 @@ def _call_llm(
             text = ((choices[0].get("message") or {}).get("content") or "").strip()
             finish_reason = choices[0].get("finish_reason") or ""
         tin, tout, cache_stats = _usage_counts(data.get("usage") or {})
+        record_prompt_cache(feature, tin, cache_stats)
         if require_complete and finish_reason == "length":
             # Hit the token cap mid-answer. Returning the partial would
             # cache/serve a reply cut off mid-word (truncated JSON parses as
@@ -1179,6 +1218,7 @@ def call_llm_vision(
     max_tokens: int | None = None,
     reasoning_effort: str | None = None,
     json_object: bool = True,
+    feature: str = "other",
 ) -> dict[str, Any]:
     """One chat completion whose user message is ``parts`` (text and images).
 
@@ -1201,6 +1241,7 @@ def call_llm_vision(
             model=model,
             total_timeout=total_timeout,
             response_format={"type": "json_object"} if json_object else None,
+            feature=feature,
         )
 
     with_images = _has_images(parts)
