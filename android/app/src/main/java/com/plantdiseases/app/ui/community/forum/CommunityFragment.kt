@@ -25,6 +25,7 @@ import com.plantdiseases.app.databinding.FragmentCommunityBinding
 import com.plantdiseases.app.databinding.SheetForumFiltersBinding
 import com.plantdiseases.app.ui.account.QuickSignIn
 import com.plantdiseases.app.ui.community.CommunityMapActivity
+import com.plantdiseases.app.ui.legal.PrivacyPolicyActivity
 import com.plantdiseases.app.util.applyStatusBarTopInset
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
@@ -98,6 +99,9 @@ class CommunityFragment : Fragment() {
         binding.swipeRefresh.setOnRefreshListener { reload() }
         binding.chipFilters.setOnClickListener { showFilters() }
         binding.searchBar.setOnClickListener { startActivity(ForumSearchActivity.intent(requireContext())) }
+        binding.btnRules.setOnClickListener {
+            startActivity(PrivacyPolicyActivity.communityRulesIntent(requireContext()))
+        }
         binding.btnMore.setOnClickListener { showMoreMenu() }
         binding.fabAsk.setOnClickListener {
             if (requireSignIn()) startActivity(ComposePostActivity.intent(requireContext()))

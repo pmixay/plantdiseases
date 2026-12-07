@@ -7,6 +7,7 @@ import android.view.ViewGroup
 import android.widget.TextView
 import androidx.core.widget.NestedScrollView
 import androidx.test.core.app.ApplicationProvider
+import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.chip.ChipGroup
 import com.google.common.truth.Truth.assertThat
 import com.plantdiseases.app.R
@@ -49,6 +50,21 @@ class PrivacyPolicyActivityTest {
         assertThat(activity.findViewById<ChipGroup>(R.id.language_group).checkedChipId)
             .isEqualTo(R.id.chip_lang_en)
         assertThat(activity.findViewById<View>(R.id.policy_scroll)).isInstanceOf(NestedScrollView::class.java)
+    }
+
+    @Test
+    fun communityRulesIntent_showsTheRulesUnderTheirOwnTitle() {
+        LocaleHelper.setLocale(context, "en")
+        val activity = Robolectric.buildActivity(
+            PrivacyPolicyActivity::class.java,
+            PrivacyPolicyActivity.communityRulesIntent(context),
+        ).setup().get()
+        val views = texts(activity).map { it.text.toString() }
+        assertThat(views.first()).isEqualTo("Community Rules")
+        assertThat(views).containsAtLeast("What is not allowed", "How moderation works", "Appeals")
+        assertThat(views).doesNotContain("What we collect")
+        assertThat(activity.findViewById<MaterialToolbar>(R.id.toolbar).title.toString())
+            .isEqualTo("Community Rules")
     }
 
     @Test

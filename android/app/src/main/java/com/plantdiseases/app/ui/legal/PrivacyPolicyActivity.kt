@@ -29,7 +29,8 @@ import com.plantdiseases.app.util.LocaleHelper
 
 /**
  * The privacy policy, bundled in `assets/privacy_policy.html` instead of
- * being fetched from a hosted page.
+ * being fetched from a hosted page, and the community rules
+ * (`assets/community_rules.html`, [communityRulesIntent]) on the same screen.
  *
  * Two reasons it ships with the APK: the consent screen links to it during
  * onboarding, where there may be no network yet and a dead link is the worst
@@ -67,9 +68,11 @@ class PrivacyPolicyActivity : AppCompatActivity() {
             insets
         }
         binding.toolbar.setNavigationOnClickListener { finish() }
+        val rules = intent.getStringExtra(EXTRA_DOCUMENT) == DOCUMENT_RULES
+        if (rules) binding.toolbar.setTitle(R.string.community_rules_page_title)
 
         blocks = runCatching {
-            assets.open(POLICY_ASSET).bufferedReader(Charsets.UTF_8).use { PrivacyPolicyParser.parse(it.readText()) }
+            assets.open(if (rules) RULES_ASSET else POLICY_ASSET).bufferedReader(Charsets.UTF_8).use { PrivacyPolicyParser.parse(it.readText()) }
         }.getOrDefault(emptyList())
 
         russian = savedInstanceState?.getBoolean(STATE_RUSSIAN) ?: LocaleHelper.isRussian(this)
@@ -171,9 +174,16 @@ class PrivacyPolicyActivity : AppCompatActivity() {
 
     companion object {
         private const val POLICY_ASSET = "privacy_policy.html"
+        private const val RULES_ASSET = "community_rules.html"
+        private const val EXTRA_DOCUMENT = "legal_document"
+        private const val DOCUMENT_RULES = "community_rules"
         private const val STATE_RUSSIAN = "policy_russian"
         private val ALLOWED_LINK_SCHEMES = setOf("mailto", "https", "http")
 
         fun intent(context: Context): Intent = Intent(context, PrivacyPolicyActivity::class.java)
+
+        /** The community rules, which members accept when they create an account. */
+        fun communityRulesIntent(context: Context): Intent =
+            intent(context).putExtra(EXTRA_DOCUMENT, DOCUMENT_RULES)
     }
 }

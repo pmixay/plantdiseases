@@ -13,7 +13,8 @@
     <string name="account_later">Continue as guest</string>
     <string name="account_disclosure_title">Before you sign in</string>
     <string name="account_disclosure_body">With Yandex or VK, PlantDiseases receives your provider identity, display name, and avatar. With email sign-in, your email address and password are sent directly to the PlantDiseases account service; the password is stored only as a memory-hard hash. The app and account service use stable installation and session identifiers to secure and manage your account. Community posts, linked methods, account push notifications, and deletion are associated with your account. Local scans and garden entries remain on this device.</string>
-    <string name="account_disclosure_acknowledge">Acknowledge and continue</string>
+    <string name="account_disclosure_acknowledge">Accept and continue</string>
+    <string name="account_disclosure_rules_body">By creating an account you accept the Community Rules: what you may publish in Community and how moderation works.</string>
     <string name="account_disclosure_privacy">Privacy policy</string>
     <string name="account_disclosure_save_failed">The acknowledgement could not be saved. Sign-in was not started.</string>
     <string name="account_privacy_open_failed">The privacy policy could not be opened.</string>
@@ -393,6 +394,7 @@
     <string name="community_anonymous_author">Plant grower</string>
     <string name="community_safety_error">Couldn\'t update community safety. Try again.</string>
     <string name="community_rules_action">Rules &amp; safety</string>
+    <string name="community_rules_page_title">Community Rules</string>
     <string name="community_rules_title">Community Rules &amp; safety</string>
     <string name="community_rules_body">Share only plant-related scans and helpful answers. Do not post people, personal or contact information, sexual or violent material, hate, harassment, threats, illegal or dangerous instructions, impersonation, spam, or misleading content.\n\nTo flag a shared scan, use Contact moderation below. On a forum post or answer, use Report for moderation and Block author for immediate mutual separation. Reports may lead to content removal or account action.</string>
     <string name="community_contact_moderation">Contact moderation</string>

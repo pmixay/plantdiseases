@@ -29,6 +29,12 @@ build the reader is running. Keep its `h1`/`h2`/`p`/`li` + `data-ru`/`data-en` s
 `deploy/account-beta-test/release-policy-gates.json` (checked by
 `server/tests/account/test_deployment_handoff.py`) — change them together.
 
+**Community rules:** `android/app/src/main/assets/community_rules.html` (same structure, shown by
+`PrivacyPolicyActivity.communityRulesIntent`, the book button in the Community header). Creating an
+account accepts them (the versioned disclosure in `ui/account/AccountSignInSupport`; bump
+`ACCOUNT_DISCLOSURE_VERSION` when they change). Its "What is not allowed" list is
+`moderation_ai.RULES`, the AI pre-moderation rubric; `tests/test_moderation_ai.py` keeps them equal.
+
 ## Where documentation lives
 
 `README.md` (overview, class table, API table, model tiers) · `DEPLOYMENT.md`

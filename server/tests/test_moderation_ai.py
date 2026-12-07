@@ -16,6 +16,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 from PIL import Image
@@ -253,6 +254,19 @@ def test_module_defaults_are_on_with_no_model_override():
     source = inspect.getsource(moderation_ai)
     assert 'get_bool("MODERATION_AI_ENABLED", True)' in source
     assert 'get_str("MODERATION_AI_MODEL", "")' in source
+
+
+def test_rules_match_the_in_app_community_rules():
+    """The AI judges reports against the same list members accept in the app."""
+    import html as html_lib
+
+    import moderation_ai
+
+    asset = (Path(__file__).resolve().parents[2] / "android" / "app" / "src" / "main" / "assets"
+             / "community_rules.html").read_text(encoding="utf-8")
+    section = asset.split('data-en="What is not allowed"', 1)[1].split("</ul>", 1)[0]
+    bullets = [html_lib.unescape(b) for b in re.findall(r'<li [^>]*data-en="([^"]*)"', section)]
+    assert tuple(bullets) == moderation_ai.RULES
 
 
 # ── vision transport ────────────────────────────────────────────────────
