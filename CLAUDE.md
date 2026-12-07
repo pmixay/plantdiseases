@@ -10,7 +10,6 @@ Guidance for Claude Code (claude.ai/code) when working in this repository.
 | `server/admin_web/` | React, TypeScript, Vite | Source of the staff panel at `/admin/`; its built bundle is committed to `server/admin_panel/`. |
 | `account-server/` | Python, FastAPI, SQLAlchemy/Alembic, PostgreSQL | Separate account service: sign-in, sessions, deletion, daily quotas (Plus/Pro entitlements exist; payment is not open yet). |
 | `android/` | Kotlin, Gradle, Material 3 | Phone client (CameraX, Room, Ktor + kotlinx.serialization, Hilt). |
-| `site/` | Static HTML | One self-contained `index.html`; figures copied by hand from docs (`site/README.md` lists which). |
 | `docs/` | Markdown, SVG | Roadmap, model ledger, labeling plan. `docs/assets/*.svg` come from `docs/assets/generate_assets.py` — edit that, not the SVGs. |
 | `deploy/` | compose, nginx, scripts | Account stack: `account-beta-test/` (staging), `production-vds/` (production). |
 | `.claude/skills/` | Markdown, Python | The project's ML skill (see "ML work"). |
@@ -37,7 +36,7 @@ build the reader is running. Keep its `h1`/`h2`/`p`/`li` + `data-ru`/`data-en` s
 (open work only: next steps, model/data track, architecture and doc debt) · `docs/MODEL_HISTORY.md` (per-bundle run
 ledger + cross-release comparison rules) · `docs/DATASET_LABELING_PLAN.md` ·
 `server/models/MODEL_CARD.md` (version-agnostic pipeline overview) ·
-`server/train_notebook.ipynb` (full training recipe, §1–§7) · `site/README.md`.
+`server/train_notebook.ipynb` (full training recipe, §1–§7).
 
 **Rule for this file:** release-scoped facts (model versions, metrics, file sizes, class
 counts, what shipped when) belong in `docs/ROADMAP.md`. CLAUDE.md holds only what stays

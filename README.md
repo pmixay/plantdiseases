@@ -265,7 +265,6 @@ plantdiseases/
 │   ├── diseases_data.py    Bilingual disease database
 │   ├── train_notebook.ipynb End-to-end training recipe
 │   └── models/             MODEL_CARD.md + .gitkeep (weights provisioned out of band)
-├── site/                   one-page project site (static HTML)
 ├── deploy/                 Compose, nginx and operator scripts for the account stack
 ├── docs/                   ROADMAP · MODEL_HISTORY · DATASET_LABELING_PLAN · assets/
 ├── .github/workflows/      ci.yml — push-only CI (ruff + pytest for server and account

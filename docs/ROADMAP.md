@@ -103,9 +103,8 @@ MobileNetV3-Small. Read "Settled — do not retry" before proposing a lever.
 - [ ] **`USE_REGISTERS`** (§4, default `False`): one flag, one run, one paired bootstrap.
 - [ ] **Domain-robust training objective** stronger than a sampling nudge.
 
-When 2.7.5's successor ships, refresh `site/index.html` (list in `site/README.md`), the
-README status section and `docs/assets/per-class.svg` (its numbers are hand-copied into
-`generate_assets.py`).
+When 2.7.5's successor ships, refresh the README status section and
+`docs/assets/per-class.svg` (its numbers are hand-copied into `generate_assets.py`).
 
 ---
 
