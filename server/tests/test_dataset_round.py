@@ -1,4 +1,6 @@
-"""tools/screen_candidates.py: the v9 pre-screen drops only objective defects.
+"""tools/dataset_round.py: one supplement collection round.
+
+Screening drops only objective defects.
 
 The harness ships standalone in the collection task archive, so it carries
 copies of the server's gates; these tests are what keeps the copies honest.
@@ -16,8 +18,8 @@ import pytest
 from PIL import Image, ImageDraw, ImageFilter
 
 import pipeline
+from tools import dataset_round as sc
 from tools import filter_supplement as fs
-from tools import screen_candidates as sc
 
 GREEN = (46, 125, 50)
 BROWN = (120, 72, 30)
@@ -176,7 +178,7 @@ def test_benchmark_leak_and_synthetic_cap_stop_the_run(tmp_path):
     root = tmp_path / "batch"
     _save(root, "leaf_scorch_underwatering", "leak.jpg", _leaf(rim=6, seed=9))
     out = tmp_path / "report" / "r"
-    assert sc.main(["--root", str(root), "--out", str(out), "--bench", str(bench), "--workers", "1"]) == 2
+    assert sc.main(["screen", "--root", str(root), "--out", str(out), "--bench", str(bench), "--workers", "1"]) == 2
     assert json.loads(out.with_suffix(".json").read_text())["verdicts"] == {"drop:bench_leak": 1}
 
     root2 = tmp_path / "batch2"
@@ -184,7 +186,7 @@ def test_benchmark_leak_and_synthetic_cap_stop_the_run(tmp_path):
         _save(root2, "leaf_spot", f"real_{i}.jpg", _leaf(spots=6, seed=20 + i))
     _save(root2, "leaf_spot", "syn_0.jpg", _leaf(spots=6, seed=30))
     out2 = tmp_path / "report" / "r2"
-    assert sc.main(["--root", str(root2), "--out", str(out2), "--workers", "1"]) == 3  # 1 of 4 > 5 %
+    assert sc.main(["screen", "--root", str(root2), "--out", str(out2), "--workers", "1"]) == 3  # 1 of 4 > 5 %
     with out2.with_suffix(".csv").open(encoding="utf-8") as fh:
         rows = {r["filename"]: r for r in csv.DictReader(fh)}
     assert rows["leaf_spot/syn_0.jpg"]["split_hint"] == "train_only"  # synthetic never grades
@@ -204,3 +206,184 @@ def test_meta_adds_columns_and_filters_only_with_where(tmp_path):
     only = sc.screen(root, meta=sc._read_meta(meta, ["hn_kind=boundary"]), meta_filters=True, workers=1)
     assert [r["filename"] for r in only] == ["healthy/hl_1.jpg"]
     assert only[0]["capture_family_id"] == "fam_a" and only[0]["meta_hn_kind"] == "boundary"
+
+
+# ── harvest helpers ─────────────────────────────────────────────────────
+
+
+def test_page_key_folds_a_post_to_one_family():
+    assert sc.page_key("https://www.reddit.com/r/plantclinic/comments/abc12/why/?utm=1") == "reddit:abc12"
+    assert sc.page_key("https://old.reddit.com/r/houseplants/comments/abc12/") == "reddit:abc12"
+    assert sc.page_key("https://gardening.stackexchange.com/questions/55047/brown-tips") == "stackexchange:gardening:55047"
+    assert sc.page_key("https://gardening.stackexchange.com/q/55047") == "stackexchange:gardening:55047"
+    assert sc.page_key("https://www.example.com/blog/tips/#top") == "example.com/blog/tips"
+    assert sc.page_key("") == ""
+
+
+def test_used_pages_reads_manifests_and_meta(tmp_path):
+    man = tmp_path / "manifest.csv"
+    man.write_text("filename,source_url\na/x.jpg,https://gardening.stackexchange.com/questions/7\n", encoding="utf-8")
+    meta = tmp_path / "meta.jsonl"
+    meta.write_text(json.dumps({"filename": "a/y.jpg", "page_url": "https://reddit.com/r/p/comments/zz9/t"}) + "\n")
+    assert sc.used_pages([man, meta]) == {"stackexchange:gardening:7", "reddit:zz9"}
+
+
+def test_se_body_images_keeps_order_dedups_and_caps():
+    body = ('<p><img src="https://i.sstatic.net/aB1.jpg"></p><img alt="x" src="https://i.stack.imgur.com/cD2.png">'
+            '<img src="https://i.sstatic.net/aB1.jpg"><img src="https://example.com/e.jpg">'
+            '<img src="https://i.sstatic.net/eF3.jpeg"><img src="https://i.sstatic.net/gH4.webp">')
+    assert sc.se_body_images(body) == ["https://i.sstatic.net/aB1.jpg", "https://i.stack.imgur.com/cD2.png",
+                                       "https://i.sstatic.net/eF3.jpeg"]
+
+
+def test_save_image_keeps_real_images_only(tmp_path):
+    import io
+
+    buf = io.BytesIO()
+    _leaf(seed=3).save(buf, format="PNG")
+    out = sc._save_image(buf.getvalue(), tmp_path / "c" / "one")
+    assert out is not None and out.suffix == ".png" and out.exists()
+    assert sc._save_image(b"<html>" + b" " * 9000, tmp_path / "c" / "two") is None
+    assert sc._save_image(buf.getvalue()[:100], tmp_path / "c" / "three") is None
+
+
+# ── sheets, briefs, boxes ───────────────────────────────────────────────
+
+
+def _photo_tree(tmp_path, n=5):
+    root = tmp_path / "raw"
+    (root / "leaf_scorch_underwatering").mkdir(parents=True)
+    for i in range(n):
+        _leaf(seed=i).save(root / "leaf_scorch_underwatering" / f"p{i}.jpg", quality=92)
+    return root
+
+
+def test_sheets_number_every_photo(tmp_path):
+    root = _photo_tree(tmp_path)
+    assert sc.main(["sheets", "--root", str(root), "--out", str(tmp_path / "sh"), "--per-sheet", "4",
+                    "--prefix", "R"]) == 0
+    rows = list(sc._read_csv(tmp_path / "sh" / "index.csv"))
+    assert [r["id"] for r in rows] == ["R001", "R002", "R003", "R004", "R005"]
+    assert {r["sheet"] for r in rows} == {"sheet_001.jpg", "sheet_002.jpg"}
+    assert (tmp_path / "sh" / "sheet_002.jpg").exists()
+
+
+def test_briefs_fill_their_paths(capsys):
+    for name in sc.BRIEFS:
+        assert sc.main(["brief", name, "--dir", "/work/x"]) == 0
+        text = capsys.readouterr().out
+        assert "/work/x" in text and "{dir}" not in text and "{tool}" not in text
+
+
+def _work(tmp_path, root, rel, boxes):
+    work = tmp_path / "boxes"
+    (work / "work").mkdir(parents=True, exist_ok=True)
+    sc._work_save(work, {"pid": "p_001", "filename": rel, "path": str(root / rel), "w": 640, "h": 480,
+                         "hints": "", "boxes": boxes, "start_boxes": boxes, "status": None, "note": ""})
+    return work
+
+
+def test_box_editor_round_trip_and_export(tmp_path):
+    root = _photo_tree(tmp_path, 1)
+    rel = "leaf_scorch_underwatering/p0.jpg"
+    work = _work(tmp_path, root, rel, [[10, 10, 40, 40], [5, 5, 6, 6.5]])
+    sc.boxes_command(work, "del", "p_001", ["2"])
+    sc.boxes_command(work, "add", "p_001", ["60", "70", "50", "20"])  # corners in any order
+    sc.boxes_command(work, "edit", "p_001", ["1", "12", "10", "40", "42"])
+    with pytest.raises(SystemExit):
+        sc.boxes_command(work, "add", "p_001", ["1", "1", "1.5", "1.5"])  # under 1 % of the photo
+    assert "p_001_full.jpg" in sc.boxes_command(work, "show", "p_001", [])
+    assert "zoom_" in sc.boxes_command(work, "zoom", "p_001", ["0", "0", "50", "50"])
+    sc.boxes_command(work, "done", "p_001", ["complete", "two", "leaves"])
+    d = sc._work_load(work, "p_001")
+    assert d["boxes"] == [[12.0, 10.0, 40.0, 42.0], [50.0, 20.0, 60.0, 70.0]] and d["status"] == "complete"
+    summary = sc.boxes_export(work, tmp_path / "labels")
+    boxes, ok = sc.parse_yolo((tmp_path / "labels" / rel).with_suffix(".txt").read_text())
+    assert ok and summary["status"] == {"complete": 1}
+    assert boxes[0] == pytest.approx((0.26, 0.26, 0.28, 0.32))
+
+
+def test_unboxable_photo_goes_to_the_delete_list(tmp_path):
+    root = _photo_tree(tmp_path, 1)
+    rel = "leaf_scorch_underwatering/p0.jpg"
+    work = _work(tmp_path, root, rel, [[10, 10, 40, 40]])
+    with pytest.raises(SystemExit):
+        sc.boxes_command(work, "done", "p_001", ["maybe"])
+    sc.boxes_command(work, "done", "p_001", ["unboxable", "tangled"])
+    sc.boxes_export(work, tmp_path / "labels")
+    assert not (tmp_path / "labels" / rel).with_suffix(".txt").exists()
+    assert (tmp_path / "labels" / "delete_labels.txt").read_text().split() == ["leaf_scorch_underwatering/p0.txt"]
+
+
+def test_draft_boxes_merge_full_frame_mirror_and_tiles():
+    class FakeDetector:
+        def detect(self, im):  # one leaf box in whatever frame it is shown
+            w, h = im.size
+            return {"detections": [{"x": int(w * 0.3), "y": int(h * 0.3), "width": int(w * 0.2),
+                                    "height": int(h * 0.2), "confidence": 0.9}]}
+
+    from detector import nms
+
+    boxes = sc.draft_boxes(Image.new("RGB", (1000, 800)), FakeDetector(), nms)
+    assert boxes and all(b[4] == 0.9 for b in boxes)
+    assert any(abs(b[0] - 300) <= 2 and abs(b[2] - 500) <= 2 for b in boxes)  # the full-frame leaf survives NMS
+
+
+# ── merge and build ─────────────────────────────────────────────────────
+
+
+def test_merge_applies_the_review_rules(tmp_path):
+    root = _photo_tree(tmp_path, 4)
+    files = [f"leaf_scorch_underwatering/p{i}.jpg" for i in range(4)]
+    page_a = "https://gardening.stackexchange.com/questions/1"
+    meta = [{"filename": files[0], "page_url": page_a}, {"filename": files[1], "page_url": page_a + "/slug"},
+            {"filename": files[2], "page_url": "https://example.com/x"},
+            {"filename": files[3], "page_url": "https://example.com/y"}]
+    verdicts = [
+        {"filename": files[0], "decision": "agreed", "stratum": "scorch, early/dull", "confidence": 0.9, "note": "a"},
+        {"filename": files[1], "decision": "disputed", "stratum": "", "suggested_class": "healthy",
+         "confidence": 0.95, "note": "b"},  # same question as files[0]: its train-only sibling leaves
+        {"filename": files[2], "decision": "disputed", "stratum": "", "confidence": 0.9, "note": "c"},
+        {"filename": files[3], "decision": "reject", "stratum": "", "confidence": 0.9, "note": "d"},
+    ]
+    summary = sc.merge_round(root, verdicts, meta, labels=None, batch="t", out=tmp_path / "m")
+    rows = {r["filename"]: r for r in sc._read_csv(tmp_path / "m" / "manifest.csv")}
+    assert set(rows) == {files[0], files[2]}
+    assert rows[files[0]]["split_hint"] == "eval_ok" and rows[files[0]]["stratum"] == "scorch, early/dull"
+    assert rows[files[2]]["split_hint"] == "train_only" and rows[files[2]]["confidence"] == "0.79"
+    assert summary["dropped_train_only_siblings_of_eval_families"] == [files[1]]
+    assert summary["stratum_families"] == {"scorch, early/dull": 1} and summary["rejected"] == 1
+
+
+def test_build_relabels_adds_batches_and_refuses_clashes(tmp_path):
+    prev = tmp_path / "v8"
+    for cls in ("healthy", "leaf_scorch_underwatering"):
+        (prev / cls).mkdir(parents=True)
+    _leaf(seed=1).save(prev / "healthy" / "hl_1.jpg")
+    _leaf(seed=2).save(prev / "healthy" / "hl_2.jpg")
+    (prev / "manifest.csv").write_text("filename,class,role,hn_kind,split_hint,notes\n"
+                                       "healthy/hl_1.jpg,healthy,hard_negative,boundary,train_only,\n"
+                                       "healthy/hl_2.jpg,healthy,hard_negative,boundary,train_only,\n")
+    patch = tmp_path / "patch.csv"
+    patch.write_text("old_filename,new_filename,class,role,hn_kind,split_hint,relabeled_from,note\n"
+                     "healthy/hl_1.jpg,leaf_scorch_underwatering/hl_1.jpg,leaf_scorch_underwatering,positive,,"
+                     "train_only,healthy,early tip burn\n")
+    root = _photo_tree(tmp_path, 1)
+    labels = tmp_path / "labels" / "leaf_scorch_underwatering"
+    labels.mkdir(parents=True)
+    (labels / "p0.txt").write_text("0 0.5 0.5 0.2 0.2\n")
+    batch = tmp_path / "b" / "manifest.csv"
+    batch.parent.mkdir()
+    batch.write_text("filename,class,split_hint\nleaf_scorch_underwatering/p0.jpg,leaf_scorch_underwatering,eval_ok\n")
+    info = sc.build_revision(prev, [(batch, root, tmp_path / "labels")], tmp_path / "v9", relabel=patch, version="v9")
+    rows = {r["filename"]: r for r in sc._read_csv(tmp_path / "v9" / "manifest.csv")}
+    assert rows["leaf_scorch_underwatering/hl_1.jpg"]["relabeled_from"] == "healthy"
+    assert rows["leaf_scorch_underwatering/hl_1.jpg"]["role"] == "positive"
+    assert rows["leaf_scorch_underwatering/p0.jpg"]["provenance"] == "new_v9"
+    assert (tmp_path / "v9" / "leaf_scorch_underwatering" / "hl_1.jpg").exists()
+    assert (tmp_path / "v9" / "leaf_scorch_underwatering" / "p0.txt").exists()
+    assert info["rows"] == 3 and info["relabeled"] == 1 and info["boundary_rows"] == 1
+    with pytest.raises(SystemExit):  # an output folder that is not empty is never overwritten
+        sc.build_revision(prev, [], tmp_path / "v9")
+    with pytest.raises(SystemExit):  # a batch row that clashes with an existing file
+        sc.build_revision(prev, [(batch, root, None), (batch, root, None)], tmp_path / "v9b")

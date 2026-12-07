@@ -202,8 +202,8 @@ statistic and 11 boxes need redrawing.
 
 The v9 minimum round (2026-11-27) settles the rule: AI-generated photos may be up to
 5 % of a round's kept photos, always `train_only`, one family per template, spread
-across classes, agent-reviewed like any other photo (`docs/V9_MINIMUM_ROUND.md`;
-`server/tools/screen_candidates.py` enforces the cap). A larger synthetic share
+across classes, agent-reviewed like any other photo (`server/tools/dataset_round.py`
+enforces the cap). A larger synthetic share
 would need its own run first: a matched synthetic healthy image per scorch image,
 lesion position, extent and colour randomised independently of species, a
 `supplement_synthetic` source at reduced weight in no `allowed_sources`, then one
