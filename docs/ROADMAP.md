@@ -8,7 +8,7 @@ run, with its numbers, lives in `MODEL_HISTORY.md`. Companions: `DATASET_LABELIN
 ★ = needs a human decision or a human-only task. Tiers are in priority order, and so
 are the items inside each tier. Human (★) and code items run in parallel: a code item
 in a lower tier can start while a ★ item above it waits on a person. Code-checkable
-items were re-verified against the tree on 2026-11-28; data and human-task items are
+items were re-verified against the tree on 2026-12-07; data and human-task items are
 as last recorded. Line counts are approximate; re-measure before acting on one.
 
 ---
@@ -17,12 +17,12 @@ as last recorded. Line counts are approximate; re-measure before acting on one.
 
 | track | now |
 |---|---|
-| **App** | 1.9 / versionCode 19 on RuStore since 2026-11-22, and it stays the current version for now (no release planned). Later app work waits on the branch for the next release. PRO stays hidden (`ProUi.ENABLED = false`). |
+| **App** | 1.9 / versionCode 19 on RuStore since 2026-11-22, and it stays the current version for now (no release planned). Later app work waits on the branch for the next release. Free, Plus and Pro are shown, payment stays off (`ProUi.PAYMENTS_OPEN = false`). |
 | **Server** | `main`'s app API and account service have the second-opinion system retired and scan likes, author profiles and scan report/block removed, and following spaces added (74 API operations). For 1.9, which still calls those routes, the reads answer empty (`routes_legacy_app.py`, outside the schema) so its opinion poll stops retrying; the retired writes and profiles answer 404, which 1.9 shows as a failed action. |
 | **Model** | 2.7.5 deployed (dataset v8). Weak spot: scorch read as healthy. A statistical tie with 2.7.2 on the shared holdout. |
 | **Accounts backend** | Live on the production VDS under `/id/`; real Yandex flow and deletion verified; privacy policy served at `/privacy.html`; a Telegram alert watches for stuck deletions. No backup job (owner's decision). |
 | **Data** | Supplement v9 is published (Kaggle revision of the same handle, 2026-12-07): 3,910 rows after `filter_supplement`, 214 early-scorch and 118 houseplant `leaf_spot` families agreed by agent review, 77 v8 brown-tip negatives relabelled to scorch, leaf boxes on 419 rows. No model has trained on it yet. Locked test set T and OOD benchmark v3 are specified, not started. |
-| **Code / CI** | `main` is at #190. Work since 2026-11-24 is on `claude/likikikpa` (PR #191, open): OpenRouter replaced by an OpenAI-compatible backend (codex-lb), consented error reports enabled in production, the v9 screening harness, Android UI polish. The server job gates on ruff, mypy (every server module) and pytest; every app response is checked against the app's own models (`tests/app_contract.py`). |
+| **Code / CI** | `main` is at #190. Work since 2026-11-24 is on `claude/likikikpa` (PR #191, open): OpenRouter replaced by an OpenAI-compatible backend (codex-lb), consented error reports enabled in production, the dataset round tool (`server/tools/dataset_round.py`), the in-app Community Rules accepted at sign-in, Android UI polish. The server job gates on ruff, mypy (every server module) and pytest; every app response is checked against the app's own models (`tests/app_contract.py`). |
 
 ---
 
@@ -90,10 +90,10 @@ without data. Specified in `DATASET_LABELING_PLAN.md`.
 
 ---
 
-## P3 — Model experiments (Colab, alongside the collection round)
+## P3 — Model experiments (Colab, after the 2.7.6 run)
 
-None is expected to fix scorch alone. `MODEL_VERSION = '2.7.5'` (notebook §1, matches
-the deployed bundle); default mode `combined`: gamma ViT-S/14 plus the distilled Aqua
+None is expected to fix scorch alone. `MODEL_VERSION = '2.7.6'` (notebook §1; 2.7.5 is
+deployed); default mode `combined`: gamma ViT-S/14 plus the distilled Aqua
 MobileNetV3-Small. Read "Settled — do not retry" before proposing a lever.
 
 - [ ] **Crop-vs-whole gap.** `served_vote` 0.824 vs 0.865 whole-image; nutrient loses
@@ -119,6 +119,11 @@ When 2.7.5's successor ships, refresh the README status section and
       Android screens are implemented and production builds enable email sign-in
       by default (can still be disabled with `EMAIL_PASSWORD_AUTH_ENABLED=false`).
       Left: ship the release APK with email sign-in enabled.
+- [ ] **Staff panel: take down a shared scan.** The command-line moderation tool is
+      gone (moderation lives only in the panel), and with it the only way to remove a
+      scan from the community map or resolve the scan reports older app versions
+      filed. `community_safety.remove_scan` / `moderate_content_report` /
+      `pending_content_reports` still exist; they need an admin route and a panel page.
 - [ ] ★ **Check `util/PlantHealth.kt` thresholds against real scan histories.**
       `PlantHealth` turns a plant's scans into the one status the plant header, the
       health card and the room list show. Each scan scores 0 to 100: a healthy
@@ -164,12 +169,11 @@ Each item is its own PR; don't fold one into another.
   starved classes); multi-label (sigmoid head, per-class thresholds and conformal,
   after the boundary is stable, never during); segmentation instead of a box, for
   measured lesion area and severity.
-- ★ **PRO subscriptions (distant future).** Blocked on an owner with a confirmed
-  Gosuslugi account. The purchase validation, callback inbox
-  and Android payment client stay in the code, switched off and invisible
-  (`ProUi.ENABLED = false`, `RUSTORE_LIFECYCLE_ENABLED` / `RUSTORE_CHECKOUT_ENABLED`
-  off). Reviving it needs RuStore keys and products, a sandbox purchase test and the
-  app switch, plus a decision on the achievement discount: the account service
+- ★ **Selling Plus and Pro.** Blocked on an owner with a confirmed Gosuslugi
+  account. The plans are shown but payment is off (`ProUi.PAYMENTS_OPEN = false`,
+  `RUSTORE_LIFECYCLE_ENABLED` / `RUSTORE_CHECKOUT_ENABLED` off); the purchase
+  validation, callback inbox and Android payment client stay in the code. Opening it
+  needs RuStore keys and products, a sandbox purchase test and the app switch, plus a decision on the achievement discount: the account service
   already derives 2 % per achievement up to 40 % (`/v1/me/community-reward`), but
   RuStore has one price per product (21 discount products per period, or coarser
   steps; and whether a revoked discount changes an auto-renewing price).
