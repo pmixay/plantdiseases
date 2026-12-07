@@ -1,6 +1,6 @@
 """Anonymous usage totals: one row per UTC day, metric and dimension values.
 
-The contract is ``docs/USAGE_METRICS.md``. The store holds daily totals only:
+The store holds daily totals only:
 there is no row per request, device, account or IP, and no identifier of any
 kind. A key is a short enum, bucket, app version, class name, country code or
 region name. No IP address, IP hash, account, actor or installation id and no

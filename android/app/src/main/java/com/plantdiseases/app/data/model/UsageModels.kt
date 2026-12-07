@@ -4,7 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 // Wire models of the anonymous daily usage report, POST /api/usage/daily
-// (docs/USAGE_METRICS.md section 2). Counts and coarse dimensions only: no
+// (server: routes_meta.py). Counts and coarse dimensions only: no
 // account, installation, device or any other identifier is ever part of it.
 // No field has a default, so the Ktor JSON (encodeDefaults = false) always
 // writes every one of them.

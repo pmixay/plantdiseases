@@ -189,7 +189,7 @@ authoritative list.
 | `GET`  | `/api/health`              | Liveness + uptime + class count |
 | `GET`  | `/api/capabilities`        | Per-family availability (aqua / gamma / frontier) **plus** consolidated server version, model architecture, and bilingual class metadata (this folds in the former `/api/version` & `/api/classes`) |
 | `POST` | `/api/telemetry/errors` | Consent-gated, errors-only technical reports |
-| `POST` | `/api/usage/daily` | Anonymous once-a-day usage report: counts only, no identifier; the server keeps daily totals and never the IP (`docs/USAGE_METRICS.md`) |
+| `POST` | `/api/usage/daily` | Anonymous once-a-day usage report: counts only, no identifier; the server keeps daily totals and never the IP (`server/usage_metrics.py`) |
 
 **Diagnosis**
 
@@ -234,12 +234,11 @@ authoritative list.
 | `*`    | `/api/community/admin/…` · `/api/community/moderation/…` | Staff tools (queue with optional AI pre-moderation verdicts, remove/restore, lock, sanctions, appeals, roles, audit) and members' notices and appeals |
 | `GET`  | `/admin/` | Desktop staff panel (moderation, plus status, errors, limits and training data for admins) over the staff routes; Yandex ID sign-in in the browser (`DEPLOYMENT.md` §5.1) |
 | `GET`  | `/api/admin/status` · `/api/admin/errors/…` | Admin-only operations: service status and client error reports (not public; `DEPLOYMENT.md` §7) |
-| `GET`  | `/api/admin/usage` · `scans` · `diseases` · `geo` · `community` | Admin-only anonymous usage statistics from daily totals (not public; `docs/USAGE_METRICS.md` §6) |
+| `GET`  | `/api/admin/usage` · `scans` · `diseases` · `geo` · `community` | Admin-only anonymous usage statistics from daily totals (not public; `server/routes_admin_usage.py`) |
 
 Response shapes and validation rules are documented inline in
 [`server/main.py`](server/main.py).
-Content criteria and the private operator workflow are documented in
-[`docs/COMMUNITY_RULES_AND_MODERATION.md`](docs/COMMUNITY_RULES_AND_MODERATION.md).
+Moderation is done in the staff panel (`/admin/`).
 
 ---
 

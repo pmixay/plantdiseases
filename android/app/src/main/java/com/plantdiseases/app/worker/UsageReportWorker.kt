@@ -16,7 +16,7 @@ import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
 
 /**
- * Delivers the anonymous daily usage report (docs/USAGE_METRICS.md section 2).
+ * Delivers the anonymous daily usage report (server: routes_meta.py).
  * Gets its dependency through [appEntryPoint] like the other workers (no
  * HiltWorkerFactory). The report is marked sent only by
  * [com.plantdiseases.app.util.usage.UsageReporter] after the server accepted

@@ -1,7 +1,7 @@
 """Download the current MaxMind GeoLite2-City database for the usage geo totals.
 
-Offline operator helper; the server never imports it (docs/USAGE_METRICS.md
-§4, DEPLOYMENT.md). Usage, from anywhere::
+Offline operator helper; the server never imports it (``geoip.py``,
+DEPLOYMENT.md). Usage, from anywhere::
 
     MAXMIND_ACCOUNT_ID=... MAXMIND_LICENSE_KEY=... \
         python server/tools/fetch_geoip.py /var/lib/plantdiseases/GeoLite2-City.mmdb

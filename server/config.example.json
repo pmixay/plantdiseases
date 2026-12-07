@@ -81,7 +81,7 @@
     "usage_metrics_db_path": "",
     "usage_metrics_retention_days": 465,
     "usage_daily_cap_per_ip": 50,
-    "_usage_note": "Anonymous usage totals (docs/USAGE_METRICS.md): one SQLite file of daily counts per dimension, never a row per request, device, account or IP. Blank usage_metrics_db_path keeps usage_metrics.db beside the server code; production points it into the state directory. Totals older than usage_metrics_retention_days are pruned nightly. usage_daily_cap_per_ip caps POST /api/usage/daily per address per UTC day (past it the answer is 200, recorded false).",
+    "_usage_note": "Anonymous usage totals (usage_metrics.py): one SQLite file of daily counts per dimension, never a row per request, device, account or IP. Blank usage_metrics_db_path keeps usage_metrics.db beside the server code; production points it into the state directory. Totals older than usage_metrics_retention_days are pruned nightly. usage_daily_cap_per_ip caps POST /api/usage/daily per address per UTC day (past it the answer is 200, recorded false).",
     "geoip_db_path": "",
     "_geoip_note": "Absolute path to an offline MaxMind GeoLite2-City .mmdb (tools/fetch_geoip.py or geoipupdate; see DEPLOYMENT.md). The client IP is looked up in memory for a country and first-level region and dropped, never stored, logged or hashed. Blank: every geo total is unknown and the status page shows GeoIP disabled; set but missing or unreadable: degraded. The GeoLite2 EULA requires weekly replacement and its attribution, which the panel's Geo page shows."
   },

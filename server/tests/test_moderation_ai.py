@@ -16,7 +16,6 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from pathlib import Path
 
 import pytest
 from PIL import Image
@@ -254,15 +253,6 @@ def test_module_defaults_are_on_with_no_model_override():
     source = inspect.getsource(moderation_ai)
     assert 'get_bool("MODERATION_AI_ENABLED", True)' in source
     assert 'get_str("MODERATION_AI_MODEL", "")' in source
-
-
-def test_rules_match_the_published_rules():
-    import moderation_ai
-
-    doc = (Path(__file__).resolve().parents[2] / "docs" / "COMMUNITY_RULES_AND_MODERATION.md")
-    section = doc.read_text(encoding="utf-8").split("## Content rules", 1)[1].split("##", 1)[0]
-    bullets = [line[2:].strip() for line in section.splitlines() if line.startswith("- ")]
-    assert tuple(bullets) == moderation_ai.RULES
 
 
 # ── vision transport ────────────────────────────────────────────────────

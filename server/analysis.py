@@ -387,7 +387,7 @@ async def species_identify_best_effort(
     return shaped
 
 
-# ── anonymous usage totals (docs/USAGE_METRICS.md §3) ─────────────────
+# ── anonymous usage totals (usage_metrics.py) ──────────────────────────
 #
 # One observation per /api/analyze or /api/identify request. It holds only
 # the dimensions of the daily totals: enums, buckets, the app version, and a

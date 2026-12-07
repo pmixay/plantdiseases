@@ -359,7 +359,7 @@ export interface PlanChangeReply {
   reason?: string | null;
 }
 
-// ── usage metrics (docs/USAGE_METRICS.md section 6) ─────────────────────
+// ── usage metrics (server/routes_admin_usage.py) ────────────────────────
 // Every list is oldest day first and zero-filled. Geo and the per-country
 // disease cells withhold counts under 5: the value is null and `hidden` is true.
 

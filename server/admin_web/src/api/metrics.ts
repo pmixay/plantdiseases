@@ -1,5 +1,5 @@
 // The usage-metrics routes under /api/admin (admin role only). Each takes the
-// range in days, 1 to 465. Shapes: docs/USAGE_METRICS.md section 6.
+// range in days, 1 to 465. Shapes: server/routes_admin_usage.py.
 import { api } from "./http";
 import type { CommunityReply, DiseasesReply, GeoReply, ScansReply, UsageReply } from "./types";
 

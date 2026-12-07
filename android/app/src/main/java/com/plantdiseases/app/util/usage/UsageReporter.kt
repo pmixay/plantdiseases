@@ -42,7 +42,7 @@ enum class UsageSendOutcome {
 }
 
 /**
- * The anonymous daily usage report (docs/USAGE_METRICS.md section 2): counts
+ * The anonymous daily usage report (server: routes_meta.py): counts
  * app starts and on-device scans locally, queues one report per UTC day and
  * marks it sent only once the server accepted it. The report carries counts
  * and coarse dimensions only, never an account, installation or device
