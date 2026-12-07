@@ -21,7 +21,7 @@ as last recorded. Line counts are approximate; re-measure before acting on one.
 | **Server** | `main`'s app API and account service have the second-opinion system retired and scan likes, author profiles and scan report/block removed, and following spaces added (74 API operations). For 1.9, which still calls those routes, the reads answer empty (`routes_legacy_app.py`, outside the schema) so its opinion poll stops retrying; the retired writes and profiles answer 404, which 1.9 shows as a failed action. |
 | **Model** | 2.7.5 deployed (dataset v8). Weak spot: scorch read as healthy. A statistical tie with 2.7.2 on the shared holdout. |
 | **Accounts backend** | Live on the production VDS under `/id/`; real Yandex flow and deletion verified; privacy policy served at `/privacy.html`; a Telegram alert watches for stuck deletions. No backup job (owner's decision). |
-| **Data** | v8 is the corpus. The v9 minimum round is open (`docs/V9_MINIMUM_ROUND.md`): batch 1 (87 photos) reviewed, 13 early-scorch families usable after review. Locked test set T and OOD benchmark v3 are specified, not started. |
+| **Data** | Supplement v9 is published (Kaggle revision of the same handle, 2026-12-07): 3,910 rows after `filter_supplement`, 214 early-scorch and 118 houseplant `leaf_spot` families agreed by agent review, 77 v8 brown-tip negatives relabelled to scorch, leaf boxes on 419 rows. No model has trained on it yet. Locked test set T and OOD benchmark v3 are specified, not started. |
 | **Code / CI** | `main` is at #190. Work since 2026-11-24 is on `claude/likikikpa` (PR #191, open): OpenRouter replaced by an OpenAI-compatible backend (codex-lb), consented error reports enabled in production, the v9 screening harness, Android UI polish. The server job gates on ruff, mypy (every server module) and pytest; every app response is checked against the app's own models (`tests/app_contract.py`). |
 
 ---
@@ -52,29 +52,22 @@ without data. Specified in `DATASET_LABELING_PLAN.md`.
 - [ ] ★ **Carve T_v1.** Adjudicate the 80 export rows; carve T before any export row
       enters a supplement. It is the only slice fair to the deployed model and a
       candidate alike.
-- [ ] ★ **Scorch data: the v9 minimum round** (`docs/V9_MINIMUM_ROUND.md`, the
-      collection task). 187 early-scorch and 100 houseplant `leaf_spot` families
-      left, agent review, at most 5 % AI-generated photos (training-only), the v8
-      brown-tip negatives reviewed for relabelling, pre-screened with
-      `server/tools/screen_candidates.py`. The full plan target stays 400 early
-      families with boxes (`brown_frac < 0.05`, edge-confined, blade mostly green),
-      judged against `leaf_spot` exemplars; worth a run at ≥ 200 scorch and ≥ 100
-      houseplant `leaf_spot` families. Boxes matter: Stage 1 returns no box on 21 % of
-      scorch vs 19 % of healthy. It takes calendar time. Publishing it as revision 9
-      of the same Kaggle handle is all the notebook needs to pick it up.
 - [ ] ★ **OOD benchmark v3**: 8–12 species plus a non-plant arm (the non-plant arm
       needs no plants; do it first). The tool is ready: declare the sources in a
       `--config sources.json` for `tools/build_ood_benchmark.py` (layout, class map,
       arms, rights), and §6 scores the negative arms. Put the benchmark's slug in
       §2's `KAGGLE_BENCHMARK_SLUGS`, not `KAGGLE_DENY_SLUGS` (§6 downloads it).
       `REQUIRE_OOD_BENCHMARK` stays `False` until it exists.
-- [ ] ★ **Augmentation ablation on Colab at `SEED=0`** (waits for supplement v9, owner's
-      decision 2026-11-27, so the runs are spent on the data that ships). Two fresh
-      runs on v9, `MODEL_VERSION='2.7.6'`, `TRAIN_MODE='gamma'`: a default run and an
-      `'off'` run (§4 `TRAIN_AUGMENTATION`; geometry only, profile
-      `serve_parity_v2_geometry_only`). 2.7.5 cannot be the control: §1/§4 now
-      enforce determinism before head training and the live sources drift. Score both
-      on the v9 holdout with `tools/paired_eval.py` + `tools/eval_bootstrap.py`.
+- [ ] ★ **2.7.6 on v9, with the augmentation ablation, on Colab at `SEED=0`** (v9 is
+      published; §1 is already at `MODEL_VERSION='2.7.6'`). Run 1 is the default
+      notebook (`TRAIN_AUGMENTATION='on'`, `TRAIN_MODE='gamma'`): the 2.7.6 ship
+      candidate. Run 2 is the ablation arm, identical except §4
+      `TRAIN_AUGMENTATION='off'` (geometry only, profile
+      `serve_parity_v2_geometry_only`). Score both on the v9 holdout with
+      `tools/paired_eval.py` + `tools/eval_bootstrap.py`; the default stays unless the
+      off arm wins outside the CI. 2.7.5 cannot be the control: §1/§4 now enforce
+      determinism before head training and the live sources drift. Run 2 is optional
+      if only a better model is wanted, not the answer to whether augmentation helps.
 - [ ] **Watch feedback correcting "healthy" to scorch** (ongoing,
       `server/tools/analyse_training_data.py`). 15 of 2.7.5's 25 wrong "healthy" calls
       on the holdout are scorch; production feedback is the only real-distribution
