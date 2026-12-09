@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="intro_title">Что с моим растением?</string>
+    <string name="intro_summary">Узнайте возможную причину пятен по фото и сохраните результат в своём саду.</string>
+    <string name="intro_example">Пример диагностики</string>
+    <string name="intro_example_description">Пример: по снимку листа приложение предполагает пятнистость. Результат можно сохранить в саду.</string>
+    <string name="intro_photo_title">Снимок листа</string>
+    <string name="intro_photo_body">В кадре видны пятна</string>
+    <string name="intro_finding_title">Возможная причина</string>
+    <string name="intro_finding_body">Пятнистость листьев</string>
+    <string name="intro_garden_title">История анализов</string>
+    <string name="intro_garden_body">Сохраните результат в своём саду</string>
+    <string name="intro_continue">Продолжить</string>
+</resources>

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import android.view.View
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -14,14 +15,14 @@ import com.plantdiseases.app.MainActivity
 import com.plantdiseases.app.databinding.ActivityOnboardingBinding
 import com.plantdiseases.app.ui.account.AccountActivity
 import com.plantdiseases.app.ui.legal.PrivacyPolicyActivity
-import com.plantdiseases.app.util.LocaleHelper
 import com.plantdiseases.app.ui.onboarding.guidance.OnboardingStateStore
+import com.plantdiseases.app.util.LocaleHelper
 import com.plantdiseases.app.util.PrivacyConsentPrefs
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
 /**
- * First-launch privacy disclosure: three icon rows (data secure, no
+ * First-launch product preview followed by the privacy disclosure: three icon rows (data secure, no
  * identifiers, photos improve the model) and a pinned "Start using the app"
  * button.
  *
@@ -33,7 +34,7 @@ import javax.inject.Inject
 @AndroidEntryPoint
 class OnboardingActivity : AppCompatActivity() {
 
-    private lateinit var binding: ActivityOnboardingBinding
+    private var intro: OnboardingIntro? = null
 
     @Inject
     lateinit var onboardingState: OnboardingStateStore
@@ -47,9 +48,48 @@ class OnboardingActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        binding = ActivityOnboardingBinding.inflate(layoutInflater)
+        val position = savedInstanceState?.getLong(KEY_INTRO_POSITION) ?: 0L
+        if (savedInstanceState?.containsKey(KEY_INTRO_POSITION) == true || shouldShowIntro(this)) {
+            val preview = OnboardingIntro(layoutInflater, position, ::markIntroSeen, ::showDisclosure)
+            intro = preview
+            setContentView(preview.root)
+            applyEdgeToEdge(preview.root, darkBackground = true)
+        } else {
+            showDisclosure()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        intro?.play()
+    }
+
+    override fun onPause() {
+        intro?.pause()
+        super.onPause()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        intro?.let { outState.putLong(KEY_INTRO_POSITION, it.position) }
+    }
+
+    override fun onDestroy() {
+        intro?.release()
+        super.onDestroy()
+    }
+
+    private fun markIntroSeen() {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putBoolean(KEY_INTRO_SEEN, true).apply()
+    }
+
+    private fun showDisclosure() {
+        intro?.release()
+        intro = null
+        val binding = ActivityOnboardingBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        applyEdgeToEdge()
+        val nightMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        applyEdgeToEdge(binding.root, darkBackground = nightMode == Configuration.UI_MODE_NIGHT_YES)
 
         binding.consentPrivacyLink.setOnClickListener {
             startActivity(PrivacyPolicyActivity.intent(this))
@@ -59,19 +99,18 @@ class OnboardingActivity : AppCompatActivity() {
 
     /** Draws behind the transparent system bars, pads the content clear of
      *  them and keeps the bar icons legible on the plain background. */
-    private fun applyEdgeToEdge() {
+    private fun applyEdgeToEdge(root: View, darkBackground: Boolean) {
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        val nightMask = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
-        val night = nightMask == Configuration.UI_MODE_NIGHT_YES
-        WindowCompat.getInsetsController(window, binding.root).apply {
-            isAppearanceLightStatusBars = !night
-            isAppearanceLightNavigationBars = !night
+        WindowCompat.getInsetsController(window, root).apply {
+            isAppearanceLightStatusBars = !darkBackground
+            isAppearanceLightNavigationBars = !darkBackground
         }
-        ViewCompat.setOnApplyWindowInsetsListener(binding.onboardingRoot) { v, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             v.updatePadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
+        ViewCompat.requestApplyInsets(root)
     }
 
     private fun finishOnboarding() {
@@ -97,8 +136,14 @@ class OnboardingActivity : AppCompatActivity() {
     companion object {
         const val PREFS_NAME = "plantdiseases_prefs"
         const val KEY_ONBOARDING_DONE = "onboarding_done"
+        internal const val KEY_INTRO_SEEN = "onboarding_intro_seen"
+        private const val KEY_INTRO_POSITION = "onboarding_intro_position"
 
         fun isOnboardingDone(context: Context): Boolean = context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
             .getBoolean(KEY_ONBOARDING_DONE, false)
+
+        internal fun shouldShowIntro(context: Context): Boolean =
+            !isOnboardingDone(context) &&
+                !context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_INTRO_SEEN, false)
     }
 }
