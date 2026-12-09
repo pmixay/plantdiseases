@@ -1,4 +1,4 @@
-"""Anonymous usage totals (docs/USAGE_METRICS.md).
+"""Anonymous usage totals (usage_metrics.py, routes_meta.py, routes_admin_usage.py).
 
 The daily report endpoint, the scan and identify counters, the offline GeoIP
 lookup (a fake reader: no database file is committed), the store's schema and

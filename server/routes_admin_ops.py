@@ -7,7 +7,9 @@ Every route here needs the account access token of a member holding the
 ``/api/admin/status`` reads in-process state only, plus two cheap probes that
 are cached: the account service's unauthenticated ``GET /ready`` (20 s), a
 read-only ``PRAGMA quick_check`` per SQLite store (10 minutes) and codex-lb's
-``GET /v1/usage`` for the chat key (30 s, ``ai_services.gateway_status``). It
+``GET /v1/usage`` for the chat key (30 s, ``ai_services.gateway_status``). The
+"Prompt cache" component reads the daily ``llm_cache`` usage totals that every
+completion adds, so checking the cache costs no request either. It
 never calls PlantNet, the entitlement service, a completion or anything else
 that costs money or changes state, and it reports flags, counts and versions, never a secret,
 key, URL, address, account id, path or file content.
@@ -22,6 +24,7 @@ and collaborators through ``m.`` at call time, so a test's patch is seen.
 from __future__ import annotations
 
 import asyncio
+import datetime
 import json
 import math
 import os
@@ -504,7 +507,7 @@ def _model_components(m, aqua: dict | None) -> list[dict]:
 # ── integrations and accounts (in-process) ──────────────────────────────
 
 
-def _integration_components(m) -> list[dict]:
+def _integration_components(m, prompt_cache: dict) -> list[dict]:
     group = "integrations"
     key_set = bool(m.plantnet.PLANTNET_API_KEY)
     budget = m.plantnet.plantnet_budget_client is not None
@@ -537,7 +540,91 @@ def _integration_components(m) -> list[dict]:
     llm = _component(
         "llm", group, "LLM backend", gateway["state"], gateway["summary"], llm_details
     )
-    return [plantnet, llm, _moderation_ai_component(m), _geoip_component(m)]
+    return [plantnet, llm, _moderation_ai_component(m), prompt_cache, _geoip_component(m)]
+
+
+# A week of real traffic, so a quiet day neither hides nor fakes a miss.
+PROMPT_CACHE_WINDOW_DAYS = 7
+# Cacheable completions (prompt at or above the backend's minimum) with no hit
+# at all before the check calls the cache broken.
+PROMPT_CACHE_MIN_EVIDENCE = 5
+
+
+def _percent(part: int, whole: int) -> float | None:
+    return round(100.0 * part / whole, 1) if whole > 0 else None
+
+
+def _prompt_cache_component(m) -> dict:
+    """Whether the LLM backend serves repeated prompt prefixes from its cache.
+
+    Passive: it reads the daily ``llm_cache`` totals every completion adds
+    (``ai_services.record_prompt_cache``), so it costs no request. Blocking
+    (reads the usage store); run it off the event loop.
+    """
+    key, group, name = "prompt_cache", "integrations", "Prompt cache"
+    if not m.ai_services.llm_configured():
+        return _component(key, group, name, "disabled", "The LLM backend is off.")
+    metric = m.ai_services.PROMPT_CACHE_METRIC
+    fields = m.ai_services.PROMPT_CACHE_FIELDS
+    last_day = m.usage_metrics.today()
+    first_day = (
+        datetime.date.fromisoformat(last_day)
+        - datetime.timedelta(days=PROMPT_CACHE_WINDOW_DAYS - 1)
+    ).isoformat()
+    week = dict.fromkeys(fields, 0)
+    today = dict.fromkeys(fields, 0)
+    by_feature: dict[str, dict[str, int]] = {}
+    for day, _metric, feature, field, _k3, n in m.usage_metrics.rows(
+        [metric], first_day, last_day
+    ):
+        if field not in week:
+            continue
+        week[field] += n
+        if day == last_day:
+            today[field] += n
+        by_feature.setdefault(feature, dict.fromkeys(fields, 0))[field] += n
+    details: dict[str, Any] = {
+        "window_days": PROMPT_CACHE_WINDOW_DAYS,
+        "requests": week["requests"],
+        "cacheable_requests": week["eligible"],
+        "requests_with_cache_hit": week["hits"],
+        "prompt_tokens": week["input_tokens"],
+        "cached_prompt_tokens": week["cached_tokens"],
+        "cached_token_percent": _percent(week["cached_tokens"], week["input_tokens"]),
+        "requests_today": today["requests"],
+        "cached_token_percent_today": _percent(today["cached_tokens"], today["input_tokens"]),
+    }
+    for feature in m.ai_services.PROMPT_CACHE_FEATURES:
+        counts = by_feature.get(feature)
+        if counts and counts["requests"]:
+            share = _percent(counts["cached_tokens"], counts["input_tokens"])
+            details[f"{feature}_cached"] = (
+                f"{counts['hits']} of {counts['requests']} requests, "
+                f"{'-' if share is None else f'{share:g}%'} of prompt tokens"
+            )
+    window = f"the last {PROMPT_CACHE_WINDOW_DAYS} days"
+    if week["hits"] > 0:
+        return _component(
+            key, group, name, "up",
+            f"{details['cached_token_percent']:g}% of prompt tokens came from the cache "
+            f"in {window}.",
+            details,
+        )
+    if week["eligible"] >= PROMPT_CACHE_MIN_EVIDENCE:
+        return _component(
+            key, group, name, "degraded",
+            f"No cache hit in {week['eligible']} cacheable requests over {window}: "
+            "check prompt_cache_key and the backend's caching.",
+            details,
+        )
+    if week["requests"] == 0:
+        summary = f"No LLM request in {window} yet."
+    else:
+        summary = (
+            f"Too few cacheable requests to judge ({week['eligible']} in {window}, "
+            f"{PROMPT_CACHE_MIN_EVIDENCE} needed)."
+        )
+    return _component(key, group, name, "up", summary, details)
 
 
 def _moderation_ai_component(m) -> dict:
@@ -818,6 +905,7 @@ async def build_status(m) -> dict:
 
     (
         aqua, community_db, training_db, telemetry_db, usage_db, disk, ready, _gateway,
+        prompt_cache,
     ) = await asyncio.gather(
         _in_thread(None, m.routes_content.aqua_manifest_payload, Path(m.AQUA_STATIC_DIR)),
         store("db_community", "Community database", m.community.COMMUNITY_DB_PATH),
@@ -835,6 +923,13 @@ async def build_status(m) -> dict:
         else asyncio.sleep(0, result=None),
         # codex-lb's GET /v1/usage (cached 30 s), read by the llm component.
         _in_thread(m._get_net_executor(), m.ai_services.refresh_gateway_usage, fallback={}),
+        _in_thread(
+            None, _prompt_cache_component, m,
+            fallback=_component(
+                "prompt_cache", "integrations", "Prompt cache", "degraded",
+                "The prompt-cache totals could not be read.",
+            ),
+        ),
     )
     accounts = _account_components(base_url, ready)
     entitlements = (
@@ -861,7 +956,7 @@ async def build_status(m) -> dict:
     )
     components = [
         *_model_components(m, aqua),
-        *_integration_components(m),
+        *_integration_components(m, prompt_cache),
         accounts[0],
         _account_auth_component(m),
         entitlements,

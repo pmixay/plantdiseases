@@ -80,7 +80,7 @@
     "/api/usage/daily": {
       "post": {
         "summary": "Usage Daily",
-        "description": "Count one anonymous daily usage report (docs/USAGE_METRICS.md §2).\n\nOnly daily totals are kept: the client address is looked up in the\noffline GeoIP database in memory for a country and region and then\ndropped. Past ``USAGE_DAILY_CAP_PER_IP`` reports a day from one\naddress (NAT shares them) the answer is still 200, ``recorded: false``.",
+        "description": "Count one anonymous daily usage report.\n\nOnly daily totals are kept: the client address is looked up in the\noffline GeoIP database in memory for a country and region and then\ndropped. Past ``USAGE_DAILY_CAP_PER_IP`` reports a day from one\naddress (NAT shares them) the answer is still 200, ``recorded: false``.",
         "operationId": "usage_daily_api_usage_daily_post",
         "requestBody": {
           "content": {
@@ -4762,6 +4762,7 @@
         "properties": {
           "image": {
             "type": "string",
+            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "Image"
           }
@@ -4868,6 +4869,7 @@
             "anyOf": [
               {
                 "type": "string",
+                "format": "binary",
                 "contentMediaType": "application/octet-stream"
               },
               {
@@ -4918,6 +4920,7 @@
           },
           "image": {
             "type": "string",
+            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "Image"
           }
@@ -4934,6 +4937,7 @@
         "properties": {
           "image": {
             "type": "string",
+            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "Image"
           }
@@ -4948,6 +4952,7 @@
         "properties": {
           "image": {
             "type": "string",
+            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "Image"
           },
@@ -4974,6 +4979,7 @@
         "properties": {
           "image": {
             "type": "string",
+            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "Image"
           }

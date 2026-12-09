@@ -110,8 +110,7 @@ _HUMAN_STATES = frozenset({"unclear", "violation", "error", "skipped"})
 # AI may still call a report unfounded only when every category is about text.
 IMAGE_SENSITIVE_REASONS = frozenset(community_forum.REPORT_REASONS) - {"spam_or_misleading"}
 
-# The published rules (docs/COMMUNITY_RULES_AND_MODERATION.md, "Content
-# rules"), the rubric the model judges against. A test keeps them in step.
+# The content rules, the rubric the model judges against.
 RULES: tuple[str, ...] = (
     "photos of people or content containing personal, contact, precise-location, "
     "credential, or financial information;",
@@ -342,6 +341,7 @@ def judge(case: Case) -> Verdict:
             model=current_model(),
             total_timeout=TIMEOUT,
             max_tokens=MAX_TOKENS,
+            feature="moderation",
         )
     except Exception:  # noqa: BLE001 - any failure leaves the report with humans
         logger.warning("Report pre-moderation call failed")

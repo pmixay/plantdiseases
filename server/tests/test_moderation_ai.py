@@ -256,12 +256,16 @@ def test_module_defaults_are_on_with_no_model_override():
     assert 'get_str("MODERATION_AI_MODEL", "")' in source
 
 
-def test_rules_match_the_published_rules():
+def test_rules_match_the_in_app_community_rules():
+    """The AI judges reports against the same list members accept in the app."""
+    import html as html_lib
+
     import moderation_ai
 
-    doc = (Path(__file__).resolve().parents[2] / "docs" / "COMMUNITY_RULES_AND_MODERATION.md")
-    section = doc.read_text(encoding="utf-8").split("## Content rules", 1)[1].split("##", 1)[0]
-    bullets = [line[2:].strip() for line in section.splitlines() if line.startswith("- ")]
+    asset = (Path(__file__).resolve().parents[2] / "android" / "app" / "src" / "main" / "assets"
+             / "community_rules.html").read_text(encoding="utf-8")
+    section = asset.split('data-en="What is not allowed"', 1)[1].split("</ul>", 1)[0]
+    bullets = [html_lib.unescape(b) for b in re.findall(r'<li [^>]*data-en="([^"]*)"', section)]
     assert tuple(bullets) == moderation_ai.RULES
 
 

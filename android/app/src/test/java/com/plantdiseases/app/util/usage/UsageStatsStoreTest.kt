@@ -9,7 +9,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 
 /** The local rules behind the anonymous daily usage report
- *  (docs/USAGE_METRICS.md section 2), on a fixed clock and in-memory storage. */
+ *  (server: routes_meta.py), on a fixed clock and in-memory storage. */
 class UsageStatsStoreTest {
 
     private val clock = MutableClock(Instant.parse("2026-11-27T12:00:00Z"))

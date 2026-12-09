@@ -92,7 +92,7 @@ class TelemetryErrorRequest(BaseModel):
         return values
 
 
-# docs/USAGE_METRICS.md §2. The app version name matches the part of the
+# The daily usage report. The app version name matches the part of the
 # X-App-Version pattern before the ``+``.
 _USAGE_VERSION_NAME = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]{0,23}\Z")
 _USAGE_DAY = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
@@ -355,7 +355,7 @@ def register(router: APIRouter, m) -> None:
 
     @router.post("/usage/daily")
     async def usage_daily(payload: UsageDailyRequest, request: Request):
-        """Count one anonymous daily usage report (docs/USAGE_METRICS.md §2).
+        """Count one anonymous daily usage report.
 
         Only daily totals are kept: the client address is looked up in the
         offline GeoIP database in memory for a country and region and then

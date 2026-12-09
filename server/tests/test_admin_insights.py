@@ -499,7 +499,9 @@ def test_gateway_mode_low_then_exhausted_by_figures(client, staff, ops, monkeypa
     import routes_admin_ops
 
     component = next(
-        c for c in routes_admin_ops._integration_components(main) if c["key"] == "llm"
+        c
+        for c in routes_admin_ops._integration_components(main, {"key": "prompt_cache"})
+        if c["key"] == "llm"
     )
     assert component["state"] == "degraded" and component["details"]["mode"] == "exhausted"
     assert "No account has limits left" in component["summary"]

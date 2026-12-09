@@ -59,7 +59,7 @@ data class PreparedReport(
 
 /**
  * The pure rules of the anonymous daily usage report
- * (docs/USAGE_METRICS.md section 2). Every function takes the state and the
+ * (server: routes_meta.py). Every function takes the state and the
  * current UTC date and returns a new state or a report; storage and the clock
  * live in [UsageStatsStore].
  */

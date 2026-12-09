@@ -169,7 +169,7 @@ class PlantApiClient(
                     chain.request().newBuilder()
                         .header("User-Agent", "PlantDiseases-Android")
                         // App version as a dimension of the server's anonymous
-                        // daily totals (docs/USAGE_METRICS.md section 1). This
+                        // daily totals (server: usage_metrics.py). This
                         // client only ever talks to the app API; the account
                         // service has its own client without this header.
                         .header(AppVersionHeader.NAME, AppVersionHeader.value)

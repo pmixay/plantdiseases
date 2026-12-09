@@ -358,6 +358,7 @@ def chat_reply(
     user_blocks = list(history) + [{"role": "user", "content": user_message}]
 
     kwargs = tier.call_kwargs()
+    kwargs["feature"] = "doctor"
     model_used = kwargs.get("model") or ai_services.LLM_MODEL
     try:
         # The surface where prompt caching pays MOST: the system prompt plus a

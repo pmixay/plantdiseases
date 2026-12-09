@@ -24,7 +24,7 @@ small dependency-free SVG layer in `src/charts/`.
 
 The Insights pages (Overview, Usage, Scans, Diseases, Geo, Community) read the
 `/api/admin/usage|scans|diseases|geo|community` routes, whose shapes are
-section 6 of `docs/USAGE_METRICS.md`. Operations pages (Status, Limits) use one
+`server/routes_admin_usage.py`. Operations pages (Status, Limits) use one
 collapsible block per group: groups with a problem start open, the choice is
 kept for the tab, and a row's details show on hover or keyboard focus.
 

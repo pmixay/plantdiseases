@@ -1202,7 +1202,7 @@ TELEMETRY_CONSENT_VERSION = config.get_str(
 ).strip()
 TELEMETRY_DAILY_CAP_PER_IP = config.get_int("TELEMETRY_DAILY_CAP_PER_IP", 200)
 TELEMETRY_RETENTION_DAYS = config.get_int("TELEMETRY_RETENTION_DAYS", 30)
-# Anonymous usage totals (docs/USAGE_METRICS.md): daily reports per IP per UTC
+# Anonymous usage totals (usage_metrics.py): daily reports per IP per UTC
 # day (past it: 200, recorded false) and how long the daily totals are kept.
 USAGE_DAILY_CAP_PER_IP = config.get_int("USAGE_DAILY_CAP_PER_IP", 50)
 USAGE_METRICS_RETENTION_DAYS = config.get_int("USAGE_METRICS_RETENTION_DAYS", 465)

@@ -16,7 +16,7 @@ class AccountDisclosurePrefs(context: Context) {
     }
 
     companion object {
-        const val ACCOUNT_DISCLOSURE_VERSION = "account-identity-v1"
+        const val ACCOUNT_DISCLOSURE_VERSION = "account-identity-v2-community-rules"
         private const val PREFS = "account_disclosure_v1"
         private const val KEY_VERSION = "acknowledged_version"
     }

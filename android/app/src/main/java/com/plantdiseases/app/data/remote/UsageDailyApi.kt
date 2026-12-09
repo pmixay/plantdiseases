@@ -31,8 +31,8 @@ fun interface UsageDailyApi {
 }
 
 /**
- * POST /api/usage/daily over the app API client (docs/USAGE_METRICS.md
- * section 2). No Authorization header is ever attached: the report is
+ * POST /api/usage/daily over the app API client (server:
+ * routes_meta.py). No Authorization header is ever attached: the report is
  * anonymous whether or not the user is signed in. The client adds only the
  * User-Agent and the X-App-Version header.
  */

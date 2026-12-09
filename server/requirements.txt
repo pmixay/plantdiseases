@@ -1,4 +1,4 @@
-fastapi==0.162.4
+fastapi==0.165.2
 uvicorn[standard]==0.54.0
 python-multipart==0.0.33
 # SECURITY: 12.2.0 is affected by 26 published advisories (CVE-2026-59199

@@ -1,9 +1,9 @@
 package com.plantdiseases.app.ui.account
 
 import android.content.Context
-import android.content.DialogInterface
 import android.content.Intent
 import android.net.Uri
+import android.view.LayoutInflater
 import android.widget.Toast
 import androidx.annotation.StringRes
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -11,6 +11,8 @@ import com.plantdiseases.app.R
 import com.plantdiseases.app.auth.LogoutNotDurableException
 import com.plantdiseases.app.auth.SignupAlreadyConfirmedException
 import com.plantdiseases.app.data.account.AccountApiException
+import com.plantdiseases.app.databinding.DialogAccountDisclosureBinding
+import com.plantdiseases.app.ui.legal.PrivacyPolicyActivity
 import com.plantdiseases.app.util.AccountDisclosurePrefs
 import java.io.IOException
 
@@ -39,6 +41,9 @@ internal fun accountErrorMessage(failure: Throwable?): Int = when (failure) {
 /**
  * Runs [continueSignIn] once the versioned account disclosure is acknowledged:
  * at once when it already is, otherwise after the user accepts the dialog.
+ * Accepting it also accepts the Community Rules, so every account (the only way
+ * to write in Community) has agreed to them; a new rules or disclosure version
+ * bumps [AccountDisclosurePrefs.ACCOUNT_DISCLOSURE_VERSION] to ask again.
  */
 internal fun withAccountDisclosure(
     context: Context,
@@ -49,11 +54,15 @@ internal fun withAccountDisclosure(
         continueSignIn()
         return
     }
-    val dialog = MaterialAlertDialogBuilder(context)
+    val body = DialogAccountDisclosureBinding.inflate(LayoutInflater.from(context))
+    body.btnDisclosureRules.setOnClickListener {
+        context.startActivity(PrivacyPolicyActivity.communityRulesIntent(context))
+    }
+    body.btnDisclosurePrivacy.setOnClickListener { openAccountPrivacyPolicy(context) }
+    MaterialAlertDialogBuilder(context)
         .setTitle(R.string.account_disclosure_title)
-        .setMessage(R.string.account_disclosure_body)
+        .setView(body.root)
         .setNegativeButton(android.R.string.cancel, null)
-        .setNeutralButton(R.string.account_disclosure_privacy, null)
         .setPositiveButton(R.string.account_disclosure_acknowledge) { _, _ ->
             val acknowledgementSaved = try {
                 prefs.acknowledge()
@@ -67,11 +76,7 @@ internal fun withAccountDisclosure(
                 Toast.makeText(context, R.string.account_disclosure_save_failed, Toast.LENGTH_LONG).show()
             }
         }
-        .create()
-    dialog.setOnShowListener {
-        dialog.getButton(DialogInterface.BUTTON_NEUTRAL).setOnClickListener { openAccountPrivacyPolicy(context) }
-    }
-    dialog.show()
+        .show()
 }
 
 /** The hosted privacy policy, in the browser. */

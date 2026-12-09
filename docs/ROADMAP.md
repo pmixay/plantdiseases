@@ -8,7 +8,7 @@ run, with its numbers, lives in `MODEL_HISTORY.md`. Companions: `DATASET_LABELIN
 ★ = needs a human decision or a human-only task. Tiers are in priority order, and so
 are the items inside each tier. Human (★) and code items run in parallel: a code item
 in a lower tier can start while a ★ item above it waits on a person. Code-checkable
-items were re-verified against the tree on 2026-11-28; data and human-task items are
+items were re-verified against the tree on 2026-12-07; data and human-task items are
 as last recorded. Line counts are approximate; re-measure before acting on one.
 
 ---
@@ -17,30 +17,26 @@ as last recorded. Line counts are approximate; re-measure before acting on one.
 
 | track | now |
 |---|---|
-| **App** | 1.9 / versionCode 19 on RuStore since 2026-11-22, and it stays the current version for now (no release planned). Later app work waits on the branch for the next release. PRO stays hidden (`ProUi.ENABLED = false`). |
+| **App** | 1.9 / versionCode 19 on RuStore since 2026-11-22, and it stays the current version for now (no release planned). Later app work waits on the branch for the next release. Free, Plus and Pro are shown, payment stays off (`ProUi.PAYMENTS_OPEN = false`). |
 | **Server** | `main`'s app API and account service have the second-opinion system retired and scan likes, author profiles and scan report/block removed, and following spaces added (74 API operations). For 1.9, which still calls those routes, the reads answer empty (`routes_legacy_app.py`, outside the schema) so its opinion poll stops retrying; the retired writes and profiles answer 404, which 1.9 shows as a failed action. |
 | **Model** | 2.7.5 deployed (dataset v8). Weak spot: scorch read as healthy. A statistical tie with 2.7.2 on the shared holdout. |
 | **Accounts backend** | Live on the production VDS under `/id/`; real Yandex flow and deletion verified; privacy policy served at `/privacy.html`; a Telegram alert watches for stuck deletions. No backup job (owner's decision). |
-| **Data** | v8 is the corpus. The v9 minimum round is open (`docs/V9_MINIMUM_ROUND.md`): batch 1 (87 photos) reviewed, 13 early-scorch families usable after review. Locked test set T and OOD benchmark v3 are specified, not started. |
-| **Code / CI** | `main` is at #190. Work since 2026-11-24 is on `claude/likikikpa` (PR #191, open): OpenRouter replaced by an OpenAI-compatible backend (codex-lb), consented error reports enabled in production, the v9 screening harness, Android UI polish. The server job gates on ruff, mypy (every server module) and pytest; every app response is checked against the app's own models (`tests/app_contract.py`). |
+| **Data** | Supplement v9 is published (Kaggle revision of the same handle, 2026-12-07): 3,910 rows after `filter_supplement`, 214 early-scorch and 118 houseplant `leaf_spot` families agreed by agent review, 77 v8 brown-tip negatives relabelled to scorch, leaf boxes on 419 rows. No model has trained on it yet. Locked test set T and OOD benchmark v3 are specified, not started. |
+| **Code / CI** | `main` is at #190. Work since 2026-11-24 is on `claude/likikikpa` (PR #191, open): OpenRouter replaced by an OpenAI-compatible backend (codex-lb), consented error reports enabled in production, the dataset round tool (`server/tools/dataset_round.py`), the in-app Community Rules accepted at sign-in, a prompt-cache check on the staff panel's Status page, Android UI polish. The server job gates on ruff, mypy (every server module) and pytest; every app response is checked against the app's own models (`tests/app_contract.py`). |
 
 ---
 
 ## P0 — Production
 
-- [ ] ★ **Finish the desktop moderation panel: the owner's Yandex step.** The panel
-      is on since 2026-11-28 (`admin_panel_yandex_client_id` is set and
-      `/admin/config.json` reports it available). Left: add a Web services platform
-      with the redirect URL `https://pdis.arbuz.lol/admin/` to the Android app's
-      Yandex OAuth app, then sign in once and work a real queue
-      (`DEPLOYMENT.md` §5.1).
 - [ ] **PR #191's app API: check the prompt cache.** The code is live (`35da1c5`,
       `plantdiseases.service`; `deploy/production-vds/README.md`). On 2026-11-28
       codex-lb required a key and served `gpt-5.6-luna`, doctor output and
       care-plan polishes were counted, and a test error report was stored and then
-      removed. Left: the cache hit ratio stayed 0.0 (16 requests before the
-      13:47 UTC restart, 4 after it). `/api/metrics` is gone; check instead that a
-      second `/api/chat` turn reports `usage.cached_input_tokens` above 0.
+      removed. The cache hit ratio then stayed 0.0 (16 requests before the
+      13:47 UTC restart, 4 after it). Left: deploy this branch and read the staff
+      panel's Status page, "Prompt cache" (Integrations): it totals every
+      completion's cached prompt tokens per feature over 7 days and turns
+      degraded after 5 cacheable requests (prompt of 1024+ tokens) with no hit.
 
 ---
 
@@ -52,29 +48,22 @@ without data. Specified in `DATASET_LABELING_PLAN.md`.
 - [ ] ★ **Carve T_v1.** Adjudicate the 80 export rows; carve T before any export row
       enters a supplement. It is the only slice fair to the deployed model and a
       candidate alike.
-- [ ] ★ **Scorch data: the v9 minimum round** (`docs/V9_MINIMUM_ROUND.md`, the
-      collection task). 187 early-scorch and 100 houseplant `leaf_spot` families
-      left, agent review, at most 5 % AI-generated photos (training-only), the v8
-      brown-tip negatives reviewed for relabelling, pre-screened with
-      `server/tools/screen_candidates.py`. The full plan target stays 400 early
-      families with boxes (`brown_frac < 0.05`, edge-confined, blade mostly green),
-      judged against `leaf_spot` exemplars; worth a run at ≥ 200 scorch and ≥ 100
-      houseplant `leaf_spot` families. Boxes matter: Stage 1 returns no box on 21 % of
-      scorch vs 19 % of healthy. It takes calendar time. Publishing it as revision 9
-      of the same Kaggle handle is all the notebook needs to pick it up.
 - [ ] ★ **OOD benchmark v3**: 8–12 species plus a non-plant arm (the non-plant arm
       needs no plants; do it first). The tool is ready: declare the sources in a
       `--config sources.json` for `tools/build_ood_benchmark.py` (layout, class map,
       arms, rights), and §6 scores the negative arms. Put the benchmark's slug in
       §2's `KAGGLE_BENCHMARK_SLUGS`, not `KAGGLE_DENY_SLUGS` (§6 downloads it).
       `REQUIRE_OOD_BENCHMARK` stays `False` until it exists.
-- [ ] ★ **Augmentation ablation on Colab at `SEED=0`** (waits for supplement v9, owner's
-      decision 2026-11-27, so the runs are spent on the data that ships). Two fresh
-      runs on v9, `MODEL_VERSION='2.7.6'`, `TRAIN_MODE='gamma'`: a default run and an
-      `'off'` run (§4 `TRAIN_AUGMENTATION`; geometry only, profile
-      `serve_parity_v2_geometry_only`). 2.7.5 cannot be the control: §1/§4 now
-      enforce determinism before head training and the live sources drift. Score both
-      on the v9 holdout with `tools/paired_eval.py` + `tools/eval_bootstrap.py`.
+- [ ] ★ **2.7.6 on v9, with the augmentation ablation, on Colab at `SEED=0`** (v9 is
+      published; §1 is already at `MODEL_VERSION='2.7.6'`). Run 1 is the default
+      notebook (`TRAIN_AUGMENTATION='on'`, `TRAIN_MODE='gamma'`): the 2.7.6 ship
+      candidate. Run 2 is the ablation arm, identical except §4
+      `TRAIN_AUGMENTATION='off'` (geometry only, profile
+      `serve_parity_v2_geometry_only`). Score both on the v9 holdout with
+      `tools/paired_eval.py` + `tools/eval_bootstrap.py`; the default stays unless the
+      off arm wins outside the CI. 2.7.5 cannot be the control: §1/§4 now enforce
+      determinism before head training and the live sources drift. Run 2 is optional
+      if only a better model is wanted, not the answer to whether augmentation helps.
 - [ ] **Watch feedback correcting "healthy" to scorch** (ongoing,
       `server/tools/analyse_training_data.py`). 15 of 2.7.5's 25 wrong "healthy" calls
       on the holdout are scorch; production feedback is the only real-distribution
@@ -97,10 +86,10 @@ without data. Specified in `DATASET_LABELING_PLAN.md`.
 
 ---
 
-## P3 — Model experiments (Colab, alongside the collection round)
+## P3 — Model experiments (Colab, after the 2.7.6 run)
 
-None is expected to fix scorch alone. `MODEL_VERSION = '2.7.5'` (notebook §1, matches
-the deployed bundle); default mode `combined`: gamma ViT-S/14 plus the distilled Aqua
+None is expected to fix scorch alone. `MODEL_VERSION = '2.7.6'` (notebook §1; 2.7.5 is
+deployed); default mode `combined`: gamma ViT-S/14 plus the distilled Aqua
 MobileNetV3-Small. Read "Settled — do not retry" before proposing a lever.
 
 - [ ] **Crop-vs-whole gap.** `served_vote` 0.824 vs 0.865 whole-image; nutrient loses
@@ -110,9 +99,8 @@ MobileNetV3-Small. Read "Settled — do not retry" before proposing a lever.
 - [ ] **`USE_REGISTERS`** (§4, default `False`): one flag, one run, one paired bootstrap.
 - [ ] **Domain-robust training objective** stronger than a sampling nudge.
 
-When 2.7.5's successor ships, refresh `site/index.html` (list in `site/README.md`), the
-README status section and `docs/assets/per-class.svg` (its numbers are hand-copied into
-`generate_assets.py`).
+When 2.7.5's successor ships, refresh the README status section and
+`docs/assets/per-class.svg` (its numbers are hand-copied into `generate_assets.py`).
 
 ---
 
@@ -127,6 +115,11 @@ README status section and `docs/assets/per-class.svg` (its numbers are hand-copi
       Android screens are implemented and production builds enable email sign-in
       by default (can still be disabled with `EMAIL_PASSWORD_AUTH_ENABLED=false`).
       Left: ship the release APK with email sign-in enabled.
+- [ ] **Staff panel: take down a shared scan.** The command-line moderation tool is
+      gone (moderation lives only in the panel), and with it the only way to remove a
+      scan from the community map or resolve the scan reports older app versions
+      filed. `community_safety.remove_scan` / `moderate_content_report` /
+      `pending_content_reports` still exist; they need an admin route and a panel page.
 - [ ] ★ **Check `util/PlantHealth.kt` thresholds against real scan histories.**
       `PlantHealth` turns a plant's scans into the one status the plant header, the
       health card and the room list show. Each scan scores 0 to 100: a healthy
@@ -172,12 +165,11 @@ Each item is its own PR; don't fold one into another.
   starved classes); multi-label (sigmoid head, per-class thresholds and conformal,
   after the boundary is stable, never during); segmentation instead of a box, for
   measured lesion area and severity.
-- ★ **PRO subscriptions (distant future).** Blocked on an owner with a confirmed
-  Gosuslugi account. The purchase validation, callback inbox
-  and Android payment client stay in the code, switched off and invisible
-  (`ProUi.ENABLED = false`, `RUSTORE_LIFECYCLE_ENABLED` / `RUSTORE_CHECKOUT_ENABLED`
-  off). Reviving it needs RuStore keys and products, a sandbox purchase test and the
-  app switch, plus a decision on the achievement discount: the account service
+- ★ **Selling Plus and Pro.** Blocked on an owner with a confirmed Gosuslugi
+  account. The plans are shown but payment is off (`ProUi.PAYMENTS_OPEN = false`,
+  `RUSTORE_LIFECYCLE_ENABLED` / `RUSTORE_CHECKOUT_ENABLED` off); the purchase
+  validation, callback inbox and Android payment client stay in the code. Opening it
+  needs RuStore keys and products, a sandbox purchase test and the app switch, plus a decision on the achievement discount: the account service
   already derives 2 % per achievement up to 40 % (`/v1/me/community-reward`), but
   RuStore has one price per product (21 discount products per period, or coarser
   steps; and whether a revoked discount changes an auto-renewing price).
@@ -210,8 +202,8 @@ statistic and 11 boxes need redrawing.
 
 The v9 minimum round (2026-11-27) settles the rule: AI-generated photos may be up to
 5 % of a round's kept photos, always `train_only`, one family per template, spread
-across classes, agent-reviewed like any other photo (`docs/V9_MINIMUM_ROUND.md`;
-`server/tools/screen_candidates.py` enforces the cap). A larger synthetic share
+across classes, agent-reviewed like any other photo (`server/tools/dataset_round.py`
+enforces the cap). A larger synthetic share
 would need its own run first: a matched synthetic healthy image per scorch image,
 lesion position, extent and colour randomised independently of species, a
 `supplement_synthetic` source at reduced weight in no `allowed_sources`, then one

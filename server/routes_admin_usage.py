@@ -1,4 +1,4 @@
-"""Anonymous usage statistics for the staff admin panel (docs/USAGE_METRICS.md §6).
+"""Anonymous usage statistics for the staff admin panel.
 
 Every route here is admin-only (``deps.admin_required``: 401 without an
 account, 403 ``admin_required`` without the admin role, 503

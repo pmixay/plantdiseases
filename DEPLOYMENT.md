@@ -157,7 +157,7 @@ the hardened unit in §5. Point every one of these at the state directory.
 | `community_db_path` / `community_thumb_dir` | `server/community.db` / `server/community_thumbs` |
 | `labeling_db_path` / `labeling_img_dir` | `server/labeling.db` / `server/labeling_images` |
 | `telemetry_db_path` | `server/telemetry.db` |
-| `usage_metrics_db_path` | `server/usage_metrics.db` (anonymous daily usage totals, `docs/USAGE_METRICS.md`) |
+| `usage_metrics_db_path` | `server/usage_metrics.db` (anonymous daily usage totals) |
 | `plant_photo_cache_dir` | `server/plant_photo_cache` |
 | `ai_cache_dir` | `server/ai_cache` |
 
@@ -299,7 +299,7 @@ of 10,000 common passwords. The VDS steps are in `deploy/production-vds/README.m
 
 ### 4.1 GeoLite2 database (usage geo totals)
 
-The anonymous usage totals (`docs/USAGE_METRICS.md`) count a country and
+The anonymous usage totals (`server/usage_metrics.py`) count a country and
 first-level region per daily report and scan. `server/geoip.py` looks the
 client IP up in memory in an offline MaxMind **GeoLite2-City** file and drops
 it: the IP and any hash of it are never written to disk or logs, and no IP is
@@ -420,38 +420,9 @@ journalctl -u plantdiseases -f
 
 ### 5.1 Community moderation
 
-Shared scans are moderated locally, not through an HTTP admin route. The app
-has no Report control on a scan: a scan flagged to the moderation contact is
-taken down by its public id (`cs…`, the start of its thumbnail filename), as
-the service user and with the same state path as the running API:
-
-```bash
-sudo -u plantd env COMMUNITY_DB_PATH=/var/lib/plantdiseases/community.db \
-  COMMUNITY_THUMB_DIR=/var/lib/plantdiseases/community_thumbs \
-  /opt/plantdiseases/.venv/bin/python \
-  /opt/plantdiseases/server/tools/community_moderation.py \
-  remove-scan PUBLIC_ID --confirm-remove
-```
-
-Reports that older app versions filed stay in a local queue until resolved:
-
-```bash
-sudo -u plantd env COMMUNITY_DB_PATH=/var/lib/plantdiseases/community.db \
-  COMMUNITY_THUMB_DIR=/var/lib/plantdiseases/community_thumbs \
-  /opt/plantdiseases/.venv/bin/python \
-  /opt/plantdiseases/server/tools/community_moderation.py list --limit 100
-
-sudo -u plantd env COMMUNITY_DB_PATH=/var/lib/plantdiseases/community.db \
-  COMMUNITY_THUMB_DIR=/var/lib/plantdiseases/community_thumbs \
-  /opt/plantdiseases/.venv/bin/python \
-  /opt/plantdiseases/server/tools/community_moderation.py \
-  resolve REPORT_ID --action remove_content --confirm-remove
-```
-
-Use `--action dismiss` when the content does not violate the published rules.
-The public criteria, response targets, retention, and Russian operator summary
-are in
-[docs/COMMUNITY_RULES_AND_MODERATION.md](docs/COMMUNITY_RULES_AND_MODERATION.md).
+Moderation happens only in the staff panel (`/admin/`): the report queue,
+roles, the audit log and image bans (`routes_moderation.py`). There is no
+separate command-line tool.
 
 **AI pre-moderation of reports.** Whenever an LLM backend is set
 (`llm_base_url`, the same codex-lb connection the AI Doctor uses;
@@ -607,7 +578,7 @@ cached 30 s); without it their account sections report unavailable:
 | `GET /api/admin/limits` | Every limit, quota, budget and cap as one list (`key`, `kind`, `window`, `limit`, `used`, `remaining`, `state`, `source`, `details`): the PlantNet budget and per-plan feature quotas with today's aggregate use from the account service, the LLM backend's live mode plus codex-lb's 5 h and weekly account-pool windows (from the cached `GET /v1/usage`; `x-ratelimit-*` headers when a backend sends them), the per-IP daily quotas, rate limiter and bans, inference admission, write caps, guest allowances and chat-session caps. Per-client counters report only how many clients are tracked. |
 | `GET /api/admin/subscriptions` | Subscription counts by state and plan and new ones per day, from the account service (`available: false` when it is not configured or not reachable). Staff only; nothing user-facing. |
 | `GET /api/admin/subscriptions/grants`, `GET .../member`, `POST .../grant`, `POST .../revoke` | Staff plan grants: an admin gives a member (by `author_token` or `nickname`) Plus or Pro for `days` (1-730) or until `expires_at`, with a required `note`; a new grant replaces the open one (change or extend), `revoke` ends it. Kept in the account service's `plan_grants` table through `/v1/internal/plan-grants/*` (service token; the account service checks the admin role again), apart from RuStore purchases, which verification, callbacks and the reconcile job never mix with. Quotas and the app's plan take the stronger of a purchase and a grant; a grant ends at `expires_at` with no job. Each change is written to the moderation audit (`grant_plan` / `revoke_plan`). Answers carry author tokens, never actor ids. Without the account service: reads say `available: false`, writes `available: false, ok: false`; unreachable, writes are 503 `account_service_unavailable`. |
-| `GET /api/admin/usage` · `scans` · `diseases` · `geo` · `community` | The anonymous usage totals (`docs/USAGE_METRICS.md` §6; `days` 1-465, default 30, oldest day first, zero-filled): daily active devices, versions, frequency, installs and active accounts; server and on-device scans, outcomes, families, latency and identify outcomes; diagnosed classes; countries and regions (any cell under 5 hidden, with the GeoLite2 attribution); community activity. Read from `usage_metrics.db`, which holds daily totals only: no request row, IP, IP hash or identifier. Account and community figures are snapshotted by the nightly prune pass (active accounts, signups and deletions from the account service's ops summary, counts only). |
+| `GET /api/admin/usage` · `scans` · `diseases` · `geo` · `community` | The anonymous usage totals (`server/routes_admin_usage.py`; `days` 1-465, default 30, oldest day first, zero-filled): daily active devices, versions, frequency, installs and active accounts; server and on-device scans, outcomes, families, latency and identify outcomes; diagnosed classes; countries and regions (any cell under 5 hidden, with the GeoLite2 attribution); community activity. Read from `usage_metrics.db`, which holds daily totals only: no request row, IP, IP hash or identifier. Account and community figures are snapshotted by the nightly prune pass (active accounts, signups and deletions from the account service's ops summary, counts only). |
 
 Watch the logs instead (§5): every request is logged with its status and
 duration, and a rejected care-plan polish logs `Care-plan polish rejected by

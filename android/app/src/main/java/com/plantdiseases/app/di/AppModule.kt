@@ -347,7 +347,7 @@ object AppModule {
     fun provideNotificationRepository(database: AppDatabase): NotificationRepository =
         NotificationRepository(database.notificationDao())
 
-    // Anonymous daily usage report (docs/USAGE_METRICS.md section 2). The
+    // Anonymous daily usage report (server: routes_meta.py). The
     // POST goes through the app API client without any bearer; the auth
     // repository is read only for the signed-in boolean.
     @Provides

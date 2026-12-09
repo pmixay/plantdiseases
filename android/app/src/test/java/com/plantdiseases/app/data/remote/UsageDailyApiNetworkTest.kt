@@ -17,8 +17,8 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * The app-API side of the anonymous usage metrics (docs/USAGE_METRICS.md
- * sections 1 and 2) against a real [MockWebServer]: the X-App-Version header
+ * The app-API side of the anonymous usage metrics (server:
+ * usage_metrics.py and routes_meta.py) against a real [MockWebServer]: the X-App-Version header
  * on every app API request and never on account-service requests, and the
  * anonymous POST /api/usage/daily.
  */

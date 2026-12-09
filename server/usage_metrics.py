@@ -1,6 +1,6 @@
 """Anonymous usage totals: one row per UTC day, metric and dimension values.
 
-The contract is ``docs/USAGE_METRICS.md``. The store holds daily totals only:
+The store holds daily totals only:
 there is no row per request, device, account or IP, and no identifier of any
 kind. A key is a short enum, bucket, app version, class name, country code or
 region name. No IP address, IP hash, account, actor or installation id and no
@@ -51,6 +51,13 @@ Identification (``/api/identify``):
 
 - ``identify``: outcome, organ, caller
 - ``identify_misc``: dimension name (``app_version``, ``country``), value
+
+LLM completions (``ai_services.record_prompt_cache``, read by the staff
+panel's "Prompt cache" check):
+
+- ``llm_cache``: feature (``doctor``/``species``/``care_plan``/``moderation``/
+  ``other``), field (``requests``, ``eligible`` (prompt long enough to cache),
+  ``hits``, ``input_tokens``, ``cached_tokens``); counts only
 
 Nightly snapshots (set, not added; see ``usage_snapshot``):
 

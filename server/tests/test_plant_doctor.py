@@ -201,7 +201,10 @@ def test_free_and_unknown_plans_get_the_base_doctor(doctor_calls):
     for plan in (None, "free", "platinum"):
         out = _ask(plan, session=f"s-{plan}")
         assert out["model"] == ai_services.LLM_MODEL
-    assert all(set(call) == {"system", "history"} for call in doctor_calls)
+    # The base tier sends no model, depth or budget override: only the label
+    # the prompt-cache totals count the call under.
+    assert all(set(call) == {"system", "history", "feature"} for call in doctor_calls)
+    assert all(call["feature"] == "doctor" for call in doctor_calls)
     assert all("Depth for this owner" not in call["system"] for call in doctor_calls)
 
 
