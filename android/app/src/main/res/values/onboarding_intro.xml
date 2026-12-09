@@ -5,9 +5,10 @@
     <color name="intro_accent">#BDF183</color>
     <color name="intro_ink">#F3F8ED</color>
     <color name="intro_muted">#B7CABB</color>
+    <dimen name="intro_photo_height">190dp</dimen>
 
     <string name="intro_title">What’s wrong with my plant?</string>
-    <string name="intro_summary">Check what could be causing leaf spots from a photo and save the result to your garden.</string>
+    <string name="intro_summary">Check what could be causing leaf spots and save the result to your garden.</string>
     <string name="intro_example">Diagnosis example</string>
     <string name="intro_example_description">Example: the app suggests leaf spot as a possible diagnosis. You can save the result to your garden.</string>
     <string name="intro_photo_title">Photo of a leaf</string>

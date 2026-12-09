@@ -16,7 +16,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:paddingHorizontal="@dimen/space_2xl"
-            android:paddingVertical="@dimen/space_xl">
+            android:paddingVertical="@dimen/space_lg">
 
             <LinearLayout
                 android:layout_width="0dp"
@@ -54,13 +54,13 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/space_xl"
+                    android:layout_marginTop="@dimen/space_lg"
                     android:accessibilityHeading="true"
                     android:fontFamily="sans-serif-black"
                     android:letterSpacing="-0.035"
                     android:text="@string/intro_title"
                     android:textColor="@color/intro_ink"
-                    android:textSize="36sp" />
+                    android:textSize="32sp" />
 
                 <TextView
                     android:layout_width="match_parent"
@@ -73,7 +73,7 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/space_2xl"
+                    android:layout_marginTop="@dimen/space_lg"
                     android:background="@drawable/bg_onboarding_intro_panel"
                     android:clipToOutline="true"
                     android:contentDescription="@string/intro_example_description"
@@ -82,7 +82,7 @@
 
                     <FrameLayout
                         android:layout_width="match_parent"
-                        android:layout_height="248dp"
+                        android:layout_height="@dimen/intro_photo_height"
                         android:importantForAccessibility="noHideDescendants">
 
                         <com.plantdiseases.app.ui.onboarding.OnboardingIntroArtwork
@@ -120,9 +120,9 @@
                         android:layout_height="wrap_content"
                         android:gravity="center_vertical"
                         android:importantForAccessibility="noHideDescendants"
-                        android:minHeight="76dp"
+                        android:minHeight="68dp"
                         android:orientation="horizontal"
-                        android:padding="@dimen/space_lg">
+                        android:padding="@dimen/space_md">
 
                         <ImageView
                             android:id="@+id/intro_scene_icon"
