@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
@@ -148,7 +147,7 @@ class CameraFragment : Fragment() {
         // Only the panels here: dismissing the system dialog resumes us, and
         // onResume opens the preview. Starting it here as well would bind the
         // use cases twice.
-        binding.permissionLayout.visibility = if (granted) View.GONE else View.VISIBLE
+        showPermissionPage(!granted)
         binding.cameraPreview.visibility = if (granted) View.VISIBLE else View.GONE
         (activity as? MainActivity)?.resumeOnboardingAfterExternalUi()
     }
@@ -373,73 +372,22 @@ class CameraFragment : Fragment() {
         }?.start()
     }
 
+    /** Shows or hides the permission page, and tells the host which status-bar
+     *  icons it needs: the page is a plain surface, not the black preview. */
+    private fun showPermissionPage(visible: Boolean) {
+        binding.permissionLayout.visibility = if (visible) View.VISIBLE else View.GONE
+        (activity as? MainActivity)?.setCameraShowsPage(visible)
+    }
+
+    /** Focuses and meters on the tapped point. Silent on purpose: no reticle is
+     *  drawn, so a tap never leaves a circle over the photo being framed. */
     private fun handleTapToFocus(x: Float, y: Float) {
         val cam = camera ?: return
-        val factory = binding.cameraPreview.meteringPointFactory
-        val point = factory.createPoint(x, y)
+        val point = binding.cameraPreview.meteringPointFactory.createPoint(x, y)
         val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF)
             .setAutoCancelDuration(3, java.util.concurrent.TimeUnit.SECONDS)
             .build()
-
-        val future = cam.cameraControl.startFocusAndMetering(action)
-
-        binding.focusIndicator.let { indicator ->
-            indicator.x = x - indicator.width / 2f
-            indicator.y = y - indicator.height / 2f
-            indicator.visibility = View.VISIBLE
-            indicator.alpha = 1f
-            indicator.scaleX = 1.3f
-            indicator.scaleY = 1.3f
-            indicator.animate()
-                .scaleX(1f)
-                .scaleY(1f)
-                .setDuration(200)
-                .start()
-        }
-
-        future.addListener({
-            try {
-                val result = future.get()
-                if (_binding == null) return@addListener
-                if (result.isFocusSuccessful) {
-                    binding.focusIndicator.backgroundTintList =
-                        ColorStateList.valueOf(
-                            ContextCompat.getColor(requireContext(), R.color.healthy_green)
-                        )
-                    Haptics.light(requireContext())
-                    binding.focusIndicator.animate()
-                        .alpha(0f)
-                        .setDuration(500)
-                        .setStartDelay(400)
-                        .withEndAction {
-                            _binding?.focusIndicator?.visibility = View.GONE
-                            _binding?.focusIndicator?.backgroundTintList = null
-                        }
-                        .start()
-                } else {
-                    binding.focusIndicator.backgroundTintList =
-                        ColorStateList.valueOf(
-                            ContextCompat.getColor(requireContext(), R.color.disease_red)
-                        )
-                    binding.focusIndicator.animate()
-                        .alpha(0f)
-                        .setDuration(500)
-                        .setStartDelay(600)
-                        .withEndAction {
-                            _binding?.focusIndicator?.visibility = View.GONE
-                            _binding?.focusIndicator?.backgroundTintList = null
-                        }
-                        .start()
-                }
-            } catch (_: Exception) {
-                _binding?.focusIndicator?.animate()
-                    ?.alpha(0f)
-                    ?.setDuration(500)
-                    ?.setStartDelay(600)
-                    ?.withEndAction { _binding?.focusIndicator?.visibility = View.GONE }
-                    ?.start()
-            }
-        }, ContextCompat.getMainExecutor(requireContext()))
+        cam.cameraControl.startFocusAndMetering(action)
     }
 
     /**
@@ -462,7 +410,7 @@ class CameraFragment : Fragment() {
             startCamera()
             return
         }
-        binding.permissionLayout.visibility = View.VISIBLE
+        showPermissionPage(true)
         binding.cameraPreview.visibility = View.GONE
         // Ask only once the user has actually landed on the Scan page, and only
         // once per fragment — see [permissionAsked].
@@ -480,7 +428,7 @@ class CameraFragment : Fragment() {
     }
 
     private fun startCamera() {
-        binding.permissionLayout.visibility = View.GONE
+        showPermissionPage(false)
         binding.cameraPreview.visibility = View.VISIBLE
 
         val cameraProviderFuture = ProcessCameraProvider.getInstance(requireContext())

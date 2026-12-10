@@ -152,7 +152,7 @@
     <string name="forum_level_next">ещё %1$d листиков до уровня «%2$s»</string>
     <string name="forum_level_max">Достигнут высший уровень</string>
     <string name="forum_stat_accepted">%1$d\nпринято</string>
-    <string name="forum_stat_saved">%1$d\nспасено растений</string>
+    <string name="forum_stat_saved">%1$d\nспасли</string>
     <string name="forum_stat_taught">%1$d\nметок для ИИ</string>
     <string name="forum_achievements_title">Достижения: %1$d из %2$d</string>
     <string name="forum_achievement_progress">%1$d / %2$d</string>

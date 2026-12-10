@@ -3,6 +3,7 @@ package com.plantdiseases.app.ui.common
 import android.app.Application
 import android.content.Context
 import android.content.res.Configuration
+import android.view.animation.AnimationUtils
 import androidx.appcompat.view.ContextThemeWrapper
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
@@ -35,6 +36,15 @@ class NavigationMotionResourcesTest {
         val nightContext = baseContext.createConfigurationContext(nightConfiguration)
 
         assertThemeMotion(ContextThemeWrapper(nightContext, R.style.Theme_PlantDiseases))
+    }
+
+    /** Leaving a screen is opening it played backwards: each close animation
+     *  runs exactly as long as the open animation it reverses. */
+    @Test
+    fun closeAnimationsMirrorTheOpenOnesInDuration() {
+        fun duration(id: Int) = AnimationUtils.loadAnimation(baseContext, id).duration
+        assertThat(duration(R.anim.navigation_back_exit)).isEqualTo(duration(R.anim.navigation_forward_enter))
+        assertThat(duration(R.anim.navigation_back_enter)).isEqualTo(duration(R.anim.navigation_forward_exit))
     }
 
     private fun assertThemeMotion(context: Context) {

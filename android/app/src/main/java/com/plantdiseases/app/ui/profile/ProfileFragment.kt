@@ -1,8 +1,12 @@
 package com.plantdiseases.app.ui.profile
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
@@ -12,6 +16,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.fragment.app.Fragment
@@ -108,11 +113,14 @@ class ProfileFragment : Fragment() {
     // Community-only rows (achievements) offer sign-in in place.
     private val quickSignIn = QuickSignIn.of(this)
 
-    // Turning answer notifications on asks for the Android 13+ permission;
-    // without it the switch stays on and the notification centre still fills.
+    // Turning answer notifications on asks for the Android 13+ permission. The
+    // switch then shows what Android allows: a refusal leaves it off (the
+    // notification centre still fills either way).
     private val notificationPermission = registerForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
-    ) { }
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        if (_binding != null) bindForumAnswerSwitch()
+    }
 
     private val avatarCropLauncher = registerForActivityResult(CropContract()) { result ->
         completeAvatarEdit(result)
@@ -583,21 +591,42 @@ class ProfileFragment : Fragment() {
     /** Answers on the user's community posts: on by default; off stops the
      *  background check (the in-app notification centre still lists them). */
     private fun setupForumAnswerNotificationsToggle() {
+        bindForumAnswerSwitch()
+    }
+
+    /** On only while answers are wanted AND Android may post them
+     *  ([ForumNotificationPrefs.answersDelivered]); re-read on resume, since the
+     *  permission can change in system settings meanwhile. */
+    private fun bindForumAnswerSwitch() {
         val sw = binding.switchForumAnswerNotifs
-        sw.isChecked = ForumNotificationPrefs.answersEnabled(requireContext())
-        sw.setOnCheckedChangeListener { _, isChecked ->
-            val ctx = requireContext()
-            ForumNotificationPrefs.setAnswersEnabled(ctx, isChecked)
-            (ctx.applicationContext as com.plantdiseases.app.PlantDiseasesApp).scheduleForumAnswerChecks()
-            if (isChecked &&
-                android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
-                androidx.core.content.ContextCompat.checkSelfPermission(
-                    ctx,
-                    android.Manifest.permission.POST_NOTIFICATIONS,
-                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
-            ) {
-                notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-            }
+        sw.setOnCheckedChangeListener(null)
+        sw.isChecked = ForumNotificationPrefs.answersDelivered(requireContext())
+        sw.setOnCheckedChangeListener { _, isChecked -> onForumAnswerSwitch(isChecked) }
+    }
+
+    private fun onForumAnswerSwitch(isChecked: Boolean) {
+        val ctx = requireContext()
+        ForumNotificationPrefs.setAnswersEnabled(ctx, isChecked)
+        (ctx.applicationContext as PlantDiseasesApp).scheduleForumAnswerChecks()
+        if (!isChecked || NotificationManagerCompat.from(ctx).areNotificationsEnabled()) return
+        val runtimeMissing = ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        val dialogCanShow = !ForumNotificationPrefs.permissionAsked(ctx) ||
+            shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+        if (runtimeMissing && dialogCanShow) {
+            ForumNotificationPrefs.markPermissionAsked(ctx)
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
+        }
+        // Refused for good, or notifications turned off in system settings: only
+        // the system screen can allow them. The switch stays off until it does
+        // (onResume re-reads it); the wish to get answers is kept.
+        bindForumAnswerSwitch()
+        runCatching {
+            startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName),
+            )
         }
     }
 
@@ -743,6 +772,7 @@ class ProfileFragment : Fragment() {
         refreshLocalAvatar()
         restoreProfileAvatar()
         bindCommunityPhotoToggle()
+        bindForumAnswerSwitch()
     }
 
     /** "Show my photo in Community": off keeps the photo on the device and withdraws it. */
