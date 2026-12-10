@@ -32,5 +32,14 @@
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:navigationBarColor">@color/background</item>
         <item name="android:windowLightNavigationBar">false</item>
+
+        <!-- Dropdown / overflow menus (see App.PopupMenu in values/themes.xml). -->
+        <item name="popupMenuStyle">@style/App.PopupMenu</item>
+        <item name="actionOverflowMenuStyle">@style/App.PopupMenu.Overflow</item>
+        <item name="listPopupWindowStyle">@style/App.PopupMenu</item>
+        <item name="listMenuViewStyle">@style/App.ListMenuView</item>
+        <item name="textAppearanceLargePopupMenu">@style/TextAppearance.App.PopupMenu</item>
+        <item name="textAppearanceSmallPopupMenu">@style/TextAppearance.App.PopupMenu</item>
+        <item name="dropdownListPreferredItemHeight">@dimen/popup_menu_item_height</item>
     </style>
 </resources>

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Press ripple of a menu row: inset from the card edge and masked to a
+     rounded shape, so it never draws over the card's corners. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:insetBottom="2dp"
+    android:insetLeft="6dp"
+    android:insetRight="6dp"
+    android:insetTop="2dp">
+    <ripple android:color="?attr/colorControlHighlight">
+        <item android:id="@android:id/mask">
+            <shape android:shape="rectangle">
+                <corners android:radius="@dimen/radius_md" />
+                <solid android:color="@color/on_surface" />
+            </shape>
+        </item>
+    </ripple>
+</inset>

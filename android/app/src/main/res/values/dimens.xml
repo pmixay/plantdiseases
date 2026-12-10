@@ -23,6 +23,8 @@
     <!-- The press effect of a section header inside a radius_lg card. -->
     <dimen name="radius_section_header">12dp</dimen>
     <dimen name="radius_lg">22dp</dimen>
+    <!-- Menu rows (dropdown / overflow popups). -->
+    <dimen name="popup_menu_item_height">48dp</dimen>
     <dimen name="radius_round">999dp</dimen>
 
     <!-- ─── Glass-card geometry ──────────────────────────────────
