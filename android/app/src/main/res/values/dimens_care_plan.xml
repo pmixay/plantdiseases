@@ -4,19 +4,18 @@
      the rest lives here. -->
 <resources>
     <!-- Type -->
-    <dimen name="care_plan_text_title">18sp</dimen>
+    <dimen name="care_plan_text_title">@dimen/text_title_sm</dimen>
     <dimen name="care_plan_text_item">15sp</dimen>
     <dimen name="care_plan_text_pill_value">16sp</dimen>
 
     <!-- Header row -->
     <dimen name="care_plan_header_min_height">48dp</dimen>
-    <dimen name="care_plan_header_icon_box">44dp</dimen>
     <dimen name="care_plan_header_icon">24dp</dimen>
     <dimen name="care_plan_chevron">20dp</dimen>
     <dimen name="care_plan_progress">22dp</dimen>
 
     <!-- Summary section -->
-    <dimen name="care_plan_summary_padding_bottom">18dp</dimen>
+    <dimen name="care_plan_summary_padding_bottom">16dp</dimen>
     <dimen name="care_plan_status_margin_top">16dp</dimen>
     <dimen name="care_plan_corner">14dp</dimen>
     <dimen name="care_plan_button_gap_top">14dp</dimen>

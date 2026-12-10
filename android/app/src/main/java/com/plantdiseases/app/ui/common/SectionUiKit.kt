@@ -15,6 +15,7 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.google.android.material.card.MaterialCardView
 import com.plantdiseases.app.R
+import kotlin.math.ceil
 
 /**
  * Shared, Context-scoped row/card builders used by every rebuilt collapsible section —
@@ -60,19 +61,11 @@ internal fun Context.cardHeading(text: String): TextView = TextView(this).apply 
 }
 
 /**
- * A value longer than this cannot share a line with its label: the two columns
- * are weighted equally, so a full sentence on the right squeezes the left one
- * to nothing and the row loses its subject — an unlabelled paragraph floating
- * against the right edge, which is what made the About card read as broken.
- */
-private const val INLINE_VALUE_MAX_CHARS = 24
-
-/**
  * Fact row with a tinted icon circle, used by the About fact card and the Fertiliser
- * schedule. Short values ("Demanding", an NPK ratio) sit on the label's line, right
- * aligned. Long ones — a native-range sentence, a soil mix — stack UNDER the label
- * and run the full width of the row instead, so the label always survives and the
- * paragraph reads left-to-right like the prose it is.
+ * schedule: the icon, then a [FactTextBlock] holding the label and the value. A value
+ * that fits on the label's line whole ("Moderate", an NPK ratio) sits there, right
+ * aligned; anything longer (a native-range sentence, a long RU group name) stacks
+ * UNDER the label and runs the full width of the row.
  */
 internal fun Context.factRow(iconRes: Int, label: String, value: String): View =
     LinearLayout(this).apply {
@@ -94,7 +87,6 @@ internal fun Context.factRow(iconRes: Int, label: String, value: String): View =
         )
         val labelView = TextView(this@factRow).apply {
             text = label
-            maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
             setTextColor(ContextCompat.getColor(this@factRow, R.color.on_surface))
             setTextSize(TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.text_body_sm))
@@ -104,59 +96,84 @@ internal fun Context.factRow(iconRes: Int, label: String, value: String): View =
             setTextColor(ContextCompat.getColor(this@factRow, R.color.on_surface))
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setTextSize(TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.text_body))
+            setLineSpacing(dpx(3).toFloat(), 1f)
         }
-        if (value.length > INLINE_VALUE_MAX_CHARS) {
-            valueView.setLineSpacing(dpx(3).toFloat(), 1f)
-            addView(
-                LinearLayout(this@factRow).apply {
-                    orientation = LinearLayout.VERTICAL
-                    addView(
-                        labelView,
-                        LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ),
-                    )
-                    addView(
-                        valueView,
-                        LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ).apply { topMargin = dpx(3) },
-                    )
-                },
-                // 0dp + weight: the column takes whatever the icon leaves, so a
-                // long sentence wraps inside the row instead of widening it.
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { marginStart = dpx(12) },
-            )
-        } else {
-            valueView.gravity = Gravity.END
-            addView(
-                labelView,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    1f,
-                ).apply {
-                    marginStart = dpx(12)
-                    marginEnd = dpx(12)
-                },
-            )
-            addView(
-                // WRAP_CONTENT + equal weights, not 0dp: a 0dp base would split the
-                // row by weight alone and break long RU labels mid-word next to a
-                // short value sitting in dead space. Both sides ask for what they
-                // need first; only the surplus is distributed.
-                valueView,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    1f,
-                ),
-            )
-        }
+        addView(
+            FactTextBlock(this@factRow, labelView, valueView, gap = dpx(12), stackGap = dpx(3)),
+            // 0dp + weight: the block takes whatever the icon leaves, so a long
+            // value wraps inside the row instead of widening it.
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { marginStart = dpx(12) },
+        )
     }
+
+/**
+ * Label and value of a [factRow]. They share one line only when both fit there whole,
+ * measured against the width the row actually has; otherwise the value moves under the
+ * label and both get the full width. Splitting the line by weights instead (or by a
+ * character count) squeezed both columns at once: a two-line label beside a value
+ * broken mid-word ("декоративно-лиственны" over a lone "х").
+ */
+internal class FactTextBlock(
+    context: Context,
+    private val labelView: TextView,
+    private val valueView: TextView,
+    private val gap: Int,
+    private val stackGap: Int,
+) : LinearLayout(context) {
+
+    /** Whether the value shares the label's line; null until the first measure. */
+    var oneLine: Boolean? = null
+        private set
+
+    init {
+        addView(labelView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        addView(valueView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        arrange(oneLine = true)
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val available = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+        val fits = MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED ||
+            textWidth(labelView) + gap + textWidth(valueView) <= available
+        arrange(fits)
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
+    private fun textWidth(view: TextView): Int =
+        ceil(view.paint.measureText(view.text.toString())).toInt() +
+            view.compoundPaddingLeft + view.compoundPaddingRight
+
+    // Only on a change: every setter below requests a layout, and repeating them
+    // from onMeasure on a stable row would keep re-scheduling one.
+    private fun arrange(oneLine: Boolean) {
+        if (this.oneLine == oneLine) return
+        this.oneLine = oneLine
+        val label = labelView.layoutParams as LayoutParams
+        val value = valueView.layoutParams as LayoutParams
+        if (oneLine) {
+            orientation = HORIZONTAL
+            label.width = 0
+            label.weight = 1f
+            label.marginEnd = gap
+            value.width = LayoutParams.WRAP_CONTENT
+            value.topMargin = 0
+            labelView.maxLines = 1
+            valueView.gravity = Gravity.END
+        } else {
+            orientation = VERTICAL
+            label.width = LayoutParams.MATCH_PARENT
+            label.weight = 0f
+            label.marginEnd = 0
+            value.width = LayoutParams.MATCH_PARENT
+            value.topMargin = stackGap
+            labelView.maxLines = 2
+            valueView.gravity = Gravity.START
+        }
+        labelView.layoutParams = label
+        valueView.layoutParams = value
+    }
+}
 
 /** A single advice line: coloured dot, then wrapping text. */
 internal fun Context.bulletRow(text: String, dotColor: Int = R.color.primary): View =

@@ -261,7 +261,8 @@ detail screen only.
   ink `on_surface_secondary` (also `colorOnSurfaceVariant`) is for icon tints only, never
   text; don't fade text with alpha to make it secondary. The one gray is `guest_locked`,
   the disabled ink of a guest's locked community actions (like/answer icons and counts,
-  locked inputs). Captions are 12sp minimum and bold. UI text
+  locked inputs). Captions are 12sp minimum and bold (a section header's subtitle is a
+  regular caption). UI text
   (strings, layouts, Kotlin literals, server content) has no middle dot, em dash or en
   dash: use `-`, `,` or `:`. `DesignSystemRulesTest` (app) and `tests/test_text_style.py`
   (server) enforce this; LLM and Wikipedia text is normalised by `server/text_style.py`.

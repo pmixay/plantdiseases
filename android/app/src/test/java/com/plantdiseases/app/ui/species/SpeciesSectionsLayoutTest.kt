@@ -6,11 +6,13 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.plantdiseases.app.R
 import com.plantdiseases.app.ui.common.ExpandableSectionAnimator
+import com.plantdiseases.app.ui.common.FactTextBlock
 import com.plantdiseases.app.ui.common.factRow
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -153,62 +155,49 @@ class SpeciesSectionsLayoutTest {
         }
     }
 
-    /** Regression, twice over. The value column was once WRAP_CONTENT with no
-     *  weight, so in a horizontal LinearLayout it measured first against the
-     *  FULL row width (the weighted label contributes nothing at that stage)
-     *  and a long sentence value starved the weight-1 label. The fix then
-     *  over-corrected to 0dp on both children, which splits the row by weight
-     *  alone regardless of content — a fixed, narrow label column that breaks
-     *  long RU labels mid-word beside a short value in dead space.
-     *
-     *  The settled contract is WRAP_CONTENT + a weight on both: each column
-     *  asks for what its content needs, and the weights only divide the
-     *  surplus, so neither side is starved and neither is over-served.
-     *
-     *  This asserts the LayoutParams directly rather than a measured width:
-     *  Robolectric's default (non-@GraphicsMode) text layout doesn't measure
-     *  real glyph widths, so a measured-width assertion here would likely
-     *  pass on the broken code too and prove nothing. */
+    /** The row is the icon, then one text block holding label and value. The
+     *  block, not the caller, decides whether the value shares the label's line,
+     *  so a short RU label or value can never be split by weights again. */
     @Test
-    fun factRowLabelAndValueAreBothWrapContentAndWeighted() {
+    fun factRowIsIconThenOneTextBlock() {
         val activity = Robolectric.buildActivity(AppCompatActivity::class.java).setup().get()
-        val row = activity.factRow(R.drawable.ic_garden, "Концентрация", "some value") as ViewGroup
+        val row = activity.factRow(R.drawable.ic_guide, GROUP_LABEL, GROUP_VALUE) as ViewGroup
 
-        val label = row.getChildAt(1).layoutParams as LinearLayout.LayoutParams
-        val value = row.getChildAt(2).layoutParams as LinearLayout.LayoutParams
-
-        assertWithMessage("label column should be WRAP_CONTENT — a 0dp base ignores content width")
-            .that(label.width).isEqualTo(ViewGroup.LayoutParams.WRAP_CONTENT)
-        assertWithMessage("label column should carry a weight")
-            .that(label.weight).isGreaterThan(0f)
-        assertWithMessage("value column should be WRAP_CONTENT — a 0dp base ignores content width")
-            .that(value.width).isEqualTo(ViewGroup.LayoutParams.WRAP_CONTENT)
-        assertWithMessage("value column should carry a weight — unweighted, it starves the label")
-            .that(value.weight).isGreaterThan(0f)
+        assertThat(row.childCount).isEqualTo(2)
+        val block = row.getChildAt(1) as FactTextBlock
+        assertWithMessage("the block takes the width the icon leaves")
+            .that((block.layoutParams as LinearLayout.LayoutParams).width).isEqualTo(0)
+        assertThat((block.getChildAt(0) as TextView).text.toString()).isEqualTo(GROUP_LABEL)
+        assertThat((block.getChildAt(1) as TextView).text.toString()).isEqualTo(GROUP_VALUE)
     }
 
-    /** The other half of that contract. Equal weights only keep both columns
-     *  alive while both fit on one line; a full sentence (the About card's
-     *  native-range fact) still squeezed the label to zero width and left an
-     *  unlabelled paragraph against the right edge. Long values now stack
-     *  under the label instead, which is a different child structure: one
-     *  column beside the icon rather than two siblings. */
+    /** Regression: "декоративно-лиственных" was under the old 24-character
+     *  inline limit, so it shared a line it did not fit and broke mid-word next
+     *  to a two-line label. The choice is now made from measured widths: room
+     *  for both keeps one line, too little stacks the value under the label at
+     *  full width. Robolectric's text metrics are not real glyph widths, so the
+     *  test uses widths far on either side of any plausible text width. */
     @Test
-    fun factRowStacksALongValueUnderItsLabel() {
+    fun factTextBlockStacksOnlyWhenBothDoNotFit() {
         val activity = Robolectric.buildActivity(AppCompatActivity::class.java).setup().get()
-        val longValue = "Tomato originated in western South America and was domesticated in Mexico."
-        val row = activity.factRow(R.drawable.ic_moon, "Native range", longValue) as ViewGroup
+        val row = activity.factRow(R.drawable.ic_guide, GROUP_LABEL, GROUP_VALUE) as ViewGroup
+        val block = row.getChildAt(1) as FactTextBlock
+        val height = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
 
-        assertWithMessage("a stacked row is icon + one column, not icon + label + value")
-            .that(row.childCount).isEqualTo(2)
-        val column = row.getChildAt(1) as ViewGroup
-        assertWithMessage("the column takes the width the icon leaves, so the value can wrap")
-            .that((column.layoutParams as LinearLayout.LayoutParams).width).isEqualTo(0)
-        assertWithMessage("label then value, both full width of the column")
-            .that(column.childCount).isEqualTo(2)
-        assertThat((column.getChildAt(0) as android.widget.TextView).text.toString())
-            .isEqualTo("Native range")
-        assertThat((column.getChildAt(1) as android.widget.TextView).text.toString())
-            .isEqualTo(longValue)
+        block.measure(View.MeasureSpec.makeMeasureSpec(100_000, View.MeasureSpec.EXACTLY), height)
+        assertThat(block.oneLine).isTrue()
+        assertThat(block.orientation).isEqualTo(LinearLayout.HORIZONTAL)
+
+        block.measure(View.MeasureSpec.makeMeasureSpec(1, View.MeasureSpec.EXACTLY), height)
+        assertThat(block.oneLine).isFalse()
+        assertThat(block.orientation).isEqualTo(LinearLayout.VERTICAL)
+        val value = block.getChildAt(1).layoutParams as LinearLayout.LayoutParams
+        assertWithMessage("a stacked value runs the full width, so no word is split")
+            .that(value.width).isEqualTo(ViewGroup.LayoutParams.MATCH_PARENT)
+    }
+
+    private companion object {
+        const val GROUP_LABEL = "Группа растений"
+        const val GROUP_VALUE = "декоративно-лиственных"
     }
 }

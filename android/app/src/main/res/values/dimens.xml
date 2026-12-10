@@ -20,6 +20,8 @@
 
     <!-- ─── Corner radii ─────────────────────────────────────────── -->
     <dimen name="radius_md">16dp</dimen>
+    <!-- The press effect of a section header inside a radius_lg card. -->
+    <dimen name="radius_section_header">12dp</dimen>
     <dimen name="radius_lg">22dp</dimen>
     <dimen name="radius_round">999dp</dimen>
 
@@ -44,4 +46,8 @@
          embedded in a scan result or a community sheet. -->
     <dimen name="species_info_photo_height">160dp</dimen>
     <dimen name="species_info_touch_target">48dp</dimen>
+    <!-- Inner inset of the About card's Wikipedia link and "i" button, and the
+         negative margin that pulls each glyph back onto the text edge. -->
+    <dimen name="species_link_inset">12dp</dimen>
+    <dimen name="species_link_inset_out">-12dp</dimen>
     </resources>
