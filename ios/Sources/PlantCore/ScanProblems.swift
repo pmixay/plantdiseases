@@ -134,9 +134,12 @@ struct ScanProblem: Equatable {
   let refusal: MeteredRefusal?
 
   static func make(
-    _ error: Error, feature: MeteredFeature = .analysis, member: Bool = false, plan: String = "free"
+    _ error: Error, feature: MeteredFeature = .analysis, member: Bool = false, plan: String = "free",
+    plansOffered: Bool = true
   ) -> ScanProblem {
-    if let refusal = MeteredRefusal.make(error, feature: feature, member: member, plan: plan) {
+    if let refusal = MeteredRefusal.make(
+      error, feature: feature, member: member, plan: plan, plansOffered: plansOffered)
+    {
       return ScanProblem(
         title: refusal.title, detail: refusal.body, retryable: false, refusal: refusal)
     }
