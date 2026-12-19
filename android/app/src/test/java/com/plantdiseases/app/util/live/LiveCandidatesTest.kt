@@ -1,0 +1,135 @@
+package com.plantdiseases.app.util.live
+
+import com.plantdiseases.app.data.model.AnalysisResponse
+import com.plantdiseases.app.data.model.CANONICAL_ANALYSIS_CLASS_KEYS
+import com.plantdiseases.app.data.model.Detection
+import com.plantdiseases.app.data.model.DetectionRegion
+import com.plantdiseases.app.data.model.TopKEntry
+import kotlin.random.Random
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LiveCandidatesTest {
+    private val selector = LiveCandidates(Random(98))
+    private val box = Box(0.1f, 0.1f, 0.9f, 0.9f)
+    private val jpeg = byteArrayOf(1, 2, 3)
+
+    private fun EvidenceLedger.add(time: Long, size: Int, pests: Float, hash: Long) {
+        observe(
+            time,
+            mapOf("healthy" to 1f - pests, "pests" to pests),
+            Quality(size, 200.0, 0.5f),
+            abstained = false,
+            embeddingHash = hash,
+        )
+    }
+
+    private fun unsure(risk: Float = 0.90f, time: Long = 1L) = EvidenceLedger().apply {
+        add(time, 240, risk, 0L)
+    }
+
+    private fun healthy(time: Long = 1L) = EvidenceLedger().apply {
+        add(time, 320, 0.01f, 0L)
+        add(time + 1, 240, 0.01f, -1L)
+    }
+
+    private val region = DetectionRegion(x = 80, y = 60, width = 640, height = 480)
+    private fun response() = AnalysisResponse(
+        requestedFamily = "gamma",
+        verdictStatus = "accepted",
+        classKey = "pests",
+        diseaseName = "Pests",
+        confidence = 1f,
+        allProbs = CANONICAL_ANALYSIS_CLASS_KEYS.associateWith { if (it == "pests") 1f else 0f },
+        topK = listOf(TopKEntry("pests", 1f)),
+        detection = Detection(
+            isDiseased = true,
+            imageWidth = 800,
+            imageHeight = 600,
+            primaryRegion = region,
+            regions = listOf(region),
+        ),
+    )
+
+    @Test
+    fun concerningTracksComeFirstWithAtMostTwoHealthyAuditsAndEightTotal() {
+        for (id in 100..150) selector.offer(id, healthy(id.toLong()), id.toLong(), box, jpeg)
+        val audits = selector.select()
+        assertEquals(2, audits.size)
+        assertTrue(audits.all { it.audit })
+        assertEquals(audits.map { it.id }, selector.select().map { it.id })
+
+        for (id in 1..7) selector.offer(id, unsure(id / 10f + 0.2f, id.toLong()), id.toLong(), box, jpeg)
+        val mixed = selector.select()
+        assertEquals(8, mixed.size)
+        assertEquals(1, mixed.count { it.audit })
+        assertEquals(listOf(7, 6, 5, 4, 3, 2, 1), mixed.take(7).map { it.id })
+        selector.offer(8, unsure(1f, 8L), 8L, box, jpeg)
+        selector.offer(9, unsure(0.95f, 9L), 9L, box, jpeg)
+        assertEquals(listOf(8, 9, 7, 6, 5, 4, 3, 2), selector.select().map { it.id })
+    }
+
+    @Test
+    fun seenLeafBecomesAnAuditOnlyAfterASecondViewEvenWhenItsBestPhotoDidNotChange() {
+        val ledger = EvidenceLedger().apply { add(1L, 320, 0.01f, 0L) }
+        selector.offer(1, ledger, 1L, box, jpeg)
+        assertTrue(selector.select().isEmpty())
+        ledger.add(2L, 240, 0.01f, -1L)
+        val audit = selector.select().single()
+        assertTrue(audit.audit)
+        assertEquals(1L, audit.timestampMs)
+        assertTrue(audit.apply(response()))
+        assertEquals(LeafState.DISEASED, ledger.verdict.state)
+        assertFalse(audit.apply(response()))
+        assertTrue(selector.select().isEmpty())
+    }
+
+    @Test
+    fun changedLocalVerdictRejectsStaleAuditAndUpdatesPriority() {
+        val ledger = healthy()
+        selector.offer(1, ledger, 1L, box, jpeg)
+        val old = selector.select().single()
+        ledger.add(3L, 180, 0.95f, 0xffffL)
+        assertFalse(old.apply(response()))
+        val current = selector.select().single()
+        assertFalse(current.audit)
+        assertFalse(current.apply(response().copy(abstained = true)))
+        assertTrue(current.apply(response()))
+    }
+
+    @Test
+    fun newerFrameReplacesOldOneAndClearingRejectsRepliesFromPreviousPass() {
+        val ledger = unsure()
+        selector.offer(1, ledger, 1L, box, jpeg)
+        val old = selector.select().single()
+        ledger.add(2L, 320, 0.99f, -1L)
+        assertTrue(selector.select().isEmpty())
+        selector.offer(1, ledger, 2L, box, byteArrayOf(4))
+        selector.offer(1, ledger, 1L, box, jpeg)
+        val newer = selector.select().single()
+        assertArrayEquals(byteArrayOf(4), newer.jpeg)
+        assertFalse(old.apply(response()))
+        selector.clear()
+        selector.offer(1, unsure(), 1L, box, jpeg)
+        assertFalse(newer.apply(response()))
+        assertFalse(ledger.verdict.serverConfirmed)
+    }
+
+    @Test
+    fun rejectsInvalidOrOversizedFramesAndKeepsBytesImmutable() {
+        val ledger = unsure()
+        selector.offer(1, ledger, 1L, box, byteArrayOf())
+        selector.offer(1, ledger, 1L, box, ByteArray(1024 * 1024 + 1))
+        selector.offer(1, ledger, 1L, box.copy(top = -1f), jpeg)
+        selector.offer(1, ledger, 2L, box, jpeg)
+        assertTrue(selector.select().isEmpty())
+        selector.offer(1, ledger, 1L, box, jpeg)
+        jpeg.fill(0)
+        val upload = selector.select().single()
+        upload.jpeg.fill(0)
+        assertArrayEquals(byteArrayOf(1, 2, 3), upload.jpeg)
+    }
+}

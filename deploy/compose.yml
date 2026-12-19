@@ -283,6 +283,7 @@ services:
       # Models: one notebook bundle, mounted read-only (PROD_MODELS_DIR).
       MODELS_DIR: /app/models
       AQUA_STATIC_DIR: /app/models/aqua
+      LIVE_STATIC_DIR: /app/models/live
       # Frontier reads its own bundle from frontier/ inside PROD_MODELS_DIR
       # (FRONTIER_MODELS_DIR defaults to /app/models/frontier). Off unless the env
       # file sets PROD_FRONTIER_ENABLED=true (deploy/README.md §4).

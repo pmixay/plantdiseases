@@ -1197,6 +1197,19 @@ def test_export_emits_checksummed_single_graph_serving_manifest():
         assert contract in src
 
 
+def test_live_detector_export_is_opt_in_and_bound_as_complete_group():
+    src = _notebook_source()
+    assert "LIVE_DETECTOR_EXPORT = False" in src
+    assert "PLANTVISION_LIVE_CONVERTER_PYTHON" in src
+    assert "_staged_checkpoint = _source_root / f'detector_{_size}.pt'" in src
+    assert "server/tools/export_live_detector.py" in src
+    assert "Path(_converter_value).expanduser().absolute()" in src
+    assert "str(converter), str(tool)" in src
+    for role in ("live_detector_320", "live_detector_640", "live_classes", "live_manifest"):
+        assert f"'{role}': 'live/" in src
+    assert "globals().get('LIVE_DETECTOR_EXPORT_SUCCEEDED', False)" in src
+
+
 def test_notebook_run_boundary_is_fresh_gpu_only_and_manifest_owned():
     src = _notebook_source()
     assert "if not torch.cuda.is_available():" in src

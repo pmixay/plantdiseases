@@ -1,0 +1,141 @@
+package com.plantdiseases.app.util.live
+
+import android.app.Activity
+import android.content.Context
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import com.google.ar.core.ArCoreApk
+import com.google.ar.core.Config
+import com.google.ar.core.Session
+
+enum class ArCoreSupport {
+    SUPPORTED,
+    NEEDS_INSTALL,
+    TRANSIENT,
+    UNSUPPORTED,
+}
+
+enum class ArCoreStartResult {
+    STARTED,
+    NEEDS_INSTALL,
+    TRANSIENT,
+    UNSUPPORTED,
+    FAILED,
+}
+
+/** Capability query that never prompts or creates a camera session. */
+object ArCoreCapability {
+    fun check(context: Context): ArCoreSupport = try {
+        when (ArCoreApk.getInstance().checkAvailability(context)) {
+            ArCoreApk.Availability.SUPPORTED_INSTALLED -> ArCoreSupport.SUPPORTED
+            ArCoreApk.Availability.SUPPORTED_NOT_INSTALLED,
+            ArCoreApk.Availability.SUPPORTED_APK_TOO_OLD -> ArCoreSupport.NEEDS_INSTALL
+            ArCoreApk.Availability.UNKNOWN_CHECKING,
+            ArCoreApk.Availability.UNKNOWN_TIMED_OUT,
+            ArCoreApk.Availability.UNKNOWN_ERROR -> ArCoreSupport.TRANSIENT
+            ArCoreApk.Availability.UNSUPPORTED_DEVICE_NOT_CAPABLE -> ArCoreSupport.UNSUPPORTED
+        }
+    } catch (_: Exception) {
+        ArCoreSupport.TRANSIENT
+    }
+}
+
+/**
+ * Owns an ARCore session when the caller explicitly enters AR mode.
+ * CameraX and ARCore must not run together, so this controller is intentionally
+ * separate from the phase-1 CameraX controller. Devices that cannot install AR
+ * continue using the existing 2D path.
+ */
+class ArCoreSessionController(
+    private val activity: Activity,
+) : AutoCloseable {
+    @Volatile
+    private var session: Session? = null
+
+    @Volatile
+    private var resumed = false
+
+    val isCreated: Boolean
+        get() = session != null
+
+    fun start(userRequestedInstall: Boolean = false): ArCoreStartResult {
+        if (session != null) return ArCoreStartResult.STARTED
+        return try {
+            when (ArCoreApk.getInstance().requestInstall(activity, userRequestedInstall)) {
+                ArCoreApk.InstallStatus.INSTALLED -> {
+                    val created = Session(activity)
+                    try {
+                        val config = Config(created).apply {
+                            updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE
+                            if (created.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) {
+                                depthMode = Config.DepthMode.AUTOMATIC
+                            }
+                        }
+                        created.configure(config)
+                        session = created
+                        ArCoreStartResult.STARTED
+                    } catch (error: Exception) {
+                        created.close()
+                        throw error
+                    }
+                }
+                ArCoreApk.InstallStatus.INSTALL_REQUESTED -> ArCoreStartResult.NEEDS_INSTALL
+            }
+        } catch (_: SecurityException) {
+            ArCoreStartResult.UNSUPPORTED
+        } catch (_: Exception) {
+            ArCoreStartResult.FAILED
+        }
+    }
+
+    fun resume(): Boolean {
+        val current = session ?: return false
+        return try {
+            current.resume()
+            resumed = true
+            true
+        } catch (_: Exception) {
+            resumed = false
+            false
+        }
+    }
+
+    fun pause() {
+        if (!resumed) return
+        session?.runCatching { pause() }
+        resumed = false
+    }
+
+    fun update(): com.google.ar.core.Frame? =
+        if (resumed) runCatching { session?.update() }.getOrNull() else null
+
+    /** Binds the camera texture used by Session.update on the AR render thread. */
+    fun setCameraTextureName(textureName: Int): Boolean =
+        session?.let {
+            runCatching {
+                it.setCameraTextureName(textureName)
+                true
+            }.getOrDefault(false)
+        } ?: false
+
+    fun setDisplayGeometry(rotation: Int, width: Int, height: Int): Boolean =
+        session?.let {
+            runCatching {
+                it.setDisplayGeometry(rotation, width, height)
+                true
+            }.getOrDefault(false)
+        } ?: false
+
+    /** Sensor orientation for the AR camera, used to make CPU frames upright. */
+    fun cameraSensorOrientationDegrees(): Int? = runCatching {
+        val cameraId = session?.cameraConfig?.cameraId ?: return null
+        val manager = activity.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return null
+        manager.getCameraCharacteristics(cameraId).get(CameraCharacteristics.SENSOR_ORIENTATION)
+    }.getOrNull()
+
+    override fun close() {
+        resumed = false
+        session?.close()
+        session = null
+    }
+}

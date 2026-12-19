@@ -244,12 +244,12 @@ def test_batch_without_cross_domain_positives_is_an_exact_zero(torch):
     y = torch.tensor([0, 0, 1, 1, 1])
     d = torch.zeros(5, dtype=torch.long)       # one domain only
     loss, n = ns["cross_source_supcon_loss"](z, y, d, 0.1)
-    assert int(n) == 0 and float(loss) == 0.0
+    assert int(n) == 0 and loss.detach().item() == 0.0
     (grad,) = torch.autograd.grad(loss, z)
     assert torch.equal(grad, torch.zeros_like(z))
     # A lone row (every other entry masked) is finite too.
     loss1, _ = ns["cross_source_supcon_loss"](z[:1], y[:1], d[:1], 0.1)
-    assert float(loss1) == 0.0
+    assert loss1.detach().item() == 0.0
 
 
 def test_domains_merge_siblings_and_keep_unknown_sources_apart(torch, tmp_path):

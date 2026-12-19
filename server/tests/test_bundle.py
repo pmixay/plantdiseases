@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 
 import pytest
@@ -13,6 +14,65 @@ from tests.bundle_fixtures import write_manifest as _write_manifest
 from tools import verify_bundle as verify_bundle_cli
 
 
+def _record_relative(path, relative):
+    body = path.read_bytes()
+    return {
+        "path": relative,
+        "sha256": hashlib.sha256(body).hexdigest(),
+        "size_bytes": len(body),
+    }
+
+
+def _add_live_profile(tmp_path, manifest):
+    live = tmp_path / "live"
+    live.mkdir()
+    graphs = {}
+    for size in (320, 640):
+        path = live / f"detector_{size}.tflite"
+        path.write_bytes(f"detector-{size}".encode())
+        graphs[str(size)] = hashlib.sha256(path.read_bytes()).hexdigest()
+    classes = {
+        "model_family": "live_detector",
+        "model_version": "9.0.0",
+        "training": {"img_size": 640, "input_sizes": [320, 640]},
+        "graph_sha256": graphs,
+    }
+    classes_path = live / "classes.json"
+    classes_path.write_text(json.dumps(classes))
+    manifest_path = live / "live_manifest.json"
+    models = {}
+    for size in (320, 640):
+        size_classes = {**classes, "training": {**classes["training"], "img_size": size}}
+        classes_sha = hashlib.sha256(json.dumps(
+            size_classes, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        ).encode()).hexdigest()
+        bundle_sha = hashlib.sha256(
+            b"plantvision-live-detector-v1\0"
+            + bytes.fromhex(graphs[str(size)]) + bytes.fromhex(classes_sha)
+        ).hexdigest()
+        models[str(size)] = {
+            "filename": f"detector_{size}.tflite",
+            "sha256": graphs[str(size)],
+            "size_bytes": (live / f"detector_{size}.tflite").stat().st_size,
+            "classes": size_classes,
+            "classes_sha256": classes_sha,
+            "bundle_sha256": bundle_sha,
+        }
+    manifest_path.write_text(json.dumps({
+        "available": True,
+        "version": classes["model_version"],
+        "models": models,
+    }))
+    manifest["artifacts"].update({
+        "live_detector_320": _record_relative(live / "detector_320.tflite", "live/detector_320.tflite"),
+        "live_detector_640": _record_relative(live / "detector_640.tflite", "live/detector_640.tflite"),
+        "live_classes": _record_relative(classes_path, "live/classes.json"),
+        "live_manifest": _record_relative(manifest_path, "live/live_manifest.json"),
+    })
+    _write_manifest(tmp_path, manifest)
+    return manifest
+
+
 def test_verify_bundle_returns_only_manifest_selected_graphs(tmp_path):
     _bundle(tmp_path)
     verified = verify_bundle(tmp_path)
@@ -20,6 +80,37 @@ def test_verify_bundle_returns_only_manifest_selected_graphs(tmp_path):
     assert verified.detector_path.name == "detector.onnx"
     assert len(verified.manifest_sha256) == 64
     assert len(verified.serving_contract_sha256) == 64
+
+
+def test_verify_bundle_accepts_complete_optional_live_profile(tmp_path):
+    manifest = _add_live_profile(tmp_path, _bundle(tmp_path))
+    verified = verify_bundle(tmp_path)
+    assert verified.manifest["bundle_id"] == manifest["bundle_id"]
+
+
+def test_verify_bundle_requires_live_profile_all_or_none(tmp_path):
+    manifest = _bundle(tmp_path)
+    live = tmp_path / "live"
+    live.mkdir()
+    (live / "detector_320.tflite").write_bytes(b"detector-320")
+    manifest["artifacts"]["live_detector_320"] = _record_relative(
+        live / "detector_320.tflite", "live/detector_320.tflite",
+    )
+    _write_manifest(tmp_path, manifest)
+    with pytest.raises(BundleLoadError, match="both graphs and both sidecars"):
+        verify_bundle(tmp_path)
+
+
+def test_verify_bundle_rejects_live_digest_drift(tmp_path):
+    manifest = _add_live_profile(tmp_path, _bundle(tmp_path))
+    classes_path = tmp_path / "live" / "classes.json"
+    classes = json.loads(classes_path.read_text())
+    classes["graph_sha256"]["320"] = "0" * 64
+    classes_path.write_text(json.dumps(classes))
+    manifest["artifacts"]["live_classes"] = _record_relative(classes_path, "live/classes.json")
+    _write_manifest(tmp_path, manifest)
+    with pytest.raises(BundleLoadError, match="graph_sha256.320"):
+        verify_bundle(tmp_path)
 
 
 def test_verify_bundle_rejects_tamper_and_stale_sibling(tmp_path):

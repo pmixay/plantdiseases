@@ -71,6 +71,19 @@
             android:textSize="16sp" />
     </LinearLayout>
 
+    <ImageButton
+        android:id="@+id/btn_live_scan"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_margin="@dimen/space_md"
+        android:background="@drawable/bg_camera_pill"
+        android:contentDescription="@string/live_scan_open"
+        android:src="@drawable/ic_live_scan"
+        android:visibility="gone"
+        app:tint="@android:color/white"
+        app:layout_constraintTop_toBottomOf="@id/offline_banner"
+        app:layout_constraintEnd_toEndOf="parent" />
+
     <!-- Shutter flash overlay. -->
     <View
         android:id="@+id/shutter_flash"

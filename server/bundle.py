@@ -33,6 +33,13 @@ _KNOWN_ARTIFACT_ROLES = {
     "ood_embedding",
     "run_manifest",
     "temperature",
+    # Optional Android live detector profile. All four records are required
+    # together when present so a stale graph or sidecar cannot become the
+    # admin-only runtime simply because it happens to sit under live/.
+    "live_detector_320",
+    "live_detector_640",
+    "live_classes",
+    "live_manifest",
 }
 _TOP_LEVEL_FIELDS = {
     "artifacts",
@@ -626,6 +633,85 @@ def verify_bundle(model_dir: Path) -> VerifiedBundle:
             if not isinstance(record, dict) or record.get("path") != expected_path:
                 raise BundleLoadError(f"Manifest artifact {role!r} must be {expected_path}")
 
+    live_roles = {
+        "live_detector_320", "live_detector_640", "live_classes", "live_manifest",
+    }
+    present_live = live_roles & set(artifacts)
+    if present_live and present_live != live_roles:
+        raise BundleLoadError("Live detector profile must bind both graphs and both sidecars together")
+    for role, expected_path in (
+        ("live_detector_320", "live/detector_320.tflite"),
+        ("live_detector_640", "live/detector_640.tflite"),
+        ("live_classes", "live/classes.json"),
+        ("live_manifest", "live/live_manifest.json"),
+    ):
+        if role in artifacts:
+            record = artifacts[role]
+            if not isinstance(record, dict) or record.get("path") != expected_path:
+                raise BundleLoadError(f"Manifest artifact {role!r} must be {expected_path}")
+    if present_live:
+        live_classes_path = cast(Path, resolved["live_classes"])
+        live_manifest_path = cast(Path, resolved["live_manifest"])
+        live_classes = _strict_json(live_classes_path)
+        if live_classes.get("model_family") != "live_detector":
+            raise BundleLoadError("live/classes.json model_family must equal live_detector")
+        if live_classes.get("model_version") != version:
+            raise BundleLoadError("live/classes.json model_version does not match bundle")
+        live_training = live_classes.get("training")
+        if not isinstance(live_training, dict):
+            raise BundleLoadError("live/classes.json training must be an object")
+        graph_sha = live_classes.get("graph_sha256")
+        if (
+            not isinstance(graph_sha, dict)
+            or set(graph_sha) != {"320", "640"}
+            or any(
+                not isinstance(value, str) or not _SHA256_RE.fullmatch(value.lower())
+                for value in graph_sha.values()
+            )
+        ):
+            raise BundleLoadError("live/classes.json graph_sha256 must bind both graphs")
+        for size, role in (("320", "live_detector_320"), ("640", "live_detector_640")):
+            actual = _sha256_file(cast(Path, resolved[role]))
+            if graph_sha[size].lower() != actual:
+                raise BundleLoadError(f"live/classes.json graph_sha256.{size} does not match artifact")
+        live_manifest = _strict_json(live_manifest_path)
+        if live_manifest.get("available") is not True:
+            raise BundleLoadError("live/live_manifest.json must declare available=true")
+        if live_manifest.get("version") != live_classes.get("model_version"):
+            raise BundleLoadError("live/live_manifest.json version does not match live/classes.json")
+        models = live_manifest.get("models")
+        if not isinstance(models, dict) or set(models) != {"320", "640"}:
+            raise BundleLoadError("live/live_manifest.json must describe both graph sizes")
+        for size, _role, filename in (
+            ("320", "live_detector_320", "detector_320.tflite"),
+            ("640", "live_detector_640", "detector_640.tflite"),
+        ):
+            entry = models[size]
+            if not isinstance(entry, dict) or entry.get("filename") != filename:
+                raise BundleLoadError(f"live/live_manifest.json has an invalid {size} model entry")
+            artifact_path = cast(Path, resolved[_role])
+            if entry.get("size_bytes") != artifact_path.stat().st_size:
+                raise BundleLoadError(f"live/live_manifest.json {size} size disagrees with artifact")
+            if entry.get("sha256") != graph_sha[size].lower():
+                raise BundleLoadError(f"live/live_manifest.json {size} digest disagrees with classes.json")
+            expected_classes = {
+                **live_classes,
+                "training": {**live_training, "img_size": int(size)},
+            }
+            expected_classes_sha = hashlib.sha256(_canonical_json(expected_classes)).hexdigest()
+            if entry.get("classes") != expected_classes or entry.get("classes_sha256") != expected_classes_sha:
+                raise BundleLoadError(f"live/live_manifest.json {size} sidecar disagrees with live/classes.json")
+            try:
+                expected_bundle_sha = hashlib.sha256(
+                    b"plantvision-live-detector-v1\0"
+                    + bytes.fromhex(graph_sha[size])
+                    + bytes.fromhex(expected_classes_sha)
+                ).hexdigest()
+            except ValueError as exc:
+                raise BundleLoadError("live graph or sidecar digest is invalid") from exc
+            if entry.get("bundle_sha256") != expected_bundle_sha:
+                raise BundleLoadError(f"live/live_manifest.json {size} bundle digest is invalid")
+
     # A recognised optional file cannot influence the filename-based runtime
     # unless it is the exact file declared above.
     bound_paths = {path for path in resolved.values() if path is not None}
@@ -639,6 +725,12 @@ def verify_bundle(model_dir: Path) -> VerifiedBundle:
         candidate = root / name
         if candidate.is_file() and candidate.resolve() not in bound_paths:
             raise BundleLoadError(f"Recognised serving artifact is present but unbound: {candidate}")
+    for name in (
+        "detector_320.tflite", "detector_640.tflite", "classes.json", "live_manifest.json",
+    ):
+        candidate = root / "live" / name
+        if candidate.is_file() and candidate.resolve() not in bound_paths:
+            raise BundleLoadError(f"Recognised live artifact is present but unbound: {candidate}")
 
     contract = _validate_serving_contract_schema(manifest.get("serving_contract"))
     layout = detector_output_layout(classes.get("detector"))

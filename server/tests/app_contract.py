@@ -36,6 +36,9 @@ MODEL_FILES = (
 ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/capabilities"): "CapabilitiesResponse",
     ("GET", "/api/aqua/manifest"): "AquaManifestResponse",
+    ("GET", "/api/live/manifest"): "LiveManifest",
+    ("GET", "/api/live/model"): "LiveAvailability",
+    ("POST", "/api/live/confirm"): "LiveConfirmation",
     ("POST", "/api/analyze"): "AnalysisResponse",
     ("POST", "/api/identify"): "IdentifyResponse",
     ("POST", "/api/care-plan"): "CarePlanResponse",

@@ -1,0 +1,257 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/black">
+
+    <androidx.camera.view.PreviewView
+        android:id="@+id/live_preview"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <com.plantdiseases.app.ui.live.LiveOverlayView
+        android:id="@+id/live_overlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/live_controls"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:padding="@dimen/space_lg"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@+id/live_close"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="@drawable/bg_live_panel"
+                android:contentDescription="@string/close"
+                android:src="@drawable/ic_close"
+                app:tint="@android:color/white" />
+
+            <TextView
+                android:id="@+id/live_title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="@dimen/space_sm"
+                android:layout_weight="1"
+                android:background="@drawable/bg_live_panel"
+                android:gravity="center"
+                android:padding="@dimen/space_sm"
+                android:text="@string/live_scan_open"
+                android:textColor="@android:color/white"
+                android:textSize="@dimen/text_title_sm"
+                android:textStyle="bold" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/live_species"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="@dimen/space_sm"
+                android:layout_weight="1"
+                android:maxLines="2"
+                android:minHeight="48dp"
+                android:text="@string/live_scan_species"
+                android:textColor="#99F6BF"
+                android:visibility="gone"
+                app:backgroundTint="#E010211A"
+                app:cornerRadius="@dimen/radius_lg" />
+
+            <ImageButton
+                android:id="@+id/live_info"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="@drawable/bg_live_panel"
+                android:contentDescription="@string/live_scan_metrics"
+                android:src="@drawable/ic_info_outline"
+                app:tint="@android:color/white" />
+        </LinearLayout>
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <com.plantdiseases.app.ui.live.LiveOverlayView
+                android:id="@+id/live_review"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:layout_marginVertical="@dimen/space_sm"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/live_debug"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginVertical="@dimen/space_md"
+                android:background="@drawable/bg_live_panel"
+                android:fontFamily="monospace"
+                android:padding="@dimen/space_lg"
+                android:textColor="@android:color/white"
+                android:textSize="@dimen/text_caption"
+                android:textStyle="bold"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_live_panel"
+            android:orientation="vertical"
+            android:padding="@dimen/space_lg">
+
+            <ProgressBar
+                android:id="@+id/live_progress"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="45000"
+                android:progressTint="#99F6BF" />
+
+            <TextView
+                android:id="@+id/live_direction"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="#99F6BF"
+                android:textSize="@dimen/text_body"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/live_hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_sm"
+                android:accessibilityLiveRegion="polite"
+                android:textColor="@android:color/white"
+                android:textSize="@dimen/text_title_sm"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/live_note"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_xs"
+                android:text="@string/live_scan_local"
+                android:textColor="@android:color/white"
+                android:textSize="@dimen/text_body" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/live_anchor"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:text="@string/live_scan_anchor"
+                android:textColor="#10211A"
+                android:visibility="gone"
+                app:backgroundTint="#99F6BF"
+                app:cornerRadius="@dimen/radius_lg" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/live_explain"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:text="@string/live_scan_explain"
+                android:textColor="@android:color/white"
+                android:visibility="gone"
+                app:backgroundTint="#364D44"
+                app:cornerRadius="@dimen/radius_lg" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/live_confirm"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:minHeight="48dp"
+                    android:text="@string/live_scan_confirm"
+                    android:textColor="#10211A"
+                    android:visibility="gone"
+                    app:backgroundTint="#99F6BF"
+                    app:cornerRadius="@dimen/radius_lg" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/live_guide"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:minHeight="48dp"
+                    android:text="@string/live_scan_guide"
+                    android:textColor="#10211A"
+                    android:visibility="gone"
+                    app:backgroundTint="#99F6BF"
+                    app:cornerRadius="@dimen/radius_lg" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/live_next"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_sm"
+                    android:minHeight="48dp"
+                    android:text="@string/live_scan_next"
+                    android:textColor="@android:color/white"
+                    android:visibility="gone"
+                    app:backgroundTint="#364D44"
+                    app:cornerRadius="@dimen/radius_lg" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_sm"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/live_action"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:minHeight="56dp"
+                    android:textColor="#10211A"
+                    app:backgroundTint="#99F6BF"
+                    app:cornerRadius="@dimen/radius_lg" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/live_mode"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_sm"
+                    android:layout_weight="1"
+                    android:minHeight="56dp"
+                    android:text="@string/live_scan_use_ar"
+                    android:textColor="@android:color/white"
+                    android:visibility="gone"
+                    app:backgroundTint="#364D44"
+                    app:cornerRadius="@dimen/radius_lg" />
+
+                <ImageButton
+                    android:id="@+id/live_share"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="@dimen/space_sm"
+                    android:background="@drawable/bg_live_panel"
+                    android:contentDescription="@string/live_scan_share"
+                    android:src="@drawable/ic_share"
+                    android:visibility="gone"
+                    app:tint="@android:color/white" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

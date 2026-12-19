@@ -1,0 +1,263 @@
+package com.plantdiseases.app.data.repository
+
+import com.google.common.truth.Truth.assertThat
+import com.plantdiseases.app.auth.AuthRepository
+import com.plantdiseases.app.auth.AuthenticationRequiredException
+import com.plantdiseases.app.auth.InstallationIdProvider
+import com.plantdiseases.app.auth.RefreshTokenVault
+import com.plantdiseases.app.data.account.AuthProvider
+import com.plantdiseases.app.data.remote.PlantApiClient
+import com.plantdiseases.app.data.remote.RetryInterceptor
+import com.plantdiseases.app.testutil.FakeAccountApi
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import java.util.UUID
+
+/** Real Ktor requests against a local server for the two opt-in uploads and graph downloads. */
+class LiveScanRepositoryNetworkTest {
+    private lateinit var server: MockWebServer
+    private lateinit var client: PlantApiClient
+    private lateinit var accountApi: FakeAccountApi
+    private lateinit var authRepository: AuthRepository
+    private val sanitizedBytes = "only-sanitized-pixels".encodeToByteArray()
+
+    @Before
+    fun setup() {
+        server = MockWebServer()
+        server.start()
+        // Same retry policy as production, minus the wait: the tests that
+        // drive a real 429/503 retry would otherwise sleep a second each.
+        client = PlantApiClient(
+            server.url("/").toString(),
+            retryInterceptor = RetryInterceptor(maxRetries = 3, initialDelayMs = 1000, sleeper = {}),
+        )
+        accountApi = FakeAccountApi()
+        authRepository = AuthRepository(accountApi, FakeVault(), FakeInstallationId)
+        runBlocking { authRepository.signIn(AuthProvider.YANDEX, "synthetic-provider-token") }
+    }
+
+    @After
+    fun teardown() {
+        server.shutdown()
+    }
+
+    private fun validAnalysisBody(): String =
+        """
+        {"class_name":"leaf_spot","disease_name":"Leaf Spot","confidence":0.9,
+         "all_probs":{"gray_mold_botrytis":0,"healthy":0.1,"leaf_scorch_underwatering":0,
+          "leaf_spot":0.9,"not_a_plant":0,"nutrient_deficiency":0,"pests":0,
+          "powdery_mildew":0,"viral_disease":0},
+         "top_k":[{"class":"leaf_spot","confidence":0.9},{"class":"healthy","confidence":0.1}],
+         "abstained":false,"verdict_status":"accepted"}
+        """.trimIndent()
+
+    @Test
+    fun liveGraphPreservesManifestLengthAndRejectsMismatchedDownloads() {
+        val graphs = LiveModelRepository(client, authRepository)
+        val bytes = "graph".repeat(300)
+        val length = bytes.length.toLong()
+        server.enqueue(MockResponse().setHeader("Content-Type", "application/octet-stream").setBody(bytes))
+        val downloaded = runBlocking {
+            graphs.download("access-1", 320, length) { stream -> stream.readBytes().decodeToString() == bytes }
+        }
+        assertThat(downloaded).isTrue()
+        val request = server.takeRequest()
+        assertThat(request.path).isEqualTo("/api/live/model?size=320")
+        assertThat(request.getHeader("Authorization")).isEqualTo("Bearer access-1")
+        assertThat(request.getHeader("Accept-Encoding")).isEqualTo("identity")
+
+        val invalid = listOf(
+            MockResponse().setHeader("Content-Type", "application/octet-stream").setBody(bytes.dropLast(1)),
+            MockResponse().setHeader("Content-Type", "application/octet-stream").setChunkedBody(bytes, 200),
+            MockResponse().setHeader("Content-Type", "application/json").setBody(bytes),
+        )
+        invalid.forEach { response ->
+            server.enqueue(response)
+            val installed = runBlocking {
+                graphs.download("access-1", 320, length) { error("Unverified graph reached the installer") }
+            }
+            assertThat(installed).isFalse()
+        }
+    }
+
+    @Test
+    fun liveIdentifyUploadsOneWholeImageAsItsOwnMeteredOperationAcrossRefresh() {
+        accountApi.refreshResult = FakeAccountApi.authenticated("access-2", "refresh-2")
+        server.enqueue(MockResponse().setResponseCode(401).setBody("{}"))
+        server.enqueue(
+            MockResponse().setHeader("Content-Type", "application/json")
+                .setBody("""{"available":true,"organ":"auto","results":[{"scientific_name":"Ficus elastica","score":0.92}]}"""),
+        )
+        val live = LiveScanRepository(client, authRepository)
+        val session = FakeAccountApi.session().sessionId
+        val result = runBlocking { live.identifyWholePlant(sanitizedBytes, "ru-RU", session).getOrThrow() }
+        assertThat(result.available).isTrue()
+        assertThat(result.results.single().scientificName).isEqualTo("Ficus elastica")
+        val first = server.takeRequest()
+        val second = server.takeRequest()
+        assertThat(first.getHeader("Authorization")).isEqualTo("Bearer access-1")
+        assertThat(second.getHeader("Authorization")).isEqualTo("Bearer access-2")
+        val key = checkNotNull(first.getHeader("X-Idempotency-Key"))
+        assertThat(UUID.fromString(key)).isNotNull()
+        for (request in listOf(first, second)) {
+            assertThat(request.method).isEqualTo("POST")
+            assertThat(request.path).isEqualTo("/api/identify?organ=auto&locale=ru")
+            assertThat(request.getHeader("X-Idempotency-Key")).isEqualTo(key)
+            val body = request.body.readUtf8()
+            assertThat(body.split("image/jpeg")).hasSize(2)
+            assertThat(body.split("only-sanitized-pixels")).hasSize(2)
+            assertThat(body.replace("\"", "")).contains("name=image")
+            assertThat(body).doesNotContain("frames")
+            assertThat(body).doesNotContain("training_consent")
+        }
+    }
+
+    @Test
+    fun liveIdentifyNeverUploadsForGuestsStaleSessionsOrOutOfBoundsImages() {
+        val live = LiveScanRepository(client, authRepository)
+        val session = FakeAccountApi.session().sessionId
+        val guestAuth = AuthRepository(accountApi, FakeVault(), FakeInstallationId)
+        runBlocking { guestAuth.restore() }
+        val guest = LiveScanRepository(client, guestAuth)
+        for (bytes in listOf(byteArrayOf(), ByteArray(1024 * 1024 + 1))) {
+            val result = runBlocking { live.identifyWholePlant(bytes, "en", session) }
+            assertThat(result.exceptionOrNull()).isInstanceOf(IllegalArgumentException::class.java)
+        }
+        val stale = runBlocking { live.identifyWholePlant(sanitizedBytes, "en", "previous-session") }
+        val unsigned = runBlocking { guest.identifyWholePlant(sanitizedBytes, "en", session) }
+        assertThat(stale.exceptionOrNull()).isInstanceOf(AuthenticationRequiredException::class.java)
+        assertThat(unsigned.exceptionOrNull()).isInstanceOf(AuthenticationRequiredException::class.java)
+        assertThat(server.requestCount).isEqualTo(0)
+    }
+
+    @Test
+    fun liveIdentifyKeepsUnavailableDistinctFromIdentificationQuotaDenial() {
+        val live = LiveScanRepository(client, authRepository)
+        val session = FakeAccountApi.session().sessionId
+        server.enqueue(
+            MockResponse().setHeader("Content-Type", "application/json")
+                .setBody("""{"available":false,"results":[],"source":"skipped_nap","organ":"auto"}"""),
+        )
+        val result = runBlocking { live.identifyWholePlant(sanitizedBytes, "en", session).getOrThrow() }
+        assertThat(result.available).isFalse()
+        assertThat(result.wasRejectedAsNotAPlant).isTrue()
+        server.enqueue(
+            MockResponse().setResponseCode(429)
+                .setHeader("X-PlantDiseases-Plan", "free")
+                .setHeader("X-Quota-Limit", "5")
+                .setHeader("X-Quota-Remaining", "0")
+                .setHeader("X-Quota-Reset-At", "2026-08-27T00:00:00Z"),
+        )
+        val error = runBlocking { live.identifyWholePlant(sanitizedBytes, "en", session) }.exceptionOrNull()
+        assertThat((error as QuotaExhaustedException).feature).isEqualTo(MeteredFeature.IDENTIFICATION)
+        assertThat(error.guest).isFalse()
+        assertThat(server.requestCount).isEqualTo(2)
+        assertThat(server.takeRequest().getHeader("X-Idempotency-Key"))
+            .isNotEqualTo(server.takeRequest().getHeader("X-Idempotency-Key"))
+    }
+
+    @Test
+    fun liveConfirmUsesOneAuthenticatedMultipartRequestIdAcrossRefresh() {
+        accountApi.refreshResult = FakeAccountApi.authenticated("access-2", "refresh-2")
+        server.enqueue(MockResponse().setResponseCode(401).setBody("{}"))
+        server.enqueue(
+            MockResponse().setHeader("Content-Type", "application/json")
+                .setBody("""{"available":true,"results":[${validAnalysisBody()},${validAnalysisBody()}]}"""),
+        )
+        val live = LiveScanRepository(client, authRepository)
+        val frames = listOf("first-frame".encodeToByteArray(), "second-frame".encodeToByteArray())
+        val result = runBlocking { live.confirm(frames).getOrThrow() }
+        assertThat(result.results).hasSize(2)
+        val first = server.takeRequest()
+        val retry = server.takeRequest()
+        assertThat(first.path).isEqualTo("/api/live/confirm")
+        assertThat(first.getHeader("Authorization")).isEqualTo("Bearer access-1")
+        assertThat(retry.getHeader("Authorization")).isEqualTo("Bearer access-2")
+        val key = checkNotNull(first.getHeader("X-Idempotency-Key"))
+        assertThat(UUID.fromString(key)).isNotNull()
+        assertThat(retry.getHeader("X-Idempotency-Key")).isEqualTo(key)
+        for (request in listOf(first, retry)) {
+            val body = request.body.readUtf8()
+            assertThat(body).contains("image/jpeg")
+            assertThat(body).contains("first-frame")
+            assertThat(body.indexOf("second-frame")).isGreaterThan(body.indexOf("first-frame"))
+            assertThat(body).doesNotContain("training_consent")
+        }
+    }
+
+    @Test
+    fun liveConfirmRejectsInvalidBatchesAndGuestBeforeUploading() {
+        val live = LiveScanRepository(client, authRepository)
+        val guestAuth = AuthRepository(accountApi, FakeVault(), FakeInstallationId)
+        runBlocking { guestAuth.restore() }
+        val guest = LiveScanRepository(client, guestAuth)
+        val badBatches = listOf(
+            emptyList(),
+            listOf(byteArrayOf()),
+            List(9) { sanitizedBytes },
+            listOf(ByteArray(1024 * 1024 + 1)),
+        )
+        for (batch in badBatches) {
+            val result = runBlocking { live.confirm(batch) }
+            assertThat(result.exceptionOrNull()).isInstanceOf(IllegalArgumentException::class.java)
+        }
+        val stale = runBlocking { live.confirm(listOf(sanitizedBytes), expectedSessionId = "previous-session") }
+        assertThat(stale.exceptionOrNull()).isInstanceOf(AuthenticationRequiredException::class.java)
+        val error = runBlocking { guest.confirm(listOf(sanitizedBytes)) }.exceptionOrNull()
+        assertThat(error).isInstanceOf(AuthenticationRequiredException::class.java)
+        assertThat(server.requestCount).isEqualTo(0)
+    }
+
+    @Test
+    fun liveConfirmRejectsMismatchedOrPartialResponsesAndDoesNotRetryQuotaDenials() {
+        val live = LiveScanRepository(client, authRepository)
+        for (body in listOf("""{"available":true,"results":[]}""", """{"available":true,"results":[{}]}""")) {
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(body))
+            val error = runBlocking { live.confirm(listOf(sanitizedBytes)) }.exceptionOrNull()
+            assertThat(error).isInstanceOf(InvalidAnalysisResponseException::class.java)
+        }
+        server.enqueue(
+            MockResponse().setResponseCode(429)
+                .setHeader("X-PlantDiseases-Plan", "free")
+                .setHeader("X-Quota-Limit", "5")
+                .setHeader("X-Quota-Remaining", "0")
+                .setHeader("X-Quota-Reset-At", "2026-08-27T00:00:00Z"),
+        )
+        val error = runBlocking { live.confirm(listOf(sanitizedBytes)) }.exceptionOrNull()
+        assertThat(error).isInstanceOf(QuotaExhaustedException::class.java)
+        assertThat(server.requestCount).isEqualTo(3)
+    }
+
+    private class FakeVault : RefreshTokenVault {
+        private var token: String? = null
+        private var pendingRotationId: String? = null
+
+        override fun read(): String? = token
+
+        override fun prepareRefresh(): com.plantdiseases.app.auth.PreparedRefresh? = token?.let {
+            val rotationId = pendingRotationId
+                ?: "00000000-0000-4000-8000-000000000010".also { id -> pendingRotationId = id }
+            com.plantdiseases.app.auth.PreparedRefresh(it, rotationId)
+        }
+
+        override fun write(token: String) {
+            this.token = token
+            pendingRotationId = null
+        }
+
+        override fun clear() {
+            token = null
+            pendingRotationId = null
+        }
+    }
+
+    private object FakeInstallationId : InstallationIdProvider {
+        override fun get(): String = "00000000-0000-4000-8000-000000000099"
+
+        override fun rotate() = Unit
+    }
+}

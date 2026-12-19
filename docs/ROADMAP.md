@@ -166,20 +166,18 @@ before proposing a lever.
       compare them with a few real plants before trusting a red "Poor condition".
       Android and iOS share 13 synthetic histories in `android/app/src/test/resources/health.csv`
       to check boundary behavior. Real-world calibration is still open.
-- [ ] ★ **Live scan, closed test for admins (design: `LIVE_SCAN.md`).** Point the camera
-      at a plant: boxes on every leaf, the species above it, hints on where to move,
-      and after a full pass red boxes on diseased leaves that open the existing help.
-      Most of it runs on the phone (the 2.7.6 detector takes 48 ms and gamma 54 ms per
-      view on 4 cores, so video cannot go to the server); the server checks at most 8
-      frames per scan with the served pipeline. A hidden button on the scan screen
-      shows only for accounts with the community `admin` role
-      (`ForumRepository.staffMe()`, as the Profile moderation row does), and every live
-      route is behind `deps.admin_required`. Next: phase 0 (the button, an empty live
-      screen with a debug overlay, routes answering `available: false`), then phase 1
-      (detector TFLite export on the GPU machine, tracker, boxes, quality hints). ★
-      before the test starts: fix the exit numbers in `LIVE_SCAN.md` §4.7 (above all
-      the per-plant false red rate) and pick the testers who will label at least 50
-      plants.
+- [ ] ★ **Live scan, Android admin test ([design](LIVE_SCAN.md)).** Run the
+      [detector export](LIVE_DETECTOR_EXPORT.md) on the GPU worker, verify both
+      TFLite graphs and check the complete bundle. A missing bundle leaves only
+      framing and lighting guidance. Exercise the 2D and AR camera paths,
+      per-leaf Aqua votes, explicit Gamma and species review, local highlights
+      and image-free reports on real phones. Measure FPS, memory, thermal load,
+      tracking loss and model parity. ★ Set exit criteria in §4.7 before testing.
+      Collect 300 to 500 labelled passes for calibration and reserve at least 50
+      separately labelled plants for the [audit](LIVE_SCAN_AUDIT.md). Validate the
+      short-term depth matches on overlapping leaves. Cross-session matching
+      and an annotated spot detector remain open. The current highlights
+      show model sensitivity only.
 - [ ] **A stranger can void a member's password-reset code.** Reset confirm takes only
       the address and the code, and a code dies after five wrong guesses from any IP
       (that limit has to stay global, or guessing scales with IPs). So someone who knows

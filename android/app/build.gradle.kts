@@ -583,6 +583,11 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
     implementation("androidx.camera:camera-view:$cameraxVersion")
 
+    // ARCore is an optional phase-3 path. The manifest marks its camera
+    // feature and provider metadata optional, and the live screen keeps the
+    // CameraX 2D path on devices without Play Services for AR.
+    implementation("com.google.ar:core:1.49.0")
+
     // Room Database
     val roomVersion = "2.8.4"
     implementation("androidx.room:room-runtime:$roomVersion")

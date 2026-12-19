@@ -18,6 +18,10 @@ It talks to the production services (`https://pdis.arbuz.lol/api/` and the accou
 service under `/id/v1/`). Nothing here has been run on a physical iPhone yet: see
 "Not checked on a device" below before trusting a screen.
 
+The live plant-recognition closed test is Android-only. This iPhone app does not
+show the admin live-scan shortcut, download a live detector, or send live-scan
+confirmation requests.
+
 ## Layout
 
 | Path | What it is |

@@ -220,6 +220,13 @@ authoritative list.
 | `POST` | `/api/care-plan` · `/api/progression` | Care schedule + treatment checklist · trend across scans |
 | `POST` | `/api/feedback` · `/api/feedback/image` | "Was this right?" — append-only training signal |
 
+**[Live scan](docs/LIVE_SCAN.md) (Android admin test)**
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/api/live/manifest` · `/api/live/model` | Admin-only, fail-closed detector manifest and verified 320/640 TFLite downloads. An unprovisioned server returns `{"available":false}`. |
+| `POST` | `/api/live/confirm` | Admin-only confirmation of 1–8 JPEG frames through Gamma. It returns `{"available":false}` without processing or charging when the bundle or pipeline is unavailable. |
+
 **Content & media**
 
 | Method | Path | Description |

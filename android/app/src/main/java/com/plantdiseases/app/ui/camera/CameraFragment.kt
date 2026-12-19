@@ -25,13 +25,19 @@ import androidx.core.content.FileProvider
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.plantdiseases.app.PlantDiseasesApp
 import com.plantdiseases.app.MainActivity
+import com.plantdiseases.app.auth.AuthRepository
+import com.plantdiseases.app.auth.AuthState
+import com.plantdiseases.app.data.repository.ForumRepository
 import com.plantdiseases.app.data.repository.ScanRepository
 import com.plantdiseases.app.R
 import com.plantdiseases.app.databinding.FragmentCameraBinding
 import com.plantdiseases.app.ui.analysis.AnalysisActivity
 import com.plantdiseases.app.ui.crop.CropContract
+import com.plantdiseases.app.ui.live.LiveScanActivity
+import com.plantdiseases.app.ui.live.LiveScanGate
 import com.plantdiseases.app.ui.onboarding.guidance.OnboardingAnchorKey
 import com.plantdiseases.app.ui.onboarding.guidance.OnboardingStepId
 import com.plantdiseases.app.util.AquaClassifier
@@ -45,6 +51,9 @@ import com.plantdiseases.app.util.applyStatusBarTopInset
 import com.plantdiseases.app.util.onConnectivityChanged
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -62,6 +71,14 @@ class CameraFragment : Fragment() {
 
     @Inject
     lateinit var connectivity: ConnectivityObserver
+
+    @Inject
+    lateinit var forumRepository: ForumRepository
+
+    @Inject
+    lateinit var authRepository: AuthRepository
+
+    private val liveScanGate = LiveScanGate()
 
     private var imageCapture: ImageCapture? = null
     private var cameraProvider: ProcessCameraProvider? = null
@@ -248,6 +265,7 @@ class CameraFragment : Fragment() {
         }
 
         setupUI()
+        if (!identifyMode && targetPlantId == null) setupLiveScan()
         setupPinchToZoom()
         // NB: the camera is deliberately *not* opened here — see onResume.
         // In identify mode the host (SpeciesIdentifyActivity) shows the shared
@@ -271,6 +289,24 @@ class CameraFragment : Fragment() {
         pendingCropFile?.let { outState.putString(KEY_PENDING_CROP, it.absolutePath) }
         pendingSourceFile?.let { outState.putString(KEY_PENDING_SOURCE, it.absolutePath) }
         outState.putBoolean(KEY_PENDING_FROM_CAMERA, pendingFromCamera)
+    }
+
+    private fun setupLiveScan() {
+        val button = binding.btnLiveScan
+        button.setOnClickListener {
+            if (!captureInFlight) startActivity(Intent(requireContext(), LiveScanActivity::class.java))
+        }
+        // The pager retains off-screen tabs. Check only when this one resumes,
+        // and cancel a pending lookup on sign-out, account change or pause.
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                combine(authRepository.state, connectivity.isOnline) { state, online ->
+                    if (online) (state as? AuthState.Authenticated)?.session?.sessionId else null
+                }.distinctUntilChanged().collectLatest { session ->
+                    liveScanGate.refresh(button, session, forumRepository::staffMe)
+                }
+            }
+        }
     }
 
     private fun setupUI() {
@@ -782,6 +818,7 @@ class CameraFragment : Fragment() {
 
     override fun onPause() {
         super.onPause()
+        _binding?.btnLiveScan?.visibility = View.GONE
         // Release the sensor the moment this stops being the page on screen.
         //
         // This used to hang off onDestroyView, which worked only because the

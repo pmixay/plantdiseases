@@ -105,6 +105,7 @@ try:
         routes_forum,
         routes_internal,
         routes_legacy_app,
+        routes_live,
         routes_meta,
         routes_moderation,
         runtime_paths,
@@ -162,6 +163,7 @@ except ImportError:
     import routes_forum
     import routes_internal
     import routes_legacy_app
+    import routes_live
     import routes_meta
     import routes_moderation
     import runtime_paths
@@ -330,6 +332,13 @@ GUIDE_STATIC_DIR = Path(config.get_str(
 # endpoint binds both file digests and the combined-bundle identity.
 AQUA_STATIC_DIR = Path(config.get_str(
     "AQUA_STATIC_DIR", str(Path(__file__).resolve().parent / "static" / "aqua")))
+
+# Phase-1 live leaf detector artefacts. The directory is provisioned out of
+# band from a verified bundle and is intentionally absent in development.
+# ``routes_live`` reports ``available:false`` until both detector sizes and the
+# sidecar are present and internally valid.
+LIVE_STATIC_DIR = Path(config.get_str(
+    "LIVE_STATIC_DIR", str(Path(__file__).resolve().parent / "static" / "live")))
 
 # Model artefacts are NOT committed or auto-downloaded. Extract one complete
 # notebook bundle tree into MODELS_DIR. Boot is fail-fast on a missing/invalid
@@ -1549,11 +1558,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "/api/internal/account-deletions",
             "/api/internal/account-nicknames",
         }
-        # The staff operations routes (``/api/admin/``) take the account JWT
-        # in Authorization too, so it must not be read as a legacy API key.
+        # Both staff operations and the live scan test use the account JWT.
         protected_account_path = bool(
             (path.startswith("/api/community/") and not public_community_read)
-            or path.startswith("/api/admin/")
+            or path.startswith(("/api/admin/", "/api/live/"))
         )
         metered_account_path = path in {
             "/api/analyze",
@@ -2372,6 +2380,7 @@ def _refresh_popular_bg(
 for _routes in (
     routes_meta,
     routes_diagnosis,
+    routes_live,
     routes_assistant,
     routes_internal,
     routes_community,

@@ -152,6 +152,13 @@ container at boot. There is no demo or fallback model.
   (`aqua_classifier.tflite`, `classes.json`). The app API serves it from there
   (`AQUA_STATIC_DIR: /app/models/aqua`) at `/api/aqua/manifest` and
   `/api/aqua/model`; nothing is copied anywhere else.
+- The optional Android live detector is a group in the same model bundle.
+  The [notebook export](../docs/LIVE_DETECTOR_EXPORT.md) produces
+  `live/detector_320.tflite`, `live/detector_640.tflite`, `live/classes.json`
+  and `live/live_manifest.json`. The app API uses `LIVE_STATIC_DIR: /app/models/live`
+  for the admin-only `/api/live/manifest` and `/api/live/model` routes. A bundle
+  with no live group supports framing only. The preflight rejects a partial
+  group or mismatched digests. Verify the complete bundle before deployment.
 - Disease guide photos are part of the image (`server/static/guide/`).
 - `frontier` is off unless the env file sets `PROD_FRONTIER_ENABLED=true`.
   Its own notebook bundle (`TRAIN_MODE='frontier'`) is extracted into

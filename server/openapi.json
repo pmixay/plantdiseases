@@ -426,6 +426,120 @@
         }
       }
     },
+    "/api/live/manifest": {
+      "get": {
+        "summary": "Live Manifest",
+        "description": "Describe the immutable detector bundle available to an admin.",
+        "operationId": "live_manifest_api_live_manifest_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/live/model": {
+      "get": {
+        "summary": "Live Model",
+        "description": "Serve the requested detector graph after validating the bundle.",
+        "operationId": "live_model_api_live_model_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 320,
+              "title": "Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/live/confirm": {
+      "post": {
+        "summary": "Live Confirm",
+        "description": "Confirm 1–8 ordered JPEG frames for a single Gamma analysis unit.",
+        "operationId": "live_confirm_api_live_confirm_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "frames": {
+                    "items": {
+                      "type": "string",
+                      "format": "binary"
+                    },
+                    "type": "array",
+                    "maxItems": 8,
+                    "minItems": 1,
+                    "description": "JPEG frames, each at most 1 MiB and 1024 px on its longest side."
+                  }
+                },
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "frames"
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/chat": {
       "post": {
         "summary": "Chat Endpoint",
