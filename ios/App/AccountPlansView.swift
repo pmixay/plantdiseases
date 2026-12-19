@@ -8,6 +8,9 @@ extension PlanCatalog {
     else { return nil }
     return try? PlanCatalog.decode(data)
   }()
+
+  /// Whether plans are on screen (Android `ProUi.ENABLED`); no bundled file means no.
+  static var offered: Bool { bundled?.plansOffered == true }
 }
 
 /// The plans screen (Android `ProActivity` and `activity_pro.xml`): the hero with the plan

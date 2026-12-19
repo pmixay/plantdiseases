@@ -430,6 +430,8 @@ final class AccountContentTests: XCTestCase {
       XCTAssertLessThan(try XCTUnwrap(catalog.guest?[feature]), free)
     }
     XCTAssertFalse(catalog.paymentsOpen)
+    // Plus and Pro are hidden in 2.0 and come back in 2.1 (Android ProUi.ENABLED).
+    XCTAssertFalse(catalog.plansOffered)
   }
 
   func testCommunityRulesFromRepository() throws {

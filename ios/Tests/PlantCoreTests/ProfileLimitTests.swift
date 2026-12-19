@@ -93,6 +93,55 @@ final class LimitDialogTests: XCTestCase {
     XCTAssertFalse(active.offerPlans)
   }
 
+  /// Plans hidden (Android `ProUi.ENABLED = false`): no plan wording and no plans button; a
+  /// guest learns that signing in gives more.
+  func testDialogWhilePlansAreHidden() throws {
+    func dialog(guest: Bool, status: Int = 429) -> LimitDialog {
+      let denial = MeteredDenial.read(
+        status: status, header: headers(full), url: analyze, guest: guest)!
+      return LimitDialog.make(denial, plansOffered: false)
+    }
+    let member = dialog(guest: false)
+    XCTAssertEqual(member.message, "metered_quota_body_analysis")
+    XCTAssertNil(member.hint)
+    XCTAssertFalse(member.offerPlans)
+    XCTAssertFalse(member.offerSignIn)
+    XCTAssertNotNil(member.resetAt)
+    let guest = dialog(guest: true)
+    XCTAssertEqual(guest.hint, "metered_quota_guest_hint")
+    XCTAssertFalse(guest.offerPlans)
+    XCTAssertTrue(guest.offerSignIn)
+    let required = dialog(guest: true, status: 402)
+    XCTAssertEqual(required.message, "metered_unavailable_body")
+    XCTAssertFalse(required.offerPlans)
+    XCTAssertTrue(required.offerSignIn)
+  }
+
+  func testScanCardWhilePlansAreHidden() throws {
+    func card(_ error: Error, member: Bool, plan: String = "free") throws -> MeteredRefusal {
+      try XCTUnwrap(
+        MeteredRefusal.make(
+          error, feature: .analysis, member: member, plan: plan, plansOffered: false))
+    }
+    for plan in ["free", "plus", "pro"] {
+      let member = try card(APIError.quota, member: true, plan: plan)
+      XCTAssertEqual(member.offer, .none)
+      for text in [member.body.en, member.body.ru] {
+        XCTAssertFalse(text.contains("Plus") || text.contains("Pro") || text.contains("PRO"), text)
+      }
+    }
+    let guest = try card(APIError.quota, member: false)
+    XCTAssertEqual(guest.offer, .signIn)
+    XCTAssertTrue(guest.body.en.hasSuffix("Signed-in accounts get a bigger daily allowance."))
+    let required = try card(APIError.server(402), member: false)
+    XCTAssertEqual(required.offer, .signIn)
+    XCTAssertFalse(required.title.en.contains("PRO"))
+    // With plans on screen, a free member is still sent to them.
+    XCTAssertEqual(
+      MeteredRefusal.make(APIError.quota, feature: .analysis, member: true, plan: "free")?.offer,
+      .plans)
+  }
+
   func testResetDuration() {
     let now = Date(timeIntervalSince1970: 1_000_000)
     XCTAssertEqual(LimitReset.until(now.addingTimeInterval(30), now: now), .soon)

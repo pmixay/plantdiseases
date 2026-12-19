@@ -19,6 +19,10 @@ struct PlanCatalog: Decodable, Equatable {
   let guest: [String: Int]?
   let features: [String]
   let paymentsOpen: Bool
+  /// Android `ProUi.ENABLED`: Plus and Pro are on screen at all. Off, the profile has no plans
+  /// card, nothing is locked behind a plan and a limit message only says that signing in
+  /// gives a bigger allowance.
+  let plansOffered: Bool
 
   /// The account service's feature order (`FEATURE_ORDER`).
   static let featureOrder = [

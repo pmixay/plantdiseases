@@ -22,8 +22,10 @@ struct Profile: View {
         header
         ProfileIdentity(openAccount: { account = true })
           .padding(.top, Space.lg)
-        ProfilePlansCard { plans = true }
-          .padding(.top, Space.lg)
+        if PlanCatalog.offered {
+          ProfilePlansCard { plans = true }
+            .padding(.top, Space.lg)
+        }
         ProfileSettingsCard()
           .padding(.top, Space.md)
         links

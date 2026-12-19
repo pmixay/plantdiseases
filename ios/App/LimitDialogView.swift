@@ -21,7 +21,7 @@ extension Store {
     }
     guard let denial = MeteredDenial.take() else { return false }
     LimitCenter.shared.signInAfter = false
-    LimitCenter.shared.dialog = LimitDialog.make(denial)
+    LimitCenter.shared.dialog = LimitDialog.make(denial, plansOffered: PlanCatalog.offered)
     return true
   }
 }

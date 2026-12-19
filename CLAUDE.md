@@ -254,11 +254,14 @@ no in-app override.
 **Accounts.** Identity lives in `account-server/` (own PostgreSQL), not the app API. It owns
 provider identities, sessions/refresh tokens, deletion state and quotas. Plans
 are Free < Plus < Pro (`SubscriptionTier`; limits and the quota policy in
-`account-server/app/services/entitlements.py`, Plus = 2x Free, Pro = 2x Plus). They are on
-screen (`ProUi.ENABLED = true`: plans screen, the lunar calendar's glass overlay with a "See
-plans" button, limit dialogs) but cannot be bought: `ProUi.PAYMENTS_OPEN = false` keeps
-checkout off, and the achievement discount and the auto-renewal deletion note follow that
-flag. Prices have one source, `account-server/app/billing/subscription_catalog.properties`
+`account-server/app/services/entitlements.py`, Plus = 2x Free, Pro = 2x Plus). `ProUi.ENABLED`
+decides whether they are on screen at all (the profile's plans card, the plans screen, the
+lunar calendar's glass overlay with a "See plans" button, plan wording in limit dialogs);
+off, nothing is locked behind a plan and a limit dialog only says that signing in gives a
+bigger allowance. The iPhone reads the same flag through `ios/android_content.py`, and
+`docs/ROADMAP.md` says which way it is set. Plans cannot be bought while
+`ProUi.PAYMENTS_OPEN = false` keeps checkout off; the achievement discount and the
+auto-renewal deletion note follow that flag. Prices have one source, `account-server/app/billing/subscription_catalog.properties`
 (minor units): the account server charges from it and the Android build compiles it into
 `BuildConfig`, so a price is never written anywhere else. Checkout is a server-owned order
 ledger (`services/yookassa_checkout.py`: one prepaid period per order, no auto-renewal)

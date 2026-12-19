@@ -252,10 +252,13 @@ extension PlantUITests {
     tap(app.tabBars.buttons["Profile"])
     XCTAssertTrue(app.staticTexts["profileTitle"].waitForExistence(timeout: 8))
     screenshot("Profile")
-    tap(app.buttons["seePlans"])
-    XCTAssertTrue(app.staticTexts["plansStatus"].waitForExistence(timeout: 8))
-    screenshot("Plans")
-    back()
+    // Plans are hidden while Android's ProUi.ENABLED is false: no card to open.
+    if app.buttons["seePlans"].exists {
+      tap(app.buttons["seePlans"])
+      XCTAssertTrue(app.staticTexts["plansStatus"].waitForExistence(timeout: 8))
+      screenshot("Plans")
+      back()
+    }
     // A guest's member-only action opens the quick sign-in sheet in place.
     if !app.buttons["profileAchievements"].isHittable { app.swipeUp() }
     tap(app.buttons["profileAchievements"])

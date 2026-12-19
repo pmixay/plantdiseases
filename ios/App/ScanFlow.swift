@@ -88,7 +88,9 @@ extension Store {
 extension Session {
   /// A failed request as the card the screens show, with this member's plan in the text.
   func problem(_ error: Error, _ feature: MeteredFeature = .analysis) -> ScanProblem {
-    ScanProblem.make(error, feature: feature, member: signedIn, plan: tier.rawValue)
+    ScanProblem.make(
+      error, feature: feature, member: signedIn, plan: tier.rawValue,
+      plansOffered: PlanCatalog.offered)
   }
 }
 

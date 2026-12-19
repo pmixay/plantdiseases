@@ -7,7 +7,9 @@ import androidx.core.view.children
 import androidx.core.view.descendants
 import com.google.common.truth.Truth.assertThat
 import com.plantdiseases.app.R
+import com.plantdiseases.app.billing.ProUi
 import com.plantdiseases.app.databinding.ActivityProBinding
+import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -19,9 +21,23 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [33])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PlanComparisonTest {
+    @After
+    fun closeHiddenPlans() {
+        ProActivity.openWhileHidden = false
+    }
+
+    /** Plans are hidden in 2.0 (`ProUi.ENABLED`); delete this when they come back in 2.1. */
+    @Test
+    fun plansScreenClosesItselfWhilePlansAreHidden() {
+        assertThat(ProUi.ENABLED).isFalse()
+        val activity = Robolectric.buildActivity(ProActivity::class.java).create().get()
+        assertThat(activity.isFinishing).isTrue()
+    }
+
     @Test
     @Config(qualifiers = "ru-w320dp-h640dp-mdpi")
     fun comparisonKeepsDailyLimitsUnderTheirHeadingsOnSmallScreens() {
+        ProActivity.openWhileHidden = true
         val activity = Robolectric.buildActivity(ProActivity::class.java).create().get()
         val binding = ActivityProBinding.bind(activity.findViewById<LinearLayout>(R.id.comparison_header).parent as View)
         val density = activity.resources.displayMetrics.density

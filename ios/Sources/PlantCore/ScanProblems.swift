@@ -26,15 +26,29 @@ struct MeteredRefusal: Equatable {
   /// Nil unless the error is a used-up daily allowance (429) or a plan requirement (402). A
   /// plain rate limit, which the server also answers with 429, arrives as
   /// `.server(429, "rate_limited")` and is a "wait a moment" problem, not a limit dialog.
-  static func make(_ error: Error, feature: MeteredFeature, member: Bool, plan: String)
-    -> MeteredRefusal?
-  {
+  /// `plansOffered` is Android's `ProUi.ENABLED`: off, the text names no plan and a member
+  /// gets no plans button.
+  static func make(
+    _ error: Error, feature: MeteredFeature, member: Bool, plan: String,
+    plansOffered: Bool = true
+  ) -> MeteredRefusal? {
     let pro = plan.lowercased() == "pro"
-    let offer: Offer = member ? (pro ? .none : .plans) : .signIn
+    let offer: Offer = member ? (pro || !plansOffered ? .none : .plans) : .signIn
     switch error {
     case APIError.quota:
+      let body =
+        plansOffered ? quotaBody(plan: plan, guest: !member) : neutralQuotaBody(guest: !member)
+      return MeteredRefusal(title: title(feature), body: body, offer: offer)
+    case APIError.server(402, _) where !plansOffered:
+      // Android's plan-neutral refusal (metered_unavailable_*).
       return MeteredRefusal(
-        title: title(feature), body: quotaBody(plan: plan, guest: !member), offer: offer)
+        title: feature == .frontier
+          ? ScanText("Frontier needs an account", "Для Frontier нужен аккаунт")
+          : ScanText("Cloud feature unavailable right now", "Облачная функция сейчас недоступна"),
+        body: ScanText(
+          "Sign in to a PlantDiseases account to get a daily allowance for this option.",
+          "Войдите в аккаунт PlantDiseases, чтобы получить дневной лимит для этой функции."),
+        offer: member ? .none : .signIn)
     case APIError.server(402, _):
       let title =
         pro
@@ -88,6 +102,18 @@ struct MeteredRefusal: Equatable {
         "You have used today's free cloud allowance. Try again after the daily reset or see Plus and Pro for higher limits.",
         "Бесплатный лимит на сегодня исчерпан. Попробуйте после обновления дневного лимита или посмотрите Plus и Pro с повышенными лимитами.")
     }
+    guard guest else { return main }
+    return ScanText(
+      main.en + " Signed-in accounts get a bigger daily allowance.",
+      main.ru + " После входа в аккаунт дневной лимит больше.")
+  }
+
+  /// The used-up allowance while plans are hidden: when it comes back, and for a guest that
+  /// signing in gives more.
+  static func neutralQuotaBody(guest: Bool) -> ScanText {
+    let main = ScanText(
+      "You have used today's allowance. Try again after the daily reset.",
+      "Лимит на сегодня исчерпан. Попробуйте после обновления дневного лимита.")
     guard guest else { return main }
     return ScanText(
       main.en + " Signed-in accounts get a bigger daily allowance.",

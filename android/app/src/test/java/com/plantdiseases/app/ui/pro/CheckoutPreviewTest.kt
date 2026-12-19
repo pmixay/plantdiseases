@@ -52,7 +52,6 @@ class CheckoutPreviewTest {
                 assertTrue(price.contains("₽") || price.contains("RUB"))
             }
         }
-        assertTrue(ProUi.ENABLED)
         assertFalse(ProUi.PAYMENTS_OPEN)
     }
 

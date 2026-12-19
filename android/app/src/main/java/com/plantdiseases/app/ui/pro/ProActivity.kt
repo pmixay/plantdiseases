@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
+import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -76,7 +77,7 @@ class ProActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!ProUi.ENABLED) {
+        if (!ProUi.ENABLED && !openWhileHidden) {
             finish()
             return
         }
@@ -592,6 +593,10 @@ class ProActivity : AppCompatActivity() {
         private const val PAYMENT_TIMEOUT_MS = 10_000L
 
         private const val STATE_PRO = "pro.selectedPro"
+
+        /** Lets a test lay out the plans screen while plans are hidden ([ProUi.ENABLED]). */
+        @VisibleForTesting
+        internal var openWhileHidden = false
 
         fun intent(context: Context): Intent = Intent(context, ProActivity::class.java)
     }

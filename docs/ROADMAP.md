@@ -17,7 +17,7 @@ open); data and human-task items are as last recorded. Line counts are approxima
 
 | track | now |
 |---|---|
-| **App** | 1.9 / versionCode 19 on RuStore since 2026-11-22. The next release, 2.0 / versionCode 20, is prepared on `claude/likikikpa`; the listing text, the account service redeploy and the release steps are left (P0). Free, Plus and Pro are shown, payment stays off (`ProUi.PAYMENTS_OPEN = false`). |
+| **App** | 1.9 / versionCode 19 on RuStore since 2026-11-22. The next release, 2.0 / versionCode 20, is prepared on `claude/likikikpa`; the listing text, the account service redeploy and the release steps are left (P0). Plus and Pro are hidden in 2.0 and come back in 2.1 (`ProUi.ENABLED = false`); payment stays off (`ProUi.PAYMENTS_OPEN = false`). |
 | **Server** | `main`'s app API and account service have the second-opinion system retired and scan likes, author profiles and scan report/block removed, and following spaces added. For 1.9, which still calls those routes, the reads answer empty (`routes_legacy_app.py`, outside the schema) so its opinion poll stops retrying; the retired writes and profiles answer 404, which 1.9 shows as a failed action. |
 | **Model** | 2.7.6 deployed 2026-12-18 (dataset v9; ledger and served holdout table in `MODEL_HISTORY.md`): gamma and Aqua from `combined-336` (ledger #32), 90.0% accuracy on the 653-photo v9 holdout against 76.7% for 2.7.5, and frontier switched on with ledger #35 (336 px, smooth-mixed INT8), 93.7% on that holdout. The default notebook recipe is gamma at 336 px with the area-weighted vote sealed in `classes.json`; frontier also trains at 336 px with that vote. |
 | **iPhone** | A SwiftUI app in `ios/` (iOS 18 and later, Liquid Glass on iOS 26 and later) whose screens are rebuilt after the Android app's, with its texts, icons and colours read from the Android sources at build time: scanner, result, species page, plant doctor, garden and care, guide, community with posting and the map, Yandex ID and email sign-in, the account screens. CI runs the PlantCore tests and builds an unsigned `.ipa`; the demo-mode UI tests run on a Mac with `ios/simulator.sh`. The owner has tested it on a physical iPhone; it is not on the App Store. Coverage and differences from Android: `../ios/README.md`. |
@@ -32,8 +32,11 @@ open); data and human-task items are as last recorded. Line counts are approxima
 - [ ] ★ **Release app 2.0 on RuStore.** Done on the branch on 2026-12-19: version 2.0 /
       versionCode 20 (the recovery build is 21), a proprietary `LICENSE`, the tour's
       Aqua chip and doubled bottom inset fixed, the review prompt no longer covering the
-      reminder sheet, and email code limits per address from one IP with soft and hard
-      global caps. The owner keeps the plan limits as they are. Left:
+      reminder sheet, email code limits per address from one IP with soft and hard
+      global caps, and Plus and Pro hidden until 2.1 (`ProUi.ENABLED = false`, on the
+      iPhone too: no plans card in Profile, limit dialogs only say that signing in gives
+      a bigger allowance, the lunar calendar open to everyone). The owner keeps the plan
+      limits as they are. Left:
       1. ★ The "why not just ask a chatbot" text for the RuStore listing.
       2. Redeploy the account service: the host runs this branch, but the new email
          limits take effect only after an `up -d` with the new image
@@ -196,7 +199,8 @@ before proposing a lever.
   after the boundary is stable, never during); segmentation instead of a box, for
   measured lesion area and severity.
 - ★ **Selling Plus and Pro.** Blocked on an owner with a confirmed Gosuslugi
-  account. The plans are shown but payment is off (`ProUi.PAYMENTS_OPEN = false`,
+  account. The plans come back on screen in 2.1 (`ProUi.ENABLED = true`, which also
+  locks the lunar calendar behind the plans overlay again); payment is off (`ProUi.PAYMENTS_OPEN = false`,
   `YOOKASSA_MODE=off`, `RUSTORE_LIFECYCLE_ENABLED` / `RUSTORE_CHECKOUT_ENABLED` off).
   Merged 2026-12-14 from `feature/yookassa-payment-v2`: checkout moved from the RuStore
   pay sheet to a server-owned order ledger for YooKassa (one prepaid period per order,
@@ -343,11 +347,15 @@ Run-to-run noise is ~2 pp at `SEED=0`; read any single-knob delta inside it as n
   works unverified.
 - **VK ID and subscriptions wait in "Later"**, blocked on an owner with a
   confirmed Gosuslugi account (2026-11-28). VK ID stays switched off.
-- **Plus and Pro are shown, not yet sold** (owner's decision, 2026-11-30,
-  replacing "PRO is a distant-future idea" of 2026-11-16). The app lists Free,
-  Plus and Pro, and the lunar calendar sits behind a glass overlay whose button
-  opens the plans; payment stays off (`ProUi.PAYMENTS_OPEN = false`) until
-  checkout is live. Daily limits (analyses, larger-model analyses,
+- **Plus and Pro are hidden in 2.0 and come back in 2.1** (owner's decision,
+  2026-12-19, replacing "shown, not yet sold" of 2026-11-30). `ProUi.ENABLED = false`
+  removes the profile's plans card and the plans screen; a limit dialog names no
+  plan and only tells a guest that signed-in accounts get a bigger daily allowance;
+  nothing is locked behind a plan, so the full lunar calendar is open to everyone.
+  The limits themselves are unchanged and still enforced by the server. In 2.1 the
+  app lists Free, Plus and Pro again and the lunar calendar sits behind a glass
+  overlay whose button opens the plans; payment stays off
+  (`ProUi.PAYMENTS_OPEN = false`) until checkout is live. Daily limits (analyses, larger-model analyses,
   identifications, Plant Doctor messages, care plans): guests 5, 1, 10, 5, 10;
   Free 15, 5, 30, 15, 30; Plus 30, 10, 60, 30, 60; Pro 60, 20, 120, 60, 120.
   Plus and Pro questions rank higher in Community (`forum_posts.priority`).

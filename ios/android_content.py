@@ -122,10 +122,12 @@ def plans():
         raise ValueError("Review the guest allowance in server/main.py")
     pro_ui = (APP / "billing/ProUi.kt").read_text(encoding="utf-8")
     payments = re.search(r"PAYMENTS_OPEN = (true|false)", pro_ui)
-    if not payments or int(catalog.get("free", "0")) != 0:
-        raise ValueError("Review ProUi.PAYMENTS_OPEN and the price catalogue")
+    offered = re.search(r"const val ENABLED = (true|false)", pro_ui)
+    if not payments or not offered or int(catalog.get("free", "0")) != 0:
+        raise ValueError("Review ProUi.ENABLED, ProUi.PAYMENTS_OPEN and the price catalogue")
     return dict(currency=catalog["currency"], prices=prices, limits=limits, guest=guest,
-                features=features, paymentsOpen=payments[1] == "true")
+                features=features, paymentsOpen=payments[1] == "true",
+                plansOffered=offered[1] == "true")
 
 
 if __name__ == "__main__":

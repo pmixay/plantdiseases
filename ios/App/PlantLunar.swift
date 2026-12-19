@@ -16,7 +16,8 @@ struct PlantLunar: View {
   @State private var picked = LunarCalendar.clamp(lunarToday())
   @State private var showPlans = false
 
-  private var unlocked: Bool { session.tier >= .plus }
+  /// Nothing is locked while plans are hidden (Android `ProUi.allows`).
+  private var unlocked: Bool { !PlanCatalog.offered || session.tier >= .plus }
   private var category: PlantCategory { plant.category }
 
   var body: some View {
