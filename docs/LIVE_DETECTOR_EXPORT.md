@@ -16,7 +16,7 @@ reviewed GPU/Colab environment.
 
 ## Command
 
-Run the command from `server/` under the converter environment. It must already provide the pinned `onnx2tf`, ONNX, ONNX Runtime, NumPy and a TFLite interpreter. The script does not invoke `pip`.
+Run the command from `server/` under the converter environment. It must already provide the pinned `onnx2tf`, ONNX, ONNX Runtime, NumPy and `ai-edge-litert` (the TFLite interpreter for the parity check). The script does not invoke `pip`.
 
 ```bash
 /scratch/live-export-env/bin/python tools/export_live_detector.py \

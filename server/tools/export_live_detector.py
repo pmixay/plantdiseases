@@ -277,13 +277,12 @@ def convert_onnx_to_tflite(source: Path, output_dir: Path, converter_python: Pat
 
 
 def _load_tflite_interpreter(path: Path) -> Any:
+    # The notebook's converter venv pins ai-edge-litert (onnx2tf loads it too).
+    # No TensorFlow fallback: server/ never imports a training framework.
     try:
         from ai_edge_litert.interpreter import Interpreter
-    except Exception:
-        try:
-            from tensorflow.lite import Interpreter  # type: ignore[no-redef]
-        except Exception as exc:  # pragma: no cover - release env supplies it
-            raise ExportError("a TFLite interpreter is required in the converter environment") from exc
+    except Exception as exc:  # pragma: no cover - release env supplies it
+        raise ExportError("ai-edge-litert is required in the converter environment") from exc
     try:
         interpreter = Interpreter(model_path=str(path))
         interpreter.allocate_tensors()
