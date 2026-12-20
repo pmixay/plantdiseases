@@ -12,6 +12,7 @@ import com.plantdiseases.app.R
 import kotlin.math.roundToInt
 
 private const val INCLUDED = "✓"
+
 // Plain punctuation, as all UI text: a hyphen, never a long dash.
 private const val NONE = "-"
 
