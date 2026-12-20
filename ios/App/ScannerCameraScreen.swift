@@ -2,12 +2,12 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
-/// The camera page (fragment_camera.xml, CameraFragment), shared by the scan tab and species
-/// identification as on Android: the live picture edge to edge, the rule-of-thirds guide
-/// when it is turned on, the offline strip at the top, the zoom pill, and the gallery,
-/// shutter and flash buttons floating over the picture as Liquid Glass. Without camera
-/// access the page says so and offers "Allow Camera". A photo, taken or picked, goes to
-/// `photo` for cropping.
+/// The camera page (fragment_camera.xml, CameraFragment), shared by the scan tab, species
+/// identification and a plant's own scan as on Android: the live picture edge to edge, the
+/// rule-of-thirds guide when it is turned on, the offline strip at the top, the zoom pill,
+/// and the gallery, shutter and flash buttons floating as Liquid Glass over the dark fade of
+/// `bg_camera_panel`. Without camera access the page says so and offers "Allow Camera". A
+/// photo, taken or picked, goes to `photo` for cropping.
 struct ScannerCameraScreen: View {
   @EnvironmentObject var s: Store
   @StateObject private var camera = ScannerCamera()
@@ -22,6 +22,12 @@ struct ScannerCameraScreen: View {
   var identify: Bool = false
   /// False while the crop or analysis screen covers the camera: the camera is closed then.
   var active: Bool = true
+  /// The name of the plant this scan is for (PlantScanActivity, `ARG_PLANT_NAME`): the page
+  /// shows `close` and "For <plant>" at the top, the scan always runs on the server, and
+  /// offline the photo is refused, as on Android. Nil on the scan tab and in identification.
+  var plant: String? = nil
+  /// The close button of a plant's scan (`close_scan`).
+  var close: (() -> Void)? = nil
   let photo: (UIImage) -> Void
 
   @State private var asked = false
@@ -43,6 +49,7 @@ struct ScannerCameraScreen: View {
       if grid && !needsPermission { ScannerGrid().ignoresSafeArea() }
       VStack(spacing: 0) {
         if !network.online { OfflineNotice(text: offlineText) }
+        if let plant { targetRow(plant) }
         if needsPermission {
           permissionPage
         } else {
@@ -81,8 +88,31 @@ struct ScannerCameraScreen: View {
 
   private var offlineText: String {
     if identify { return s.r("offline_notice_needs_connection") }
-    return s.aqua.installed
+    // A plant's scan never runs on the phone (CameraFragment.applyOfflineScanState).
+    return plant == nil && s.aqua.installed
       ? s.r("offline_notice_scan_on_device") : s.r("offline_notice_scan_unavailable")
+  }
+
+  /// `scan_target` of a plant's scan, 12 from the edges: the 48pt close button at the start
+  /// and "For <plant>" at the end in white 16 on the camera pill, one line, at most 216 wide.
+  private func targetRow(_ name: String) -> some View {
+    HStack(spacing: 0) {
+      scrimButton(size: 48, action: { close?() }) {
+        Icon("ic_close", size: 24)
+      }
+      .accessibilityLabel(Text(s.r("cancel")))
+      .accessibilityIdentifier("plantScanClose")
+      Spacer(minLength: Space.md)
+      Text(s.r("scan_for_plant", name))
+        .appFont(size: TextSize.titleSmall).foregroundStyle(Color.white)
+        .lineLimit(1).truncationMode(.tail)
+        .padding(.horizontal, Space.lg).padding(.vertical, 10)
+        .glassCapsule(tint: tone("camera_control_scrim"))
+        .environment(\.colorScheme, .dark)
+        .frame(maxWidth: 216, alignment: .trailing)
+        .accessibilityIdentifier("plantScanTarget")
+    }
+    .padding(Space.md)
   }
 
   /// The permission page: `ic_camera_permission` 80pt in `primary`, the line in 16 medium,
@@ -124,28 +154,22 @@ struct ScannerCameraScreen: View {
   }
 
   /// Gallery, shutter and flash in one row, the shutter in the middle; the flash keeps its
-  /// place when the camera has none, so the shutter stays centred.
+  /// place when the camera has none, so the shutter stays centred. Gallery and flash are the
+  /// 56pt round scrim buttons with white icons; the row sits on the panel's dark fade.
   private var controls: some View {
     GlassGroup(spacing: Space.lg) {
       HStack(spacing: 0) {
-        Button(action: openGallery) {
-          Icon("ic_gallery", size: 24).frame(width: 32, height: 32)
+        scrimButton(size: 56, action: openGallery) {
+          Icon("ic_gallery", size: 24)
         }
-        .glassButton()
-        .buttonBorderShape(.circle)
-        .controlSize(.large)
         .accessibilityLabel(Text(s.r("gallery")))
         .accessibilityIdentifier("library")
         Spacer(minLength: Space.lg)
         shutter
         Spacer(minLength: Space.lg)
-        Button(action: toggleTorch) {
+        scrimButton(size: 56, action: toggleTorch) {
           Icon(camera.torchOn ? "ic_flash_on" : "ic_flash_off", size: 24)
-            .frame(width: 32, height: 32)
         }
-        .glassButton()
-        .buttonBorderShape(.circle)
-        .controlSize(.large)
         .opacity(camera.hasTorch ? 1 : 0)
         .disabled(!camera.hasTorch)
         .accessibilityHidden(!camera.hasTorch)
@@ -156,6 +180,34 @@ struct ScannerCameraScreen: View {
     .padding(.horizontal, Space.xl2)
     .padding(.top, Space.xl)
     .padding(.bottom, Space.md)
+    .background { panelFade }
+  }
+
+  /// `bg_camera_panel`: black from 60% at the bottom edge to clear at the top of the
+  /// controls, down to the bottom of the screen, so the white icons read on bright leaves.
+  private var panelFade: some View {
+    LinearGradient(
+      colors: [Color.black.opacity(0), Color.black.opacity(0.6)], startPoint: .top,
+      endPoint: .bottom
+    )
+    .ignoresSafeArea(edges: .bottom)
+    .allowsHitTesting(false)
+    .accessibilityHidden(true)
+  }
+
+  /// A round control over the camera (`bg_camera_pill`): a white icon on glass darkened with
+  /// `camera_control_scrim`, kept dark in light mode and before iOS 26 as well.
+  private func scrimButton<Label: View>(
+    size: CGFloat, action: @escaping () -> Void, @ViewBuilder label: () -> Label
+  ) -> some View {
+    let icon = label()
+    return Button(action: action) {
+      icon.foregroundStyle(Color.white)
+        .frame(width: size, height: size)
+        .contentShape(Circle())
+    }
+    .glassCapsule(tint: tone("camera_control_scrim"), interactive: true)
+    .environment(\.colorScheme, .dark)
   }
 
   /// The 72pt shutter in `primary` with Android's ring icon: on a tap the ring turns a
@@ -212,11 +264,13 @@ struct ScannerCameraScreen: View {
     camera.setTorch(!camera.torchOn)
   }
 
-  /// True, with the toast Android shows, when this photo has nowhere to go offline.
+  /// True, with the toast Android shows, when this photo has nowhere to go offline:
+  /// identification and a plant's scan always need the server, the scan tab needs Aqua.
   private func refusedOffline() -> Bool {
     let online = network.online
-    if online || (!identify && s.aqua.installed) { return false }
-    toast = identify ? s.r("offline_action_unavailable") : s.r("offline_scan_needs_model")
+    let serverOnly = identify || plant != nil
+    if online || (!serverOnly && s.aqua.installed) { return false }
+    toast = serverOnly ? s.r("offline_action_unavailable") : s.r("offline_scan_needs_model")
     return true
   }
 

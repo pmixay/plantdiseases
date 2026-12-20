@@ -4,11 +4,14 @@ import SwiftUI
 /// activity_room_detail.xml): the room's name with its plant count in the bar, "Add plant"
 /// beside it and Rename and Delete in the menu (not for the unassigned bucket), the plant
 /// cards (item_plant_card) with Edit and Delete on a long press, and the empty room's
-/// picture, text and "Add plant" button.
+/// picture, text and "Add to <room>" button ("Add plant" for the unassigned bucket). A plant
+/// added here opens on top of this room, or of the other room its form chose.
 struct RoomDetailView: View {
   @EnvironmentObject var s: Store
   @Environment(\.dismiss) private var dismiss
   let room: String?
+  /// A plant just added elsewhere whose page opens on top of this room (openCreatedPlant).
+  let opening: UUID?
   @State private var name: String?
   @State private var adding = false
   @State private var editing: Plant?
@@ -16,9 +19,15 @@ struct RoomDetailView: View {
   @State private var renaming = false
   @State private var deletingRoom: String?
   @State private var toast: String?
+  /// The plant the add sheet created, opened once the sheet is gone.
+  @State private var created: GardenOpening?
+  @State private var openedPlant: UUID?
+  @State private var openedRoom: GardenOpening?
+  @State private var openingShown = false
 
-  init(room: String?) {
+  init(room: String?, opening: UUID? = nil) {
     self.room = room
+    self.opening = opening
     _name = State(initialValue: room)
   }
 
@@ -60,8 +69,12 @@ struct RoomDetailView: View {
       }
     }
     .pageBackground()
-    .sheet(isPresented: $adding) {
-      NavigationStack { PlantEditor(plant: newPlant, sheet: true) }
+    .sheet(isPresented: $adding, onDismiss: openCreated) {
+      NavigationStack {
+        PlantEditor(plant: newPlant, sheet: true) { plant in
+          created = GardenOpening(plant, garden: s.garden)
+        }
+      }
     }
     .sheet(item: $editing) { plant in
       NavigationStack { PlantEditor(plant: plant, sheet: true) }
@@ -72,6 +85,15 @@ struct RoomDetailView: View {
     .modifier(RoomDeleteConfirm(room: $deletingRoom) { dismiss() })
     .modifier(PlantDeleteConfirm(plant: $deletingPlant) { toast = s.r("plant_deleted") })
     .snackbar($toast)
+    .navigationDestination(item: $openedPlant) { id in PlantDetail(plantID: id) }
+    .navigationDestination(item: $openedRoom) { next in
+      RoomDetailView(room: next.room, opening: next.plantID)
+    }
+    .onAppear {
+      guard let opening, !openingShown else { return }
+      openingShown = true
+      openedPlant = opening
+    }
     .onChange(of: s.garden.roomNames) { _, names in
       // Renamed or deleted from another screen: follow the new name, or leave.
       guard let current = name else { return }
@@ -102,6 +124,18 @@ struct RoomDetailView: View {
     return plant
   }
 
+  /// openCreatedPlant: the new plant on top of this room when the form kept it here, else
+  /// on top of the room it chose, without opening this room twice.
+  private func openCreated() {
+    guard let next = created else { return }
+    created = nil
+    if next.isIn(name) {
+      openedPlant = next.plantID
+    } else {
+      openedRoom = next
+    }
+  }
+
   func card(_ plant: Plant) -> some View {
     NavigationLink {
       PlantDetail(plantID: plant.id)
@@ -116,7 +150,8 @@ struct RoomDetailView: View {
     }
   }
 
-  /// room_detail_empty_state: the faint room icon, the hint and "Add plant".
+  /// room_detail_empty_state: the faint room icon, the hint and "Add to <room>", or "Add
+  /// plant" for the unassigned bucket.
   var empty: some View {
     VStack(spacing: 0) {
       Icon("ic_room", size: 96).foregroundStyle(mutedInk.opacity(0.4))
@@ -125,9 +160,10 @@ struct RoomDetailView: View {
       Button {
         adding = true
       } label: {
-        ButtonLabel(s.r("add_plant"), icon: "ic_add")
+        ButtonLabel(name.map { s.r("room_add_plant_here", $0) } ?? s.r("add_plant"), icon: "ic_add")
       }
       .appButton(.filled)
+      .accessibilityIdentifier("roomEmptyAddPlant")
       .padding(.top, Space.lg)
     }
     .padding(.horizontal, Space.xl2)

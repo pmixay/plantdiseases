@@ -13,71 +13,82 @@ extension PlanCatalog {
   static var offered: Bool { bundled?.plansOffered == true }
 }
 
-/// The plans screen (Android `ProActivity` and `activity_pro.xml`): the hero with the plan
-/// status, the monthly or yearly switch, the Free, Plus and Pro cards side by side (a card
-/// the plan already includes is left out), the payment note and the refresh button.
-/// Payments are not open (Android `ProUi.PAYMENTS_OPEN = false`): a purchase tap says so,
-/// or asks a guest to sign in first.
+/// The plans screen (Android `ProActivity`, `PlanComparison.kt` and `activity_pro.xml`): the
+/// plan status under the bar, the comparison table with its plan header fixed above the
+/// scrolling rows, a guest's note and free sign-in, the refresh button for a member, the
+/// price note, then the plan choice below the comparison: the monthly or yearly switch and
+/// Plus or Pro with its price (a plan the account already includes is left out). Payments
+/// are not open on iPhone, as on Android while `ProUi.PAYMENTS_OPEN` is false: there is no
+/// subscribe button, only the note that plans cannot be bought yet. Reached only while
+/// plans are on screen (`PlanCatalog.offered`).
 struct PlansView: View {
   @EnvironmentObject var s: Store
   @EnvironmentObject var session: Session
   @State private var yearly = true
+  /// Android `chosenTier`: Plus unless the account already has it.
+  @State private var chosen = PlanTier.plus
   @State private var refreshing = false
   @State private var notice: String?
 
   init() {}
 
+  private let catalog = PlanCatalog.bundled
+
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 0) {
-        hero
-        Text(s.r("pro_choose_plan")).appFont(.headline).foregroundStyle(ink)
-          .padding(.top, Space.lg)
-        SegmentedChoice(
-          options: [false, true], selection: $yearly,
-          label: { (year: Bool) -> String in year ? s.r("pro_yearly") : s.r("pro_monthly") },
-          look: .pill
-        )
-        .padding(.top, Space.md)
-        .accessibilityIdentifier("plansPeriod")
-        Text(yearly ? s.r("pro_yearly_hint") : s.r("plan_monthly_hint"))
-          .appFont(.caption).foregroundStyle(ink)
-          .padding(.top, Space.sm)
-        if let catalog = PlanCatalog.bundled {
-          PlansPager(catalog: catalog, yearly: yearly, purchase: purchase)
-            .padding(.top, Space.md)
-        }
-        billing
-          .padding(.top, Space.lg)
+    VStack(alignment: .leading, spacing: 0) {
+      Text(status).appFont(.body).foregroundStyle(ink)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Space.gutter).padding(.bottom, Space.sm)
+        .accessibilityIdentifier("plansStatus")
+      if catalog != nil {
+        PlanComparisonHeader().padding(.horizontal, Space.gutter)
       }
-      .padding(.horizontal, Space.gutter).padding(.top, Space.sm).padding(.bottom, Space.xl3)
+      ScrollView {
+        VStack(alignment: .leading, spacing: 0) {
+          if let catalog {
+            PlanComparisonRows(catalog: catalog)
+              .accessibilityElement(children: .contain)
+              .accessibilityIdentifier("plansComparison")
+          }
+          if !session.signedIn {
+            Text(s.r("plan_free_guest_note")).appFont(.caption).foregroundStyle(ink)
+              .padding(.top, Space.md)
+            Button(s.r("plan_free_sign_in")) {
+              Task { _ = await session.requireAccount(.plans) }
+            }
+            .appButton(.filled, fullWidth: true)
+            .padding(.top, Space.md)
+            .accessibilityIdentifier("plansSignIn")
+          }
+          if refreshing {
+            ProgressView().tint(tone("primary"))
+              .frame(maxWidth: .infinity)
+              .padding(.top, Space.lg)
+          }
+          if session.signedIn {
+            Button(s.r("pro_refresh"), action: refresh)
+              .appButton(.text, fullWidth: true)
+              .disabled(refreshing)
+              .padding(.top, Space.sm)
+              .accessibilityIdentifier("plansRefresh")
+          }
+          Text(s.r("pro_renewal_disclosure")).appFont(.caption).foregroundStyle(ink)
+            .multilineTextAlignment(.center).lineSpacing(2)
+            .frame(maxWidth: .infinity)
+            .padding(.top, Space.md)
+          if let catalog, !options.isEmpty {
+            controls(catalog).padding(.top, Space.lg)
+          }
+        }
+        .padding(.horizontal, Space.gutter).padding(.bottom, Space.xl3)
+      }
     }
-    .pageBackground()
-    .pageTitle(s.r("pro_title"))
+    .pageTitle(s.r("compare_title"))
     .snackbar($notice)
     .task { await session.loadEntitlements() }
   }
 
-  private var hero: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      IconBadge(icon: "ic_moon", size: 56, tint: tone("primary"))
-      Text(s.r("pro_eyebrow")).appFont(.caption).tracking(1).foregroundStyle(ink)
-        .padding(.top, Space.md)
-      Text(s.r("pro_hero_title")).appFont(size: 28, weight: .black).foregroundStyle(ink)
-        .padding(.top, Space.sm)
-      Text(s.r("pro_hero_body")).appFont(.body).foregroundStyle(ink)
-        .padding(.top, Space.sm)
-      Text(status).appFont(size: TextSize.bodySmall, weight: .medium).foregroundStyle(ink)
-        .padding(.horizontal, Space.md).padding(.vertical, Space.sm)
-        .background(tone("glass_dark_scrim_strong"), in: Capsule())
-        .overlay(Capsule().strokeBorder(tone("glass_stroke_strong"), lineWidth: Stroke.hairline))
-        .padding(.top, Space.lg)
-        .accessibilityIdentifier("plansStatus")
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-  }
-
-  /// `ProActivity.renderStatus`: the paid plan with its end date, or what is known.
+  /// `ProActivity.renderEntitlement`: the paid plan with its end date, or what is known.
   private var status: String {
     let until = session.entitlements?.valid_until.flatMap(AccountDate.parse)
       .map { $0.formatted(date: .abbreviated, time: .omitted) }
@@ -95,29 +106,71 @@ struct PlansView: View {
     }
   }
 
-  /// The billing message and, for a member, the refresh button.
-  private var billing: some View {
-    VStack(alignment: .leading, spacing: Space.md) {
-      Text(s.r("plan_payments_soon")).appFont(.body).foregroundStyle(ink)
-      if session.signedIn {
-        Button(action: refresh) {
-          Text(s.r("pro_refresh"))
-        }
-        .appButton(.outlined, fullWidth: true)
-        .disabled(refreshing)
-        .accessibilityIdentifier("plansRefresh")
-      }
-      Text(s.r("pro_renewal_disclosure")).appFont(.caption).foregroundStyle(ink)
-    }
+  // MARK: choosing a plan
+
+  /// The paid plans the account does not already include (`shouldShowPlanCard`).
+  private var options: [PlanTier] {
+    let current = PlanTier(rawValue: session.tier.rawValue) ?? .free
+    return [PlanTier.plus, .pro].filter { $0 > current }
   }
 
-  private func purchase() {
-    guard session.signedIn else {
-      notice = s.r("pro_sign_in_required")
-      Task { _ = await session.requireAccount(.plans) }
-      return
+  /// `ProActivity.selectTier`: Pro once Plus is left out; no change while refreshing.
+  private var choice: Binding<PlanTier> {
+    Binding(
+      get: { options.contains(chosen) ? chosen : (options.first ?? .pro) },
+      set: { tier in
+        guard !refreshing else { return }
+        withAnimation(.easeOut(duration: 0.18)) { chosen = tier }
+      })
+  }
+
+  /// `plan_controls`: the period switch and its hint, Plus or Pro with the price for that
+  /// period (`compare_choice`), and the note that payments are not open (`sales_closed`).
+  private func controls(_ catalog: PlanCatalog) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      SegmentedChoice(
+        options: [false, true], selection: $yearly,
+        label: { (year: Bool) -> String in year ? s.r("pro_yearly") : s.r("pro_monthly") },
+        look: .pill
+      )
+      .padding(.top, Space.xs)
+      .accessibilityIdentifier("plansPeriod")
+      Text(yearly ? s.r("pro_yearly_hint") : s.r("plan_monthly_hint"))
+        .appFont(.caption).foregroundStyle(ink)
+        .padding(.top, Space.xs)
+      SegmentedChoice(
+        options: options, selection: choice,
+        label: { (tier: PlanTier) -> String in
+          s.r("compare_choice", title(tier), price(tier, catalog) ?? "")
+        },
+        look: .pill
+      )
+      .padding(.top, 6)
+      .accessibilityIdentifier("plansChoice")
+      Text(s.r("plan_payments_soon")).appFont(.caption).foregroundStyle(ink)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 6)
+        .accessibilityIdentifier("plansSalesClosed")
     }
-    notice = s.r("plan_payments_soon")
+    .padding(.vertical, Space.sm)
+  }
+
+  private func title(_ tier: PlanTier) -> String {
+    tier == .pro ? s.r("plan_pro_title") : s.r("plan_plus_title")
+  }
+
+  /// `SubscriptionCatalog.price`: `NumberFormat.getCurrencyInstance(locale)` with 0 to 2
+  /// fraction digits, for the period on screen.
+  private func price(_ tier: PlanTier, _ catalog: PlanCatalog) -> String? {
+    guard let amount = catalog.price(tier, yearly: yearly) else { return nil }
+    let format = NumberFormatter()
+    format.numberStyle = .currency
+    format.currencyCode = catalog.currency
+    format.locale = Locale(identifier: s.locale)
+    format.minimumFractionDigits = 0
+    format.maximumFractionDigits = 2
+    return format.string(from: amount as NSDecimalNumber)
   }
 
   private func refresh() {
@@ -130,150 +183,162 @@ struct PlansView: View {
   }
 }
 
-/// The plan cards, 82% of the width each, snapping as they scroll.
-private struct PlansPager: View {
-  @EnvironmentObject var s: Store
-  @EnvironmentObject var session: Session
-  let catalog: PlanCatalog
-  let yearly: Bool
-  let purchase: () -> Void
+// MARK: the comparison table
 
-  var body: some View {
-    ScrollView(.horizontal, showsIndicators: false) {
-      LazyHStack(alignment: .top, spacing: Space.md) {
-        ForEach(tiers, id: \.self) { tier in
-          PlanCard(catalog: catalog, tier: tier, yearly: yearly, purchase: purchase)
-            .containerRelativeFrame(.horizontal) { width, _ in width * 0.82 }
-        }
-      }
-      .scrollTargetLayout()
-    }
-    .scrollTargetBehavior(.viewAligned)
-    .scrollClipDisabled()
+/// One cell of `PlanComparison.kt`: a limit or a word, `INCLUDED` (a check) or `NONE`.
+private enum PlanComparisonValue: Hashable {
+  case text(String)
+  case included
+  case notIncluded
+}
+
+/// Android's comparison row: a horizontal `LinearLayout` with weights 43 for the feature
+/// and 19 for each plan, every cell as tall as the tallest, so the header and the rows keep
+/// the same columns and the Pro column's tint runs the full height.
+private struct PlanComparisonRowLayout: Layout {
+  private let weights: [CGFloat] = [43, 19, 19, 19]
+
+  private func share(_ index: Int, of width: CGFloat) -> CGFloat {
+    width * (index < weights.count ? weights[index] : 0) / weights.reduce(0, +)
   }
 
-  /// A card is shown while the member's plan does not already include it.
-  private var tiers: [PlanTier] {
-    let current = PlanTier(rawValue: session.tier.rawValue) ?? .free
-    return PlanTier.allCases.filter { $0 >= current }
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let width = proposal.width ?? 320
+    var height: CGFloat = 0
+    for index in subviews.indices {
+      let size = subviews[index].sizeThatFits(ProposedViewSize(width: share(index, of: width), height: nil))
+      height = max(height, size.height)
+    }
+    return CGSize(width: width, height: height)
+  }
+
+  func placeSubviews(
+    in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+  ) {
+    var x = bounds.minX
+    for index in subviews.indices {
+      let width = share(index, of: bounds.width)
+      subviews[index].place(
+        at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading,
+        proposal: ProposedViewSize(width: width, height: bounds.height))
+      x += width
+    }
   }
 }
 
-/// One plan: its icon, name and tagline, the benefits, then the price and the button
-/// (paid plans), or the guest note and the free sign-in (Free).
-private struct PlanCard: View {
+/// The column titles with the plan icons above them, fixed above the scrolling rows
+/// (`comparison_header`), and the rule under them.
+private struct PlanComparisonHeader: View {
   @EnvironmentObject var s: Store
-  @EnvironmentObject var session: Session
-  let catalog: PlanCatalog
-  let tier: PlanTier
-  let yearly: Bool
-  let purchase: () -> Void
 
   var body: some View {
-    VStack(alignment: .leading, spacing: Space.sm) {
-      HStack(spacing: Space.md) {
-        Icon(icon, size: 52)
-        VStack(alignment: .leading, spacing: Space.xxs) {
-          Text(title).appFont(.headline).foregroundStyle(ink)
-          Text(tagline).appFont(.bodySmall).foregroundStyle(ink)
+    VStack(spacing: 0) {
+      PlanComparisonRowLayout {
+        Text(s.r("compare_feature")).appFont(size: TextSize.body, weight: .bold).foregroundStyle(ink)
+          .padding(.vertical, Space.sm).padding(.trailing, Space.sm)
+          .frame(maxWidth: .infinity, minHeight: 48, maxHeight: .infinity, alignment: .leading)
+          .accessibilityAddTraits(.isHeader)
+        column(s.r("compare_free"), Icon("ic_plan_free", size: 24, tinted: true))
+        column(s.r("plan_plus_title"), Icon("ic_plan_plus", size: 24, tinted: true))
+        column(s.r("plan_pro_title"), Icon("ic_plan_pro", size: 24, tinted: true))
+          .background(tone("surface_variant"))
+      }
+      Hairline()
+    }
+  }
+
+  private func column(_ title: String, _ icon: Icon) -> some View {
+    VStack(spacing: Space.xs) {
+      icon.foregroundStyle(tone("primary_dark"))
+      Text(title).appFont(size: TextSize.body, weight: .bold).foregroundStyle(ink)
+        .multilineTextAlignment(.center)
+    }
+    .padding(.vertical, Space.sm)
+    .frame(maxWidth: .infinity, minHeight: 48, maxHeight: .infinity)
+    .accessibilityElement(children: .combine)
+    .accessibilityAddTraits(.isHeader)
+  }
+}
+
+/// The feature rows (`comparison_rows`). The daily limits come from the catalogue (the
+/// account service's quota policy), never from Swift; VoiceOver reads a feature with all
+/// three plans at once, as Android's row description does.
+private struct PlanComparisonRows: View {
+  @EnvironmentObject var s: Store
+  let catalog: PlanCatalog
+
+  private struct Row: Identifiable {
+    let feature: String
+    let values: [PlanComparisonValue]
+    var id: String { feature }
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      ForEach(rows) { row in
+        PlanComparisonRowLayout {
+          Text(row.feature).appFont(.body).foregroundStyle(ink)
+            .padding(.vertical, Space.sm).padding(.trailing, Space.sm)
+            .frame(maxWidth: .infinity, minHeight: 48, maxHeight: .infinity, alignment: .leading)
+          ForEach(Array(row.values.enumerated()), id: \.offset) { index, value in
+            cell(value)
+              .padding(.vertical, Space.sm)
+              .frame(maxWidth: .infinity, minHeight: 48, maxHeight: .infinity)
+              .background(index == row.values.count - 1 ? tone("surface_variant") : Color.clear)
+          }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(spoken(row)))
+        Hairline()
       }
-      .padding(.bottom, Space.xs)
-      ForEach(benefits, id: \.self) { benefit in
-        HStack(alignment: .top, spacing: Space.sm) {
-          Icon("ic_check", size: 20, tinted: true).foregroundStyle(tone("primary"))
-          Text(benefit).appFont(.bodySmall).foregroundStyle(ink)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
+    }
+  }
+
+  @ViewBuilder private func cell(_ value: PlanComparisonValue) -> some View {
+    switch value {
+    case .text(let text):
+      Text(text).appFont(size: TextSize.body, weight: .bold).foregroundStyle(ink)
+        .multilineTextAlignment(.center)
+    case .included:
+      Icon("ic_check", size: 20, tinted: true).foregroundStyle(tone("primary_dark"))
+    case .notIncluded:
+      // Android draws a long dash; UI text has none, so the plain hyphen stands in.
+      Text("-").appFont(size: TextSize.body, weight: .bold).foregroundStyle(ink)
+    }
+  }
+
+  /// `PlanComparison.feature`, in Android's order.
+  private var rows: [Row] {
+    func limits(_ feature: String) -> [PlanComparisonValue] {
+      [PlanTier.free, .plus, .pro].map { tier in
+        catalog.limit(tier, feature).map { PlanComparisonValue.text(String($0)) } ?? .notIncluded
       }
-      Spacer(minLength: Space.md)
-      footer
     }
-    .frame(maxHeight: .infinity, alignment: .top)
-    .surfaceCard(strong: tier != .free)
-    .accessibilityIdentifier("plan_\(tier.rawValue)")
+    return [
+      Row(feature: s.r("compare_scans"), values: limits("gamma_analysis")),
+      Row(feature: s.r("compare_doctor"), values: limits("ai_doctor")),
+      Row(feature: s.r("compare_identify"), values: limits("plant_identification")),
+      Row(feature: s.r("compare_frontier"), values: limits("frontier_analysis")),
+      Row(feature: s.r("compare_lunar"), values: [.notIncluded, .included, .included]),
+      Row(
+        feature: s.r("compare_priority"),
+        values: [.notIncluded, .text(s.r("compare_high")), .text(s.r("compare_top"))]),
+      Row(feature: s.r("compare_better"), values: [.notIncluded, .included, .included]),
+      Row(feature: s.r("compare_steps"), values: [.notIncluded, .notIncluded, .included]),
+      Row(feature: s.r("plan_benefit_future"), values: [.notIncluded, .included, .included]),
+    ]
   }
 
-  @ViewBuilder private var footer: some View {
-    if tier == .free {
-      if session.signedIn {
-        Text(s.r("plan_current")).appFont(size: TextSize.body, weight: .bold).foregroundStyle(ink)
-      } else {
-        Text(s.r("plan_free_guest_note")).appFont(.caption).foregroundStyle(ink)
-        Button(s.r("plan_free_sign_in")) {
-          Task { _ = await session.requireAccount(.plans) }
-        }
-        .appButton(.filled, fullWidth: true)
-        .accessibilityIdentifier("plansSignIn")
+  /// "Cloud scans / day, Free 15, Plus 30, Pro 60".
+  private func spoken(_ row: Row) -> String {
+    let titles = [s.r("compare_free"), s.r("plan_plus_title"), s.r("plan_pro_title")]
+    let plans = zip(titles, row.values).map { title, value -> String in
+      switch value {
+      case .text(let text): return title + " " + text
+      case .included: return title + " " + s.r("compare_included")
+      case .notIncluded: return title + " " + s.r("compare_none")
       }
-    } else {
-      if let price = price {
-        Text(price).appFont(size: TextSize.headline, weight: .bold).foregroundStyle(ink)
-      }
-      Button(button, action: purchase)
-        .appButton(.filled, fullWidth: true)
     }
-  }
-
-  private var icon: String {
-    switch tier {
-    case .free: return "ic_plan_free"
-    case .plus: return "ic_plan_plus"
-    case .pro: return "ic_plan_pro"
-    }
-  }
-
-  private var title: String {
-    switch tier {
-    case .free: return s.r("plan_free_title")
-    case .plus: return s.r("plan_plus_title")
-    case .pro: return s.r("plan_pro_title")
-    }
-  }
-
-  private var tagline: String {
-    switch tier {
-    case .free: return s.r("plan_free_tagline")
-    case .plus: return s.r("plan_plus_tagline")
-    case .pro: return s.r("plan_pro_tagline")
-    }
-  }
-
-  private var benefits: [String] {
-    switch tier {
-    case .free:
-      return [
-        s.r("plan_free_benefit_aqua"), s.r("plan_free_benefit_scans"), s.r("plan_free_benefit_doctor"),
-        s.r("plan_free_benefit_identify"), s.r("plan_free_benefit_frontier"),
-      ]
-    case .plus:
-      return [
-        s.r("plan_plus_benefit_lunar"), s.r("plan_plus_benefit_scans"), s.r("plan_plus_benefit_doctor"),
-        s.r("plan_plus_benefit_doctor_quality"), s.r("plan_plus_benefit_identify"),
-        s.r("plan_plus_benefit_frontier"), s.r("plan_plus_benefit_priority"), s.r("plan_benefit_future"),
-      ]
-    case .pro:
-      return [
-        s.r("plan_pro_benefit_everything"), s.r("plan_pro_benefit_scans"), s.r("plan_pro_benefit_doctor"),
-        s.r("plan_pro_benefit_doctor_quality"), s.r("plan_pro_benefit_identify"),
-        s.r("plan_pro_benefit_frontier"), s.r("plan_pro_benefit_priority"), s.r("plan_benefit_future"),
-      ]
-    }
-  }
-
-  private var button: String {
-    tier == .pro && session.tier == .plus ? s.r("plan_upgrade_to_pro") : s.r("pro_subscribe")
-  }
-
-  /// `NumberFormat.getCurrencyInstance(locale)` with 0 to 2 fraction digits.
-  private var price: String? {
-    guard let amount = catalog.price(tier, yearly: yearly) else { return nil }
-    let format = NumberFormatter()
-    format.numberStyle = .currency
-    format.currencyCode = catalog.currency
-    format.locale = Locale(identifier: s.locale)
-    format.minimumFractionDigits = 0
-    format.maximumFractionDigits = 2
-    return format.string(from: amount as NSDecimalNumber)
+    return ([row.feature] + plans).joined(separator: ", ")
   }
 }

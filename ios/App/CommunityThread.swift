@@ -107,8 +107,9 @@ final class ForumThreadModel: ObservableObject {
 }
 
 /// The answer being written in the bar under a thread (`PostDetailActivity`'s composer):
-/// text, steps, a diagnosis, up to three photos and the answer it replies to. The draft
-/// is kept per post in `ForumDrafts`, so leaving the thread loses nothing.
+/// text, a diagnosis, up to three photos and the answer it replies to. Answers no longer
+/// take steps (Android sends none); older answers still show theirs. The draft is kept per
+/// post in `ForumDrafts`, so leaving the thread loses nothing.
 @MainActor
 final class ForumAnswerBarModel: ObservableObject {
   let postID: String
@@ -117,15 +118,12 @@ final class ForumAnswerBarModel: ObservableObject {
   }
   /// The name shown in "Replying to ..." while `draft.parentID` is set.
   @Published var replyName: String?
-  @Published var showSteps: Bool
   @Published private(set) var uploading = 0
   @Published private(set) var sending = false
 
   init(postID: String) {
     self.postID = postID
-    let start = ForumDrafts.shared.answers[postID] ?? AnswerDraft()
-    draft = start
-    showSteps = !start.steps.isEmpty
+    draft = ForumDrafts.shared.answers[postID] ?? AnswerDraft()
   }
 
   var busy: Bool { sending || uploading > 0 }
@@ -173,7 +171,6 @@ final class ForumAnswerBarModel: ObservableObject {
       for id in draft.mediaIDs { ForumDrafts.shared.previews[id] = nil }
       draft = AnswerDraft()
       replyName = nil
-      showSteps = false
       return nil
     } catch {
       return ForumRefusal(error)
@@ -879,9 +876,10 @@ struct ForumAnswerRow: View {
 
 // MARK: the answer bar
 
-/// The composer under a thread: who the answer replies to, the steps field, the photos,
-/// the diagnosis, then the row of tools, the field and the send button. A guest sees the
-/// field locked; a tap on it asks them to sign in.
+/// The composer under a thread: who the answer replies to, the photos, the diagnosis, then
+/// the row of tools (photo and diagnosis), the field and the send button. A guest sees the
+/// tools, the field and the send button locked in `guest_locked`; a tap on any of them asks
+/// them to sign in (`PostDetailActivity.applyGuestState`).
 struct ForumAnswerBar: View {
   @EnvironmentObject var s: Store
   @ObservedObject var model: ForumAnswerBarModel
@@ -909,18 +907,6 @@ struct ForumAnswerBar: View {
           .buttonStyle(.plain)
           .accessibilityLabel(Text(s.r("forum_cancel_reply")))
         }
-      }
-      if model.showSteps && !guest {
-        TextField(
-          "", text: $model.draft.steps,
-          prompt: Text(s.r("forum_steps_hint")).foregroundStyle(ink), axis: .vertical
-        )
-        .lineLimit(2...6)
-        .appFont(.body).foregroundStyle(ink)
-        .padding(.horizontal, Space.lg).padding(.vertical, 10)
-        .background(
-          tone("surface_container"),
-          in: RoundedRectangle(cornerRadius: Radius.small, style: .continuous))
       }
       if !model.draft.mediaIDs.isEmpty || model.uploading > 0 {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -958,8 +944,16 @@ struct ForumAnswerBar: View {
 
   private var row: some View {
     HStack(spacing: Space.xs) {
-      if !guest {
-        let add = s.r("forum_add_photo")
+      if guest {
+        Button(action: signIn) { tool("ic_image") }
+          .buttonStyle(.plain)
+          .accessibilityLabel(Text(s.r("forum_add_photo")))
+          .accessibilityIdentifier("forumAnswerPhoto")
+        Button(action: signIn) { tool("ic_first_aid") }
+          .buttonStyle(.plain)
+          .accessibilityLabel(Text(s.r("forum_add_diagnosis")))
+          .accessibilityIdentifier("forumAnswerDiagnosis")
+      } else {
         PhotosPicker(
           selection: $picked,
           maxSelectionCount: max(1, ForumLimits.answerPhotos - model.draft.mediaIDs.count),
@@ -968,17 +962,12 @@ struct ForumAnswerBar: View {
           tool("ic_image")
         }
         .disabled(model.draft.mediaIDs.count >= ForumLimits.answerPhotos)
-        .accessibilityLabel(Text(add))
-        Button {
-          model.showSteps.toggle()
-        } label: {
-          tool("ic_steps")
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(s.r("forum_add_steps")))
+        .accessibilityLabel(Text(s.r("forum_add_photo")))
+        .accessibilityIdentifier("forumAnswerPhoto")
         Button(action: diagnose) { tool("ic_first_aid") }
           .buttonStyle(.plain)
           .accessibilityLabel(Text(s.r("forum_add_diagnosis")))
+          .accessibilityIdentifier("forumAnswerDiagnosis")
       }
       field
       Button(action: guest ? signIn : send) {
@@ -1032,8 +1021,9 @@ struct ForumAnswerBar: View {
     }
   }
 
+  /// A tool of the bar: the muted icon ink for a member, `guest_locked` for a guest.
   private func tool(_ icon: String) -> some View {
-    Icon(icon, size: 22).foregroundStyle(tone("on_surface_secondary"))
+    Icon(icon, size: 22).foregroundStyle(guest ? tone("guest_locked") : tone("on_surface_secondary"))
       .frame(width: 36, height: 44)
       .contentShape(Rectangle())
   }

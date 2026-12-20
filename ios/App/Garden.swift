@@ -1,9 +1,10 @@
 import SwiftUI
 
 /// The Garden tab (GardenFragment, fragment_garden.xml): the plain header with the search
-/// action and the summary, the care calendar and "Add room" pair, the "Do today" card, the
-/// search field when it is open, the room cards with the unassigned bucket last, the empty
-/// state of a garden with nothing in it, and the "Add plant" button floating above.
+/// action, the care calendar and "Add room" pair, the "Do today" card while something is
+/// open today, the search field when it is open, the room cards with the unassigned bucket
+/// last, the empty state of a garden with nothing in it, and the "Add plant" button floating
+/// above. A plant added here opens in the room its form chose.
 struct GardenView: View {
   @EnvironmentObject var s: Store
   @State private var searching = false
@@ -12,6 +13,9 @@ struct GardenView: View {
   @State private var addingRoom = false
   @State private var renaming: String?
   @State private var deleting: String?
+  /// The plant the add sheet created, opened once the sheet is gone.
+  @State private var created: GardenOpening?
+  @State private var opened: GardenOpening?
 
   /// Rooms or plants: the empty state shows only for a garden with neither.
   var hasContent: Bool { !s.garden.plants.isEmpty || !s.garden.roomNames.isEmpty }
@@ -19,10 +23,12 @@ struct GardenView: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
-        PageHeader(s.r("garden_title"), subtitle: hasContent ? summary : nil) {
+        PageHeader(s.r("garden_title")) {
           HeaderIconButton(icon: "ic_search", label: s.r("garden_search_hint")) {
-            searching.toggle()
-            if !searching { query = "" }
+            withAnimation(.easeInOut(duration: 0.1)) {
+              searching.toggle()
+              if !searching { query = "" }
+            }
           }
           .accessibilityIdentifier("gardenSearchToggle")
         }
@@ -30,9 +36,7 @@ struct GardenView: View {
           if hasContent {
             actions.padding(.top, Space.lg)
           }
-          if !s.garden.plants.isEmpty {
-            GardenDoTodayCard().padding(.top, Space.lg)
-          }
+          doToday
           if searching {
             SearchField(text: $query, prompt: s.r("garden_search_hint"), identifier: "gardenSearch")
               .padding(.top, Space.md)
@@ -56,12 +60,26 @@ struct GardenView: View {
         .padding(.trailing, Space.lg).padding(.bottom, Space.xl)
       }
     }
-    .sheet(isPresented: $adding) {
-      NavigationStack { PlantEditor(plant: Plant(name: ""), sheet: true) }
+    .sheet(isPresented: $adding, onDismiss: openCreated) {
+      NavigationStack {
+        PlantEditor(plant: Plant(name: ""), sheet: true) { plant in
+          created = GardenOpening(plant, garden: s.garden)
+        }
+      }
     }
     .sheet(isPresented: $addingRoom) { RoomNameSheet(existing: nil) }
     .sheet(item: renamingItem) { item in RoomNameSheet(existing: item.name) }
     .modifier(RoomDeleteConfirm(room: $deleting))
+    .navigationDestination(item: $opened) { next in
+      RoomDetailView(room: next.room, opening: next.plantID)
+    }
+  }
+
+  /// openCreatedPlant: the new plant's room, with the plant's page on top.
+  private func openCreated() {
+    guard let next = created else { return }
+    created = nil
+    opened = next
   }
 
   var renamingItem: Binding<GardenRoomName?> {
@@ -70,14 +88,13 @@ struct GardenView: View {
       set: { renaming = $0?.name })
   }
 
-  /// "2 rooms, 3 plants watched with 5 scans".
-  var summary: String {
-    let rooms = s.garden.roomNames.count
-    let plants = s.garden.plants.count
-    let scans = s.garden.scans.filter { $0.plantID != nil }.count
-    return s.r(
-      "garden_subtitle_combined", s.rq("room_count", rooms),
-      s.rq("garden_summary", plants, plants, s.rq("scan_count", scans)))
+  /// The "Do today" card, only while today has open tasks.
+  @ViewBuilder var doToday: some View {
+    let now = Date()
+    let today = CareDay(s.garden, date: now, russian: s.russian)
+    if today.openCount > 0 {
+      GardenDoTodayCard(today: today, now: now).padding(.top, Space.lg)
+    }
   }
 
   /// The care calendar and "Add room", paired at a fixed place under the header.

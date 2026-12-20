@@ -11,6 +11,8 @@ struct HelperProfileView: View {
   @State private var profile: HelperProfile?
   @State private var failure: String?
   @State private var explaining: AchievementProgress?
+  /// A stat tile was tapped: the dialog says what each count counts.
+  @State private var explainingCounts = false
 
   var body: some View {
     ZStack {
@@ -101,10 +103,18 @@ struct HelperProfileView: View {
         .padding(.top, 6)
       HStack(spacing: Space.sm) {
         stat(s.r("forum_stat_accepted", profile.stats?.accepted_answers ?? 0))
+          .accessibilityIdentifier("helperStatAccepted")
         stat(s.r("forum_stat_saved", profile.stats?.plants_saved ?? 0))
+          .accessibilityIdentifier("helperStatSaved")
         stat(s.r("forum_stat_taught", profile.stats?.labels_taught ?? 0))
+          .accessibilityIdentifier("helperStatTaught")
       }
       .padding(.top, Space.lg)
+      .alert("", isPresented: $explainingCounts) {
+        Button(s.t("OK", "ОК"), role: .cancel) {}
+      } message: {
+        Text(s.r("helper_counts"))
+      }
     }
   }
 
@@ -119,19 +129,28 @@ struct HelperProfileView: View {
     return s.r("forum_two_parts", count, to)
   }
 
-  /// `Forum.StatTile`: "12\naccepted" with the number large and bold, on `bg_stat_pill`.
+  /// `Forum.StatTile`: "12\nAccepted answers" with the number large and bold, on
+  /// `bg_stat_pill`. A tap explains what the three counts count (`helper_counts`).
   private func stat(_ text: String) -> some View {
     let parts = text.split(separator: "\n", maxSplits: 1).map(String.init)
-    return VStack(spacing: 2) {
-      Text(parts.first ?? "").appFont(size: 20, weight: .bold).foregroundStyle(ink)
-      if parts.count > 1 {
-        Text(parts[1]).appFont(.caption).foregroundStyle(ink).multilineTextAlignment(.center)
+    let shape = RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+    return Button {
+      explainingCounts = true
+    } label: {
+      VStack(spacing: 2) {
+        Text(parts.first ?? "").appFont(size: 20, weight: .bold).foregroundStyle(ink)
+        if parts.count > 1 {
+          Text(parts[1]).appFont(.caption).foregroundStyle(ink).multilineTextAlignment(.center)
+        }
       }
+      .frame(maxWidth: .infinity)
+      .padding(.horizontal, Space.xs).padding(.vertical, 10)
+      .background(tone("surface_variant"), in: shape)
+      .contentShape(shape)
     }
-    .frame(maxWidth: .infinity)
-    .padding(.horizontal, Space.xs).padding(.vertical, 10)
-    .background(tone("surface_variant"), in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+    .buttonStyle(.plain)
     .accessibilityElement(children: .combine)
+    .accessibilityAddTraits(.isButton)
   }
 
   private func levelName(_ level: Int) -> String {

@@ -1,12 +1,19 @@
 import SwiftUI
 
 // Pieces the Garden tab, the room screen and the plant screen share: garden photos from
-// disk, Android's relative dates and health words, the room card (item_room_card), the plant
-// card (item_plant_card), the "Do today" card and the room dialogs (RoomDialogs.kt).
+// disk, Android's relative dates and health words, room icons, the room card
+// (item_room_card), the plant card (item_plant_card), the "Do today" card, the room dialogs
+// (RoomDialogs.kt) and the route that opens a new plant in its room.
 
 extension Store {
   /// A file of the garden folder (scan photos and cover photos live there).
   func gardenFile(_ name: String) -> URL { root.appendingPathComponent(name) }
+
+  /// RoomPresets.iconFor: a room's icon by its name (a preset's label or key), `ic_room`
+  /// for any other name and for the unassigned bucket (nil).
+  func roomIcon(_ name: String?) -> String {
+    RoomIcons.icon(forRoom: name) { r($0) }
+  }
 
   /// ImageUtils.formatRelativeDate: today, yesterday, "N days ago" up to a month, then the
   /// date and time.
@@ -101,7 +108,8 @@ struct GardenThumb: View {
 }
 
 /// item_room_card: the room on `surface_container`, its icon in a circle, the name, the plant
-/// count pill, then up to three photos and a "+N" tile, or the "no plants yet" hint.
+/// count pill, then up to three photos (or, when none of its plants has one, the newest
+/// plant's name) and a "+N" tile, or the "no plants yet" hint for an empty room.
 struct GardenRoomCard: View {
   @EnvironmentObject var s: Store
   let room: GardenRoomSummary
@@ -109,7 +117,7 @@ struct GardenRoomCard: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: Space.md) {
-        IconBadge(icon: "ic_room", size: 44, iconSize: 24)
+        IconBadge(icon: s.roomIcon(room.name), size: 44, iconSize: 24)
         Text(room.name ?? s.r("plant_room_unassigned"))
           .appFont(size: TextSize.title, weight: .medium).foregroundStyle(ink).lineLimit(1)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -120,7 +128,7 @@ struct GardenRoomCard: View {
         .padding(.horizontal, Space.sm).padding(.vertical, Space.xxs)
         .background(tone("surface_variant"), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .padding(.leading, 56).padding(.top, Space.xs)
-      if room.thumbnails.isEmpty {
+      if room.plantIDs.isEmpty {
         HStack(spacing: Space.xs) {
           Icon("ic_add", size: 16).foregroundStyle(mutedInk)
           Text(s.r("room_empty_plants")).appFont(.bodySmall).foregroundStyle(ink)
@@ -141,13 +149,25 @@ struct GardenRoomCard: View {
   private var thumbs: some View {
     HStack(spacing: Space.sm) {
       ForEach(room.thumbnails, id: \.self) { file in GardenThumb(file: file) }
-      let more = room.plantIDs.count - room.thumbnails.count
+      if room.thumbnails.isEmpty {
+        // No plant here has a photo: the newest one's name by the garden icon.
+        HStack(spacing: Space.sm) {
+          Icon("ic_garden", size: 24).foregroundStyle(tone("primary_dark"))
+          Text(firstPlantName).appFont(.body).foregroundStyle(ink).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+      }
+      let more = room.plantIDs.count - max(room.thumbnails.count, 1)
       if more > 0 {
         Text(s.r("room_plus_more", more)).appFont(.bodySmall).foregroundStyle(ink)
           .frame(width: 56, height: 56)
           .background(tone("icon_bg"), in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
       }
     }
+  }
+
+  private var firstPlantName: String {
+    room.plantIDs.first.flatMap { s.garden.plant($0)?.name } ?? ""
   }
 }
 
@@ -192,13 +212,14 @@ struct GardenRow: View {
 }
 
 /// The "Do today" card of the Garden tab: today's queue with its one-tap rows (the rows are
-/// the care calendar's own) under a title and the "3 tasks, 1 overdue" line.
+/// the care calendar's own) under a title and the "3 tasks, 1 overdue" line. The tab shows
+/// it only while something is open today.
 struct GardenDoTodayCard: View {
   @EnvironmentObject var s: Store
+  let today: CareDay
+  let now: Date
 
   var body: some View {
-    let now = Date()
-    let today = CareDay(s.garden, date: now, russian: s.russian)
     VStack(alignment: .leading, spacing: 0) {
       Text(s.r("garden_do_today_title")).appFont(size: TextSize.titleSmall, weight: .medium)
         .foregroundStyle(ink).accessibilityAddTraits(.isHeader)
@@ -301,5 +322,26 @@ struct RoomDeleteConfirm: ViewModifier {
     } message: {
       Text(s.r("room_delete_confirm"))
     }
+  }
+}
+
+/// A plant just added from the Garden tab or a room, opened in the room its form chose
+/// (openCreatedPlant): that room's screen with the plant's page on top, so going back from
+/// the plant lands in its room.
+struct GardenOpening: Hashable, Identifiable {
+  let plantID: UUID
+  /// The room as the garden spells it; nil for the unassigned bucket.
+  let room: String?
+  var id: UUID { plantID }
+
+  init(_ plant: Plant, garden: Garden) {
+    plantID = plant.id
+    let typed = plant.room.trimmingCharacters(in: .whitespacesAndNewlines)
+    room = typed.isEmpty ? nil : (garden.room(named: typed) ?? typed)
+  }
+
+  /// Whether this plant's room is the one on screen (nil: the unassigned bucket).
+  func isIn(_ shown: String?) -> Bool {
+    GardenRooms.key(room ?? "") == GardenRooms.key(shown ?? "")
   }
 }

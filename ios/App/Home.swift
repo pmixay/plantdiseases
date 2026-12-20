@@ -33,14 +33,15 @@ struct Home: View {
     .refreshable { await load() }
   }
 
-  /// `home_primary_actions`: the green scan card and the white identify card, equal height.
+  /// `home_primary_actions`: the dark green scan card and the light identify card, equal
+  /// height.
   private var primaryActions: some View {
     HStack(alignment: .top, spacing: Space.lg) {
       Button {
         s.tab = 2
       } label: {
         HomePrimaryCard(
-          icon: "ic_scan", title: s.r("home_scan_title"), text: s.r("home_scan_sub"),
+          icon: "ic_scan_leaf", title: s.r("home_scan_title"), text: s.r("home_scan_sub"),
           prominent: true)
       }
       .buttonStyle(.plain)
@@ -49,7 +50,7 @@ struct Home: View {
         SpeciesIdentifyView()
       } label: {
         HomePrimaryCard(
-          icon: "ic_plant_placeholder", title: s.r("home_identify_title"),
+          icon: "ic_identify_sprig", title: s.r("home_identify_title"),
           text: s.r("home_identify_sub"), prominent: false)
       }
       .buttonStyle(.plain)
@@ -171,8 +172,9 @@ struct HomeHeader: View {
   }
 }
 
-/// `card_scan` and `card_identify`: a 30pt icon, a 16 bold title and a caption, on
-/// `primary` (scan) or `surface` (identify), `radius_lg`.
+/// `card_scan` and `card_identify`: a 36pt icon, a 16 bold title and a caption over the
+/// 92pt `home_botanical` leaves in the top corner, on `primary_dark` (scan) or
+/// `surface_container` (identify), `radius_lg`, flat with no outline.
 struct HomePrimaryCard: View {
   let icon: String
   let title: String
@@ -181,29 +183,36 @@ struct HomePrimaryCard: View {
 
   var body: some View {
     let ink2 = prominent ? tone("on_primary") : ink
+    let shape = RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
     VStack(alignment: .leading, spacing: 0) {
-      Icon(icon, size: 30).foregroundStyle(prominent ? tone("on_primary") : tone("primary"))
+      Icon(icon, size: 36).foregroundStyle(prominent ? tone("on_primary") : tone("primary_dark"))
       Text(title).appFont(size: TextSize.titleSmall, weight: .bold).foregroundStyle(ink2)
         .padding(.top, Space.sm)
       Text(text).appFont(.caption).foregroundStyle(ink2)
     }
     .padding(Space.lg)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .background(
-      prominent ? tone("primary") : tone("surface"),
-      in: RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
-    )
-    .overlay(
-      RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
-        .strokeBorder(prominent ? Color.clear : tone("card_stroke"), lineWidth: Stroke.hairline)
-    )
-    .contentShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
+    .background(alignment: .topTrailing) {
+      Icon("home_botanical", size: 92).foregroundStyle(watermark)
+    }
+    .background(prominent ? tone("primary_dark") : tone("surface_container"), in: shape)
+    .clipShape(shape)
+    .contentShape(shape)
     .accessibilityElement(children: .combine)
+  }
+
+  /// The leaves' tint, fixed in both themes as on Android: white at 0x29 on the scan card,
+  /// #16A34A at 0x20 on the identify card.
+  private var watermark: Color {
+    prominent
+      ? Color.white.opacity(41.0 / 255)
+      : Color(red: 22.0 / 255, green: 163.0 / 255, blue: 74.0 / 255).opacity(32.0 / 255)
   }
 }
 
-/// `home_quick_tools`: four equal tiles (`HomeToolTile`): light meter, water calculator,
-/// symptom check, guide.
+/// `home_quick_tools`: four equal tiles (`HomeToolTile`) on the `bg_tool_strip` band
+/// (`surface_container_low`, 24 corners, 4pt inside): light meter, water calculator,
+/// symptom check, guide. Each tile shows the short name and reads the full one.
 struct HomeTools: View {
   @EnvironmentObject var s: Store
 
@@ -212,23 +221,26 @@ struct HomeTools: View {
       NavigationLink {
         LightMeterView()
       } label: {
-        tile(s.r("home_tool_light")) { Icon("ic_light", size: 26) }
+        tile("ic_light", short: "home_short_light", full: "home_tool_light")
       }
       .buttonStyle(.plain).accessibilityIdentifier("lightMeter")
       NavigationLink {
         WaterCalculatorView()
       } label: {
-        tile(s.r("home_tool_water")) { Icon("ic_watering", size: 26) }
+        tile("ic_watering", short: "home_short_water", full: "home_tool_water")
       }
       .buttonStyle(.plain).accessibilityIdentifier("waterCalculator")
       symptoms
       NavigationLink {
         Guide()
       } label: {
-        tile(s.r("home_tool_guide")) { Icon("ic_guide", size: 26) }
+        tile("ic_guide", short: "home_short_guide", full: "home_tool_guide")
       }
       .buttonStyle(.plain).accessibilityIdentifier("guide")
     }
+    .padding(.horizontal, 4)
+    .background(
+      tone("surface_container_low"), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
   }
 
   @ViewBuilder private var symptoms: some View {
@@ -236,21 +248,21 @@ struct HomeTools: View {
       NavigationLink {
         Symptoms(content: content)
       } label: {
-        tile(s.r("home_tool_symptom")) { Icon("ic_disease", size: 26) }
+        tile("ic_disease", short: "home_short_symptom", full: "home_tool_symptom")
       }
       .buttonStyle(.plain).accessibilityIdentifier("symptoms")
     } else {
-      tile(s.r("home_tool_symptom")) { Icon("ic_disease", size: 26) }
+      tile("ic_disease", short: "home_short_symptom", full: "home_tool_symptom")
         .accessibilityIdentifier("symptoms")
     }
   }
 
-  /// `HomeToolTile`: the `primary` icon over a 12 caption that keeps two lines, so the
-  /// icons stay aligned across the row.
-  private func tile<Glyph: View>(_ label: String, @ViewBuilder glyph: () -> Glyph) -> some View {
+  /// `HomeToolTile`: the `primary` icon in a 42pt `icon_bg` circle (10pt inside) over a 12
+  /// caption that keeps two lines, so the icons stay aligned across the row.
+  private func tile(_ icon: String, short: String, full: String) -> some View {
     VStack(spacing: Space.xs) {
-      glyph().foregroundStyle(tone("primary"))
-      Text(label).appFont(.caption).foregroundStyle(ink)
+      IconBadge(icon: icon, size: 42, iconSize: 22, tint: tone("primary"))
+      Text(s.r(short)).appFont(.caption).foregroundStyle(ink)
         .multilineTextAlignment(.center)
         .lineLimit(2, reservesSpace: true)
         .padding(.horizontal, Space.xxs)
@@ -258,7 +270,8 @@ struct HomeTools: View {
     .frame(maxWidth: .infinity)
     .padding(.vertical, Space.sm)
     .contentShape(Rectangle())
-    .accessibilityElement(children: .combine)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(s.r(full))
   }
 }
 

@@ -329,7 +329,7 @@ struct GuidedTour: View {
   private var advice: some View {
     VStack(alignment: .leading, spacing: Space.sm) {
       VStack(alignment: .leading, spacing: Space.md) {
-        ButtonLabel(s.r("tour_context"), icon: "ic_care").appFont(.title)
+        ButtonLabel(s.r("tour_context"), icon: "ic_doctor_chat").appFont(.title)
         HStack {
           Spacer(minLength: Space.lg)
           Text(flow.water ? s.r("tour_question2") : s.r("tour_question1")).appFont(.body)

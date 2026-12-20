@@ -1,14 +1,17 @@
 import SwiftUI
 
-// The plant screen's Overview tab (PlantDetailActivity.renderOverviewTab): the health card,
-// the treatment plan, "Add observation", the progression card, the guide link and the lunar
-// calendar. The cards follow DetailExtraCardsController.
+// The plant screen's Overview tab (PlantDetailActivity.render): the health card, the
+// treatment plan, "Add observation", the progression card, the guide link, then the history
+// (the scan timeline and the journal, PlantHistory.swift). The lunar calendar has its own
+// tab. The cards follow DetailExtraCardsController.
 
 struct PlantOverviewTab: View {
   @EnvironmentObject var s: Store
   let plant: Plant
   var addObservation: () -> Void
   @Binding var message: String?
+  /// Opens the photo viewer on a timeline photo.
+  var open: ([String], Int) -> Void
 
   var body: some View {
     VStack(alignment: .leading, spacing: Space.md) {
@@ -25,11 +28,8 @@ struct PlantOverviewTab: View {
       .accessibilityIdentifier("addObservation")
       PlantProgressionCard(plantID: plant.id)
       guideLink
-      Text(s.r("lunar_title").uppercased(with: Locale(identifier: s.locale)))
-        .appFont(size: TextSize.caption, weight: .medium).foregroundStyle(ink)
+      PlantHistorySection(plant: plant, message: $message, open: open)
         .padding(.top, Space.lg)
-        .accessibilityAddTraits(.isHeader)
-      PlantLunar(plant: plant)
     }
   }
 

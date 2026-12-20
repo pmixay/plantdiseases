@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// The AI plant doctor (Android `DoctorChatSheet`, `sheet_doctor_chat.xml`): a header pill
-/// with the plant and a clear button, the conversation as bubbles with their time, and an
-/// input pill whose hint rotates through the example questions. The conversation is kept
-/// per scan on the phone; clearing it starts a new server session as well. The server keeps
-/// its own history by session id, so the app sends one question per turn.
+/// The AI plant doctor (Android `DoctorChatSheet`, `sheet_doctor_chat.xml`): a rounded sheet
+/// in the bottom sheet's own colour (`surface_container_low`) with its drag handle, a header
+/// pill with the doctor's icon, the plant and a clear button, the conversation as bubbles with
+/// their time, and an input pill whose hint rotates through the example questions. The
+/// conversation is kept per scan on the phone; clearing it starts a new server session as
+/// well. The server keeps its own history by session id, so the app sends one question per
+/// turn.
 struct DoctorView: View {
   @EnvironmentObject var s: Store
   @EnvironmentObject var session: Session
@@ -26,8 +28,9 @@ struct DoctorView: View {
   var body: some View {
     NavigationStack {
       VStack(spacing: 0) {
+        // The header starts below the drag handle, as Android's sits 24 from the top.
         header
-          .padding(.horizontal, Space.lg).padding(.top, Space.sm).padding(.bottom, Space.xs)
+          .padding(.horizontal, Space.lg).padding(.top, Space.xl2).padding(.bottom, Space.xs)
         GeometryReader { page in
         ScrollViewReader { proxy in
           ScrollView {
@@ -54,7 +57,9 @@ struct DoctorView: View {
         }
         }
       }
-      .background(tone("background").ignoresSafeArea())
+      // Android's layout no longer paints `background` over the sheet: the Material sheet's
+      // own colour shows, in its rounded shape.
+      .background(tone("surface_container_low").ignoresSafeArea())
       .toolbar(.hidden, for: .navigationBar)
       .bottomBar { inputBar }
       .task {
@@ -66,6 +71,7 @@ struct DoctorView: View {
       .onAppear(perform: load)
     }
     .presentationDetents([.large])
+    .presentationDragIndicator(.visible)
   }
 
   // MARK: header
@@ -85,7 +91,7 @@ struct DoctorView: View {
 
   private var header: some View {
     HStack(spacing: Space.md) {
-      IconBadge(icon: "ic_care", size: 44, iconSize: 24, tint: tone("primary"))
+      IconBadge(icon: "ic_doctor_chat", size: 44, iconSize: 28, tint: tone("primary"))
       VStack(alignment: .leading, spacing: 0) {
         Text(s.r("doctor_title")).appFont(size: TextSize.title, weight: .bold).foregroundStyle(ink)
           .accessibilityAddTraits(.isHeader)

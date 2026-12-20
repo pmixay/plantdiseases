@@ -1,7 +1,7 @@
 import SwiftUI
 
-// The plant screen's History tab (the timeline of scans and the journal, as in
-// DetailTimelineController and DetailJournalController) and its Gallery tab
+// The plant screen's history, at the end of its Overview tab (the timeline of scans and the
+// journal, as in DetailTimelineController and DetailJournalController), and its Gallery tab
 // (DetailPhotosController).
 
 /// sectionLabel: an upper-case 12 medium label over a group of the tab.
@@ -16,7 +16,9 @@ struct PlantSectionLabel: View {
   }
 }
 
-struct PlantHistoryTab: View {
+/// The Overview tab's history (Android keeps it there since the Lunar tab took History's
+/// place): TIMELINE with the scans, then PLANT JOURNAL with the entries.
+struct PlantHistorySection: View {
   @EnvironmentObject var s: Store
   let plant: Plant
   @Binding var message: String?
@@ -46,9 +48,7 @@ struct PlantHistoryTab: View {
       }
     }
     .sheet(item: $editing) { entry in
-      PlantLogSheet(
-        plantID: plant.id, kind: entry.kind, initial: entry.text ?? "", title: s.r("edit_entry")
-      ) { text in
+      PlantJournalEditor(edit: entry) { text in
         if s.update({ $0.updateJournal(entry.id, of: plant.id, text: text) }) {
           message = s.r("entry_updated")
         }
@@ -110,7 +110,7 @@ struct PlantHistoryTab: View {
   /// A long press edits or deletes it.
   private func journalRow(_ entry: PlantJournalEntry) -> some View {
     HStack(alignment: .top, spacing: Space.md) {
-      IconBadge(icon: PlantLogSheet.icon(entry.kind), size: 46, iconSize: 24)
+      IconBadge(icon: Self.icon(entry.kind), size: 46, iconSize: 24)
       VStack(alignment: .leading, spacing: Space.xxs) {
         Text(entryTitle(entry.kind)).appFont(size: 15, weight: .medium)
           .foregroundStyle(ink)
@@ -137,6 +137,19 @@ struct PlantHistoryTab: View {
       } label: {
         Text(s.r("delete_entry"))
       }
+    }
+  }
+
+  /// DetailJournalController's icon of each entry type.
+  static func icon(_ kind: PlantJournalKind) -> String {
+    switch kind {
+    case .note: return "ic_care"
+    case .photo: return "ic_gallery"
+    case .watering: return "ic_watering"
+    case .fertilising: return "ic_treatment"
+    case .repotting: return "ic_garden"
+    case .pruning: return "ic_note_pencil"
+    case .misting: return "ic_warning"
     }
   }
 

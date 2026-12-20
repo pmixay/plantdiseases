@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The care calendar (Android CareCalendarActivity, activity_care_calendar.xml): the month
-/// grid with its chevrons, the legend, and the "Today, N tasks" card. A day opens the day
-/// screen. Reached from the Garden tab's "Care calendar" button.
+/// grid with its chevrons, the legend, and the "Today, N tasks" card while something is open
+/// today. A day opens the day screen. Reached from the Garden tab's "Care calendar" button.
 struct CalendarView: View {
   @EnvironmentObject var s: Store
   /// Any moment in the month on show.
@@ -14,7 +14,7 @@ struct CalendarView: View {
       VStack(spacing: 0) {
         CareMonthGrid(month: $month) { day in openDay = day }
         legend.padding(.top, Space.md)
-        todayCard.padding(.top, Space.lg)
+        todayCard
       }
       .padding(.horizontal, Space.gutter)
       .padding(.top, Space.lg).padding(.bottom, Space.xl3)
@@ -41,12 +41,17 @@ struct CalendarView: View {
     .padding(.horizontal, 10)
   }
 
-  /// The "Today, 8 May" card with the count of open tasks, or "All caught up".
-  private var todayCard: some View {
+  /// The "Today, 8 May" card with the count of open tasks; hidden when nothing is open.
+  @ViewBuilder private var todayCard: some View {
     let now = Date()
     let open = CareDay(s.garden, date: now, today: now, russian: s.russian).entryCount
-    let subtitle = open == 0 ? s.r("calendar_all_caught_up") : s.rq("care_tasks_count", open)
-    return Button {
+    if open > 0 {
+      todayButton(now: now, subtitle: s.rq("care_tasks_count", open)).padding(.top, Space.lg)
+    }
+  }
+
+  private func todayButton(now: Date, subtitle: String) -> some View {
+    Button {
       openDay = Calendar.current.startOfDay(for: now)
     } label: {
       HStack(spacing: Space.md) {

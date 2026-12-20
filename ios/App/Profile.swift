@@ -21,7 +21,7 @@ struct Profile: View {
       VStack(alignment: .leading, spacing: 0) {
         header
         ProfileIdentity(openAccount: { account = true })
-          .padding(.top, Space.lg)
+          .padding(.top, Space.md)
         if PlanCatalog.offered {
           ProfilePlansCard { plans = true }
             .padding(.top, Space.lg)
@@ -53,22 +53,14 @@ struct Profile: View {
     .navigationDestination(isPresented: $privacy) { PrivacyPolicyView() }
   }
 
-  /// `TextAppearance.App.Toolbar` title, with the edit button of a member beside it.
+  /// `TextAppearance.App.Toolbar` title alone; a member's edit button sits by the name.
   private var header: some View {
-    HStack(spacing: Space.sm) {
-      Text(s.r("tab_profile")).appFont(.toolbar).foregroundStyle(ink)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityIdentifier("profileTitle")
-      if session.signedIn {
-        HeaderIconButton(icon: "ic_note_pencil", label: s.r("account_edit_profile")) {
-          account = true
-        }
-        .accessibilityIdentifier("profileEdit")
-      }
-    }
-    // PageHeader's row: 40 high, the height of the edit button.
-    .frame(minHeight: 40)
+    Text(s.r("tab_profile")).appFont(.toolbar).foregroundStyle(ink)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .accessibilityAddTraits(.isHeader)
+      .accessibilityIdentifier("profileTitle")
+      // PageHeader's row: 40 high, as on the other tabs.
+      .frame(minHeight: 40)
   }
 
   @ViewBuilder private var links: some View {
@@ -110,23 +102,39 @@ struct Profile: View {
   }
 }
 
-/// The avatar (a member taps it to choose a photo), the name under it, and, while the user
-/// is not a member, the button to the account screen.
+/// The avatar (a member taps it to choose a photo) with the name beside it and, for a
+/// member, the edit button right after the name (`btn_edit_profile`, 48pt); while the user
+/// is not a member, the button to the account screen below.
 private struct ProfileIdentity: View {
   @EnvironmentObject var s: Store
   @EnvironmentObject var session: Session
   let openAccount: () -> Void
 
   var body: some View {
-    VStack(spacing: Space.md) {
-      if session.signedIn {
-        AccountAvatarPicker(size: 72)
-      } else {
-        Avatar(size: 72)
+    VStack(alignment: .leading, spacing: Space.lg) {
+      HStack(spacing: Space.lg) {
+        if session.signedIn {
+          AccountAvatarPicker(size: 72)
+        } else {
+          Avatar(size: 72)
+        }
+        HStack(spacing: 0) {
+          Text(name).appFont(size: TextSize.title, weight: .bold).foregroundStyle(ink)
+            .lineLimit(2)
+            .accessibilityIdentifier("profileName")
+          if session.signedIn {
+            Button(action: openAccount) {
+              Icon("ic_note_pencil", size: 24, tinted: true).foregroundStyle(ink)
+                .frame(width: 48, height: 48)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(s.r("account_edit_profile"))
+            .accessibilityIdentifier("profileEdit")
+          }
+        }
+        Spacer(minLength: 0)
       }
-      Text(name).appFont(size: TextSize.title, weight: .bold).foregroundStyle(ink)
-        .multilineTextAlignment(.center)
-        .accessibilityIdentifier("profileName")
       if !session.signedIn {
         Button(action: openAccount) {
           ButtonLabel(action, icon: "ic_profile")
@@ -136,7 +144,7 @@ private struct ProfileIdentity: View {
         .accessibilityIdentifier("profileSignIn")
       }
     }
-    .frame(maxWidth: .infinity)
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 
   private var name: String {
@@ -312,7 +320,8 @@ private struct ProfileAquaCard: View {
   }
 }
 
-/// The statistics card (`stats_layout`), or the first-scan prompt when there are no scans.
+/// The statistics card (`stats_layout`); with no scans yet there is nothing here (the
+/// first-scan prompt is gone on Android too).
 private struct ProfileStatsSection: View {
   @EnvironmentObject var s: Store
 
@@ -322,24 +331,7 @@ private struct ProfileStatsSection: View {
 
   var body: some View {
     let stats = ProfileStats(scans: s.garden.scans, russian: s.russian)
-    if stats.total == 0 {
-      VStack(spacing: 0) {
-        Icon("ic_scan", size: 80, tinted: true).foregroundStyle(tone("primary_variant"))
-        Text(s.r("no_scans_yet")).appFont(.headline).foregroundStyle(ink)
-          .multilineTextAlignment(.center)
-          .padding(.top, Space.lg)
-        Button {
-          s.tab = 2
-        } label: {
-          ButtonLabel(s.r("first_scan_cta"), icon: "ic_scan")
-        }
-        .appButton(.filled)
-        .padding(.top, Space.xl)
-        .accessibilityIdentifier("profileFirstScan")
-      }
-      .frame(maxWidth: .infinity)
-      .padding(.top, Space.xl4)
-    } else {
+    if stats.total > 0 {
       ProfileStatsCard(stats: stats)
     }
   }

@@ -1,19 +1,21 @@
 import SwiftUI
 
-// The plant screen's Care tab (PlantDetailActivity.renderCareTab): the cure plan, the "last
-// watered" line, the adaptive watering offer and the entries to the light meter, the water
-// calculator and the plant doctor.
+// The plant screen's Care tab (PlantDetailActivity.render): the cure plan, the "last
+// watered" line, the adaptive watering offer and the entries to the light meter and the
+// water calculator. The plant doctor is a button of the screen's bar (PlantDetail.swift).
 
 struct PlantCareTab: View {
   @EnvironmentObject var s: Store
   let plant: Plant
   @Binding var message: String?
   var openSchedule: () -> Void
-  @State private var doctor: Scan?
+  /// Opens the plant's own camera (PlantScanView), as the page's Scan tile does.
+  var openCamera: () -> Void
 
   var body: some View {
     VStack(alignment: .leading, spacing: Space.md) {
-      PlantCurePlanCard(plant: plant, message: $message, openSchedule: openSchedule)
+      PlantCurePlanCard(plant: plant, message: $message, openSchedule: openSchedule,
+        openCamera: openCamera)
       if let last = plant.lastDone(ReminderPresets.watering) {
         Text(s.r("reminder_streak_last_watered", s.relativeDay(last)))
           .appFont(.caption).foregroundStyle(ink).padding(.horizontal, Space.xs)
@@ -35,20 +37,6 @@ struct PlantCareTab: View {
           subtitle: s.r("water_calc_entry_subtitle"))
       }
       .buttonStyle(.plain)
-      // The doctor talks about a diagnosis, so it needs one of this plant's scans.
-      if let scan = s.garden.latestReading(of: plant.id) {
-        Button {
-          doctor = scan
-        } label: {
-          PlantEntryCard(
-            icon: "ic_care", title: s.r("doctor_title"), subtitle: s.r("doctor_stub_subtitle"))
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("plantDoctor")
-      }
-    }
-    .sheet(item: $doctor) { scan in
-      DoctorView(scan: scan).signInGate()
     }
   }
 }
@@ -62,6 +50,8 @@ struct PlantCurePlanCard: View {
   let plant: Plant
   @Binding var message: String?
   var openSchedule: () -> Void
+  /// "Scan now" while the plant has no scan: its own camera.
+  var openCamera: () -> Void
   @State private var plan: ScanCarePlan?
   @State private var offline = false
   @State private var failed = false
@@ -76,10 +66,8 @@ struct PlantCurePlanCard: View {
       Text(subtitle).appFont(.bodySmall).foregroundStyle(ink).padding(.top, Space.xxs)
       Group {
         if scan == nil {
-          problem(s.r("care_plan_awaiting_scan"), action: s.r("care_plan_scan_now")) {
-            s.scanTarget = plant.id
-            s.tab = 2
-          }
+          problem(
+            s.r("care_plan_awaiting_scan"), action: s.r("care_plan_scan_now"), run: openCamera)
         } else if let plan {
           content(plan)
         } else if failed {

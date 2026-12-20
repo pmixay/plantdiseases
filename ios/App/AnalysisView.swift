@@ -12,6 +12,9 @@ struct AnalysisView: View {
   let jpeg: Data
   /// Run Aqua on the phone (offline with the model installed).
   var local: Bool = false
+  /// A lost connection may fall back to Aqua. A plant's own scan says no: Android's plant
+  /// camera always asks the server and shows the no-network error instead.
+  var allowFallback: Bool = true
   let close: () -> Void
 
   @State private var askBlurry = false
@@ -109,10 +112,11 @@ struct AnalysisView: View {
     work?.cancel()
     let photo = jpeg
     let onPhone = local
+    let fallback = allowFallback
     work = Task {
       do {
         guard UIImage(data: photo) != nil else { throw AnalysisImageUnreadable() }
-        try await s.runScan(photo, local: onPhone)
+        try await s.runScan(photo, local: onPhone, allowFallback: fallback)
         if Task.isCancelled { return }
         close()
       } catch is CancellationError {

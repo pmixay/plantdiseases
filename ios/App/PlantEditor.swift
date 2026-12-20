@@ -4,22 +4,27 @@ import SwiftUI
 /// garden icon, the title and its line, then the name, the species and the room picker. Save
 /// checks the name; with a `scanID` it attaches that scan and moves to the Garden tab.
 /// It is pushed from a result's "Add to garden" and shown as a sheet (`sheet: true`, with a
-/// Cancel button) from the Garden tab, a room and the plant screen.
+/// Cancel button) from the Garden tab, a room and the plant screen. `created` gets a plant
+/// this form added (onSaved), so the screen that opened it can open the plant in its room.
 struct PlantEditor: View {
   @EnvironmentObject var s: Store
   @Environment(\.dismiss) var dismiss
   @State var plant: Plant
   var scanID: UUID? = nil
   var sheet: Bool = false
+  var created: ((Plant) -> Void)? = nil
   @State private var species: String
   @State private var nameError: String?
   @State private var addingRoom = false
   private let startSpecies: String
 
-  init(plant: Plant, scanID: UUID? = nil, sheet: Bool = false) {
+  init(
+    plant: Plant, scanID: UUID? = nil, sheet: Bool = false, created: ((Plant) -> Void)? = nil
+  ) {
     _plant = State(initialValue: plant)
     self.scanID = scanID
     self.sheet = sheet
+    self.created = created
     let shown = plant.species.isEmpty ? (plant.scientificName ?? "") : plant.species
     _species = State(initialValue: shown)
     startSpecies = shown
@@ -38,7 +43,7 @@ struct PlantEditor: View {
             label: s.r("plant_species"), text: $species, identifier: "plantSpecies")
           roomPicker
         }
-        .padding(18)
+        .padding(.horizontal, 18).padding(.bottom, 4)
       }
     }
     .pageTitle(existing ? s.r("edit_plant") : s.r("add_plant"))
@@ -75,13 +80,16 @@ struct PlantEditor: View {
     .padding(18)
   }
 
-  /// The tap-to-pick room row (buildRoomPickerRow): `ic_room`, "Room (optional)" over the
-  /// current choice, a chevron. The menu lists Unassigned, every room and "Add room".
+  /// The tap-to-pick room row (buildRoomPickerRow): the chosen room's icon, its name (or
+  /// "Room (optional)" while none is chosen), a chevron. The menu lists Unassigned, every
+  /// room and "Add room", each with its icon.
   var roomPicker: some View {
     Menu {
       Picker(selection: roomChoice) {
-        Text(s.r("plant_room_unassigned")).tag("")
-        ForEach(s.garden.roomNames, id: \.self) { name in Text(name).tag(GardenRooms.key(name)) }
+        MenuLabel(s.r("plant_room_unassigned"), icon: s.roomIcon(nil)).tag("")
+        ForEach(s.garden.roomNames, id: \.self) { name in
+          MenuLabel(name, icon: s.roomIcon(name)).tag(GardenRooms.key(name))
+        }
       } label: {
         Text(s.r("plant_room"))
       }
@@ -92,12 +100,11 @@ struct PlantEditor: View {
       }
     } label: {
       HStack(spacing: 10) {
-        Icon("ic_room", size: 20).foregroundStyle(mutedInk)
-        VStack(alignment: .leading, spacing: 0) {
-          Text(s.r("plant_room")).appFont(.caption).foregroundStyle(ink)
-          Text(roomLabel).appFont(.bodySmall).foregroundStyle(ink)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        Icon(s.roomIcon(currentRoom), size: 20).foregroundStyle(mutedInk)
+        Text(currentRoom ?? s.r("plant_room")).appFont(size: 15).foregroundStyle(ink)
+          .lineLimit(1)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .accessibilityLabel(Text(currentRoom ?? s.r("plant_room_unassigned")))
         Icon("ic_chevron_down", size: 18).foregroundStyle(mutedInk)
       }
       .padding(14)
@@ -108,9 +115,10 @@ struct PlantEditor: View {
     .accessibilityIdentifier("plantRoom")
   }
 
-  var roomLabel: String {
-    s.garden.room(named: plant.room) ?? (plant.room.trimmingCharacters(in: .whitespaces).isEmpty
-      ? s.r("plant_room_unassigned") : plant.room)
+  /// The chosen room as the garden spells it; nil while the plant has none.
+  var currentRoom: String? {
+    let typed = plant.room.trimmingCharacters(in: .whitespacesAndNewlines)
+    return typed.isEmpty ? nil : (s.garden.room(named: typed) ?? typed)
   }
 
   /// The picker works on room keys, so "kitchen" and "Kitchen" are one choice.
@@ -138,6 +146,7 @@ struct PlantEditor: View {
       saved.scientificName = nil
     }
     let scanID = scanID
+    var added = false
     if s.update({ garden in
       if let i = garden.plants.firstIndex(where: { $0.id == saved.id }) {
         garden.plants[i].name = saved.name
@@ -148,6 +157,7 @@ struct PlantEditor: View {
         var next = saved
         next.created = Date()
         garden.plants.append(next)
+        added = true
       }
       if let scanID, let i = garden.scans.firstIndex(where: { $0.id == scanID }) {
         garden.scans[i].plantID = saved.id
@@ -158,6 +168,7 @@ struct PlantEditor: View {
         s.selected = nil
         s.tab = 3
       }
+      if added { created?(saved) }
       dismiss()
     }
   }

@@ -53,7 +53,7 @@ class PlanComparisonTest {
             .containsExactly("15", "30", "60").inOrder()
         assertThat(rows.first()).isSameInstanceAs(limits)
         assertThat(rows.flatMap { it.children.filterIsInstance<TextView>().map { cell -> cell.text.toString() } })
-            .doesNotContain("∞")
+            .containsNoneOf("∞", "\u2014", "\u2013", "\u00b7")
         assertThat(binding.proScroll.height).isGreaterThan((100 * density).toInt())
         assertThat(binding.proScroll.descendants.toList()).contains(binding.planControls)
         assertThat(binding.planControls.top).isAtLeast(binding.comparisonRows.bottom)
