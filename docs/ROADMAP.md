@@ -77,8 +77,11 @@ holds the build, review and independence record.
       `DATASET_LABELING_PLAN.md`): per-row rights for internet sources (a rights
       record is per source today; the non-plant arm doesn't need it), and the values
       of the per-arm floors: `OOD_ARM_FLOORS` in §6 has had provisional limits for the
-      necrosis, non-plant and difficult-plant arms since 2026-12-16, to be set from the
-      incumbent's served v3 score when `REQUIRE_OOD_BENCHMARK` returns.
+      necrosis, non-plant and difficult-plant arms since 2026-12-16. Next, on the GPU
+      machine: score the deployed #32 gamma and #35 frontier with
+      `tools/score_ood_v3.py`, set the floors from the incumbent's classifier-head score
+      (the gate in §6 checks the head; the served score is read beside it), then turn
+      `REQUIRE_OOD_BENCHMARK` on in the same commit.
 
 ---
 

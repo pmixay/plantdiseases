@@ -1203,8 +1203,20 @@ def test_live_detector_export_is_opt_in_and_bound_as_complete_group():
     assert "PLANTVISION_LIVE_CONVERTER_PYTHON" in src
     assert "_staged_checkpoint = _source_root / f'detector_{_size}.pt'" in src
     assert "server/tools/export_live_detector.py" in src
-    assert "Path(_converter_value).expanduser().absolute()" in src
+    assert "LIVE_DETECTOR_CONVERTER_PYTHON = AQUA_EXPORT_ENV / 'bin' / 'python'" in src
+    assert "Path(LIVE_DETECTOR_CONVERTER_PYTHON).expanduser().absolute()" in src
     assert "str(converter), str(tool)" in src
+    assert src.index("if LIVE_DETECTOR_EXPORT:") < src.index("# §2 — Data acquisition")
+    assert "with torch.random.fork_rng():" in src
+    assert "base = YOLO('yolov8n.pt')" in src and "detector = YOLO('yolov8n.pt')" in src
+    assert "DetectionModel(cfg=deepcopy(base.model.yaml), nc=1" in src
+    assert "single.load(base.model)" in src
+    assert "_export_live_detector_profile(checkpoint, Path(tmp) / 'live')" in src
+    assert "_export_live_detector_profile(_live_checkpoint, _MODEL_STAGE / 'live')" in src
+    assert "LIVE_DETECTOR_VAL = _validate_live_detector(_live_checkpoint, patched)" in src
+    assert src.index("SHIP GATE PASSED") < src.index("final_metrics['live_detector_val']") < src.index(
+        "Path('models/training_metrics.json').write_text"
+    )
     for role in ("live_detector_320", "live_detector_640", "live_classes", "live_manifest"):
         assert f"'{role}': 'live/" in src
     assert "globals().get('LIVE_DETECTOR_EXPORT_SUCCEEDED', False)" in src

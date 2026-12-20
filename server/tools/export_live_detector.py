@@ -15,8 +15,8 @@ the two ONNX files produced by the notebook or a reviewed GPU run explicitly::
 The converter Python must already contain the pinned ``onnx2tf`` and a TFLite
 interpreter. This command does not install packages. The output directory is
 created atomically only after both graphs pass the contract and ORT/TFLite
-parity checks. Copying its ``detector_*.tflite`` and ``classes.json`` into the
-admin-provisioned live static directory remains a separate reviewed step.
+parity checks. Only the complete notebook run binds all four live files
+into the deployable bundle.
 """
 
 from __future__ import annotations
@@ -265,8 +265,8 @@ def convert_onnx_to_tflite(source: Path, output_dir: Path, converter_python: Pat
     if process.returncode:
         tail = "\n".join((process.stdout + process.stderr).strip().splitlines()[-30:])
         raise ExportError(f"onnx2tf failed for {source} (exit {process.returncode}):\n{tail}")
-    emitted = sorted(output_dir.glob("*.tflite"))
-    float32 = [path for path in emitted if "float32" in path.name.lower()]
+    # A model stem can itself contain "float32", even on a FLOAT16 sibling.
+    float32 = [path for path in output_dir.glob("*_float32.tflite") if path.is_file()]
     if len(float32) != 1:
         names = [path.name for path in sorted(output_dir.iterdir())]
         raise ExportError(
@@ -383,6 +383,8 @@ def verify_tflite_parity(
     max_abs = 0.0
     max_rel = 0.0
     score_crossings = 0
+    # LeafDetector reads the sidecar as Float and includes the lower bound.
+    threshold = np.float32(DEFAULT_SCORE_THRESHOLD)
     for _ in range(probes):
         nhwc = rng.random((1, spec.size, spec.size, 3), dtype=np.float32)
         ort_input = np.transpose(nhwc, (0, 3, 1, 2)) if spec.input_layout == "NCHW" else nhwc
@@ -398,13 +400,20 @@ def verify_tflite_parity(
         max_rel = max(max_rel, float((delta / denominator).max()))
         if not np.allclose(actual, expected, atol=atol, rtol=rtol):
             raise ExportError(f"ORT/TFLite output divergence (max absolute error {max_abs:.6g})")
-        if np.any((actual[:, 4] < 0) | (actual[:, 4] > 1)):
-            raise ExportError("TFLite graph emitted scores outside [0, 1]")
-        expected_scores = expected[:, 4] >= DEFAULT_SCORE_THRESHOLD
-        actual_scores = actual[:, 4] >= DEFAULT_SCORE_THRESHOLD
+        for name, scores in (("ONNX", expected[:, 4]), ("TFLite", actual[:, 4])):
+            if np.any((scores < 0) | (scores > 1)):
+                raise ExportError(f"{name} graph emitted scores outside [0, 1]")
+        expected_scores = expected[:, 4] >= threshold
+        actual_scores = actual[:, 4] >= threshold
         score_crossings += int(np.count_nonzero(expected_scores != actual_scores))
     if score_crossings:
         raise ExportError(f"ORT/TFLite score threshold crossings: {score_crossings}")
+    print(
+        f"Live parity {spec.size}px: ONNX {onnx_input.name} {onnx_shape} -> {spec.output_shape}, "
+        f"LiteRT {input_shape} -> {output_shape}, {probes} probes, "
+        f"max_abs={max_abs:.6g}, max_relative={max_rel:.6g}, crossings=0",
+        file=sys.stderr,
+    )
     return {"probes": probes, "max_abs": max_abs, "max_relative": max_rel}
 
 
@@ -534,6 +543,8 @@ def export_bundle(
             _canonicalize_output(model, spec, canonical)
             converted = temporary / f"converted_{size}"
             tflite = convert_onnx_to_tflite(canonical, converted, converter)
+            opsets = [op.version for op in model.opset_import if op.domain in ("", "ai.onnx")]
+            print(f"Live parity {size}px: ONNX opsets {opsets}, selected {tflite.name}", file=sys.stderr)
             final = temporary / f"detector_{size}.tflite"
             shutil.copyfile(tflite, final)
             verify_tflite_parity(final, spec, probes=probes, seed=seed + size)

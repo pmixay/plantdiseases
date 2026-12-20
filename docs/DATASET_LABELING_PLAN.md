@@ -453,6 +453,13 @@ family. Every row is `release_eligible=false` until a human verifies rights. Not
 scores it in place of v2 (`REQUIRE_OOD_BENCHMARK = False`). The dataset's README holds
 the requirement table, the review and independence record, and a comparison with v2.
 
+Run `server/tools/score_ood_v3.py` on an evaluation host with the incumbent
+`--bundle NAME=DIR` first and an optional second bundle. The JSON and Markdown
+reports separate the §6 classifier head from the 1024 px served pipeline, with
+paired family intervals and two proposals for the **head-only** limits. The
+healthy ceiling covers all 302 healthy photos. The 116 empty-arm photos also
+have their own diagnostic. `--limit` suppresses intervals and proposals.
+
 **What v2 is.** `maxayyt5/plantvision-ood-benchmark` revision 2, private:
 182 images = 151 healthy + 31 hibiscus scorch, one studio source, one
 photographic session, ≥ 11 rotated/noised pseudo-replicates among the 31 that
@@ -531,36 +538,34 @@ conservative side:
    `acquisition_batch_id` and says the supplement check
    (`filter_supplement.py --bench`) is still owed; it does not call the batch
    independent.
-4. *An abstention on a non-plant* counts as a rejection in `--report`, blur
-   gate included, because `preds.json` keeps no per-row abstention reason.
+4. *An abstention on a non-plant* prevents a diagnosis. For gate analysis,
+   `score_ood_v3.py` counts only natural `not_a_plant` and OOD as rejections
+   and reports blur and other abstentions separately.
 
 Still open (none blocks building the non-plant arm):
 
 - `origin` is `kaggle` or `first_party` only. Internet rows with a licence,
   URL and creator **per row** need a per-row rights file; today the rights
   record is per source, so one source = one licence and one creator.
-- `tools/paired_eval.py` writes abstentions as `-1` without the reason, so the
-  report cannot separate the OOD gate from the blur gate on the non-plant arm.
 - `OOD_ARM_FLOORS` in §6 is keyed by manifest arm (necrosis, non-plant,
   difficult plant) with provisional limits; their values are a notebook decision
-  for when `REQUIRE_OOD_BENCHMARK` returns, set from the incumbent's served score.
+  for when `REQUIRE_OOD_BENCHMARK` returns, set from the incumbent's head score.
 - Nothing here checks morphology, sessions or independence beyond what the
   config declares and the image measures can confirm; P6 adjudication and the
   P5 batch record remain the evidence.
 
-**What a family-level recall floor means.** A floor *f* on arm *A* means: of
-the *n_A* independent families on that arm, at least *f·n_A* have served
-top-1 = `leaf_scorch_underwatering`, with the healthy arm's false-fire ceiling
-scored on the same species. It stays **advisory** until *n_A* is adequate,
+**What a family-level recall floor means.** A §6 floor *f* requires the
+classifier head to predict `leaf_scorch_underwatering` for at least *f·n_A*
+of the *n_A* independent scorch families. Check the same-species healthy
+diagnostic alongside the all-healthy ceiling. It stays **advisory** until *n_A* is adequate,
 because a floor is a decision on a proportion: the 95 % binomial half-width at
 *p* ≈ 0.7 is ≈ 1.96·√(0.21/*n*) — ±0.16 at *n* = 31, ±0.09 at *n* = 100,
 ±0.06 at *n* = 200. Below roughly **100 families per scored arm** (target,
 spread across the 8–12 species) a model at 0.62 and one at 0.78 are the same
 number, so a 0.70 floor would be deciding on noise; and the tool's own
 between-species rule (half-width ≤ 0.15 on the per-species mean) has to hold as
-well, or the number is a per-species result wearing a class label. Floors,
-when re-enabled, are set from the incumbent's **served** score on v3 — never
-carried over from v2.
+well, or the number is a per-species result wearing a class label. Review
+served performance separately and keep v2 limits retired.
 
 ## Locked deployment-representative test set — carve rule
 
