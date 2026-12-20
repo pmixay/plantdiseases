@@ -109,17 +109,6 @@ before proposing a lever.
       shape written from the SDK's behaviour and not yet seen live (a wrong guess
       shows as `fcm_not_found` on the status page and leaves the device registered,
       it never removes a live one).
-- [ ] **iPhone Aqua is pinned to 2.7.5 and resizes with aliasing.** `ios/App/Aqua.swift`
-      accepts only the 2.7.5 graph's digest and bundle digest, so with 2.7.6 deployed
-      a fresh install cannot download Aqua (an installed 2.7.5 graph keeps running).
-      It also draws the full-resolution photo into the 224 px input with
-      `interpolationQuality = .low` in one step, the aliasing Android's Aqua had until
-      2026-12-18 (`util/PilResize.kt` now ports Pillow's bilinear resize, which the
-      notebook trained with). Measured on the 2.7.6 student with 20 photos at a 1000 to
-      2000 px decode: one-step bilinear moved the class distribution by 0.11 to 0.17
-      total variation on average and changed the top-1 class on 3 to 4 of them.
-      Port the same resize into `Sources/PlantCore` and read the profile from the
-      sidecar instead of a pinned digest.
 - [ ] ★ **Check `util/PlantHealth.kt` thresholds against real scan histories.**
       `PlantHealth` turns a plant's scans into the one status the plant header, the
       health card and the room list show. Each scan scores 0 to 100: a healthy

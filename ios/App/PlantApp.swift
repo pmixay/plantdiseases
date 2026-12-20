@@ -14,7 +14,7 @@ final class Store: ObservableObject {
   @Published var newResult = false
   @Published var busy = false
   @Published var frontier = false
-  let aqua = AquaDownload(installed: Aqua.installed)
+  let aqua = AquaDownload(installed: Aqua.installed, version: Aqua.version)
   @Published var russian =
     UserDefaults.standard.object(forKey: "ru") as? Bool
     ?? (Locale.preferredLanguages.first?.hasPrefix("ru") == true)
@@ -118,7 +118,7 @@ final class Store: ObservableObject {
     // Keep the transfer alive when the user switches tabs or opens another screen.
     Task {
       do {
-        try await aqua.install(automatic: automatic, using: Aqua.install)
+        try await aqua.install(automatic: automatic, using: Aqua.sync)
       } catch {
         if !automatic { report(error) }
       }

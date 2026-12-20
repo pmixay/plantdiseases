@@ -3,31 +3,127 @@ import Foundation
 import TensorFlowLite
 import UIKit
 
-// The exact 2.7.5 graph fixes label order, normalization and input dimensions.
-// Do not apply this profile to a new model without validating its sidecar.
+/// The on-device Aqua model. How to feed it (class order, input size, resize, normalization,
+/// the OOD floor) comes from the server's sidecar through `AquaRelease`, with Android's rules,
+/// so a new release installs without an app update. Each install lives in a folder named by
+/// its bundle digest and a pointer file selects it: a failed update leaves the last model.
 enum Aqua {
-  static let digest = "317f0cd99ef6b6f19f326e6bb27582002a35623b8d367e52ebf8021aa45c7373"
-  static let path = URL.applicationSupportDirectory.appendingPathComponent("aqua-2.7.5.tflite")
-  static var installed: Bool { FileManager.default.fileExists(atPath: path.path) }
-  struct Manifest: Decodable {
-    let available: Bool
-    let sha256: String?
-    let bundle_sha256: String?
+  private static let root = URL.applicationSupportDirectory.appendingPathComponent(
+    "aqua", isDirectory: true)
+  private static let pointer = root.appendingPathComponent("active")
+  /// What builds before the sidecar stored: the 2.7.5 graph alone. The next install removes it.
+  private static let legacy = URL.applicationSupportDirectory.appendingPathComponent(
+    "aqua-2.7.5.tflite")
+  private static let modelName = "model.tflite"
+  private static let manifestName = "manifest.json"
+  private static let protection = Data.WritingOptions.completeFileProtectionUntilFirstUserAuthentication
+
+  /// The active install's folder, when both of its files are there.
+  private static var active: URL? {
+    guard let text = try? String(contentsOf: pointer, encoding: .utf8),
+      let bundle = AquaRelease.digest(text.trimmingCharacters(in: .whitespacesAndNewlines))
+    else { return nil }
+    let folder = root.appendingPathComponent(bundle, isDirectory: true)
+    let files = [modelName, manifestName].map { folder.appendingPathComponent($0).path }
+    return files.allSatisfy { FileManager.default.fileExists(atPath: $0) } ? folder : nil
   }
-  static func check(_ data: Data) throws {
-    guard data.count == 6_125_172,
-      SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == digest
+
+  static var installed: Bool { active != nil }
+
+  /// The installed model's version, for Profile.
+  static var version: String? {
+    guard let folder = active,
+      let data = try? Data(contentsOf: folder.appendingPathComponent(manifestName))
+    else { return nil }
+    return (try? AquaRelease.parse(data))?.version
+  }
+
+  static func sha256(_ data: Data) -> String {
+    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+  }
+
+  /// The manifest's own digests: the sidecar, and the pair of model and sidecar.
+  private static func verify(_ release: AquaRelease) throws {
+    guard sha256(release.canonicalClasses) == release.classesSha,
+      sha256(release.bundleDigestInput) == release.bundleSha
     else { throw APIError.invalid }
   }
-  static func install() async throws {
-    let manifest: Manifest = try await API.fetch(API.request("aqua/manifest"))
-    guard manifest.available, manifest.sha256 == digest,
-      manifest.bundle_sha256 == "9eb1186e159d0f2f0cb81cd53bcaad3781522590d36387297259cb457e764ce4"
-    else { throw APIError.unavailable }
-    let (data, response) = try await URLSession.shared.data(for: API.request("aqua/model"))
+
+  /// Reads the server's manifest and installs its model unless the phone already has it. A
+  /// manifest without a model withdraws the installed one, as on Android; a failed request
+  /// changes nothing.
+  static func sync() async throws -> AquaSync {
+    let (manifest, response) = try await URLSession.shared.data(
+      for: API.request("aqua/manifest"))
     guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.unavailable }
-    try check(data)
-    try data.write(to: path, options: [.atomic, .completeFileProtection])
+    guard let release = try AquaRelease.parse(manifest) else {
+      try remove()
+      return .withdrawn
+    }
+    try verify(release)
+    if active?.lastPathComponent == release.bundleSha { return .ready(version: release.version) }
+    let (model, modelResponse) = try await URLSession.shared.data(for: API.request("aqua/model"))
+    guard (modelResponse as? HTTPURLResponse)?.statusCode == 200 else {
+      throw APIError.unavailable
+    }
+    guard model.count <= AquaRelease.maxModelBytes,
+      release.sizeBytes.map({ $0 == model.count }) ?? true, sha256(model) == release.modelSha
+    else { throw APIError.invalid }
+    // A digest-valid file can still be another export: check its tensors before it goes live.
+    _ = try interpreter(model, release.profile)
+    try activate(model: model, manifest: manifest, bundle: release.bundleSha)
+    return .ready(version: release.version)
+  }
+
+  private static func activate(model: Data, manifest: Data, bundle: String) throws {
+    let files = FileManager.default
+    try files.createDirectory(at: root, withIntermediateDirectories: true)
+    let staging = root.appendingPathComponent(
+      ".\(bundle)-\(UUID().uuidString)", isDirectory: true)
+    try files.createDirectory(at: staging, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: staging) }
+    try model.write(to: staging.appendingPathComponent(modelName), options: [.atomic, protection])
+    try manifest.write(
+      to: staging.appendingPathComponent(manifestName), options: [.atomic, protection])
+    let folder = root.appendingPathComponent(bundle, isDirectory: true)
+    if files.fileExists(atPath: folder.path) { try files.removeItem(at: folder) }
+    try files.moveItem(at: staging, to: folder)
+    try Data(bundle.utf8).write(to: pointer, options: [.atomic, protection])
+    // Only the active install stays.
+    let items = (try? files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+    for item in items where ![bundle, pointer.lastPathComponent].contains(item.lastPathComponent) {
+      try? files.removeItem(at: item)
+    }
+    try? files.removeItem(at: legacy)
+  }
+
+  /// Removes every installed model: Profile's Remove, or a model the server withdrew.
+  static func remove() throws {
+    let files = FileManager.default
+    for item in [root, legacy] where files.fileExists(atPath: item.path) {
+      try files.removeItem(at: item)
+    }
+  }
+
+  /// The graph must take the sidecar's input and give one float logit per class (Android's
+  /// `validateStagedTensorContract`).
+  private static func interpreter(_ model: Data, _ profile: AquaProfile) throws -> Interpreter {
+    do {
+      let runner = try Interpreter(modelData: model)
+      try runner.allocateTensors()
+      guard runner.inputTensorCount == 1, runner.outputTensorCount == 1 else {
+        throw APIError.invalid
+      }
+      let input = try runner.input(at: 0)
+      let output = try runner.output(at: 0)
+      guard input.dataType == .float32, output.dataType == .float32,
+        input.shape.dimensions == [1, profile.inputSize, profile.inputSize, 3],
+        output.shape.dimensions == [1, profile.classNames.count]
+      else { throw APIError.invalid }
+      return runner
+    } catch {
+      throw APIError.invalid
+    }
   }
 
   static func pixels(_ image: CGImage, width: Int, height: Int, rect: CGRect) throws -> [UInt8] {
@@ -73,32 +169,26 @@ enum Aqua {
   }
 
   static func predict(_ data: Data) async throws -> Diagnosis {
-    guard installed else { throw APIError.unavailable }
+    guard let folder = active else { throw APIError.unavailable }
     guard let image = UIImage(data: data)?.cgImage else { throw APIError.invalid }
-    if try blurry(image) {
-      return Diagnosis(
-        class_name: "unknown", confidence: 0, warnings: ["offline_aqua", "blurry_image"],
-        family: "aqua")
-    }
-    let scale = 235.0 / Double(min(image.width, image.height))
-    let w = Int((Double(image.width) * scale).rounded())
-    let h = Int((Double(image.height) * scale).rounded())
-    let rgb = try pixels(
-      image, width: 224, height: 224,
-      rect: CGRect(x: -(w - 224) / 2, y: -(h - 224) / 2, width: w, height: h))
-    let mean: [Float] = [0.485, 0.456, 0.406]
-    let std: [Float] = [0.229, 0.224, 0.225]
-    var input = [Float](repeating: 0, count: 224 * 224 * 3)
-    for i in input.indices {
-      input[i] = (Float(rgb[(i / 3) * 4 + i % 3]) / 255 - mean[i % 3]) / std[i % 3]
-    }
-    let modelBytes = try Data(contentsOf: path)
-    try check(modelBytes)
-    var logits = [Float](repeating: 0, count: Diagnosis.labels.count)
+    if try blurry(image) { return AquaVerdict.blurry }
+    let manifest = try Data(contentsOf: folder.appendingPathComponent(manifestName))
+    guard let release = try AquaRelease.parse(manifest),
+      release.bundleSha == folder.lastPathComponent
+    else { throw APIError.invalid }
+    try verify(release)
+    let modelBytes = try Data(contentsOf: folder.appendingPathComponent(modelName))
+    // The interpreter reads the bytes that were just checked, never the file again.
+    guard sha256(modelBytes) == release.modelSha else { throw APIError.invalid }
+    let profile = release.profile
+    // The photo at its own size; the model view is made by Pillow's resize, as in training.
+    let rgba = try pixels(
+      image, width: image.width, height: image.height,
+      rect: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    let input = profile.input(rgba, channels: 4, width: image.width, height: image.height)
+    var logits = [Float](repeating: 0, count: profile.classNames.count)
     do {
-      // The interpreter reads the bytes that were just checked, never the file again.
-      let runner = try Interpreter(modelData: modelBytes)
-      try runner.allocateTensors()
+      let runner = try interpreter(modelBytes, profile)
       _ = try runner.copy(input.withUnsafeBufferPointer { Data(buffer: $0) }, toInputAt: 0)
       try runner.invoke()
       let output = try runner.output(at: 0).data
@@ -109,20 +199,6 @@ enum Aqua {
     } catch {
       throw APIError.invalid
     }
-    guard let best = logits.max(), logits.allSatisfy({ $0.isFinite }) else {
-      throw APIError.invalid
-    }
-    let weights = logits.map { exp($0 - best) }
-    let sum = weights.reduce(0, +)
-    let probs = Dictionary(uniqueKeysWithValues: zip(Diagnosis.labels, weights.map { $0 / sum }))
-    let top = Diagnosis.labels.sorted { probs[$0]! > probs[$1]! }.prefix(3).map {
-      Diagnosis.Candidate(class: $0, confidence: probs[$0]!)
-    }
-    let key = top[0].class
-    return try Diagnosis(
-      class_name: key, disease_name: names[key]?[0], disease_name_ru: names[key]?[1],
-      confidence: top[0].confidence, all_probs: probs, top_k: top, warnings: ["offline_aqua"],
-      family: "aqua", is_healthy: key == "healthy"
-    ).validated()
+    return try AquaVerdict.diagnosis(logits: logits, profile: profile).validated()
   }
 }

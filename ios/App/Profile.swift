@@ -285,7 +285,8 @@ enum ProfileTheme: String, CaseIterable {
   }
 }
 
-/// The automatic download and the manual controls share one installation.
+/// The automatic download and the manual controls share one installation; launches and
+/// reconnects also replace it with a newer server release.
 private struct ProfileAquaCard: View {
   @EnvironmentObject var s: Store
 
@@ -293,7 +294,7 @@ private struct ProfileAquaCard: View {
     HStack(spacing: Space.md) {
       Icon("ic_offline", size: 32, tinted: true).foregroundStyle(leaf)
       VStack(alignment: .leading, spacing: Space.xxs) {
-        Text("Aqua 2.7.5").appFont(.title).foregroundStyle(ink)
+        Text(s.aqua.version.map { "Aqua \($0)" } ?? "Aqua").appFont(.title).foregroundStyle(ink)
         Text(s.aqua.installed ? s.t("Available offline", "Доступно офлайн") : s.t("Offline model", "Офлайн-модель"))
           .appFont(.body).foregroundStyle(ink)
       }
@@ -315,7 +316,7 @@ private struct ProfileAquaCard: View {
   private func remove() {
     guard !s.demo else { return }
     do {
-      try s.aqua.remove { try FileManager.default.removeItem(at: Aqua.path) }
+      try s.aqua.remove { try Aqua.remove() }
     } catch { s.report(error) }
   }
 }

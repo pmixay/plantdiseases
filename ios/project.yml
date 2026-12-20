@@ -4,8 +4,8 @@ options:
     iOS: "18.0"
   createIntermediateGroups: true
 packages:
-  # Google's on-device runtime, the successor of the TensorFlowLiteC pod. The Aqua profile
-  # in App/Aqua.swift is checked against one runtime, so the version is exact.
+  # Google's on-device runtime, the successor of the TensorFlowLiteC pod. Aqua is checked
+  # against one runtime, so the version is exact.
   LiteRT:
     url: https://github.com/google-ai-edge/LiteRT-Swift
     exactVersion: 2.4.1

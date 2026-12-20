@@ -135,7 +135,7 @@ real photos yet (the holdout has 0 and 3 of them).
 | 🔴 **Critical path** | Wide whole-plant shots: label a wide-shot slice before changing the vote |
 | 🟠 **Production** | The "why not just ask a chatbot" text for the RuStore listing · watch 2.7.6 for a week |
 | 🟡 **Model checks** | Compiled training on frontier and the overlap speed switches, on the GPU machine |
-| 🔵 **Product** | Check push on a real phone · let the iPhone download the 2.7.6 Aqua model · check the plant health thresholds against real scan histories |
+| 🔵 **Product** | Check push on a real phone · check the plant health thresholds against real scan histories |
 
 Full list, rationale and the "settled — do not retry" table: [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
