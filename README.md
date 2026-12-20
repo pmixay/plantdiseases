@@ -132,10 +132,10 @@ real photos yet (the holdout has 0 and 3 of them).
 
 | | Work left, by priority |
 |---|---|
-| 🔴 **Critical path** | Build **OOD benchmark v3**: 8–12 species and a non-plant arm (non-plant arm first) |
-| 🟠 **Production** | Release app 2.0 on RuStore · watch 2.7.6 for a week · clean up after the move to the Docker-only stack |
-| 🟡 **Model checks** | Compiled training on frontier and the overlap speed switches, on Colab |
-| 🔵 **Product** | Switch push delivery on · check the plant health thresholds against real scan histories |
+| 🔴 **Critical path** | Wide whole-plant shots: label a wide-shot slice before changing the vote |
+| 🟠 **Production** | The "why not just ask a chatbot" text for the RuStore listing · watch 2.7.6 for a week |
+| 🟡 **Model checks** | Compiled training on frontier and the overlap speed switches, on the GPU machine |
+| 🔵 **Product** | Check push on a real phone · let the iPhone download the 2.7.6 Aqua model · check the plant health thresholds against real scan histories |
 
 Full list, rationale and the "settled — do not retry" table: [`docs/ROADMAP.md`](docs/ROADMAP.md).
 

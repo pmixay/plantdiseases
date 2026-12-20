@@ -541,9 +541,9 @@ Still open (none blocks building the non-plant arm):
   record is per source, so one source = one licence and one creator.
 - `tools/paired_eval.py` writes abstentions as `-1` without the reason, so the
   report cannot separate the OOD gate from the blur gate on the non-plant arm.
-- `OOD_ARM_FLOORS` in §6 is still keyed by species (`hibiscus`) and reads only
-  the scorch class; v3 floors per arm are a notebook decision for when
-  `REQUIRE_OOD_BENCHMARK` returns, set from the incumbent's served score.
+- `OOD_ARM_FLOORS` in §6 is keyed by manifest arm (necrosis, non-plant,
+  difficult plant) with provisional limits; their values are a notebook decision
+  for when `REQUIRE_OOD_BENCHMARK` returns, set from the incumbent's served score.
 - Nothing here checks morphology, sessions or independence beyond what the
   config declares and the image measures can confirm; P6 adjudication and the
   P5 batch record remain the evidence.

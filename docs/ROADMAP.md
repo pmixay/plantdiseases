@@ -8,8 +8,9 @@ run, with its numbers, lives in `MODEL_HISTORY.md`. Companions: `DATASET_LABELIN
 ★ = needs a human decision or a human-only task. Tiers are in priority order, and so
 are the items inside each tier. Human (★) and code items run in parallel: a code item
 in a lower tier can start while a ★ item above it waits on a person. Code-checkable
-items were re-verified against the tree on 2026-12-19 (every item below was still
-open); data and human-task items are as last recorded. Line counts are approximate; re-measure before acting on one.
+items were re-verified on 2026-12-20 against the tree, the live site and the RuStore
+page; host tasks are as the owner reported them, data items as last recorded. Line
+counts are approximate; re-measure before acting on one.
 
 ---
 
@@ -17,46 +18,21 @@ open); data and human-task items are as last recorded. Line counts are approxima
 
 | track | now |
 |---|---|
-| **App** | 1.9 / versionCode 19 on RuStore since 2026-11-22. The next release, 2.0 / versionCode 20, is prepared on `claude/likikikpa`; the listing text, the account service redeploy and the release steps are left (P0). Plus and Pro are hidden in 2.0 and come back in 2.1 (`ProUi.ENABLED = false`); payment stays off (`ProUi.PAYMENTS_OPEN = false`). |
+| **App** | 2.0 / versionCode 20 on RuStore since 2026-12-20 (the recovery build is 21); the listing text is left (P0). Plus and Pro are hidden in 2.0 and come back in 2.1 (`ProUi.ENABLED = false`); payment stays off (`ProUi.PAYMENTS_OPEN = false`). |
 | **Server** | `main`'s app API and account service have the second-opinion system retired and scan likes, author profiles and scan report/block removed, and following spaces added. For 1.9, which still calls those routes, the reads answer empty (`routes_legacy_app.py`, outside the schema) so its opinion poll stops retrying; the retired writes and profiles answer 404, which 1.9 shows as a failed action. |
 | **Model** | 2.7.6 deployed 2026-12-18 (dataset v9; ledger and served holdout table in `MODEL_HISTORY.md`): gamma and Aqua from `combined-336` (ledger #32), 90.0% accuracy on the 653-photo v9 holdout against 76.7% for 2.7.5, and frontier switched on with ledger #35 (336 px, smooth-mixed INT8), 93.7% on that holdout. The default notebook recipe is gamma at 336 px with the area-weighted vote sealed in `classes.json`; frontier also trains at 336 px with that vote. |
 | **iPhone** | A SwiftUI app in `ios/` (iOS 18 and later, Liquid Glass on iOS 26 and later) whose screens are rebuilt after the Android app's, with its texts, icons and colours read from the Android sources at build time: scanner, result, species page, plant doctor, garden and care, guide, community with posting and the map, Yandex ID and email sign-in, the account screens. CI runs the PlantCore tests and builds an unsigned `.ipa`; the demo-mode UI tests run on a Mac with `ios/simulator.sh`. The owner has tested it on a physical iPhone; it is not on the App Store. Coverage and differences from Android: `../ios/README.md`. |
-| **Accounts backend** | Live on the production VDS under `/id/`; real Yandex flow and deletion verified; email sign-in live (owner, 2026-12-14); privacy policy served at `/privacy.html`; a Telegram alert watches for stuck deletions. No backup job (owner's decision). |
+| **Accounts backend** | Live on the production VDS under `/id/`; real Yandex flow and deletion verified; email sign-in live (owner, 2026-12-14); push wake-ups through FCM on; privacy policy served at `/privacy.html`; a Telegram alert watches for stuck deletions. No backup job (owner's decision). |
 | **Data** | Supplement v9 is published (Kaggle revision of the same handle, 2026-12-07): 3,910 rows after `filter_supplement`, 214 early-scorch and 118 houseplant `leaf_spot` families agreed by agent review, 77 v8 brown-tip negatives relabelled to scorch, leaf boxes on 419 rows. The 2.7.6 experiment batch (13 arms, none deployed) trained on v9 (14,154 train rows on the s0 snapshot; 653-photo holdout with 0 viral and 3 pests photos). OOD benchmark v3 was built and published on 2026-12-19 (private Kaggle `maxayyt5/plantvision-ood-benchmark-v3`): 649 photos, one family each, with scorch on 12 houseplant species (101 families), healthy false-fire from the same species (116), non-plant (246) and difficult plant (186); notebook §6 scores it in place of v2, advisory (`REQUIRE_OOD_BENCHMARK = False`). The locked set of real app photos (formerly T_v1) is planned as an arm of v4. |
-| **Code / CI** | `main` is at #190. Work since 2026-11-24 is on `claude/likikikpa` (PR #191, open): OpenRouter replaced by an OpenAI-compatible backend (codex-lb), consented error reports enabled in production, the dataset round tool (`server/tools/dataset_round.py`), the in-app Community Rules accepted at sign-in, a prompt-cache check on the staff panel's Status page, the Plus plan and the panel's Subscriptions page, the YooKassa order ledger (merged 2026-12-14, switched off), push delivery through FCM (2026-12-14, off until the host has the key), shared-scan moderation in the staff panel, season defaults that follow the phone's hemisphere, Android UI polish. Deployment is one Docker stack for both services (`deploy/compose.yml`, the only production configuration; the systemd unit, start scripts and `config.example.json` are gone); the host has run it since 2026-12-14 (cleanup left, P0). Compatibility code for app and server versions before 1.8 was removed on 2026-12-14: the app's database migrations start at schema 5 and the community store upgrades from the 1.8-era server's shape. The server job gates on ruff, mypy (every server module) and pytest; every app response is checked against the app's own models (`tests/app_contract.py`). |
+| **Code / CI** | `main` is at #190. Work since 2026-11-24 is on `claude/likikikpa` (PR #191, open): OpenRouter replaced by an OpenAI-compatible backend (codex-lb), consented error reports enabled in production, the dataset round tool (`server/tools/dataset_round.py`), the in-app Community Rules accepted at sign-in, a prompt-cache check on the staff panel's Status page, the Plus plan and the panel's Subscriptions page, the YooKassa order ledger (merged 2026-12-14, switched off), push delivery through FCM (2026-12-14; on, with the key on the host), shared-scan moderation in the staff panel, season defaults that follow the phone's hemisphere, Android UI polish. Deployment is one Docker stack for both services (`deploy/compose.yml`, the only production configuration; the systemd unit, start scripts and `config.example.json` are gone); the host has run it since 2026-12-14, and the old install is removed. Compatibility code for app and server versions before 1.8 was removed on 2026-12-14: the app's database migrations start at schema 5 and the community store upgrades from the 1.8-era server's shape. The server job gates on ruff, mypy (every server module) and pytest; every app response is checked against the app's own models (`tests/app_contract.py`). |
 
 ---
 
 ## P0 — Production
 
-- [ ] ★ **Release app 2.0 on RuStore.** Done on the branch on 2026-12-19: version 2.0 /
-      versionCode 20 (the recovery build is 21), a proprietary `LICENSE`, the tour's
-      Aqua chip and doubled bottom inset fixed, the review prompt no longer covering the
-      reminder sheet, email code limits per address from one IP with soft and hard
-      global caps, and Plus and Pro hidden until 2.1 (`ProUi.ENABLED = false`, on the
-      iPhone too: no plans card in Profile, limit dialogs only say that signing in gives
-      a bigger allowance, the lunar calendar open to everyone). The owner keeps the plan
-      limits as they are. Left:
-      1. ★ The "why not just ask a chatbot" text for the RuStore listing.
-      2. Redeploy the account service: the host runs this branch, but the new email
-         limits take effect only after an `up -d` with the new image
-         (`EMAIL_CODE_GLOBAL_HARD_DAILY_LIMIT` must not be below
-         `EMAIL_CODE_GLOBAL_DAILY_LIMIT` in the env file, or the service will not start).
-      3. Publish the current `privacy.html`, check that the served Aqua sidecar carries
-         `ood` (notebook §5 writes it on every combined run and the deployed Aqua is from
-         #32; only apps after 1.9 read it), and ship the `app-release.apk` of a green CI
-         run of the release commit (`deploy/README.md` §10).
-- [ ] **Clean up after the move to the Docker-only stack.** The host has run
-      `deploy/compose.yml` from `/opt/pd-account-prod/repo` since 2026-12-14. Checked
-      2026-12-17: all containers healthy, the site answers, `plantdiseases.service` is
-      inactive and disabled. After a quiet week:
-      1. Remove the unit file, `/opt/plantdiseases`, `/etc/plantdiseases`, the `plantd`
-         user and the old copies under `/opt/pd-account-prod/deploy/`. Before deleting
-         `/etc/plantdiseases/config.json`, compare it with `deploy/compose.yml` once
-         (rate limit 25 per second with burst 40, the three LLM model ids, the 4 GB
-         memory cap).
-      2. Reinstall the deletion alert (`deploy/README.md` §8.4: it now reads the app
-         queue inside the container).
+- [ ] ★ **The "why not just ask a chatbot" text for the RuStore listing.** 2.0 is
+      published; its description (checked 2026-12-20) says the app runs two neural
+      networks but not why that beats sending the photo to a general chatbot.
 - [ ] **Watch 2.7.6 in production for a week.** Deployed 2026-12-18: gamma and Aqua from
       `combined-336` (ledger #32), frontier switched on with the INT8 bundle of #35
       (`PROD_FRONTIER_ENABLED=true`). On the host a 3,072 px photo with four plants took
@@ -99,9 +75,10 @@ holds the build, review and independence record.
 
 - [ ] **OOD benchmark v3 follow-ups that block nothing yet** (details in
       `DATASET_LABELING_PLAN.md`): per-row rights for internet sources (a rights
-      record is per source today; the non-plant arm doesn't need it), and per-arm
-      floors, since `OOD_ARM_FLOORS` is keyed by species and scorch-only (decide when
-      `REQUIRE_OOD_BENCHMARK` returns).
+      record is per source today; the non-plant arm doesn't need it), and the values
+      of the per-arm floors: `OOD_ARM_FLOORS` in §6 has had provisional limits for the
+      necrosis, non-plant and difficult-plant arms since 2026-12-16, to be set from the
+      incumbent's served v3 score when `REQUIRE_OOD_BENCHMARK` returns.
 
 ---
 
@@ -124,25 +101,14 @@ before proposing a lever.
 
 ## P4 — Product
 
-- [ ] ★ **Switch push delivery on (answers arrive at once, not at the next
-      half-hourly check).** The code is on `claude/likikikpa`: the app API reports
-      new answers to the account service, which queues a job per account and sends
-      a contentless FCM wake-up (`type` and the community actor, nothing else); the
-      phone then runs its usual answer check, which stays as the fallback
-      (`deploy/README.md` §5.3). The compose file has push on by default, and
-      nothing is sent until the host has the key file. The push disclosure in both
-      privacy policies is approved (owner, 2026-12-14; `push_provider` in
-      `deploy/release-policy-gates.json`). Left: (1) publish the current
-      `privacy.html` on the site; (2) on the host, after the move
-      to the Docker stack (P0): the Firebase service-account key file and an
-      `up -d`, which also runs migration `0017`; (3) ship an app build with the
-      receiver: 1.9 has none, and the account service registers only builds that
-      say they handle the wake-up, so 1.9 keeps polling and none of its tokens are
-      stored; (4) check one real delivery on a phone, and one dead token:
-      the sender reads FCM's `UNREGISTERED` from the error body's `details`, a
+- [ ] ★ **Check push delivery on a real phone.** Push is on (`deploy/README.md`
+      §5.3): the host has the Firebase key, the privacy policy with the push
+      disclosure is published, and 2.0 is the first build with the receiver (1.9 keeps
+      polling, and the account service stores none of its tokens). Check one real delivery on a phone, and one dead
+      token: the sender reads FCM's `UNREGISTERED` from the error body's `details`, a
       shape written from the SDK's behaviour and not yet seen live (a wrong guess
-      shows as `fcm_not_found` on the status page and leaves the device
-      registered, it never removes a live one).
+      shows as `fcm_not_found` on the status page and leaves the device registered,
+      it never removes a live one).
 - [ ] **iPhone Aqua is pinned to 2.7.5 and resizes with aliasing.** `ios/App/Aqua.swift`
       accepts only the 2.7.5 graph's digest and bundle digest, so with 2.7.6 deployed
       a fresh install cannot download Aqua (an installed 2.7.5 graph keeps running).
@@ -222,8 +188,8 @@ before proposing a lever.
 - ★ **VK ID sign-in.** Blocked on an owner with a confirmed Gosuslugi account.
   Merged and switched off; it also needs VK registration.
 - **Delete `routes_legacy_app.py`** (with `tests/test_legacy_app_routes.py` and
-  `tests/fixtures/app_1_9_models.kt`) once few installs still run 1.9, i.e. after the
-  next app release: it answers 1.9's retired-feature reads with empty shapes.
+  `tests/fixtures/app_1_9_models.kt`) once few installs still run 1.9 (2.0 is out
+  since 2026-12-20): it answers 1.9's retired-feature reads with empty shapes.
 - **OOD benchmark v4: add a real-photo arm from the app** (what was planned as the
   separate locked test set T_v1, folded in on 2026-12-18). Consented app scans with
   user feedback, labelled by two people blind to the model and the user, whole plants
@@ -327,8 +293,8 @@ Run-to-run noise is ~2 pp at `SEED=0`; read any single-knob delta inside it as n
 - **Knowledge cards are best-effort**, never blocking (LLM + cache, graceful `available:false`).
 - **No new disease classes** until the scorch/nutrient boundary is stable.
 - **Target store: RuStore.** No Google Play.
-- **The next app release is 2.0** (owner, 2026-12-19). Until it is published, 1.9 is
-  the version on RuStore.
+- **The app release after 1.9 is 2.0** (owner, 2026-12-19), published on RuStore on
+  2026-12-20.
 - **No backups of production data** (owner's decision, 2026-11-14). A lost VDS
   loses the accounts and the community store; there is nothing to restore from.
 - **Cost cap is the LLM gateway's own limit** (codex-lb's per-key token/cost
