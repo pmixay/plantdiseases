@@ -728,7 +728,27 @@ one family. The 302 healthy families include all 186 difficult plants.
 | frontier #35 | 0.822 [0.743, 0.891] | 0.183 [0.138, 0.232] | 0.027 [0.005, 0.054] | 0.269 [0.204, 0.333] | 0.212 [0.166, 0.258] |
 
 §6 now gates each family using rule A, rounding its lower recall bound down
-and its upper error bounds up to 0.01. Served results will be added separately.
+and its upper error bounds up to 0.01.
+
+The **served path** on the same photos (`score_ood_v3.py --served`: blur gate,
+detector, crops, area-weighted vote, OOD gate, the app's 1024 px upload) is what
+users see. Rejected means `not_a_plant` or an OOD abstention; no photo got any
+other abstention.
+
+| Bundle | Scorch recall (101) | Non-plant accepted (246) | Difficult false reject (186) | Difficult false fire (186) | All-healthy false fire (302) | Same-species healthy false fire (116) |
+|---|---|---|---|---|---|---|
+| gamma #32 | 0.752 [0.663, 0.832] | 0.142 [0.102, 0.187] | 0.086 [0.048, 0.129] | 0.194 [0.140, 0.253] | 0.139 [0.099, 0.179] | 0.052 [0.017, 0.095] |
+| frontier #35 | 0.851 [0.782, 0.921] | 0.142 [0.102, 0.187] | 0.043 [0.016, 0.075] | 0.258 [0.194, 0.323] | 0.209 [0.162, 0.255] | 0.129 [0.069, 0.198] |
+
+Paired, frontier minus gamma: scorch recall +9.9 pp [+4.0, +16.8], all-healthy
+false fire +7.0 pp [+2.6, +11.3], same-species healthy false fire +7.8 pp
+[+2.6, +13.8]: frontier catches more early scorch and fires more on healthy
+leaves. The served OOD gate rejects more non-plants than the head alone (0.142
+accepted against 0.18) and costs gamma some difficult plants (0.086 rejected
+against 0.043). What still passes as a plant: plastic plants (0.46 gamma, 0.50
+frontier) and other objects (0.32, 0.37). Senescent leaves are the weakest
+difficult kind: called diseased 0.55 (gamma) and 0.71 (frontier), rejected
+0.29 and 0.16.
 
 ## Where the dataset rounds show up
 
