@@ -23,7 +23,7 @@ counts are approximate; re-measure before acting on one.
 | **Model** | 2.7.6 deployed 2026-12-18 (dataset v9; ledger and served holdout table in `MODEL_HISTORY.md`): gamma and Aqua from `combined-336` (ledger #32), 90.0% accuracy on the 653-photo v9 holdout against 76.7% for 2.7.5, and frontier switched on with ledger #35 (336 px, smooth-mixed INT8), 93.7% on that holdout. The default notebook recipe is gamma at 336 px with the area-weighted vote sealed in `classes.json`; frontier also trains at 336 px with that vote. |
 | **iPhone** | A SwiftUI app in `ios/` (iOS 18 and later, Liquid Glass on iOS 26 and later) whose screens are rebuilt after the Android app's, with its texts, icons and colours read from the Android sources at build time: scanner, result, species page, plant doctor, garden and care, guide, community with posting and the map, Yandex ID and email sign-in, the account screens. CI runs the PlantCore tests and builds an unsigned `.ipa`; the demo-mode UI tests run on a Mac with `ios/simulator.sh`. The owner has tested it on a physical iPhone; it is not on the App Store. Coverage and differences from Android: `../ios/README.md`. |
 | **Accounts backend** | Live on the production VDS under `/id/`; real Yandex flow and deletion verified; email sign-in live (owner, 2026-12-14); push wake-ups through FCM on; privacy policy served at `/privacy.html`; a Telegram alert watches for stuck deletions. No backup job (owner's decision). |
-| **Data** | Supplement v9 is published (Kaggle revision of the same handle, 2026-12-07): 3,910 rows after `filter_supplement`, 214 early-scorch and 118 houseplant `leaf_spot` families agreed by agent review, 77 v8 brown-tip negatives relabelled to scorch, leaf boxes on 419 rows. The 2.7.6 experiment batch (13 arms, none deployed) trained on v9 (14,154 train rows on the s0 snapshot; 653-photo holdout with 0 viral and 3 pests photos). OOD benchmark v3 was built and published on 2026-12-19 (private Kaggle `maxayyt5/plantvision-ood-benchmark-v3`): 649 photos, one family each, with scorch on 12 houseplant species (101 families), healthy false-fire from the same species (116), non-plant (246) and difficult plant (186); notebook §6 scores it in place of v2, advisory (`REQUIRE_OOD_BENCHMARK = False`). The locked set of real app photos (formerly T_v1) is planned as an arm of v4. |
+| **Data** | Supplement v9 is published (Kaggle revision of the same handle, 2026-12-07): 3,910 rows after `filter_supplement`, 214 early-scorch and 118 houseplant `leaf_spot` families agreed by agent review, 77 v8 brown-tip negatives relabelled to scorch, leaf boxes on 419 rows. The 2.7.6 experiment batch (13 arms, none deployed) trained on v9 (14,154 train rows on the s0 snapshot; 653-photo holdout with 0 viral and 3 pests photos). OOD benchmark v3 was built and published on 2026-12-19 (private Kaggle `maxayyt5/plantvision-ood-benchmark-v3`): 649 photos, one family each, with scorch on 12 houseplant species (101 families), healthy false-fire from the same species (116), non-plant (246) and difficult plant (186). Since 2026-12-20, notebook §6 gates gamma (including combined) and frontier on their own rule A classifier-head limits (`REQUIRE_OOD_BENCHMARK = True`). Unmeasured modes report gamma references only. The locked set of real app photos (formerly T_v1) is planned as an arm of v4. |
 | **Code / CI** | `main` is at #190. Work since 2026-11-24 is on `claude/likikikpa` (PR #191, open): OpenRouter replaced by an OpenAI-compatible backend (codex-lb), consented error reports enabled in production, the dataset round tool (`server/tools/dataset_round.py`), the in-app Community Rules accepted at sign-in, a prompt-cache check on the staff panel's Status page, the Plus plan and the panel's Subscriptions page, the YooKassa order ledger (merged 2026-12-14, switched off), push delivery through FCM (2026-12-14; on, with the key on the host), shared-scan moderation in the staff panel, season defaults that follow the phone's hemisphere, Android UI polish. Deployment is one Docker stack for both services (`deploy/compose.yml`, the only production configuration; the systemd unit, start scripts and `config.example.json` are gone); the host has run it since 2026-12-14, and the old install is removed. Compatibility code for app and server versions before 1.8 was removed on 2026-12-14: the app's database migrations start at schema 5 and the community store upgrades from the 1.8-era server's shape. The server job gates on ruff, mypy (every server module) and pytest; every app response is checked against the app's own models (`tests/app_contract.py`). |
 
 ---
@@ -44,10 +44,10 @@ counts are approximate; re-measure before acting on one.
 
 ## P1 — Scorch, the model's critical path
 
-Scorch is judged on the 653-photo v9 holdout, a single source mix, and since
-2026-12-19 on OOD benchmark v3 (notebook §6, advisory): 101 scorch families on 12
-houseplant species plus the non-plant and difficult-plant arms. Its README on Kaggle
-holds the build, review and independence record.
+Scorch is judged on the 653-photo v9 holdout, a single source mix, and on OOD
+benchmark v3. The classifier gate enabled on 2026-12-20 checks 101 scorch
+families on 12 houseplant species alongside healthy, non-plant and difficult
+plant photos. The Kaggle README holds the build, review and independence record.
 
 - [ ] ★ **Wide whole-plant shots: the area vote lets the whole frame decide.** Audit of
       the deployed path on 2026-12-18, after the owner's first look at 2.7.6 on internet
@@ -73,15 +73,10 @@ holds the build, review and independence record.
 
 ## P2 — Code that unblocks the data loop (no data needed)
 
-- [ ] **OOD benchmark v3 follow-ups that block nothing yet** (details in
-      `DATASET_LABELING_PLAN.md`): per-row rights for internet sources (a rights
-      record is per source today; the non-plant arm doesn't need it), and the values
-      of the per-arm floors: `OOD_ARM_FLOORS` in §6 has had provisional limits for the
-      necrosis, non-plant and difficult-plant arms since 2026-12-16. Next, on the GPU
-      machine: score the deployed #32 gamma and #35 frontier with
-      `tools/score_ood_v3.py`, set the floors from the incumbent's classifier-head score
-      (the gate in §6 checks the head; the served score is read beside it), then turn
-      `REQUIRE_OOD_BENCHMARK` on in the same commit.
+- [ ] **OOD benchmark v3 follow-ups.** Add per-row rights for internet sources
+      to the builder. It currently records one licence and creator per source
+      (see `DATASET_LABELING_PLAN.md`). The classifier gate is complete.
+      §6 uses the [measured limits for gamma #32 and frontier #35](MODEL_HISTORY.md#ood-benchmark-v3-on-deployed-276-heads-2026-12-20).
 
 ---
 

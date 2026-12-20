@@ -449,9 +449,24 @@ scorch 101 families on 12 species (largest 12.9%, at least 5 per species), healt
 false-fire 116, non-plant 246, difficult plant 186. P6 two-person review was replaced
 by a model final review on the owner's decision (`gpt-6.3-astra` at effort max,
 `claude-opus-5-5-high` for the last 4 rows), with an audit veto from another model
-family. Every row is `release_eligible=false` until a human verifies rights. Notebook §6
-scores it in place of v2 (`REQUIRE_OOD_BENCHMARK = False`). The dataset's README holds
-the requirement table, the review and independence record, and a comparison with v2.
+family. Every row is `release_eligible=false` until a human verifies rights.
+The dataset's README holds the requirement table, the review and independence
+record, and a comparison with v2.
+
+**Release gate enabled 2026-12-20.** Notebook §6 checks the classifier head
+(`REQUIRE_OOD_BENCHMARK = True`). Rule A uses each deployed 2.7.6 INT8 head's
+95% capture-family bootstrap interval from `server/tools/score_ood_v3.py`.
+Round the lower recall bound down and the upper error bounds up to 0.01.
+Equality passes. See [the measured intervals](MODEL_HISTORY.md#ood-benchmark-v3-on-deployed-276-heads-2026-12-20).
+
+| Server family | Scorch recall ≥ | Non-plant accepted ≤ | Difficult false reject ≤ | Difficult false fire ≤ | All-healthy false fire ≤ |
+|---|---:|---:|---:|---:|---:|
+| gamma (#32) | 0.68 | 0.23 | 0.08 | 0.30 | 0.21 |
+| frontier (#35) | 0.74 | 0.24 | 0.06 | 0.34 | 0.26 |
+
+`combined` checks the gamma teacher. Both SigLIP modes reuse server family
+names but have no measured baseline. They and other unmeasured families must
+score v3 and report gamma references with a warning and `release_blocking: false`.
 
 Run `server/tools/score_ood_v3.py` on an evaluation host with the incumbent
 `--bundle NAME=DIR` first and an optional second bundle. The JSON and Markdown
@@ -469,18 +484,18 @@ per-image_rights_unverified`, `release_eligible = false` on every row. Notebook
 v3 replaced it there on 2026-12-19. It stays in `KAGGLE_BENCHMARK_SLUGS`, so nothing
 trains on it; it grades no release.
 
-**What v3 must be.** No OOD floor is re-enabled (`REQUIRE_OOD_BENCHMARK = True`)
-until every item holds:
+**Collection targets and reporting rules.** The dataset README records which
+targets the published set meets. Per-row rights verification remains open.
 
 | requirement | rule |
 |---|---|
-| species | **8–12 species** on the scorch arm (the open ROADMAP item), no single species above one quarter of the arm's families (target) |
+| species | **8–12 species** on the scorch arm, no single species above one quarter of the arm's families (target) |
 | sessions | ≥ 3 capture sessions per species (target), different plants per session; the arm is families across sessions, never one sheet under one lamp |
 | morphology | the P1 early/dull definition, adjudicated by P6 with the scorch-vs-`leaf_spot` exemplar rule; `arm` declared per species in `SPECIES_ARMS`, never inferred (`brown_fraction` is recorded and nothing branches on it) |
 | healthy false-fire arm | healthy families from the **same** species and sessions where possible, so cost and benefit share one population and a recall floor cannot be met by firing `leaf_scorch` more often |
-| **non-plant / difficult-plant arm** | genuine non-plants in plant-like context (empty pots, foliage prints, textiles, plastic plants, green textures) **and** difficult plant negatives (variegated healthy, senescent-but-healthy, wet leaves, plain-ground healthy). v2 has no such arm — its own docstring says it "contains no non-plant/OOD class". This arm scores the served `not_a_plant` / OOD gate, which nothing measures today |
+| **non-plant / difficult-plant arm** | genuine non-plants in plant-like context (empty pots, foliage prints, textiles, plastic plants, green textures) **and** difficult plant negatives (variegated healthy, senescent-but-healthy, wet leaves, plain-ground healthy). Report head and served rejection rates separately. |
 | scoring unit | **families, not rows**: one representative per family (`build_ood_benchmark.py` keeps one per SIFT+RANSAC cluster), recall = families correct / families; per species, per arm, never pooled (the report prints `POOLED; read the arms below` and a between-species Student-t interval) |
-| scoring path | **served** — `tools/paired_eval.py` (served is its default; `--argmax` is the other instrument, reported separately) with `--manifest` for the family join, then `tools/eval_bootstrap.py` (resampling unit = capture family) and `build_ood_benchmark.py --report` per species — the AND-gate alone can move ornamental recall ~20 pp; the classifier-only number in §6 is a different instrument and is labelled so |
+| scoring path | §6 gates the **classifier head**. Compare **served** predictions separately with `tools/paired_eval.py --served --manifest`, then `tools/eval_bootstrap.py` by capture family and `build_ood_benchmark.py --report` per species. |
 | independence | families disjoint from every supplement family and every training source by *acquisition* (separate P5 batches, different collectors/plants), then confirmed by `filter_supplement.py --bench` against v9 and by pHash against the training corpora |
 | rights | per-row `license_id` / `source_url` / `creator` as P4, `release_eligible=true` only when a human has verified the rights; `rights_status` says what was verified |
 | privacy | **private** Kaggle dataset, never public, never trained, never in a supplement; the v3 slug goes into `KAGGLE_BENCHMARK_SLUGS` and every dataset it was built from into `KAGGLE_DENY_SLUGS` / `KAGGLE_DENY_FOLDERS` before the first row lands (the build refuses otherwise) |
@@ -513,16 +528,15 @@ build does with a config:
   benchmark's *own* slug goes in the new `KAGGLE_BENCHMARK_SLUGS` (§2), not in
   `KAGGLE_DENY_SLUGS`: §6 downloads the benchmark through the same choke point
   that enforces the deny-list, so a deny-listed benchmark could not be scored.
-  §6 refuses a benchmark slug that is not listed, and warns (raises once
-  `REQUIRE_OOD_BENCHMARK = True`) on a manifest `source_slug` that is not
-  denied or an image with no manifest row.
+  §6 refuses an unlisted benchmark slug, a manifest `source_slug` outside
+  the deny-lists or an image with no manifest row.
 - **Targets** (8-12 species, one species at most a quarter of an arm, three
   sessions per species, ~100 families per scored arm) are printed and written
   to `build_info.json`; they never refuse a build.
 - **Scoring.** `--report` prints, per arm and per kind, `ACCEPTED AS PLANT` for
   non-plants and `FALSE-REJECT` / `FALSE-FIRE` for healthy rows, and exits on a
-  scored image the manifest does not list. §6 reports the same two arms from
-  the classifier head only, with no reference value.
+  scored image the manifest does not list. §6 checks the classifier head
+  against the per-arm limits above and reports each kind separately.
 
 Decisions taken where this document and the notebook did not agree, all on the
 conservative side:
@@ -542,14 +556,11 @@ conservative side:
    `score_ood_v3.py` counts only natural `not_a_plant` and OOD as rejections
    and reports blur and other abstentions separately.
 
-Still open (none blocks building the non-plant arm):
+**Open work**
 
 - `origin` is `kaggle` or `first_party` only. Internet rows with a licence,
   URL and creator **per row** need a per-row rights file; today the rights
   record is per source, so one source = one licence and one creator.
-- `OOD_ARM_FLOORS` in §6 is keyed by manifest arm (necrosis, non-plant,
-  difficult plant) with provisional limits; their values are a notebook decision
-  for when `REQUIRE_OOD_BENCHMARK` returns, set from the incumbent's head score.
 - Nothing here checks morphology, sessions or independence beyond what the
   config declares and the image measures can confirm; P6 adjudication and the
   P5 batch record remain the evidence.
@@ -557,15 +568,12 @@ Still open (none blocks building the non-plant arm):
 **What a family-level recall floor means.** A §6 floor *f* requires the
 classifier head to predict `leaf_scorch_underwatering` for at least *f·n_A*
 of the *n_A* independent scorch families. Check the same-species healthy
-diagnostic alongside the all-healthy ceiling. It stays **advisory** until *n_A* is adequate,
-because a floor is a decision on a proportion: the 95 % binomial half-width at
+diagnostic alongside the all-healthy ceiling. With 101 scorch families v3
+meets the target of roughly 100 per scored arm. The 95% binomial half-width at
 *p* ≈ 0.7 is ≈ 1.96·√(0.21/*n*) — ±0.16 at *n* = 31, ±0.09 at *n* = 100,
-±0.06 at *n* = 200. Below roughly **100 families per scored arm** (target,
-spread across the 8–12 species) a model at 0.62 and one at 0.78 are the same
-number, so a 0.70 floor would be deciding on noise; and the tool's own
-between-species rule (half-width ≤ 0.15 on the per-species mean) has to hold as
-well, or the number is a per-species result wearing a class label. Review
-served performance separately and keep v2 limits retired.
+±0.06 at *n* = 200. Check the between-species interval too. If the half-width
+on the per-species mean exceeds 0.15, report per-species results and avoid
+claims about the class as a whole. Review served performance separately.
 
 ## Locked deployment-representative test set — carve rule
 
@@ -722,10 +730,8 @@ by family and sample with the full family size and screening bucket.
    exhaustively and measured at 1–2 % of corpus volume with none in this
    stratum (§5), and every data-free lever is falsified or bounded (ROADMAP
    "Settled"). Adjudicate against `leaf_spot` from the first batch, not after.
-2. **In parallel, different collectors/plants: benchmark v3.** The scorch and
-   healthy arms need the species × session spread, which is calendar time; the
-   non-plant / difficult-plant arm needs no plants and can be done first.
-   Open the deny-list entries and the tool gaps at the same time.
+2. **Benchmark v3 is published.** Keep its families separate from training
+   and the supplement. §6 now gates the measured server heads.
 3. **In parallel, no collection needed:** adjudicate the 80 export rows and
    reserve their families for T_v1 before any fold-in. Attach the P5
    record for the original archive `plantvision_export_20260806T102212Z`.
@@ -739,11 +745,10 @@ by family and sample with the full family size and screening bucket.
 
 **Minimum that unblocks a first 2.7.5 candidate run:** nothing — v8 loads
 under the 2026-09-21 policy. **What makes a v9 run *worth running*** (targets): scorch early/dull ≥ 200 families and houseplant `leaf_spot`
-≥ 100 families adjudicated across the boundary, plus a family-verified v3 at
-whatever *n* exists so the run reports a family-level number (advisory). The
-**full round** is the ~1,600 families of P1, v3 at ≥ ~100 families per scored
-arm across 8–12 species, and T_v1 — and only the full round can re-enable
-`REQUIRE_OOD_BENCHMARK`.
+≥ 100 families adjudicated across the boundary, plus family-verified v3.
+The **full round** targets ~1,600 families in P1, ~100 or more families per
+scored v3 arm across 8–12 scorch species, and a locked set of app photos.
+The latter is planned for v4. The v3 gate runs independently of that work.
 
 ## What this plan could not verify from the repo alone
 

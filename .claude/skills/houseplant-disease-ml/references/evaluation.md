@@ -25,7 +25,15 @@ comparison.
 Fails the run when any holds: disease macro-F1 `< 0.70`, healthy bias `>= 1.50`,
 healthy recall `< 0.70`, or a disease class at zero recall. It answers "is this model
 broken", not "is it better". The served end-to-end numbers are printed beside it and
-do not gate. The OOD sentinel (`REQUIRE_OOD_BENCHMARK = False`) is a regression alarm.
+do not gate.
+
+§6 also requires OOD benchmark v3 (`REQUIRE_OOD_BENCHMARK = True`). It checks
+classifier-head scorch recall, non-plant acceptance, difficult-plant false
+rejects and false fires, and false fires across all healthy families.
+Rule A rounds each deployed head's 95% capture-family bootstrap bounds
+outward to 0.01. Gamma and frontier use their own limits. Combined checks
+the gamma teacher. Unmeasured modes, including both SigLIP variants, still
+score v3 and report gamma references with `release_blocking: false`.
 
 ## Is B better than A
 

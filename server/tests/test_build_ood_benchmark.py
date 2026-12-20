@@ -747,8 +747,8 @@ def _notebook_cell(marker):
     return next(s for s in cells if marker in s)
 
 
-def _run_section6(bench, *, require=False, slug="maxayyt5/plantvision-ood-benchmark-v3",
-                  wrong=()):
+def _run_section6(bench, *, require=True, slug="maxayyt5/plantvision-ood-benchmark-v3",
+                  wrong=(), mode="gamma", export_family=None, state=None):
     """Exec the notebook's own §2 deny block and §6 benchmark block on `bench`.
 
     The model is a stub that predicts every row's own class, except rows whose
@@ -756,7 +756,7 @@ def _run_section6(bench, *, require=False, slug="maxayyt5/plantvision-ood-benchm
     names = b.load_class_names()
     c2 = _notebook_cell("KAGGLE_DENY_FOLDERS = {")
     start = c2.index("KAGGLE_DENY_FOLDERS = {")
-    ns: dict = {}
+    ns = {} if state is None else state
     exec(compile(c2[start:c2.index("    return True", start) + len("    return True")],
                  "<deny-list>", "exec"), ns)
     fetched = []
@@ -780,9 +780,16 @@ def _run_section6(bench, *, require=False, slug="maxayyt5/plantvision-ood-benchm
         return logits, y
 
     c6 = _notebook_cell("OOD_BENCHMARK_SLUG = '")
-    block = c6[c6.index("OOD_BENCHMARK_SLUG = '"):c6.index("model_card['ood_benchmark']")]
+    ns.update(TRAIN_MODE=mode, CLASS_LOGIT_BIAS={}, model_card={}, final_metrics={}, logs=[])
+    # Use §1's actual mode mapping, including the legacy aqua alias.
+    c1 = _notebook_cell("TRAIN_MODES = {")
+    exec(c1[c1.index("TRAIN_MODES = {"):c1.index("MODEL_FAMILIES = TRAIN_MODES")], ns)
+    exec(next(line for line in c6.splitlines() if line.startswith("_EXPORT_FAMILY = ")), ns)
+    if export_family is not None:
+        ns["_EXPORT_FAMILY"] = export_family
+    block = c6[c6.index("OOD_BENCHMARK_SLUG = '"):c6.index("_s6_memory('ood_diagnostic', 'end')")]
     for old, new in (
-            ("REQUIRE_OOD_BENCHMARK = False", f"REQUIRE_OOD_BENCHMARK = {require}"),
+            ("REQUIRE_OOD_BENCHMARK = True", f"REQUIRE_OOD_BENCHMARK = {require}"),
             ("OOD_BENCHMARK_SLUG = 'maxayyt5/plantvision-ood-benchmark-v3'",
              f"OOD_BENCHMARK_SLUG = {slug!r}")):
         assert block.count(old) == 1, old
@@ -793,11 +800,71 @@ def _run_section6(bench, *, require=False, slug="maxayyt5/plantvision-ood-benchm
         "_s6_pass": lambda *args, **kwargs: nullcontext(), "_bulk_precision": "fp32",
         "_collect_logits": collect_logits, "eval_sess": None, "IMG": 224,
         "TRAIN_CLASS_TO_IDX": {n: i for i, n in enumerate(names)}, "CLASS_NAMES": names,
-        "shipped_artifact": "stub.onnx", "log_run": lambda _d: None,
+        "shipped_artifact": "stub.onnx", "log_run": ns["logs"].append,
         "Path": Path, "PurePosixPath": PurePosixPath, "np": np})
     exec(compile(block, "<notebook §6 ood block>", "exec"), ns)
     assert fetched == [slug]
     return ns
+
+
+@pytest.mark.parametrize("mode, family, recall, accepted, reject, fire, healthy", [
+    ("gamma", "gamma", 0.68, 0.23, 0.08, 0.30, 0.21),
+    ("combined", "gamma", 0.68, 0.23, 0.08, 0.30, 0.21),
+    ("aqua", "gamma", 0.68, 0.23, 0.08, 0.30, 0.21),
+    ("frontier", "frontier", 0.74, 0.24, 0.06, 0.34, 0.26),
+])
+def test_section6_gates_the_server_head_by_default(
+        v3, capsys, mode, family, recall, accepted, reject, fire, healthy):
+    ns = _run_section6(v3, mode=mode)
+    got = ns["model_card"]["ood_benchmark"]
+    assert got["reference_family"] == ns["_EXPORT_FAMILY"] == family
+    assert got["release_blocking"] and not got["diagnostic_only"]
+    assert got["arm_floors"] == {
+        "necrosis": {"min_recall": recall},
+        "non_plant": {"max_accepted_as_plant": accepted},
+        "difficult_plant": {"max_false_reject": reject, "max_false_fire": fire},
+    }
+    assert got["max_healthy_false_fire"] == healthy
+    assert f"OOD benchmark v3 gate passed ({family}, classifier head only)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("mode, family", [
+    ("siglip2_gamma", None), ("siglip2_frontier", None), ("gamma", "unknown"),
+])
+def test_section6_unmeasured_heads_score_with_nonblocking_gamma_references(v3, capsys, mode, family):
+    wrong = {r["filename"]: "healthy" for r in _manifest(v3) if r["arm"] == "necrosis"}
+    ns = _run_section6(v3, mode=mode, export_family=family, wrong=wrong)
+    got = ns["model_card"]["ood_benchmark"]
+    assert ns["REQUIRE_OOD_BENCHMARK"] is True
+    assert got == ns["final_metrics"]["ood_benchmark"]
+    assert got["diagnostic_only"] and not got["release_blocking"]
+    assert got["reference_family"] == "gamma"
+    assert got["arm_metrics"]["necrosis"] == {"n": 8, "recall": 0.0}
+    assert got["alerts"] == ["necrosis recall=0.000 < 0.68"]
+    assert ns["logs"][-1]["release_blocking"] is False
+    assert "WARN: no measured OOD v3 limits" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("mode, message", [
+    ("combined", "SHIP GATE FAILED"), ("siglip2_frontier", "OOD DIAGNOSTIC NOT RUN"),
+])
+def test_section6_requires_the_benchmark_even_without_measured_limits(mode, message):
+    with pytest.raises(RuntimeError, match=message):
+        _run_section6(None, mode=mode)
+
+
+def test_section6_records_alerts_before_blocking(v3):
+    # 4/12 difficult false fires clear frontier's 0.34 but exceed gamma's 0.30.
+    paths = [r["filename"] for r in _manifest(v3) if r["arm"] == "difficult_plant"]
+    wrong = dict.fromkeys(paths[:4], "leaf_spot")
+    assert _run_section6(v3, mode="frontier", wrong=wrong)["ood_benchmark"]["alerts"] == []
+    ns = {}
+    with pytest.raises(RuntimeError, match="OOD benchmark gate failed: difficult_plant false_fire"):
+        _run_section6(v3, mode="combined", wrong=wrong, state=ns)
+    got = ns["model_card"]["ood_benchmark"]
+    assert got == ns["final_metrics"]["ood_benchmark"]
+    assert got["release_blocking"] and ns["logs"][-1]["release_blocking"]
+    assert got["alerts"] == ns["logs"][-1]["alerts"] == ["difficult_plant false_fire=0.333 > 0.3"]
 
 
 def test_section6_scores_a_tool_built_v3_without_edits(v3, capsys):
@@ -806,8 +873,8 @@ def test_section6_scores_a_tool_built_v3_without_edits(v3, capsys):
     leaf = next(r["filename"] for r in rows if r["negative_kind"] == "variegated")
     scorch = next(r["filename"] for r in rows if r["species"] == "hibiscus"
                   and r["class"] == "leaf_scorch_underwatering")
-    ns = _run_section6(v3, require=True, wrong={
-        pot: "healthy", leaf: "not_a_plant", scorch: "healthy"})
+    ns = _run_section6(v3, wrong={
+        pot: "healthy", leaf: "leaf_spot", scorch: "healthy"})
     got = ns["ood_benchmark"]
     assert got["independent_family_count_verified"] is True
     assert got["nominal_n"] == len(rows) and got["unlisted_images"] == 0
@@ -818,16 +885,16 @@ def test_section6_scores_a_tool_built_v3_without_edits(v3, capsys):
     assert got["arm_metrics"]["non_plant"] == {
         "n": 12, "accepted_as_plant": pytest.approx(1 / 12)}
     assert got["arm_metrics"]["difficult_plant"] == {
-        "n": 12, "false_reject": pytest.approx(1 / 12), "false_fire": 0.0}
+        "n": 12, "false_reject": 0.0, "false_fire": pytest.approx(1 / 12)}
     assert got["release_blocking"] and not got["diagnostic_only"]
-    assert got["healthy_n"] == 24 and got["healthy_false_fire"] == 0.0
+    assert got["healthy_n"] == 24 and got["healthy_false_fire"] == pytest.approx(1 / 24)
     assert got["non_plant_n"] == 12
     kinds = got["non_plant_accepted_as_plant_by_kind"]
     assert kinds["empty_pot"]["n"] == 6
     assert kinds["empty_pot"]["accepted_as_plant"] == pytest.approx(1 / 6)
     assert kinds["foliage_print"]["accepted_as_plant"] == 0.0
     assert got["difficult_plant_by_kind"]["variegated"] == {
-        "n": 12, "false_reject": pytest.approx(1 / 12), "false_fire": 0.0}
+        "n": 12, "false_reject": 0.0, "false_fire": pytest.approx(1 / 12)}
     assert got["alerts"] == []
     assert "non-plant[empty_pot" in capsys.readouterr().out
     # The fetch permission is scoped to the one call.
@@ -840,18 +907,18 @@ def test_section6_scores_a_tool_built_v3_without_edits(v3, capsys):
 
 
 @pytest.mark.parametrize("arm, prediction, count, metric", [
-    ("non_plant", "healthy", 2, "accepted_as_plant"),
-    ("difficult_plant", "not_a_plant", 2, "false_reject"),
-    ("difficult_plant", "leaf_spot", 2, "false_fire"),
+    ("non_plant", "healthy", 3, "accepted_as_plant"),
+    ("difficult_plant", "not_a_plant", 1, "false_reject"),
+    ("difficult_plant", "leaf_spot", 4, "false_fire"),
     ("necrosis", "healthy", 3, "recall"),
 ])
 def test_section6_arm_limits_alert_and_only_block_when_required(
         v3, arm, prediction, count, metric):
-    # 2/12 difficult false fires pass the old all-healthy check (2/24).
+    # 4/12 difficult false fires pass the all-healthy check (4/24).
     # 5/8 necrosis recall is below the floor even though 9/12 pooled passes.
     paths = [r["filename"] for r in _manifest(v3) if r["arm"] == arm]
     wrong = dict.fromkeys(paths[:count], prediction)
-    got = _run_section6(v3, wrong=wrong)["ood_benchmark"]
+    got = _run_section6(v3, require=False, wrong=wrong)["ood_benchmark"]
     assert got["diagnostic_only"] and not got["release_blocking"]
     assert got["eval_mode"] == "classifier_only"
     assert len(got["alerts"]) == 1
@@ -860,23 +927,23 @@ def test_section6_arm_limits_alert_and_only_block_when_required(
         _run_section6(v3, require=True, wrong=wrong)
 
 
-def test_section6_legacy_sentinel_missing_negative_arms_is_advisory(built):
+def test_section6_missing_negative_arms_block_by_default(built):
     _, bench = built
-    got = _run_section6(bench)["ood_benchmark"]
+    got = _run_section6(bench, require=False)["ood_benchmark"]
     assert set(got["arm_metrics"]) == {"necrosis"}
     for arm in b.NEGATIVE_ARMS:
         assert any(f"arm '{arm}' missing" in alert for alert in got["alerts"])
     with pytest.raises(RuntimeError, match="missing from the benchmark"):
-        _run_section6(bench, require=True)
+        _run_section6(bench)
 
 
 def test_section6_all_healthy_ceiling_still_catches_plain_plant_fires(v3):
     plain = [r["filename"] for r in _manifest(v3) if r["class"] == "healthy" and not r["arm"]]
-    wrong = dict.fromkeys(plain[:3], "leaf_spot")
-    got = _run_section6(v3, wrong=wrong)["ood_benchmark"]
-    assert got["healthy_false_fire"] == 0.125
+    wrong = dict.fromkeys(plain[:6], "leaf_spot")
+    got = _run_section6(v3, require=False, wrong=wrong)["ood_benchmark"]
+    assert got["healthy_false_fire"] == 0.25
     assert got["arm_metrics"]["difficult_plant"]["false_fire"] == 0.0
-    assert got["alerts"] == ["healthy false-fire=0.125 > 0.12"]
+    assert got["alerts"] == ["healthy false-fire=0.250 > 0.21"]
     with pytest.raises(RuntimeError, match="healthy false-fire"):
         _run_section6(v3, require=True, wrong=wrong)
 
@@ -888,7 +955,7 @@ def test_section6_scores_a_non_plant_only_benchmark(tmp_path):
         tmp_path, [_first_party(_write_non_plant(tmp_path / "np"))]))
     out = tmp_path / "bench"
     b.build_benchmark(sources, out, 100, 1, robust_dedup=False)
-    got = _run_section6(out)["ood_benchmark"]
+    got = _run_section6(out, require=False)["ood_benchmark"]
     assert got["scorch_recall_pooled"] is None and got["scorch_recall_by_arm"] == {}
     assert got["non_plant_n"] == 12
     assert "NaN" not in json.dumps(got)
@@ -900,14 +967,14 @@ def test_section6_refuses_to_gate_on_an_undenied_source_or_unlisted_image(tmp_pa
     sources, _ = b.load_config(_write_config(tmp_path, [_kaggle_source(root, "owner/fresh")]))
     out = tmp_path / "bench"
     b.build_benchmark(sources, out, 100, 1, robust_dedup=False)
-    assert _run_section6(out)["ood_benchmark"]["undenied_source_slugs"] == ["owner/fresh"]
+    assert _run_section6(out, require=False)["ood_benchmark"]["undenied_source_slugs"] == ["owner/fresh"]
     with pytest.raises(RuntimeError, match="could train on them"):
         _run_section6(out, require=True)
 
     out2 = tmp_path / "bench2"
     b.build(_write_source(tmp_path / "flower"), out2, 100, 1, robust_dedup=False)
     _img(out2 / "healthy" / "stray.jpg", 77)
-    assert _run_section6(out2)["ood_benchmark"]["unlisted_images"] == 1
+    assert _run_section6(out2, require=False)["ood_benchmark"]["unlisted_images"] == 1
     with pytest.raises(RuntimeError, match="no manifest row"):
         _run_section6(out2, require=True)
 

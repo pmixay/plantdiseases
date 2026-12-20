@@ -1125,18 +1125,15 @@ def test_supplement_eval_is_model_era_and_capture_family_aware():
     assert "_planned[_k] = ('supplement_train_only',) + tuple(_plan[1:])" in src
 
 
-def test_private_v2_unseen_domain_set_is_diagnostic_not_ship_gate():
+def test_private_v3_classifier_gate_is_enabled():
     src = _notebook_source()
-    assert re.search(r"REQUIRE_OOD_BENCHMARK\s*=\s*False", src)
-    assert "'diagnostic_only': True, 'release_blocking': False" in src
+    assert "OOD_BENCHMARK_SLUG = 'maxayyt5/plantvision-ood-benchmark-v3'" in src
+    assert re.search(r"^REQUIRE_OOD_BENCHMARK\s*=\s*True\b", src, re.MULTILINE)
     assert "independent_family_count_verified" in src
-    assert "OOD SHIP GATE PASSED" not in src
 
 
 def test_unseen_domain_diagnostic_must_run_and_record_alerts():
-    """Non-blocking is not the same as optional: the sentinel must be scored on
-    every production run and its alerts must land in the artefact, not only in
-    the Colab log."""
+    """Even runs without measured limits must score v3 and record alerts."""
     src = _notebook_source()
     assert re.search(r"REQUIRE_OOD_DIAGNOSTIC_RUN\s*=\s*True", src)
     assert "raise RuntimeError(\n            'OOD DIAGNOSTIC NOT RUN: '" in src
@@ -1285,14 +1282,14 @@ def test_historical_archive_narrative_is_explicitly_superseded():
     assert "pseudoreplicates" in src
 
 
-def test_evaluation_contract_documents_manifest_only_deploy_and_advisory_ood():
+def test_evaluation_contract_documents_manifest_only_deploy_and_ood_gate():
     markdown = _notebook_markdown()
     section = markdown.split("## §7 — Evaluation contract", 1)[1]
     assert "`fallback_allowed=false`" in section
     assert "exactly the graph that passed drift/calibration; never both" in section
     assert "`classifier.pth`, `detector.pt`, `classifier_fp32.onnx`" in section
     assert "are **not deploy artefacts**" in section
-    assert "`REQUIRE_OOD_BENCHMARK=False`" in section
+    assert "`REQUIRE_OOD_BENCHMARK=True`" in section
     assert "`served_gate_enabled=false`" in section
     assert "resample independent capture families" in section
 

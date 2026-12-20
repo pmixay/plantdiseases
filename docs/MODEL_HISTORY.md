@@ -715,6 +715,21 @@ the diff of `train_counts` / `source_inventory`.
   checks Aqua at its own TFLite input size so a 336 px combined run evaluates the
   224 px student correctly.
 
+### OOD benchmark v3 on deployed 2.7.6 heads (2026-12-20)
+
+`server/tools/score_ood_v3.py` measured the **classifier head only** on the
+shipped INT8 graphs, matching §6. Each cell gives the point estimate and
+95% capture-family bootstrap interval. Each of the 649 photos represents
+one family. The 302 healthy families include all 186 difficult plants.
+
+| Bundle | Scorch recall (101) | Non-plant accepted (246) | Difficult false reject (186) | Difficult false fire (186) | All-healthy false fire (302) |
+|---|---|---|---|---|---|
+| gamma #32 | 0.762 [0.683, 0.842] | 0.179 [0.134, 0.228] | 0.043 [0.016, 0.075] | 0.237 [0.177, 0.296] | 0.162 [0.119, 0.205] |
+| frontier #35 | 0.822 [0.743, 0.891] | 0.183 [0.138, 0.232] | 0.027 [0.005, 0.054] | 0.269 [0.204, 0.333] | 0.212 [0.166, 0.258] |
+
+§6 now gates each family using rule A, rounding its lower recall bound down
+and its upper error bounds up to 0.01. Served results will be added separately.
+
 ## Where the dataset rounds show up
 
 | round | first run | what it changed in the mix | what moved |
@@ -849,7 +864,9 @@ To compare release A with release B on data *both* never saw:
 - **OOD sentinel v2** — never trained by 2.7.x, but 2.6.x trained on the same
   species (possibly the same photographs) through `pappu54` (2.7.5 notes
   above); one species, one session, ≥ 11 pseudo-replicates and no non-plant
-  arm. A regression alarm, not a comparison instrument, until v3 exists.
+  arm. Retired in favour of v3.
+- **OOD benchmark v3** — use the per-family classifier limits from rule A for
+  regression checks and paired served results for comparisons.
 
 The mechanics: score both bundles served (`tools/paired_eval.py --served
 --manifest`), then `tools/eval_bootstrap.py` with the capture family as the

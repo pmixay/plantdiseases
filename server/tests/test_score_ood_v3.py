@@ -123,7 +123,8 @@ def test_head_separate_flip_batches_and_logit_argmax(monkeypatch, tmp_path):
     np.testing.assert_array_equal(seen[0][..., ::-1], seen[1])
 
 
-def test_head_matches_section_six_on_synthetic_verdicts(tmp_path):
+@pytest.mark.parametrize("family", ["gamma", "frontier"])
+def test_head_matches_section_six_on_synthetic_verdicts(tmp_path, family):
     root = Path(__file__).resolve().parents[2]
     nbtool = root / ".claude/skills/houseplant-disease-ml/scripts/nbtool.py"
     source = subprocess.check_output([sys.executable, nbtool, "section", "6"], cwd=root, text=True)
@@ -131,6 +132,8 @@ def test_head_matches_section_six_on_synthetic_verdicts(tmp_path):
     preds = [HEALTHY, NAP, SCORCH, SPOT, SCORCH, HEALTHY, NAP, SPOT]
     ns = dict(
         np=np,
+        TRAIN_MODE=family,
+        _EXPORT_FAMILY=family,
         CLASS_NAMES=NAMES,
         _ood_y=np.array([NAMES.index(tool.ARM_CLASS[r.arm]) for r in rows]),
         _ood_pred=np.array([NAMES.index(p) for p in preds]),
@@ -138,7 +141,7 @@ def test_head_matches_section_six_on_synthetic_verdicts(tmp_path):
         _ood_arm=np.array([r.arm for r in rows]),
         _ood_kind=np.array([r.kind for r in rows]),
     )
-    exec(source[source.index("OOD_ARM_FLOORS =") : source.index("ood_benchmark = None")], ns)
+    exec(source[source.index("OOD_BENCHMARK_SLUG = '") : source.index("ood_benchmark = None")], ns)
     exec(
         textwrap.dedent(
             source[source.index("    _sc_i = CLASS_NAMES.index(") : source.index("    ood_benchmark = {")]
