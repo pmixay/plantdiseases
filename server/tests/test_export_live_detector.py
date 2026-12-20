@@ -156,6 +156,32 @@ def test_converter_requires_one_float32_suffix(tmp_path, monkeypatch, names, ok)
             exporter.convert_onnx_to_tflite(*args)
 
 
+def test_converter_runs_onnx2tf_offline_with_a_seeded_sample_file(tmp_path, monkeypatch):
+    # onnx2tf 1.28.8 downloads this file for static 4-D image inputs from a
+    # GitHub release that now answers 404; it must find a valid local copy.
+    import numpy as np
+
+    dest = tmp_path / "out"
+    seen = {}
+
+    def run(cmd, **kwargs):
+        cwd = Path(kwargs["cwd"])
+        sample = np.load(cwd / exporter.ONNX2TF_SAMPLE_NAME, allow_pickle=False)
+        seen.update(shape=sample.shape, dtype=sample.dtype, lo=float(sample.min()),
+                    hi=float(sample.max()), cwd=cwd, first=float(sample.flat[0]))
+        (dest / "run_float32.tflite").touch()
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(exporter.subprocess, "run", run)
+    exporter.convert_onnx_to_tflite(tmp_path / "run.onnx", dest, Path(sys.executable))
+    assert seen["shape"] == (20, 128, 128, 3) and seen["dtype"] == np.float32
+    assert 0.0 <= seen["lo"] and seen["hi"] < 1.0
+    assert seen["cwd"] != dest and not seen["cwd"].exists()  # removed afterwards
+    assert sorted(p.name for p in dest.iterdir()) == ["run_float32.tflite"]
+    again = exporter.write_onnx2tf_sample(tmp_path)
+    assert float(np.load(again).flat[0]) == seen["first"]  # seeded, reproducible
+
+
 @pytest.mark.parametrize("size,reference,score,error", [
     (320, 0.351, 0.351, None),
     (640, 0.35, 0.35, None),

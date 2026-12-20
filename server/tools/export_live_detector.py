@@ -235,11 +235,34 @@ def _converter_code() -> str:
     )
 
 
+# onnx2tf validates each converted op on sample images when every input is a
+# static 4-D image batch (our fixed batch-1 detectors). It reads them from this
+# file in its working directory and otherwise downloads it from a GitHub release
+# that now answers 404 (9 bytes, "Not Found"), which np.load then rejects. A
+# seeded local file keeps the conversion offline and reproducible; the images
+# only feed onnx2tf's per-op ONNX/TF comparison, never the exported weights.
+ONNX2TF_SAMPLE_NAME = "calibration_image_sample_data_20x128x128x3_float32.npy"
+ONNX2TF_SAMPLE_SHAPE = (20, 128, 128, 3)
+
+
+def write_onnx2tf_sample(directory: Path) -> Path:
+    """Write onnx2tf's sample-image file: seeded uniform [0, 1) float32 NHWC."""
+    import numpy as np
+
+    path = directory / ONNX2TF_SAMPLE_NAME
+    data = np.random.default_rng(0).random(ONNX2TF_SAMPLE_SHAPE, dtype=np.float32)
+    np.save(path, data, allow_pickle=False)
+    return path
+
+
 def convert_onnx_to_tflite(source: Path, output_dir: Path, converter_python: Path) -> Path:
     """Run pinned onnx2tf in a clean subprocess and select one FLOAT32 graph."""
     if not converter_python.is_file():
         raise ExportError(f"converter Python does not exist: {converter_python}")
     output_dir.mkdir(parents=True, exist_ok=False)
+    workdir = output_dir.parent / f"{output_dir.name}.onnx2tf-cwd"
+    workdir.mkdir(exist_ok=False)
+    write_onnx2tf_sample(workdir)
     env = {
         key: value
         for key, value in os.environ.items()
@@ -255,6 +278,7 @@ def convert_onnx_to_tflite(source: Path, output_dir: Path, converter_python: Pat
         process = subprocess.run(
             [str(converter_python), "-c", _converter_code(), str(source), str(output_dir)],
             env=env,
+            cwd=workdir,
             capture_output=True,
             text=True,
             timeout=1800,
@@ -262,6 +286,8 @@ def convert_onnx_to_tflite(source: Path, output_dir: Path, converter_python: Pat
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ExportError(f"onnx2tf could not run for {source}: {exc}") from exc
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
     if process.returncode:
         tail = "\n".join((process.stdout + process.stderr).strip().splitlines()[-30:])
         raise ExportError(f"onnx2tf failed for {source} (exit {process.returncode}):\n{tail}")
