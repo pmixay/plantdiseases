@@ -156,10 +156,7 @@ def test_manifest_provenance_is_stable_not_local_tmp_path(built):
         assert row["source"] == b.SOURCE_DATASET_SLUG
         assert row["source_slug"] == b.SOURCE_DATASET_SLUG
         assert row["source_version"] == b.SOURCE_DATASET_VERSION
-        assert row["license_id"] == b.SOURCE_LICENSE_ID
-        assert row["source_url"] == b.SOURCE_URL
-        assert row["rights_status"] == b.SOURCE_RIGHTS_STATUS
-        assert row["release_eligible"] == "false"
+        assert not _RIGHTS_COLUMNS & set(row)
         assert row["source_relative_path"]
         assert len(row["capture_family_id"]) == 16
         assert int(row["source_family_size"]) >= 1
@@ -289,15 +286,15 @@ def test_undecodable_image_is_an_error_not_a_silent_drop(tmp_path):
 # ── v3: declared sources, the non-plant arm, the manifest contract ───
 
 NOTEBOOK = Path(__file__).resolve().parents[1] / "train_notebook.ipynb"
+# Retired: a row records where it came from, never a licence or a verifier.
+_RIGHTS_COLUMNS = {"license_id", "source_url", "creator", "rights_status",
+                   "release_eligible", "rights_verified_by"}
 
 
 def _first_party(root, source_id="np01", **extra):
     spec = {
         "id": source_id, "root": str(root), "origin": "first_party",
         "acquisition_batch_id": source_id, "layout": "session/condition",
-        "license_id": "project-owned",
-        "source_url": f"plantvision://acquisition/{source_id}",
-        "creator": "collector-a",
         "conditions": {
             "empty_pot": {"class": "not_a_plant"},
             "foliage_print": {"class": "not_a_plant"},
@@ -333,7 +330,6 @@ def _plant_source(root, seed=3000):
     return {
         "id": "sc01", "root": str(root), "origin": "first_party",
         "acquisition_batch_id": "sc01", "layout": "session/species/condition",
-        "license_id": "project-owned",
         "conditions": {
             "healthy": {"class": "healthy"},
             "scorch": {"class": "leaf_scorch_underwatering"},
@@ -349,9 +345,7 @@ def v3(tmp_path_factory):
     root = tmp_path_factory.mktemp("v3")
     cfg = _write_config(root, [
         _plant_source(root / "plants"),
-        _first_party(_write_non_plant(root / "nonplant"), release_eligible=True,
-                     rights_verified_by="reviewer-b",
-                     rights_status="project_owned_capture; P5 record np01"),
+        _first_party(_write_non_plant(root / "nonplant")),
     ])
     sources, _slug = b.load_config(cfg)
     out = root / "bench"
@@ -380,9 +374,10 @@ def test_non_plant_arm_alone_builds_first(tmp_path):
 def test_v3_manifest_carries_what_the_plan_and_the_readers_need(v3):
     rows = _manifest(v3)
     for column in ("capture_family_id", "family_method", "source_family_size", "species",
-                   "arm", "source_relative_path", "license_id", "source_url", "creator",
-                   "rights_status", "release_eligible", "session", "negative_kind"):
+                   "arm", "source_relative_path", "source_id", "source_origin",
+                   "acquisition_batch_id", "source_site", "session", "negative_kind"):
         assert column in rows[0], column
+    assert not _RIGHTS_COLUMNS & set(rows[0])
     for r in rows:
         assert r["filename"].split("/")[0] == r["class"]
         assert (v3 / r["filename"]).is_file()
@@ -394,10 +389,8 @@ def test_v3_manifest_carries_what_the_plan_and_the_readers_need(v3):
         ("leaf_scorch_underwatering", "necrosis"): 8,
         ("leaf_scorch_underwatering", "unassigned"): 4,     # pothos: not declared
         ("not_a_plant", "non_plant"): 12}
-    # Rights are per source, and eligibility is never inherited across sources.
-    eligible = {r["source_id"] for r in rows if r["release_eligible"] == "true"}
-    assert eligible == {"np01"}
-    assert {r["rights_verified_by"] for r in rows if r["source_id"] == "np01"} == {"reviewer-b"}
+    assert {(r["source_id"], r["acquisition_batch_id"]) for r in rows} == {
+        ("sc01", "sc01"), ("np01", "np01")}
     assert {r["source_slug"] for r in rows} == {""}, "a first-party batch has no slug"
     assert {r["family_method"] for r in rows} == {b.UNCERTIFIED_FAMILY_METHOD}, \
         "a pHash-only build must not be labelled as SIFT-audited"
@@ -467,14 +460,15 @@ def test_labels_come_from_the_classifier_taxonomy(tmp_path):
 
 @pytest.mark.parametrize("change, message", [
     ({"licence_id": "x"}, "unknown keys"),
+    ({"license_id": "CC0-1.0"}, "unknown keys"),
+    ({"release_eligible": True}, "unknown keys"),
     ({"origin": "unknown"}, "'origin' must be one of"),
-    ({"origin": "internet"}, "needs 'rights_manifest'"),
-    ({"license_id": " "}, "missing rights"),
+    ({"origin": "internet"}, "needs 'site'"),
+    ({"origin": "internet", "site": "https://unsplash.com/photos"}, "needs 'site'"),
+    ({"site": "unsplash.com"}, "only an internet source"),
     ({"acquisition_batch_id": ""}, "needs 'acquisition_batch_id'"),
     ({"layout": "session/kind"}, "layout"),
     ({"layout": "session/condition", "session": "s9"}, "both a layout level and a constant"),
-    ({"release_eligible": True}, "rights_verified_by"),
-    ({"release_eligible": "true"}, "must be true or false"),
     ({"conditions": {"empty_pot": {"class": "healthy", "arm": "non_plant"}}}, "only"),
     ({"conditions": {"empty_pot": {"class": "not_a_plant", "arm": "difficult_plant"}}},
      "HEALTHY plant"),
@@ -489,63 +483,36 @@ def test_a_bad_source_declaration_is_refused(tmp_path, change, message):
     assert not (tmp_path / "bench").exists()
 
 
-def _internet_source(tmp_path):
-    root = tmp_path / "web"
-    records = []
-    for i, license_id in enumerate(("CC0-1.0", "CC-BY-4.0")):
-        rel = f"s{i}/pot/a.jpg"
-        _img(root / rel, seed=800 + i)
-        records.append([rel, license_id, f"https://example.org/{i}", f"creator-{i}",
-                        "verified" if i else "unverified", "true" if i else "false",
-                        "reviewer" if i else ""])
-    return {"id": "web", "root": "web", "origin": "internet",
-            "layout": "session/condition", "conditions": {"pot": {"class": "not_a_plant"}},
-            "rights_manifest": "rights.csv"}, records
-
-
-def _with_rights(tmp_path, spec, records):
-    with (tmp_path / "rights.csv").open("w", newline="") as fh:
-        writer = csv.writer(fh)
-        writer.writerow(["source_relative_path", *b.RIGHTS_FIELDS])
-        writer.writerows(reversed(records))
+def _internet_source(tmp_path, site="unsplash.com"):
+    for i in range(2):
+        _img(tmp_path / "web" / f"s{i}" / "pot" / "a.jpg", seed=800 + i)
+    spec = {"id": "web", "root": "web", "origin": "internet", "site": site,
+            "layout": "session/condition", "conditions": {"pot": {"class": "not_a_plant"}}}
     return b.load_config(_write_config(tmp_path, [spec]))[0]
 
 
-def test_internet_rights_join_by_full_path_and_do_not_inherit_eligibility(tmp_path):
-    spec, records = _internet_source(tmp_path)
-    spec.update(license_id="batch", release_eligible=True,
-                rights_status="checked", rights_verified_by="batch-reviewer")
-    sources = _with_rights(tmp_path, spec, records)
+def test_an_internet_source_records_its_site_and_no_rights(tmp_path):
     out = tmp_path / "bench"
-    b.build_benchmark(sources, out, 10, 1, robust_dedup=False, deny_lists=_DENY)
+    b.build_benchmark(_internet_source(tmp_path), out, 10, 1, robust_dedup=False,
+                      deny_lists=_DENY)
     rows = _manifest(out)
-    assert {r["source_origin"] for r in rows} == {"internet"}
-    assert sorted([[r["source_relative_path"], *(r[k] for k in b.RIGHTS_FIELDS)]
-                   for r in rows]) == records
+    assert len(rows) == 2
+    assert {(r["source_origin"], r["source_site"]) for r in rows} == {
+        ("internet", "unsplash.com")}
+    assert not _RIGHTS_COLUMNS & set(rows[0])
     info = json.loads((out / "build_info.json").read_text())
-    assert info["sources"][0]["rights_scope"] == "row"
-    assert "internet photos" in info["deny_list_check"][0]
+    assert info["sources"][0]["site"] == "unsplash.com"
+    assert "internet photos from unsplash.com" in info["deny_list_check"][0]
 
 
-@pytest.mark.parametrize("index, value, message", [
-    (0, "s0/pot/a.jpg", "duplicate rights"),
-    (0, "../a.jpg", "unsafe"),
-    (0, "/a.jpg", "unsafe"),
-    (0, "other.jpg", "missing rights"),
-    (1, " ", "license_id"),
-    (2, "", "source_url"),
-    (3, "", "creator"),
-    (4, "", "rights_status"),
-    (5, "yes", "true or false"),
-    (6, "", "rights_verified_by"),
-])
-def test_unresolved_rights_stop_before_cap_and_output(tmp_path, index, value, message):
-    spec, records = _internet_source(tmp_path)
-    records[1][index] = value
-    sources = _with_rights(tmp_path, spec, records)
+@pytest.mark.parametrize("site", ["static.inaturalist.org", "inaturalist.org"])
+def test_an_internet_source_on_a_training_site_is_refused(tmp_path, site):
+    """iNaturalist photos are training rows: a benchmark taken from there could
+    score the model on what it learnt from."""
     out = tmp_path / "bench"
-    with pytest.raises(RuntimeError, match=message):
-        b.build_benchmark(sources, out, 1, 1, robust_dedup=False)
+    with pytest.raises(RuntimeError, match="one the notebook trains from"):
+        b.build_benchmark(_internet_source(tmp_path, site), out, 10, 1,
+                          robust_dedup=False, deny_lists=_DENY)
     assert not out.exists()
 
 
@@ -644,12 +611,13 @@ def test_family_manifest_with_two_methods_is_refused(tmp_path):
 # ── deny-lists ───────────────────────────────────────────────────────
 
 _DENY = {"slugs": {"owner/denied"}, "folders": {"owner/partly": ("hibiscus",)},
-         "benchmark_slugs": {"me/bench-v3"}, "notebook": "nb.ipynb"}
+         "benchmark_slugs": {"me/bench-v3"}, "training_sites": {"inaturalist.org"},
+         "notebook": "nb.ipynb"}
 
 
 def _kaggle_source(root, slug):
     return {"id": "k1", "root": str(root), "origin": "kaggle", "slug": slug,
-            "version": "3", "layout": "species/condition", "license_id": "CC0-1.0",
+            "version": "3", "layout": "species/condition",
             "conditions": {"healthy": {"class": "healthy"}}}
 
 
@@ -670,6 +638,8 @@ def test_deny_lists_are_read_from_the_notebook_not_copied():
         "the v2 benchmark's own source is no longer deny-listed for training"
     assert deny["folders"]["aditisalvi04/indoor-plant-disease-dataset"] == ("hibiscus",)
     assert "maxayyt5/plantvision-ood-benchmark" in deny["benchmark_slugs"]
+    assert "inaturalist.org" in deny["training_sites"], \
+        "the notebook trains on iNaturalist; a benchmark site check that misses it is no check"
 
 
 def test_legacy_build_passes_the_real_deny_lists(src, tmp_path):

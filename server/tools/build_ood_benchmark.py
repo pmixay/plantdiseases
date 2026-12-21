@@ -5,8 +5,8 @@ Two modes share one code path:
 
 * ``--config sources.json`` declares any number of sources, their folder
   layouts, the condition-folder -> class mapping, the arms (the non-plant and
-  difficult-plant arms included) and the rights record. This is how benchmark
-  **v3** is built (``docs/DATASET_LABELING_PLAN.md``, "OOD benchmark v3").
+  difficult-plant arms included) and where each source comes from. This is how
+  benchmark **v3** is built (``docs/DATASET_LABELING_PLAN.md``, "OOD benchmark v3").
 * ``--src DIR`` is the legacy single-source build that produced the private v2
   sentinel: healthy ornamental leaves and one labelled disease arm from one
   Kaggle dataset, no non-plant rows. v2 is an ``unseen-domain regression
@@ -36,8 +36,9 @@ So this script does the gating in code rather than in a follow-up audit:
 * **Labels come from the classifier's taxonomy** (``classifier.DEFAULT_CLASS_NAMES``
   or a bundle's ``classes.json``); a mapping to any other name is refused.
 * **Sources are checked against the notebook's deny-lists** before anything is
-  written: a Kaggle source the training notebook could still download would
-  turn the benchmark into training data by accident.
+  written: a Kaggle source the training notebook could still download, or an
+  internet site it downloads from, would turn the benchmark into training data
+  by accident.
 
 The existing private v2 artifact is a *diagnostic sentinel*, not a release
 gate: its 31 scorch rows come from one studio domain and contain confirmed
@@ -65,12 +66,6 @@ the config file's directory)::
           "origin": "first_party",
           "acquisition_batch_id": "np01",
           "layout": "session/condition",
-          "license_id": "project-owned",
-          "source_url": "plantvision://acquisition/np01",
-          "creator": "collector-a",
-          "rights_status": "project_owned_capture; P5 record np01",
-          "release_eligible": true,
-          "rights_verified_by": "reviewer-b",
           "conditions": {
             "empty_pot":     {"class": "not_a_plant"},
             "foliage_print": {"class": "not_a_plant"},
@@ -84,12 +79,19 @@ the config file's directory)::
           "acquisition_batch_id": "sc01",
           "layout": "session/species/condition",
           "family_manifest": "batches/scorch_01/families.csv",
-          "license_id": "project-owned",
           "conditions": {
             "healthy": {"class": "healthy"},
             "scorch":  {"class": "leaf_scorch_underwatering"}
           },
           "species_arms": {"hibiscus": "necrosis", "ficus": "necrosis"}
+        },
+        {
+          "id": "web01",
+          "root": "batches/web_01",
+          "origin": "internet",
+          "site": "unsplash.com",
+          "layout": "condition",
+          "conditions": {"plastic_plant": {"class": "not_a_plant"}}
         }
       ]
     }
@@ -99,19 +101,15 @@ the last one. Tokens: ``condition`` (required), ``species``, ``session``,
 ``split`` and ``_`` (a level to ignore). A source may fix ``species`` or
 ``session`` as a constant instead. ``origin`` is ``kaggle`` (needs ``slug``,
 which must be deny-listed in the notebook), ``first_party`` (needs
-``acquisition_batch_id``) or ``internet`` (needs ``rights_manifest``).
+``acquisition_batch_id``) or ``internet`` (needs ``site``, the host the
+photos came from; photos from two sites are two sources).
 
-Use a source-wide ``license_id`` for a uniform batch. For mixed licences
-set ``"rights_manifest": "rights.csv"`` relative to sources.json. This CSV
-replaces the entire source rights record, including release eligibility.
-Use one row per mapped image, keyed by its exact POSIX path under root::
-
-    source_relative_path,license_id,source_url,creator,rights_status,release_eligible,rights_verified_by
-    rose/healthy/a.jpg,CC0-1.0,https://example.org/a,A,verified,true,reviewer-b
-    rose/healthy/b.jpg,CC-BY-4.0,https://example.org/b,B,unverified,false,
-
-The last three columns are optional (default unverified, false, blank).
-Only a human verification with a status can set eligibility to true.
+No licence, creator or rights verification is recorded, per source or per
+photo: the benchmark is private and never trained on, so what a row must carry
+is where it came from. That is what keeps it apart from training data. An
+``internet`` source on a site the notebook downloads from (every host in its
+code cells, iNaturalist among them, compared by the last two name labels) is
+refused: its photos could already be training rows.
 
 A condition's ``arm`` defaults to blank for
 ``healthy``, ``non_plant`` for ``not_a_plant``, and the species' entry in
@@ -198,14 +196,9 @@ UNCERTIFIED_FAMILY_METHOD = "phash_only_NOT_CERTIFIED"
 MIN_CLUSTERS_PER_CLASS = 60
 SOURCE_DATASET_SLUG = "shuvokumarbasak4004/flower-leaf-diseases-dataset-new-and-update"
 SOURCE_DATASET_VERSION = "1"
-SOURCE_LICENSE_ID = "MIT"
-SOURCE_URL = f"https://www.kaggle.com/datasets/{SOURCE_DATASET_SLUG}/versions/{SOURCE_DATASET_VERSION}"
-SOURCE_RIGHTS_STATUS = "dataset_page_declaration_only; per-image_rights_unverified"
 LEGACY_LAYOUT = "split/species/condition"
 LAYOUT_TOKENS = ("condition", "species", "session", "split", "_")
 ORIGINS = ("kaggle", "first_party", "internet")
-RIGHTS_FIELDS = ("license_id", "source_url", "creator", "rights_status",
-                 "release_eligible", "rights_verified_by")
 
 # v3 targets from DATASET_LABELING_PLAN.md. Targets, not refusals: the build
 # prints what it misses and records it in build_info.json.
@@ -258,13 +251,12 @@ RETIRED_DISEASE_ARMS = {"banana_bush"}
 
 MANIFEST_FIELDS = [
     "filename", "class", "species", "source", "source_slug",
-    "source_version", "source_relative_path", "license_id", "source_url",
-    "rights_status", "release_eligible",
+    "source_version", "source_relative_path",
     "capture_family_id", "family_method", "source_family_size",
     "brown_fraction", "arm",
     # v3 additions. Readers that predate them ignore unknown columns.
-    "negative_kind", "session", "source_id", "source_origin", "creator",
-    "acquisition_batch_id", "rights_verified_by",
+    "negative_kind", "session", "source_id", "source_origin",
+    "acquisition_batch_id", "source_site",
 ]
 
 # Two-sided 95% Student-t critical values by degrees of freedom, for the
@@ -541,15 +533,9 @@ class SourceSpec:
     session: str = ""              # constant, when the layout has no session level
     slug: str = ""
     version: str = ""
-    license_id: str = ""
-    source_url: str = ""
-    creator: str = ""
-    rights_status: str = ""
-    release_eligible: bool = False
-    rights_verified_by: str = ""
+    site: str = ""                 # internet only: the host the photos came from
     acquisition_batch_id: str = ""
     family_manifest: Path | None = None
-    rights_manifest: Path | None = None
 
     @property
     def key(self) -> str:
@@ -584,8 +570,6 @@ def legacy_source(src: Path, family_manifest: Path | None = None) -> SourceSpec:
         species_arms=dict(SPECIES_ARMS),
         retired_disease_species=frozenset(RETIRED_DISEASE_ARMS),
         slug=SOURCE_DATASET_SLUG, version=SOURCE_DATASET_VERSION,
-        license_id=SOURCE_LICENSE_ID, source_url=SOURCE_URL,
-        rights_status=SOURCE_RIGHTS_STATUS, release_eligible=False,
         family_manifest=(Path(family_manifest).resolve()
                          if family_manifest is not None else None))
 
@@ -619,10 +603,10 @@ def _source_from_config(raw: dict, base: Path, index: int) -> SourceSpec:
     known = {
         "id", "root", "origin", "layout", "conditions", "species_arms",
         "retired_disease_species", "species", "session", "slug", "version",
-        *RIGHTS_FIELDS, "acquisition_batch_id", "family_manifest", "rights_manifest"}
+        "site", "acquisition_batch_id", "family_manifest"}
     unknown = sorted(set(raw) - known)
     if unknown:
-        # A misspelt key (`licence_id`, `specie_arms`) would otherwise be a
+        # A misspelt key (`acquisition_batch`, `specie_arms`) would otherwise be a
         # silently blank column on every row of an eval set.
         raise RuntimeError(f"{where}: unknown keys {unknown}")
     source_id = _text(raw, "id", where)
@@ -660,13 +644,7 @@ def _source_from_config(raw: dict, base: Path, index: int) -> SourceSpec:
     retired = raw.get("retired_disease_species", [])
     if not isinstance(retired, list) or any(not isinstance(s, str) for s in retired):
         raise RuntimeError(f"{where}: 'retired_disease_species' must be a list of names")
-    eligible = raw.get("release_eligible", False)
-    if not isinstance(eligible, bool):
-        raise RuntimeError(f"{where}: 'release_eligible' must be true or false")
     family_raw = _text(raw, "family_manifest", where)
-    rights_raw = _text(raw, "rights_manifest", where)
-    if "rights_manifest" in raw and not rights_raw:
-        raise RuntimeError(f"{where}: empty rights_manifest path")
     return SourceSpec(
         source_id=source_id, root=(base / root_raw).resolve(), origin=origin,
         layout=layout, conditions=conditions,
@@ -674,12 +652,8 @@ def _source_from_config(raw: dict, base: Path, index: int) -> SourceSpec:
         retired_disease_species=frozenset(retired),
         species=_text(raw, "species", where), session=_text(raw, "session", where),
         slug=_text(raw, "slug", where).lower(), version=_text(raw, "version", where),
-        license_id=_text(raw, "license_id", where),
-        source_url=_text(raw, "source_url", where), creator=_text(raw, "creator", where),
-        rights_status=_text(raw, "rights_status", where), release_eligible=eligible,
-        rights_verified_by=_text(raw, "rights_verified_by", where),
+        site=_text(raw, "site", where).lower(),
         acquisition_batch_id=_text(raw, "acquisition_batch_id", where),
-        rights_manifest=(base / rights_raw).resolve() if rights_raw else None,
         family_manifest=(base / family_raw).resolve() if family_raw else None)
 
 
@@ -708,8 +682,8 @@ def _validate_sources(sources: list[SourceSpec], class_names: list[str]) -> None
     for a_i, a in enumerate(sources):
         for b in sources[a_i + 1:]:
             if a.root == b.root or a.root in b.root.parents or b.root in a.root.parents:
-                # One photograph reachable from two sources is two rows with two
-                # rights records for one capture.
+                # One photograph reachable from two sources would be two rows,
+                # and two families, for one capture.
                 raise RuntimeError(
                     f"sources {a.source_id!r} and {b.source_id!r} share or nest roots")
     for s in sources:
@@ -732,14 +706,18 @@ def _validate_sources(sources: list[SourceSpec], class_names: list[str]) -> None
             if not s.acquisition_batch_id:
                 raise RuntimeError(
                     f"{where}: a first_party source needs 'acquisition_batch_id' (the "
-                    f"P5 record is its rights basis and its independence claim)")
+                    f"P5 record is its independence claim)")
             if s.slug:
                 raise RuntimeError(f"{where}: a first_party source has no 'slug'")
         if s.origin == "internet":
             if s.slug:
                 raise RuntimeError(f"{where}: use origin=kaggle for a source with a slug")
-            if not s.rights_manifest:
-                raise RuntimeError(f"{where}: an internet source needs 'rights_manifest'")
+            if not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", s.site):
+                raise RuntimeError(
+                    f"{where}: an internet source needs 'site', the bare host name its "
+                    f"photos came from (e.g. unsplash.com)")
+        elif s.site:
+            raise RuntimeError(f"{where}: only an internet source has a 'site'")
         for folder, cond in s.conditions.items():
             if cond.cls not in class_names:
                 raise RuntimeError(
@@ -761,63 +739,6 @@ def _validate_sources(sources: list[SourceSpec], class_names: list[str]) -> None
                 raise RuntimeError(
                     f"{where}: condition {folder!r} is a plant class but the source "
                     f"declares no species (layout level or constant)")
-
-
-def _resolve_rights(source: SourceSpec, items: list[_Item]) -> dict[Path, dict[str, str]]:
-    """Resolve before dedup or caps. Never transfer verification between photos."""
-    where = f"source {source.source_id!r}"
-
-    def checked(record: dict[str, str], location: str) -> dict[str, str]:
-        if not record["license_id"]:
-            raise RuntimeError(f"{location}: missing rights (license_id)")
-        if record["release_eligible"] not in ("true", "false"):
-            raise RuntimeError(f"{location}: release_eligible must be true or false")
-        if record["release_eligible"] == "true" and not (
-                record["rights_verified_by"] and record["rights_status"]):
-            raise RuntimeError(
-                f"{location}: release_eligible=true needs 'rights_verified_by' (a person) "
-                f"and 'rights_status' (what was verified)")
-        return record
-
-    batch = {key: getattr(source, key) for key in RIGHTS_FIELDS}
-    batch["release_eligible"] = str(source.release_eligible).lower()
-    if source.rights_manifest is None or source.release_eligible:
-        checked(batch, where)
-    if source.rights_manifest is None:
-        return {item.path: batch for item in items}
-
-    required = {"source_relative_path", "license_id", "source_url", "creator"}
-    by_rel = {}
-    with source.rights_manifest.open(newline="", encoding="utf-8-sig") as fh:
-        reader = csv.DictReader(fh, strict=True)
-        fields = reader.fieldnames or []
-        if (len(set(fields)) != len(fields) or not required.issubset(fields)
-                or set(fields) - required - set(RIGHTS_FIELDS)):
-            raise RuntimeError(f"{where}: invalid rights manifest columns, need {sorted(required)}")
-        for line, row in enumerate(reader, 2):
-            location = f"{where} rights manifest line {line}"
-            if None in row or None in row.values():
-                raise RuntimeError(f"{location}: wrong column count")
-            rel = row["source_relative_path"]
-            path = PurePosixPath(rel)
-            if (not path.parts or path.is_absolute() or ":" in path.parts[0]
-                    or ".." in path.parts or "\\" in rel
-                    or path.as_posix() != rel
-                    or not (source.root / rel).resolve().is_relative_to(source.root)):
-                raise RuntimeError(f"{location}: unsafe source_relative_path {rel!r}")
-            if rel in by_rel:
-                raise RuntimeError(f"{location}: duplicate rights path {rel!r}")
-            record = {key: row.get(key, "").strip() for key in RIGHTS_FIELDS}
-            if not record["source_url"] or not record["creator"]:
-                raise RuntimeError(f"{location}: missing source_url or creator")
-            record["release_eligible"] = record["release_eligible"].lower() or "false"
-            if not record["rights_status"] and record["release_eligible"] == "false":
-                record["rights_status"] = "unverified"
-            by_rel[rel] = checked(record, location)
-    missing = [item.rel for item in items if item.rel not in by_rel]
-    if missing:
-        raise RuntimeError(f"{where}: missing rights for {len(missing)} images, e.g. {missing[:3]}")
-    return {item.path: by_rel[item.rel] for item in items}
 
 
 def _resolve_arm(source: SourceSpec, cond: Condition, species: str) -> str:
@@ -926,21 +847,32 @@ def load_deny_lists(notebook: Path = DEFAULT_NOTEBOOK) -> dict:
     slugs = _notebook_literal(source, "KAGGLE_DENY_SLUGS")
     folders = _notebook_literal(source, "KAGGLE_DENY_FOLDERS")
     benchmarks = _notebook_literal(source, "KAGGLE_BENCHMARK_SLUGS")
+    # Every host a code cell names. Licence pages and the like come along; no
+    # benchmark photo is taken from creativecommons.org, so that costs nothing.
+    hosts = {h.lower() for cell in cells if cell["cell_type"] == "code"
+             for h in re.findall(r"https?://([A-Za-z0-9.-]+)", "".join(cell["source"]))}
     return {
         "slugs": {str(s).lower() for s in slugs},
         "folders": {str(k).lower(): tuple(str(x).lower() for x in v)
                     for k, v in folders.items()},
         "benchmark_slugs": {str(s).lower() for s in benchmarks},
+        "training_sites": {_site_domain(h) for h in hosts if "." in h},
         "notebook": str(notebook),
     }
+
+
+def _site_domain(host: str) -> str:
+    """``api.inaturalist.org`` -> ``inaturalist.org``: one site, whatever its host."""
+    return ".".join(host.lower().strip(".").split(".")[-2:])
 
 
 def check_deny_lists(items: list[_Item], deny: dict, benchmark_slug: str = "") -> list[str]:
     """Refuse a build whose sources the training notebook could still pull.
 
-    Returns the per-source verdict lines for ``build_info.json``. A first-party
-    batch has no slug to deny: its disjointness from the supplement is an
-    acquisition property (P5), checked afterwards by
+    Returns the per-source verdict lines for ``build_info.json``. An internet
+    source is refused when its site is one the notebook downloads from. A
+    first-party batch has no slug to deny: its disjointness from the supplement
+    is an acquisition property (P5), checked afterwards by
     ``filter_supplement.py --bench``, and the line says so instead of passing it.
     """
     problems: list[str] = []
@@ -951,8 +883,16 @@ def check_deny_lists(items: list[_Item], deny: dict, benchmark_slug: str = "") -
     for source_id, rows in sorted(by_source.items()):
         source = rows[0].source
         label = source_id or source.key
+        if source.origin == "internet":
+            domain = _site_domain(source.site)
+            if domain in deny["training_sites"]:
+                problems.append(
+                    f"site {source.site} (source {label!r}) is one the notebook trains "
+                    f"from ({domain}); its photos could be training rows")
+                continue
         if source.origin != "kaggle":
-            basis = ("internet photos" if source.origin == "internet"
+            basis = (f"internet photos from {source.site}, not a site the notebook "
+                     f"downloads from" if source.origin == "internet"
                      else f"first_party batch {source.acquisition_batch_id!r}")
             verdicts.append(
                 f"{label}: {basis}; no slug to "
@@ -981,8 +921,8 @@ def check_deny_lists(items: list[_Item], deny: dict, benchmark_slug: str = "") -
                 f"benchmark slug {benchmark_slug} is not in KAGGLE_BENCHMARK_SLUGS")
     if problems:
         raise RuntimeError(
-            "refusing to build: " + "; ".join(problems) + f". Add the entries to "
-            f"{deny['notebook']} §2 first (DATASET_LABELING_PLAN.md: the deny-list "
+            "refusing to build: " + "; ".join(problems) + f". Take the photos from "
+            f"elsewhere, or add the entries to {deny['notebook']} §2 first (DATASET_LABELING_PLAN.md: the deny-list "
             f"entries exist before the first row lands), then rebuild")
     return verdicts
 
@@ -1071,10 +1011,8 @@ def build_benchmark(
     items: list[_Item] = []
     audited: dict[Path, str] = {}        # sift_ransac_v1: replaces the SIFT pass
     claimed: dict[Path, str] = {}        # acquisition_record_v1: joins, never replaces
-    rights = {}
     for s in sources:
         found, skipped = _scan_source(s)
-        rights.update(_resolve_rights(s, found))
         if skipped:
             print(f"  source {s.source_id or s.key}: unmapped condition folders skipped "
                   f"{dict(sorted(skipped.items()))}")
@@ -1256,7 +1194,6 @@ def build_benchmark(
                     "source_slug": source.slug,
                     "source_version": source.version,
                     "source_relative_path": item.rel,
-                    **rights[f],
                     "capture_family_id": family_id,
                     "family_method": method,
                     "source_family_size": family_size_by_path[f],
@@ -1267,6 +1204,7 @@ def build_benchmark(
                     "source_id": source.source_id,
                     "source_origin": source.origin,
                     "acquisition_batch_id": source.acquisition_batch_id,
+                    "source_site": source.site,
                 })
             med = sorted(browns)[len(browns) // 2] if browns else None
             raw_n = raw_counts[(cls, unit)]
@@ -1317,11 +1255,8 @@ def build_benchmark(
             "per_class_cap": per_class_cap},
         "sources": [{
             "id": s.source_id, "origin": s.origin, "slug": s.slug, "version": s.version,
-            "layout": "/".join(s.layout),
-            "rights_scope": "row" if s.rights_manifest else "source",
-            "license_id": None if s.rights_manifest else s.license_id,
+            "layout": "/".join(s.layout), "site": s.site,
             "acquisition_batch_id": s.acquisition_batch_id,
-            "release_eligible": None if s.rights_manifest else s.release_eligible,
             "conditions": {k: {"class": c.cls, "arm": c.arm}
                            for k, c in sorted(s.conditions.items())},
         } for s in sources],

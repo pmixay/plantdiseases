@@ -449,8 +449,7 @@ scorch 101 families on 12 species (largest 12.9%, at least 5 per species), healt
 false-fire 116, non-plant 246, difficult plant 186. P6 two-person review was replaced
 by a model final review on the owner's decision (`gpt-6.3-astra` at effort max,
 `claude-opus-5-5-high` for the last 4 rows), with an audit veto from another model
-family. Every row is `release_eligible=false` until a human verifies rights.
-The dataset's README holds the requirement table, the review and independence
+family. The dataset's README holds the requirement table, the review and independence
 record, and a comparison with v2.
 
 **Release gate enabled 2026-12-20.** Notebook §6 checks the classifier head
@@ -478,14 +477,13 @@ have their own diagnostic. `--limit` suppresses intervals and proposals.
 **What v2 is.** `maxayyt5/plantvision-ood-benchmark` revision 2, private:
 182 images = 151 healthy + 31 hibiscus scorch, one studio source, one
 photographic session, ≥ 11 rotated/noised pseudo-replicates among the 31 that
-pHash ≤ 6 missed, `rights_status = dataset_page_declaration_only;
-per-image_rights_unverified`, `release_eligible = false` on every row. Notebook
+pHash ≤ 6 missed. Notebook
 §6 scored it classifier-only, marked it `diagnostic_only` and blocked on nothing, until
 v3 replaced it there on 2026-12-19. It stays in `KAGGLE_BENCHMARK_SLUGS`, so nothing
 trains on it; it grades no release.
 
 **Collection targets and reporting rules.** The dataset README records which
-targets the published set meets. Per-row rights verification remains open.
+targets the published set meets.
 
 | requirement | rule |
 |---|---|
@@ -497,16 +495,16 @@ targets the published set meets. Per-row rights verification remains open.
 | scoring unit | **families, not rows**: one representative per family (`build_ood_benchmark.py` keeps one per SIFT+RANSAC cluster), recall = families correct / families; per species, per arm, never pooled (the report prints `POOLED; read the arms below` and a between-species Student-t interval) |
 | scoring path | §6 gates the **classifier head**. Compare **served** predictions separately with `tools/paired_eval.py --served --manifest`, then `tools/eval_bootstrap.py` by capture family and `build_ood_benchmark.py --report` per species. |
 | independence | families disjoint from every supplement family and every training source by *acquisition* (separate P5 batches, different collectors/plants), then confirmed by `filter_supplement.py --bench` against v9 and by pHash against the training corpora |
-| rights | per-row `license_id` / `source_url` / `creator` as P4, `release_eligible=true` only when a human has verified the rights; `rights_status` says what was verified |
+| source | every row records where it came from (`source_origin`, `source_id`, and the Kaggle slug, the P5 `acquisition_batch_id` or the internet `source_site`), never a licence, a creator or a rights verification: the set is private and never trained on, and its source is what keeps it apart from training data. An internet source on a site the notebook downloads from (iNaturalist among them) is refused |
 | privacy | **private** Kaggle dataset, never public, never trained, never in a supplement; the v3 slug goes into `KAGGLE_BENCHMARK_SLUGS` and every dataset it was built from into `KAGGLE_DENY_SLUGS` / `KAGGLE_DENY_FOLDERS` before the first row lands (the build refuses otherwise) |
-| manifest | built with `build_ood_benchmark.py` so every row carries `capture_family_id`, `family_method`, `source_family_size`, `species`, `arm`, `source_relative_path` and the rights columns; §6 requires a unique `capture_family_id` per row or it refuses to gate |
+| manifest | built with `build_ood_benchmark.py` so every row carries `capture_family_id`, `family_method`, `source_family_size`, `species`, `arm`, `source_relative_path` and the source columns; §6 requires a unique `capture_family_id` per row or it refuses to gate |
 
 **Tool gaps: closed 2026-11-24, and what is left.** The list that stood here
 (one hard-coded source and layout, a two-entry `CONDITION_MAP` with no
 `not_a_plant`, `manifest.csv` vs `manifest_arms.csv`) is closed:
 `build_ood_benchmark.py --config sources.json` takes any number of declared
 sources, each with its own layout (`condition`, `species`, `session`, `split`
-levels), condition -> class map, arms and rights record; `--src` is still the
+levels), condition -> class map, arms and origin; `--src` is still the
 v2 rebuild. The manifest name was already settled (§6 reads either). What the
 build does with a config:
 
@@ -524,7 +522,10 @@ build does with a config:
   ids). Claimed ids join rows; pHash and SIFT+RANSAC still run over
   everything. One `capture_family_id` per row, enforced.
 - **Deny-lists.** The build reads `KAGGLE_DENY_SLUGS` / `KAGGLE_DENY_FOLDERS`
-  from the notebook and refuses a Kaggle source that is in neither. The
+  from the notebook and refuses a Kaggle source that is in neither. It also
+  reads every host the notebook's code cells name and refuses an internet
+  source whose `site` is one of them (`static.inaturalist.org` and
+  `inaturalist.org` are one site). The
   benchmark's *own* slug goes in the new `KAGGLE_BENCHMARK_SLUGS` (§2), not in
   `KAGGLE_DENY_SLUGS`: §6 downloads the benchmark through the same choke point
   that enforces the deny-list, so a deny-listed benchmark could not be scored.
@@ -556,14 +557,9 @@ conservative side:
    `score_ood_v3.py` counts only natural `not_a_plant` and OOD as rejections
    and reports blur and other abstentions separately.
 
-**Open work**
-
-- `origin` is `kaggle` or `first_party` only. Internet rows with a licence,
-  URL and creator **per row** need a per-row rights file; today the rights
-  record is per source, so one source = one licence and one creator.
-- Nothing here checks morphology, sessions or independence beyond what the
-  config declares and the image measures can confirm; P6 adjudication and the
-  P5 batch record remain the evidence.
+**What the build cannot check.** Nothing here checks morphology, sessions or
+independence beyond what the config declares and the image measures can
+confirm; P6 adjudication and the P5 batch record remain the evidence.
 
 **What a family-level recall floor means.** A §6 floor *f* requires the
 classifier head to predict `leaf_scorch_underwatering` for at least *f·n_A*

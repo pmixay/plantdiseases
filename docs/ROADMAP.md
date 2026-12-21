@@ -67,10 +67,7 @@ plant photos. The Kaggle README holds the build, review and independence record.
 
 ## P2 — Code that unblocks the data loop (no data needed)
 
-- [ ] **OOD benchmark v3 follow-ups.** Add per-row rights for internet sources
-      to the builder. It currently records one licence and creator per source
-      (see `DATASET_LABELING_PLAN.md`). The classifier gate is complete.
-      §6 uses the [measured limits for gamma #32 and frontier #35](MODEL_HISTORY.md#ood-benchmark-v3-on-deployed-276-heads-2026-12-20).
+Nothing open.
 
 ---
 

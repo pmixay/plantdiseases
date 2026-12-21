@@ -6,9 +6,6 @@
       "origin": "first_party",
       "acquisition_batch_id": "synthetic-single-sheet",
       "layout": "session/condition",
-      "creator": "OpenAI image generation",
-      "rights_status": "Synthetic fixtures from one generation. No independent captures. Exclude from training and release evaluation.",
-      "release_eligible": false,
       "conditions": {
         "cushion": {
           "class": "not_a_plant"
