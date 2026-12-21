@@ -68,6 +68,15 @@ internal class DetectorRuntime private constructor(
     }
 
     companion object {
+        /** The runtime closes both from here on. Its own buffers can still fail to allocate. */
+        private fun own(environment: Environment, model: CompiledModel, count: Int): DetectorRuntime = try {
+            DetectorRuntime(environment, model, count)
+        } catch (error: Throwable) {
+            runCatching { model.close() }
+            runCatching { environment.close() }
+            throw error
+        }
+
         fun open(context: Context, graph: DetectorGraph, target: Accelerator): DetectorRuntime {
             val environment = Environment.create(context)
             val model = try {
@@ -97,13 +106,7 @@ internal class DetectorRuntime private constructor(
                 environment.close()
                 throw error
             }
-            val runtime = try {
-                DetectorRuntime(environment, model, graph.outputFloats)
-            } catch (error: Throwable) {
-                runCatching { model.close() }
-                runCatching { environment.close() }
-                throw error
-            }
+            val runtime = own(environment, model, graph.outputFloats)
             try {
                 // A successful graph creation is not proof that every operation
                 // stayed on the requested delegate.
