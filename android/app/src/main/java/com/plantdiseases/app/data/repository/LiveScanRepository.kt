@@ -1,6 +1,7 @@
 package com.plantdiseases.app.data.repository
 
 import com.plantdiseases.app.auth.AuthRepository
+import com.plantdiseases.app.auth.AuthState
 import com.plantdiseases.app.data.model.IdentifyResponse
 import com.plantdiseases.app.data.model.LiveConfirmation
 import com.plantdiseases.app.data.model.diagnosticContractViolation
@@ -18,7 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * In-memory live frames only. Nothing here creates scan history or retains uploads.
+ * The two uploads of a live pass, from memory. [LiveScanStore] keeps the finished result on the phone.
  * Both calls carry the pass id as their idempotency key, so the server charges
  * one live scan for the plant however many of the two a pass makes.
  */
@@ -26,6 +27,10 @@ class LiveScanRepository @Inject constructor(
     private val api: PlantApiClient,
     private val auth: AuthRepository,
 ) {
+    /** Whether the account session that started a pass is still the signed-in one. */
+    fun isCurrent(sessionId: String): Boolean =
+        (auth.state.value as? AuthState.Authenticated)?.session?.sessionId == sessionId
+
     /** The pass's frames for Gamma, with Frontier on the hardest. One batch per pass id. */
     suspend fun confirm(
         frames: List<ByteArray>,

@@ -35,6 +35,9 @@ class PlantDiseasesApp : Application() {
     lateinit var scanRepository: com.plantdiseases.app.data.repository.ScanRepository
 
     @Inject
+    lateinit var liveScanStore: com.plantdiseases.app.data.repository.LiveScanStore
+
+    @Inject
     lateinit var notificationRepository: NotificationRepository
 
     @Inject
@@ -228,12 +231,14 @@ class PlantDiseasesApp : Application() {
      * a plant"), and the persisted row backs that screen — but NAP scans
      * are hidden from the gallery and stats, so once the moment passes the
      * row is unreachable dead weight. Rows older than 48 h are deleted;
-     * the table is small, so the sweep is cheap.
+     * the table is small, so the sweep is cheap. Photos of a live scan whose
+     * save was cut short go in the same pass.
      */
     private fun purgeStaleRejectedScans() {
         appScope.launch {
             runCatching { scanRepository.purgeNotAPlantScans() }
             runCatching { scanRepository.purgeExpiredRetainedAnalysisImages() }
+            runCatching { liveScanStore.purgeOrphans() }
         }
     }
 

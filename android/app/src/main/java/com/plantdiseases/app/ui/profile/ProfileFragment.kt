@@ -705,8 +705,8 @@ class ProfileFragment : Fragment() {
             )
             renderTopIssues(real)
 
-            // The "Total Scans" tile matches the gallery row count (plant
-            // scans only — rejects are never saved).
+            // The "Total Scans" tile counts photo scans of plants. Live scans
+            // are in the gallery but not in these stats.
             animateCount(binding.tvTotalScans, stats.totalScans)
             animateCount(binding.tvHealthyCount, stats.healthyCount)
             animateCount(binding.tvDiseasedCount, stats.diseasedCount)

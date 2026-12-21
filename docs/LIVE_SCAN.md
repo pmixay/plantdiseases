@@ -350,28 +350,37 @@ server only checks a few chosen frames.
 A covered pass opens `LiveResultActivity` and sends itself. The screen shows
 the batch check, then the species lookup. Both uploads use the same pass ID.
 A live upload is single-use. After a failure, start a new scan. A quota
-denial uses the usual allowance dialog. Close and New scan stay in the
-header. Share streams only the image-free JSON report through a private
+denial uses the usual allowance dialog.
+
+The page is the regular scan result for several leaves, with the same
+sections in the same order: photo, verdict, diseases found, species, care
+plan, treatment, prevention, checked leaves. The shared pieces live in
+`ui/result/ResultSections.kt`. The bottom bar leads to the next step: the
+plan when there is a verdict, a new scan when there is none. Otherwise New
+scan stays in the header. Share sends the readable result. While the pass is
+in memory it also streams the image-free JSON report through a private
 read-only provider. Its unique URI expires on the next share, after a day
 of device uptime or when the process exits, whichever happens first.
 
 The header uses the exact overview JPEG submitted for identification.
 Because the review retains no overview geometry, the phone runs the
 verified detector on this photo for neutral white outlines. If detection is
-unavailable the photo stays unmarked. Tap the species match to open its
-information card. It shows the returned names and links to the existing
-species page. The live screen skips the cached Wikipedia lookup.
+unavailable the photo stays unmarked, and a reopened scan shows it without
+outlines. The species uses the regular species card, with its cached
+Wikipedia lookup.
 
-The status card describes a **sample**. Its denominator is the number of
+The verdict describes a **sample**. Its denominator is the number of
 selected leaf frames (up to eight), even when the camera sampled twelve
-leaves. Each target has at most one vote, the answer in its batch slot
+leaves. It shows a share of leaves and no confidence for the plant. Each
+target has at most one vote, the answer in its batch slot
 after any Frontier substitution. Only answers confirmed by the review
 policy count towards a finding. Missing answers, warnings, abstentions and
 failed attribution stay unresolved and the card reports their count.
 
 - Any confirmed disease takes precedence. The most frequent disease leads,
   then the higher mean confidence, then the first in submission order.
-  Each disease has a count, its highest-confidence thumbnail and a guide link.
+  Each disease has a count, its highest-confidence thumbnail and the regular
+  appearance dialog with its guide link.
 - Healthy requires at least one confirmed answer, all confirmed leaves
   healthy and at most half the sample unresolved. Otherwise the result
   stays inconclusive. An empty sample has no diagnosis.
@@ -379,16 +388,33 @@ failed attribution stay unresolved and the card reports their count.
   rules for that class. This basic plan has no species-specific tailoring.
   It uses no extra quota and writes no cache. An inconclusive sample
   gets no plan.
-- **Checked leaves** opens the original frame and target box, model, and
-  either confidence and care content or the reason the leaf could not be
-  judged. On diseased leaves, local Aqua highlights show sensitivity to
-  masking. They cannot establish damage location, size or severity.
-  Use Previous or Next to move between leaves and Back to return.
+- **Checked leaves** opens the full result of one leaf: its frame and target
+  box, confidence, model, plan, treatment and alternatives, or the reason it
+  could not be judged. On diseased leaves, local Aqua highlights show
+  sensitivity to masking. They cannot establish damage location, size or
+  severity. Use Previous or Next to move between leaves and Back to return.
 
-The session holder keeps images in memory across rotation. Closing,
-starting again or losing the account session clears them. After process
-death a restored result with no session closes. No live scan is saved to
-history or the garden and `PlantHealth` is unchanged.
+**History.** When the check finishes with an answer for at least one leaf,
+the scan is saved on the phone once. `LiveScanStore` writes the overview and
+the submitted leaf JPEGs to `files/live_scans/<pass ID>/`, then one
+`live_scans` row with the combined summary and a versioned JSON record of
+each leaf's answer, box and order. Timings, poses, coverage and tracking data
+are not kept. Closing during the check, an early stop, a failed upload and a
+quota denial before the leaf answers save nothing. A failed save shows a short
+message and leaves the result on screen.
+
+The gallery lists live and photo scans together, newest first. A live scan
+has its own card: a "Live scan" label, a strip of leaves and the share of
+leaves, with no confidence. Opening it shows the same pages from storage
+without an account, upload or quota. Deleting it, or clearing the history,
+removes the row and its photos. Photo folders without a row are removed at
+app start.
+
+The session holder keeps the pass in memory across rotation. Closing,
+starting again or losing the account session clears it. After process death
+the page reopens from the saved scan, or closes if there is none. Saved live
+scans stay out of `PlantHealth`, the garden, profile stats, feedback,
+community posts and training data.
 
 ### 3.7 Later: plant-level reasoning and rescans
 
@@ -533,8 +559,12 @@ checks. Track-level calibration still requires labelled scans.
   The app checks authorization and downloads models before recognition.
 - Nothing is uploaded until the plant is fully covered (§3.5). Then the
   server receives up to eight metadata-free JPEGs without a further
-  question. Live confirmation does not write scan history, publish
+  question. Live confirmation does not write server history, publish
   a post, issue a feedback token or add any training examples.
+- A finished scan, its overview and its submitted leaf photos are saved only
+  in the app's private storage (§3.6). They never enter the shared photo
+  library or a new upload, and the backup rules exclude them like regular
+  scans. The user can delete one scan or clear the history.
 - After the batch, unless access was denied, the app sends the available
   wide photo through the PlantNet proxy, also
   without a separate question. The screen says so while scanning

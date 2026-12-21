@@ -59,6 +59,7 @@ class ScanRepository(
     private val imageSanitizer: UploadImageSanitizer = DefaultUploadImageSanitizer,
     private val feedbackReceiptStore: FeedbackReceiptStore = NoOpFeedbackReceiptStore,
     authRepository: AuthRepository? = null,
+    private val liveScans: LiveScanStore? = null,
 ) {
     companion object {
         internal const val RETAINED_ANALYSIS_IMAGE_TTL_MS = 30L * 24 * 60 * 60 * 1000
@@ -626,7 +627,7 @@ class ScanRepository(
         )
     }
 
-    /** Clear all scan history */
+    /** Clear all scan history, live scans included */
     suspend fun clearAll() = withContext(Dispatchers.IO) {
         scanArtifactMutex.withLock {
             clearPendingAnalysisImages()
@@ -636,6 +637,7 @@ class ScanRepository(
             }
             feedbackReceiptStore.clear()
             scanDao.deleteAll()
+            liveScans?.clearAll()
         }
     }
 

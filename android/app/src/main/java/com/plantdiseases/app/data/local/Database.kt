@@ -866,6 +866,7 @@ interface NotificationDao {
         TreatmentPlanEntity::class,
         TreatmentStepEntity::class,
         NotificationEntity::class,
+        LiveScanEntity::class,
     ],
     // Every version step from 5 (the oldest schema app 1.8 could have
     // written) has a hand-written migration registered below, so upgrades
@@ -875,7 +876,7 @@ interface NotificationDao {
     // starts with an empty database, as does a downgrade or a developer
     // build that skipped a step. It does not rescue a migration that leaves
     // the schema drifted from the entities; that throws.
-    version = 9,
+    version = 10,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -890,6 +891,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun treatmentPlanDao(): TreatmentPlanDao
     abstract fun treatmentStepDao(): TreatmentStepDao
     abstract fun notificationDao(): NotificationDao
+    abstract fun liveScanDao(): LiveScanDao
 
     companion object {
         @Volatile
@@ -1089,6 +1091,39 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** Saved live scans. Additive: one table and its two indices, matching
+         *  [LiveScanEntity] exactly (see [MIGRATION_7_8] for why that matters). */
+        val MIGRATION_9_10 = object : androidx.room.migration.Migration(9, 10) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `live_scans` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `pass_id` TEXT NOT NULL,
+                        `timestamp` INTEGER NOT NULL,
+                        `species_scientific` TEXT,
+                        `species_common` TEXT,
+                        `class_key` TEXT,
+                        `disease_name` TEXT NOT NULL,
+                        `disease_name_ru` TEXT NOT NULL,
+                        `checked` INTEGER NOT NULL,
+                        `healthy` INTEGER NOT NULL,
+                        `unresolved` INTEGER NOT NULL,
+                        `affected` INTEGER NOT NULL,
+                        `disease_count` INTEGER NOT NULL,
+                        `result_json` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_live_scans_pass_id` ON `live_scans` (`pass_id`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_live_scans_timestamp` ON `live_scans` (`timestamp`)"
+                )
+            }
+        }
+
         fun getInstance(context: android.content.Context): AppDatabase = databaseInstance ?: synchronized(this) {
             val instance = Room.databaseBuilder(
                 context.applicationContext,
@@ -1100,6 +1135,7 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_6_7,
                     MIGRATION_7_8,
                     MIGRATION_8_9,
+                    MIGRATION_9_10,
                 )
                 // Room 2.7 deprecated the no-arg overload; `dropAllTables =
                 // true` preserves the previous behaviour (wipe everything

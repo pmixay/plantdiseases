@@ -20,9 +20,10 @@ import com.plantdiseases.app.MainActivity
 import com.plantdiseases.app.R
 import com.plantdiseases.app.data.local.AppDatabase
 import com.plantdiseases.app.data.local.changes
-import com.plantdiseases.app.data.model.ScanHistoryItem
+import com.plantdiseases.app.data.repository.LiveScanStore
 import com.plantdiseases.app.data.repository.ScanRepository
 import com.plantdiseases.app.databinding.FragmentGalleryBinding
+import com.plantdiseases.app.ui.live.LiveResultActivity
 import com.plantdiseases.app.ui.result.ResultActivity
 import com.plantdiseases.app.ui.onboarding.guidance.OnboardingAnchorKey
 import com.plantdiseases.app.util.Haptics
@@ -40,13 +41,16 @@ class GalleryFragment : Fragment() {
     lateinit var scanRepository: ScanRepository
 
     @Inject
+    lateinit var liveScans: LiveScanStore
+
+    @Inject
     lateinit var database: AppDatabase
 
     private var _binding: FragmentGalleryBinding? = null
     private val binding get() = _binding!!
 
     private lateinit var adapter: GalleryAdapter
-    private var allScans: List<ScanHistoryItem> = emptyList()
+    private var allScans: List<GalleryItem> = emptyList()
     private var currentFilter = Filter.ALL
     private var isFirstLoad = true
 
@@ -73,13 +77,14 @@ class GalleryFragment : Fragment() {
         adapter = GalleryAdapter(
             onClick = { item ->
                 startActivity(
-                    Intent(requireContext(), ResultActivity::class.java)
-                        .putExtra(ResultActivity.EXTRA_SCAN_ID, item.id),
+                    when (item) {
+                        is GalleryItem.Photo -> Intent(requireContext(), ResultActivity::class.java)
+                            .putExtra(ResultActivity.EXTRA_SCAN_ID, item.scan.id)
+                        is GalleryItem.Live -> LiveResultActivity.intent(requireContext(), item.scan.card.passId)
+                    },
                 )
             },
-            onDelete = { item ->
-                deleteItem(item.id)
-            }
+            onDelete = ::deleteItem,
         )
 
         binding.rvGallery.layoutManager =
@@ -111,7 +116,7 @@ class GalleryFragment : Fragment() {
         }
 
         setupFilterChips()
-        // The grid follows the scans table while this view is started, which
+        // The grid follows both scan tables while this view is started, which
         // includes sitting off-screen as the pager's neighbour, so it slides in
         // showing photos (or the shimmer), not a blank panel. The first emission
         // is the first load (with the entry stagger); every later one is a
@@ -126,7 +131,7 @@ class GalleryFragment : Fragment() {
         }
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                database.changes("scans").collectLatest { loadScans() }
+                database.changes("scans", "live_scans").collectLatest { loadScans() }
             }
         }
     }
@@ -204,10 +209,8 @@ class GalleryFragment : Fragment() {
     private fun applyFilter(animate: Boolean = true) {
         val filtered = when (currentFilter) {
             Filter.ALL -> allScans
-            Filter.HEALTHY -> allScans.filter { it.isHealthy && !it.isNotAPlant }
-            // Diseased = real plant disease only. NAP rows are neither
-            // healthy nor diseased; they belong to neither bucket.
-            Filter.DISEASED -> allScans.filter { !it.isHealthy && !it.isNotAPlant }
+            Filter.HEALTHY -> allScans.filter { it.isHealthy }
+            Filter.DISEASED -> allScans.filter { it.isDiseased }
         }
         adapter.submitList(filtered)
 
@@ -235,7 +238,7 @@ class GalleryFragment : Fragment() {
         // Rejections never belong in the gallery. ScanRepository already
         // removes inconclusive OOD/quality rows; this natural-NAP filter is
         // retained for its short-lived correction-feedback row.
-        allScans = scanRepository.getAllScans().filter { !it.isNotAPlant }
+        allScans = mergeGallery(scanRepository.getAllScans().filter { !it.isNotAPlant }, liveScans.history())
 
         if (isFirstLoad) {
             binding.shimmerLayout.stopShimmer()
@@ -266,10 +269,13 @@ class GalleryFragment : Fragment() {
         }
     }
 
-    private fun deleteItem(id: Long) {
+    private fun deleteItem(item: GalleryItem) {
         viewLifecycleOwner.lifecycleScope.launch {
             staggerNextRender = true
-            scanRepository.deleteScan(id)
+            when (item) {
+                is GalleryItem.Photo -> scanRepository.deleteScan(item.scan.id)
+                is GalleryItem.Live -> liveScans.delete(item.scan.card.passId)
+            }
         }
     }
 

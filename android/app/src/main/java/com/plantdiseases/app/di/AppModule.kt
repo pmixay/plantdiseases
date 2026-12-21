@@ -32,6 +32,7 @@ import com.plantdiseases.app.data.repository.NotificationRepository
 import com.plantdiseases.app.data.repository.PlantRepository
 import com.plantdiseases.app.data.repository.RoomRepository
 import com.plantdiseases.app.data.repository.ForumRepository
+import com.plantdiseases.app.data.repository.LiveScanStore
 import com.plantdiseases.app.data.repository.ScanRepository
 import com.plantdiseases.app.data.repository.CommunityScanRepository
 import com.plantdiseases.app.data.repository.AssistantRepository
@@ -58,6 +59,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import java.io.File
 import javax.inject.Singleton
 
 /**
@@ -250,13 +252,22 @@ object AppModule {
         imageSanitizer: UploadImageSanitizer,
         feedbackReceiptStore: FeedbackReceiptStore,
         authRepository: AuthRepository,
+        liveScans: LiveScanStore,
     ): ScanRepository = ScanRepository(
         database.scanDao(),
         apiClient,
         imageSanitizer,
         feedbackReceiptStore,
         authRepository,
+        liveScans,
     )
+
+    @Provides
+    @Singleton
+    fun provideLiveScanStore(
+        @ApplicationContext context: Context,
+        database: AppDatabase,
+    ): LiveScanStore = LiveScanStore(database.liveScanDao(), File(context.filesDir, LiveScanStore.DIRECTORY))
 
     @Provides
     @Singleton

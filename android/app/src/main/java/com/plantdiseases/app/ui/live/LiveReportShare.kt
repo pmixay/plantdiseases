@@ -26,7 +26,17 @@ import kotlinx.coroutines.withContext
 
 private const val REPORT_TYPE = "application/json"
 
-internal fun AppCompatActivity.shareLiveReport(result: LiveSessionReport, stillCurrent: () -> Boolean) {
+/** The readable result as plain text, like a photo scan without its picture. */
+internal fun AppCompatActivity.shareLiveText(text: String) {
+    val share = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    startActivity(Intent.createChooser(share, getString(R.string.share)))
+}
+
+/** The image-free session report, with the readable result as the message when there is one. */
+internal fun AppCompatActivity.shareLiveReport(result: LiveSessionReport, text: String? = null, stillCurrent: () -> Boolean) {
     lifecycleScope.launch {
         val bytes = withContext(Dispatchers.Default) {
             runCatching { result.toJson().encodeToByteArray() }.getOrNull()
@@ -40,6 +50,7 @@ internal fun AppCompatActivity.shareLiveReport(result: LiveSessionReport, stillC
         val share = Intent(Intent.ACTION_SEND).apply {
             type = REPORT_TYPE
             putExtra(Intent.EXTRA_STREAM, uri)
+            text?.let { putExtra(Intent.EXTRA_TEXT, it) }
             clipData = ClipData.newRawUri(null, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }

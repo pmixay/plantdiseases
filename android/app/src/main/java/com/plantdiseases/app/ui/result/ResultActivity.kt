@@ -9,7 +9,6 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewGroup
-import android.view.animation.DecelerateInterpolator
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -431,13 +430,7 @@ class ResultActivity : AppCompatActivity() {
             tvStickyConfidence.visibility = View.VISIBLE
             tvConfidence.text = getString(R.string.confidence_format, confidencePercent)
             tvStickyConfidence.text = getString(R.string.confidence_format, confidencePercent)
-            progressConfidence.max = 100
-            progressConfidence.progress = 0
-            ValueAnimator.ofInt(0, confidencePercent).apply {
-                duration = 800
-                interpolator = DecelerateInterpolator(2.5f)
-                addUpdateListener { anim -> progressConfidence.progress = anim.animatedValue as Int }
-            }.start()
+            progressConfidence.fillTo(confidencePercent)
         }
     }
 
@@ -448,44 +441,14 @@ class ResultActivity : AppCompatActivity() {
         isHealthyVerdict: Boolean,
         isUncertainHealthy: Boolean,
     ) = with(binding) {
-        val backgroundColor = when {
-            isInconclusive -> {
-                tvStatusLabel.text = getString(R.string.status_inconclusive)
-                tvStatusLabel.setTextColor(getColor(R.color.neutral_blue))
-                ivStatusIcon.setImageResource(R.drawable.ic_warning)
-                ivStatusIcon.setColorFilter(getColor(R.color.neutral_blue))
-                R.color.neutral_blue_bg
-            }
-            isNotAPlant -> {
-                tvStatusLabel.text = getString(R.string.status_not_a_plant)
-                tvStatusLabel.setTextColor(getColor(R.color.neutral_blue))
-                ivStatusIcon.setImageResource(R.drawable.ic_warning)
-                ivStatusIcon.setColorFilter(getColor(R.color.neutral_blue))
-                R.color.neutral_blue_bg
-            }
-            isUncertainHealthy -> {
-                tvStatusLabel.text = getString(R.string.status_uncertain_healthy)
-                tvStatusLabel.setTextColor(getColor(R.color.warning_amber))
-                ivStatusIcon.setImageResource(R.drawable.ic_warning)
-                ivStatusIcon.setColorFilter(getColor(R.color.warning_amber))
-                R.color.warning_amber_bg
-            }
-            isHealthyVerdict -> {
-                tvStatusLabel.text = getString(R.string.status_healthy)
-                tvStatusLabel.setTextColor(getColor(R.color.healthy_green))
-                ivStatusIcon.setImageResource(R.drawable.ic_healthy)
-                ivStatusIcon.clearColorFilter()
-                R.color.healthy_green_bg
-            }
-            else -> {
-                tvStatusLabel.text = getString(R.string.status_disease)
-                tvStatusLabel.setTextColor(getColor(R.color.disease_red))
-                ivStatusIcon.setImageResource(R.drawable.ic_disease)
-                ivStatusIcon.clearColorFilter()
-                R.color.disease_red_bg
-            }
+        val look = when {
+            isInconclusive -> ResultLook.INCONCLUSIVE
+            isNotAPlant -> ResultLook.NOT_A_PLANT
+            isUncertainHealthy -> ResultLook.UNCERTAIN_HEALTHY
+            isHealthyVerdict -> ResultLook.HEALTHY
+            else -> ResultLook.DISEASE
         }
-        cardStatus.setCardBackgroundColor(getColor(backgroundColor))
+        look.apply(cardStatus, tvStatusLabel, ivStatusIcon)
     }
 
     private fun bindFeedback(scan: ScanEntity, isAbstained: Boolean, isOfflineAqua: Boolean) = with(binding) {
@@ -826,7 +789,7 @@ class ResultActivity : AppCompatActivity() {
     }
 
     private fun animateCardsIn() {
-        val cards = listOf(
+        listOf(
             binding.cardStatus,
             binding.cardPipelineWarning,
             binding.cardSpecies,
@@ -835,19 +798,7 @@ class ResultActivity : AppCompatActivity() {
             binding.cardSimilarScans,
             binding.cardAlternatives,
             binding.cardFeedback,
-        ).filter { it.visibility == View.VISIBLE }
-
-        cards.forEachIndexed { index, view ->
-            view.translationY = 100f
-            view.alpha = 0f
-            view.animate()
-                .translationY(0f)
-                .alpha(1f)
-                .setDuration(400)
-                .setStartDelay((index * 80).toLong())
-                .setInterpolator(DecelerateInterpolator())
-                .start()
-        }
+        ).slideCardsIn()
     }
 
     override fun onDestroy() {

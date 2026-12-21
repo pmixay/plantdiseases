@@ -15,9 +15,9 @@ import org.robolectric.annotation.Config
 import java.util.Locale
 
 /**
- * Exercises [AppDatabase.MIGRATION_6_7], [AppDatabase.MIGRATION_7_8], and
- * [AppDatabase.MIGRATION_8_9] the way a real upgrade runs them: a v6-, v7-,
- * or v8-shaped file is built by
+ * Exercises [AppDatabase.MIGRATION_6_7], [AppDatabase.MIGRATION_7_8],
+ * [AppDatabase.MIGRATION_8_9] and [AppDatabase.MIGRATION_9_10] the way a real
+ * upgrade runs them: a file in the shape of v6, v7, v8 or v9 is built by
  * hand — `exportSchema = false`, so there is no schema JSON for Room's
  * `MigrationTestHelper` to replay from — and then **opened through Room**
  * with every migration registered.
@@ -206,7 +206,7 @@ class Migration6To7Test {
     }
 
     /**
-     * Writes a database file stamped at [version] (6, 7, or 8) and closes it, so
+     * Writes a database file stamped at [version] (6 to 9) and closes it, so
      * the subsequent Room open sees an un-migrated file. `migrate()` is
      * deliberately NOT called by hand for the 6→7 step under test: doing so
      * would leave `user_version` at 6, Room would re-run MIGRATION_6_7 and
@@ -226,6 +226,7 @@ class Migration6To7Test {
                             // the production migration keeps the two in step.
                             if (version >= 7) AppDatabase.MIGRATION_6_7.migrate(db)
                             if (version >= 8) AppDatabase.MIGRATION_7_8.migrate(db)
+                            if (version >= 9) AppDatabase.MIGRATION_8_9.migrate(db)
                         }
 
                         override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
@@ -249,6 +250,7 @@ class Migration6To7Test {
                 AppDatabase.MIGRATION_6_7,
                 AppDatabase.MIGRATION_7_8,
                 AppDatabase.MIGRATION_8_9,
+                AppDatabase.MIGRATION_9_10,
             )
             .allowMainThreadQueries()
             .build()
@@ -375,6 +377,23 @@ class Migration6To7Test {
                 cursor.getLong(0)
             }
             assertThat(createdAt).isAtLeast(beforeOpen)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun migrateV9ThroughRoom_addsLiveScansAndKeepsThePhotoScans() {
+        createDatabaseFile("migration_v9_live_scans", version = 9) { db ->
+            db.execSQL("INSERT INTO `plants` (`id`, `name`, `created_at`) VALUES (1, 'Ficus', 1000)")
+            insertScan(db, id = 1, plantId = 1)
+        }
+
+        val db = openThroughRoom("migration_v9_live_scans")
+        try {
+            assertThat(count(db, "live_scans")).isEqualTo(0)
+            assertThat(count(db, "scans")).isEqualTo(1)
+            assertThat(count(db, "plants")).isEqualTo(1)
         } finally {
             db.close()
         }

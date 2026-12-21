@@ -2,23 +2,29 @@ package com.plantdiseases.app.ui.live
 
 import android.content.Context
 import android.graphics.Typeface
-import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.isVisible
+import com.google.android.material.card.MaterialCardView
 import com.plantdiseases.app.R
-import com.plantdiseases.app.data.GuideDataProvider
 import com.plantdiseases.app.data.model.AnalysisAbstentionReasons
 import com.plantdiseases.app.data.model.AnalysisResponse
-import com.plantdiseases.app.databinding.ActivityLiveResultBinding
+import com.plantdiseases.app.databinding.LiveResultPageBinding
 import com.plantdiseases.app.databinding.LiveResultStatusBinding
-import com.plantdiseases.app.ui.guide.GuideDetailActivity
+import com.plantdiseases.app.ui.result.ResultLook
+import com.plantdiseases.app.ui.result.fillTo
+import com.plantdiseases.app.ui.result.pipelineWarning
+import com.plantdiseases.app.ui.result.showAlternatives
 import com.plantdiseases.app.util.DiseaseLabels
 import com.plantdiseases.app.util.LocaleHelper
 import com.plantdiseases.app.util.OfflineScanContent
 import com.plantdiseases.app.util.live.CombinedLiveVerdict
+import com.plantdiseases.app.util.live.LiveFinding
 import com.plantdiseases.app.util.live.LiveLeafRow
+import com.plantdiseases.app.util.live.LiveSpecies
 import com.plantdiseases.app.util.live.UnresolvedReason
+import com.plantdiseases.app.util.localizedSpeciesName
 
+/** Binds the shared result page for the whole plant and for one leaf. */
 internal class LiveResultContent(private val context: Context) {
     private val russian = LocaleHelper.isRussian(context)
 
@@ -31,183 +37,252 @@ internal class LiveResultContent(private val context: Context) {
         }
     }
 
-    fun count(answer: AnalysisResponse, count: Int, checked: Int): String =
-        if (checked == 1) {
-            context.getString(R.string.live_scan_one_finding, name(answer))
-        } else {
-            context.getString(R.string.live_scan_disease_count, name(answer), count, checked)
-        }
+    fun description(answer: AnalysisResponse): String =
+        if (russian) answer.descriptionRu.ifBlank { answer.description } else answer.description
 
-    fun plant(binding: ActivityLiveResultBinding, result: CombinedLiveVerdict) {
+    /** The verdict card while the server works on the photos. */
+    fun checking(page: LiveResultPageBinding, message: String) {
+        val card = page.status
+        ResultLook.INCONCLUSIVE.apply(card.root, card.statusLabel, card.statusIcon)
+        card.statusLabel.setText(R.string.live_scan_checking_label)
+        card.statusIcon.setImageResource(R.drawable.ic_live_scan)
+        card.finding.text = message
+        card.appearance.isVisible = false
+        card.checkProgress.isVisible = true
+        card.summary.isVisible = false
+        measure(card, null)
+        notice(card, null, null)
+        page.skeleton.isVisible = true
+        page.speciesNoteCard.isVisible = false
+    }
+
+    /** The verdict card when no leaf could be checked: a failed upload, a used-up limit or no photo. */
+    fun failed(page: LiveResultPageBinding, title: String, body: String) {
+        val card = page.status
+        settle(page, ResultLook.INCONCLUSIVE)
+        card.finding.text = title
+        measure(card, null)
+        notice(card, null, null)
+        card.summary.text = body
+        card.summary.isVisible = true
+        page.symptomChecker.isVisible = true
+    }
+
+    fun plant(page: LiveResultPageBinding, result: CombinedLiveVerdict) {
         val main = result.main
-        val title = when {
-            main == null -> context.getString(R.string.live_scan_result_uncertain)
-            main.isHealthy -> context.getString(R.string.live_scan_healthy_sample, result.healthy, result.checked)
-            else -> count(main, result.diseases.first().count, result.checked)
+        val card = page.status
+        val look = when {
+            main == null -> ResultLook.INCONCLUSIVE
+            main.isHealthy -> ResultLook.HEALTHY
+            else -> ResultLook.DISEASE
         }
+        settle(page, look)
+        card.finding.text = when (look) {
+            ResultLook.HEALTHY -> context.getString(R.string.live_scan_judged_healthy)
+            ResultLook.DISEASE -> name(main)
+            else -> context.getString(R.string.live_scan_result_uncertain)
+        }
+        // A share of leaves takes the place of a confidence: no percentage exists for the whole plant.
+        val (label, count) = when (look) {
+            ResultLook.HEALTHY -> R.string.live_scan_row_healthy to result.healthy
+            ResultLook.DISEASE -> R.string.live_scan_row_affected to result.diseases.first().count
+            else -> R.string.live_scan_row_judged to result.accepted
+        }
+        measure(card, label, context.getString(R.string.live_scan_count_of, count, result.checked), count, result.checked)
         val unresolved = when (result.unresolved) {
-            0 -> ""
-            1 -> "\n" + context.getString(R.string.live_scan_one_unresolved)
-            else -> "\n" + context.getString(R.string.live_scan_unresolved_count, result.unresolved)
+            0 -> null
+            1 -> context.getString(R.string.live_scan_one_unresolved)
+            else -> context.getString(R.string.live_scan_unresolved_count, result.unresolved)
         }
-        val summary = context.getString(
-            R.string.live_scan_summary,
-            result.checked,
-            result.accepted,
-            result.healthy,
-        ) + unresolved
-        status(binding.plantStatus, main, title, summary)
-        val key = main?.classKey
-        binding.plan.isVisible = key != null
+        notice(card, unresolved, context.getString(R.string.live_scan_retake))
+        page.diseasesCard.isVisible = result.diseases.isNotEmpty()
+        page.leavesCard.isVisible = result.checked > 0
+        page.symptomChecker.isVisible = main == null
+        plan(page, main)
+        care(page, main)
+    }
+
+    fun leaf(page: LiveResultPageBinding, row: LiveLeafRow) {
+        val answer = row.answer
+        val card = page.status
+        val look = when {
+            answer == null && row.abstention == AnalysisAbstentionReasons.NOT_A_PLANT -> ResultLook.NOT_A_PLANT
+            answer == null -> ResultLook.INCONCLUSIVE
+            answer.isHealthy -> ResultLook.HEALTHY
+            else -> ResultLook.DISEASE
+        }
+        settle(page, look)
+        card.finding.text = name(answer)
+        val percent = answer?.let { (it.confidence * 100).toInt() }
+        if (percent == null) {
+            measure(card, null)
+        } else {
+            measure(card, R.string.confidence_label, context.getString(R.string.confidence_format, percent), percent, 100)
+        }
+        val model = model(row)
+        card.summary.isVisible = model != null
+        card.summary.text = model?.let { context.getString(R.string.live_scan_model, it) }
+        // As on the regular page, a rejected photo explains itself in the description card.
+        val rejected = answer == null && row.abstention != null
+        val reason = reason(row).takeUnless { rejected }
+        notice(card, reason, context.getString(R.string.live_scan_retake))
+        val warning = if (rejected) null else warning(row)
+        page.warningCard.isVisible = warning != null
+        page.warningTitle.text = warning?.first
+        page.warningBody.text = warning?.second
+        text(page.descriptionCard, page.description, if (rejected) rejection(row.abstention) else "")
+        page.symptomChecker.isVisible = answer == null
+        page.photoLabel.isVisible = look == ResultLook.DISEASE
+        plan(page, answer)
+        care(page, answer)
+        page.alternativesCard.isVisible = page.alternatives.showAlternatives(answer?.allProbs.orEmpty(), russian)
+    }
+
+    /** The shared species card, or one line while there is no match to show. */
+    fun species(page: LiveResultPageBinding, species: LiveSpecies?, note: Int?) {
+        val shown = page.speciesCard.bind(species?.scientific, species?.common)
+        page.speciesNoteCard.isVisible = !shown && note != null
+        if (note != null) page.speciesNote.setText(note)
+    }
+
+    fun finding(disease: LiveFinding, checked: Int): String = context.getString(
+        R.string.live_scan_finding_detail,
+        leafShare(context, disease.count, checked),
+        (disease.meanConfidence * 100).toInt(),
+    )
+
+    /** The second line of a leaf's row: its confidence, or why there is none. */
+    fun detail(row: LiveLeafRow): String {
+        val model = model(row)
+        val confidence = row.confidence
+            ?: return listOfNotNull(model, reason(row)).joinToString(", ")
+        return context.getString(R.string.live_scan_leaf_confidence, (confidence * 100).toInt(), model.orEmpty())
+            .trimEnd(',', ' ')
+    }
+
+    /** The same text a photo scan shares, for the combined verdict. Null without one. */
+    fun shareText(result: CombinedLiveVerdict, species: LiveSpecies?): String? {
+        val main = result.main ?: return null
+        val treatment = treatment(main)
+        return buildString {
+            append(context.getString(R.string.share_diagnosis_header)).append("\n\n")
+            localizedSpeciesName(species?.scientific, species?.common, russian)?.let { append(it).append("\n") }
+            if (main.isHealthy) {
+                append(name(main)).append(", ").append(leafShare(context, result.healthy, result.checked))
+            } else {
+                append(
+                    result.diseases.joinToString("\n") {
+                        val label = DiseaseLabels.displayName(it.classKey, russian) ?: it.classKey
+                        "$label, ${leafShare(context, it.count, result.checked)}"
+                    },
+                )
+            }
+            append("\n\n").append(description(main))
+            if (treatment.isNotEmpty()) {
+                append("\n\n").append(context.getString(R.string.share_treatment_label)).append("\n")
+                append(treatment.withIndex().joinToString("\n") { "${it.index + 1}. ${it.value}" })
+            }
+        }
+    }
+
+    private fun settle(page: LiveResultPageBinding, look: ResultLook) {
+        val card = page.status
+        look.apply(card.root, card.statusLabel, card.statusIcon)
+        card.checkProgress.isVisible = false
+        card.appearance.isVisible = look == ResultLook.HEALTHY || look == ResultLook.DISEASE
+        page.skeleton.isVisible = false
+    }
+
+    private fun measure(card: LiveResultStatusBinding, label: Int?, value: String = "", count: Int = 0, total: Int = 0) {
+        card.measureRow.isVisible = label != null
+        card.measureBar.isVisible = label != null
+        card.measureValue.text = value
+        if (label == null) return
+        card.measureLabel.setText(label)
+        card.measureBar.fillTo(if (total > 0) count * 100 / total else 0)
+    }
+
+    private fun notice(card: LiveResultStatusBinding, title: String?, body: String?) {
+        card.notice.isVisible = title != null
+        card.noticeTitle.text = title
+        card.noticeBody.text = body
+    }
+
+    private fun plan(page: LiveResultPageBinding, answer: AnalysisResponse?) {
+        val key = answer?.classKey
+        page.plan.isVisible = key != null
         if (key == null) return
-        // The online plan would charge a second allowance and persist the result.
-        binding.plan.isCurePlan = key != "healthy"
-        binding.plan.bind(
+        // The online plan would charge a second allowance.
+        page.plan.isCurePlan = key != "healthy"
+        page.plan.bind(
             plan = OfflineScanContent.localCarePlan(key, russian),
             speciesDisplay = null,
             showApplyToReminders = false,
         )
-        binding.plan.findViewById<TextView>(R.id.care_plan_subtitle).apply {
+        page.plan.findViewById<TextView>(R.id.care_plan_subtitle).apply {
             setText(R.string.live_scan_basic_plan)
             typeface = Typeface.DEFAULT_BOLD
         }
     }
 
-    private fun status(card: LiveResultStatusBinding, answer: AnalysisResponse?, title: String, summary: String) {
-        val color: Int
-        val background: Int
-        val icon: Int
-        val label: Int
-        when {
-            answer == null -> {
-                color = R.color.neutral_blue
-                background = R.color.neutral_blue_bg
-                icon = R.drawable.ic_warning
-                label = R.string.status_inconclusive
-            }
-            answer.isHealthy -> {
-                color = R.color.healthy_green
-                background = R.color.healthy_green_bg
-                icon = R.drawable.ic_healthy
-                label = R.string.status_healthy
-            }
-            else -> {
-                color = R.color.disease_red
-                background = R.color.disease_red_bg
-                icon = R.drawable.ic_disease
-                label = R.string.status_disease
-            }
-        }
-        card.root.setCardBackgroundColor(context.getColor(background))
-        card.statusLabel.setText(label)
-        card.statusLabel.setTextColor(context.getColor(color))
-        card.statusIcon.setImageResource(icon)
-        if (answer == null) {
-            card.statusIcon.setColorFilter(context.getColor(color))
-        } else {
-            card.statusIcon.clearColorFilter()
-        }
-        card.finding.text = title
-        card.summary.text = summary
+    private fun care(page: LiveResultPageBinding, answer: AnalysisResponse?) {
+        val prevention = answer?.let {
+            if (russian) it.preventionRu.ifEmpty { it.prevention } else it.prevention
+        }.orEmpty()
+        text(page.treatmentCard, page.treatment, bullets(answer?.let(::treatment).orEmpty()))
+        text(page.preventionCard, page.prevention, bullets(prevention))
     }
 
-    fun detail(row: LiveLeafRow, full: Boolean = false): String {
-        val model = row.family?.replaceFirstChar { it.uppercase() }
-        val confidence = row.confidence
-        if (confidence != null) {
-            return context.getString(R.string.live_scan_leaf_confidence, (confidence * 100).toInt(), model.orEmpty())
-        }
+    private fun treatment(answer: AnalysisResponse) =
+        if (russian) answer.treatmentRu.ifEmpty { answer.treatment } else answer.treatment
+
+    private fun bullets(steps: List<String>) = steps.joinToString("\n") { "• $it" }
+
+    private fun text(card: MaterialCardView, view: TextView, value: String) {
+        card.isVisible = value.isNotBlank()
+        view.text = value
+    }
+
+    private fun model(row: LiveLeafRow) = row.family?.replaceFirstChar { it.uppercase() }
+
+    private fun reason(row: LiveLeafRow): String? {
         val reason = when (row.abstention) {
             AnalysisAbstentionReasons.IMAGE_QUALITY -> R.string.warning_blurry_image_title
             AnalysisAbstentionReasons.OOD -> R.string.warning_nap_ood_gated_title
             AnalysisAbstentionReasons.NOT_A_PLANT -> R.string.status_not_a_plant
             else -> when (row.reason) {
+                null -> null
                 UnresolvedReason.MISSING -> R.string.live_scan_unknown_reason
                 UnresolvedReason.LOW_CONFIDENCE -> R.string.warning_low_confidence_title
                 UnresolvedReason.AMBIGUOUS -> R.string.live_scan_ambiguous
                 UnresolvedReason.UNCONFIRMED -> R.string.live_scan_unconfirmed
-                UnresolvedReason.WARNING -> null
-                else -> R.string.inconclusive_result_body
+                UnresolvedReason.WARNING -> when {
+                    "very_low_confidence" in row.warnings -> R.string.warning_very_low_confidence_title
+                    "low_confidence" in row.warnings -> R.string.warning_low_confidence_title
+                    else -> R.string.live_scan_warning
+                }
+                UnresolvedReason.ABSTAINED, UnresolvedReason.REJECTED -> R.string.inconclusive_diagnosis_name
             }
         }
-        val warnings = row.warnings.map { warning(it, full, row.showSuspected) }
-        val notes = listOfNotNull(reason?.let { context.getString(it) }) + warnings
-        val visible = if (full) notes.distinct() else notes.take(1)
-        return (listOfNotNull(model) + visible).joinToString("\n")
+        return reason?.let { context.getString(it) }
     }
 
-    private fun warning(value: String, full: Boolean, showSuspected: Boolean): String {
-        if (full && showSuspected && value.startsWith("disease_suspected:")) {
-            val name = DiseaseLabels.displayName(value.substringAfter(":"), russian)
-            if (name != null) return context.getString(R.string.live_scan_suspected, name)
-        }
-        val label = when (value) {
-            "blurry_image" -> if (full) R.string.warning_blurry_image else R.string.warning_blurry_image_title
-            "nap_ood_gated" -> if (full) R.string.warning_nap_ood_gated else R.string.warning_nap_ood_gated_title
-            "low_confidence" -> R.string.warning_low_confidence_title
-            "very_low_confidence" -> R.string.warning_very_low_confidence_title
-            "uncertain_healthy" -> R.string.warning_uncertain_healthy_title
-            "viral_variegation_caveat" ->
-                if (full) R.string.warning_viral_variegation else R.string.warning_viral_variegation_title
-            else -> if (value.startsWith("disease_suspected:")) {
-                R.string.warning_disease_suspected_title
-            } else {
-                R.string.live_scan_warning
-            }
-        }
-        return context.getString(label)
+    /** A suspected class is named only behind an otherwise accepted healthy answer. */
+    private fun warning(row: LiveLeafRow): Pair<String, String>? {
+        val shown = row.warnings.filter { row.showSuspected || !it.startsWith("disease_suspected:") }
+        return pipelineWarning(context, shown, russian)
     }
 
-    fun leaf(binding: ActivityLiveResultBinding, row: LiveLeafRow) {
-        val answer = row.answer
-        status(binding.leafStatus, answer, name(answer), detail(row, full = true))
-        val article = answer?.classKey?.let(GuideDataProvider::guideIdForDisease)
-        binding.guide.isVisible = article != null
-        binding.guide.setOnClickListener { article?.let { GuideDetailActivity.start(context, it) } }
-        val body = binding.diagnosis
-        body.removeAllViews()
-        if (answer == null) {
-            val advice = when (row.abstention) {
-                AnalysisAbstentionReasons.NOT_A_PLANT -> R.string.not_a_plant_result_body
-                else -> R.string.live_scan_retake
-            }
-            body.section(R.string.live_scan_try_again, context.getString(advice))
-            return
-        }
-        val description = if (russian) answer.descriptionRu.ifBlank { answer.description } else answer.description
-        val treatment = if (russian) answer.treatmentRu.ifEmpty { answer.treatment } else answer.treatment
-        val prevention = if (russian) answer.preventionRu.ifEmpty { answer.prevention } else answer.prevention
-        body.section(R.string.description_label, description)
-        body.section(R.string.symptom_treatment_label, treatment.joinToString("\n") { "• $it" })
-        body.section(R.string.symptom_prevention_label, prevention.joinToString("\n") { "• $it" })
-        val candidates = answer.allProbs.orEmpty().entries.sortedByDescending { it.value }.take(3)
-        body.section(
-            R.string.alternatives_subtitle,
-            candidates.joinToString("\n") { (key, score) ->
-                val label = DiseaseLabels.displayName(key, russian) ?: key
-                "$label  " + context.getString(R.string.confidence_format, (score * 100).toInt())
-            },
-        )
-    }
-
-    private fun LinearLayout.section(heading: Int, value: String) {
-        if (value.isBlank()) return
-        val gap = resources.getDimensionPixelSize(R.dimen.space_lg)
-        addView(
-            TextView(context).apply {
-                setText(heading)
-                setTextColor(context.getColor(R.color.on_surface))
-                textSize = 16f
-                typeface = Typeface.DEFAULT_BOLD
-                setPadding(0, gap, 0, gap / 2)
-            },
-        )
-        addView(
-            TextView(context).apply {
-                text = value
-                textSize = 14f
-                setTextColor(context.getColor(R.color.on_surface))
-            },
-        )
-    }
+    private fun rejection(abstention: String?): String = context.getString(
+        when (abstention) {
+            AnalysisAbstentionReasons.IMAGE_QUALITY -> R.string.warning_blurry_image
+            AnalysisAbstentionReasons.OOD -> R.string.warning_nap_ood_gated
+            AnalysisAbstentionReasons.NOT_A_PLANT -> R.string.not_a_plant_result_body
+            else -> R.string.inconclusive_result_body
+        },
+    )
 }
+
+/** "3 of 8 leaves", on the result page, in shared text and on the gallery card. */
+internal fun leafShare(context: Context, count: Int, checked: Int): String =
+    context.resources.getQuantityString(R.plurals.live_scan_leaf_share, checked, count, checked)

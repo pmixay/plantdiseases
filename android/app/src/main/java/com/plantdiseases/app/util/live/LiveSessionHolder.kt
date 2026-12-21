@@ -6,9 +6,11 @@ import com.plantdiseases.app.data.model.AnalysisResponse
 import com.plantdiseases.app.data.model.LiveConfirmation
 import com.plantdiseases.app.data.model.SpeciesCandidate
 import com.plantdiseases.app.data.repository.LiveScanRepository
+import com.plantdiseases.app.data.repository.LiveScanStore
 import com.plantdiseases.app.ui.common.MeteredAccessUi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,12 +46,17 @@ internal object LiveSessionHolder {
 
 internal enum class ReviewStage { SENDING, CHECKING, IDENTIFYING, DONE, CLOSED }
 
+/** Whether the finished check has reached the phone's own scan history. */
+internal enum class SaveState { NONE, SAVED, FAILED }
+
 /** One owner for in-flight work across configuration changes. Never holds a view or activity. */
 internal class LiveResultSession(val review: LiveReview, val owner: String) {
     private val scope = MainScope()
     private var responses = emptyMap<Int, AnalysisResponse>()
     val stage = MutableStateFlow(ReviewStage.SENDING)
+    val saved = MutableStateFlow(SaveState.NONE)
     var limitShown = false
+    var saveErrorShown = false
     var overview = review.takePlant()
         private set
     var failed = false
@@ -59,11 +66,11 @@ internal class LiveResultSession(val review: LiveReview, val owner: String) {
     var species: SpeciesCandidate? = null
         private set
 
-    fun rows() = review.frames.map { frame ->
-        LiveLeafRow(frame.id, responses[frame.id], review.answer(frame.id) != null, frame.box)
+    fun leaves() = review.frames.map { frame ->
+        liveScanLeaf(frame.id, frame.box, responses[frame.id], review.answer(frame.id) != null)
     }
 
-    fun start(repository: LiveScanRepository, locale: String) {
+    fun start(repository: LiveScanRepository, store: LiveScanStore, locale: String) {
         if (stage.value != ReviewStage.SENDING) return
         val batch = review.begin()
         stage.value = ReviewStage.CHECKING
@@ -86,7 +93,25 @@ internal class LiveResultSession(val review: LiveReview, val owner: String) {
                     ?.maxByOrNull { it.score }
             }
             stage.value = ReviewStage.DONE
+            if (repository.isCurrent(owner)) save(store)
         }
+    }
+
+    /**
+     * Runs once, after the check. Everything it needs is read before the first
+     * suspension, and closing the page no longer cancels it from there on.
+     */
+    internal suspend fun save(store: LiveScanStore) {
+        if (stage.value != ReviewStage.DONE || responses.values.none { it.available }) return
+        val leaves = leaves()
+        val photos = review.frames.map { frame -> { frame.jpeg } }
+        val wide = overview
+        val plant = species?.let { LiveSpecies(it.scientificName, it.displayCommonName) }
+        val now = System.currentTimeMillis()
+        val done = withContext(NonCancellable + Dispatchers.IO) {
+            store.save(liveScanEntity(review.passId, leaves, plant, now), wide, photos)
+        }
+        saved.value = if (done) SaveState.SAVED else SaveState.FAILED
     }
 
     /** Retain rejected answers only after LiveReview validates batch shape and ordering. */
