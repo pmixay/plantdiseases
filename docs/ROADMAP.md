@@ -134,13 +134,6 @@ before proposing a lever.
       short-term depth matches on overlapping leaves. Cross-session matching
       and an annotated spot detector remain open. The current highlights
       show model sensitivity only.
-- [ ] **A stranger can void a member's password-reset code.** Reset confirm takes only
-      the address and the code, and a code dies after five wrong guesses from any IP
-      (that limit has to stay global, or guessing scales with IPs). So someone who knows
-      the address can kill each reset code as it is mailed. Sign-up and adding an
-      address are safe: they need the pending token or the session. Fix: the reset
-      request returns a token like sign-up's `pending_signup_token`, confirm requires it
-      and the five guesses count per token; the app and the iPhone app send it.
 
 ---
 
@@ -174,6 +167,11 @@ before proposing a lever.
   neither the catalog nor the order amount applies it yet.
 - ★ **VK ID sign-in.** Blocked on an owner with a confirmed Gosuslugi account.
   Merged and switched off; it also needs VK registration.
+- **Drop the tokenless password reset** once few installs run Android 2.0: from the
+  next build on, the apps ask `with_token` and send the `reset_token` back (account
+  migration `0018`), and only 2.0's requests still use codes anyone can void with five
+  wrong guesses. The account service must be redeployed before a build that sends the
+  token ships: the running one refuses the unknown `with_token` field.
 - **Delete `routes_legacy_app.py`** (with `tests/test_legacy_app_routes.py` and
   `tests/fixtures/app_1_9_models.kt`) once few installs still run 1.9 (2.0 is out
   since 2026-12-20): it answers 1.9's retired-feature reads with empty shapes.

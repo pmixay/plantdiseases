@@ -4,6 +4,10 @@ Rules shared by every flow:
 
 - A code is six digits, works once, expires after 15 minutes and dies after
   five wrong guesses. Only a keyed digest of it is stored.
+- A password-reset code asked for with a token belongs to that token: only a
+  confirm presenting it can guess the code, and a later request (anyone's)
+  does not retire it, so whoever knows an address cannot void the owner's code.
+  Requests from builds that send no token keep the old rules.
 - Sending is limited per client IP, per canonical email address from one IP
   (collapsing ``name+tag@domain`` to ``name@domain``), and globally. A request
   from one IP never uses up what another IP may send for the same address, so
@@ -315,11 +319,14 @@ class EmailCodeFlows:
         session_id: uuid.UUID | None = None,
         password_hash: str | None = None,
         email_ciphertext: bytes | None = None,
+        request_token_hash: bytes | None = None,
     ) -> MailMessage:
         """Store a new code, retiring the previous one, and return its mail.
 
         With ``usable=False`` no code can ever match and the returned mail is
         the already-registered notice. Send the mail only after the commit.
+        A code bound to a request token retires nothing, and nothing but its
+        own expiry, success or five wrong guesses with its token retires it.
         """
 
         # A sign-up belongs to its address. Reset and add belong to an account,
@@ -329,11 +336,17 @@ class EmailCodeFlows:
             if account_id is None
             else EmailCode.account_id == account_id
         )
-        transaction.execute(
-            update(EmailCode)
-            .where(EmailCode.purpose == purpose, owner, EmailCode.consumed_at.is_(None))
-            .values(consumed_at=now)
-        )
+        if request_token_hash is None:
+            transaction.execute(
+                update(EmailCode)
+                .where(
+                    EmailCode.purpose == purpose,
+                    owner,
+                    EmailCode.consumed_at.is_(None),
+                    EmailCode.request_token_hash.is_(None),
+                )
+                .values(consumed_at=now)
+            )
         code_id = uuid.uuid4()
         code = _new_code()
         code_mac = (
@@ -352,6 +365,7 @@ class EmailCodeFlows:
                 session_id=session_id,
                 password_hash=password_hash,
                 email_ciphertext=email_ciphertext,
+                request_token_hash=request_token_hash,
                 attempts=0,
                 created_at=now,
                 expires_at=now + EMAIL_CODE_TTL,
@@ -455,8 +469,15 @@ class EmailCodeFlows:
             "expires_in": int(PENDING_SIGNUP_TTL.total_seconds()),
         }
 
-    def request_password_reset(self, *, email: str, client_address: str = "unknown") -> dict:
-        """Mail a reset code if the address signs in; answer the same if not."""
+    def request_password_reset(
+        self, *, email: str, client_address: str = "unknown", with_token: bool = False
+    ) -> dict:
+        """Mail a reset code if the address signs in; answer the same if not.
+
+        ``with_token``: the build sends the returned ``reset_token`` back with
+        the code, so the code is bound to it. Every such request gets a token,
+        registered address or not, so the answer still says nothing.
+        """
 
         send = self._require_mail()
         try:
@@ -468,6 +489,7 @@ class EmailCodeFlows:
             normalized_email=address, client_address=client_address
         )
         now = self.clock()
+        reset_token = secrets.token_urlsafe(32) if with_token else None
         message: MailMessage | None = None
         with self.repository.transaction() as transaction:
             self._lock_email_fingerprint(transaction, fingerprint)
@@ -488,13 +510,19 @@ class EmailCodeFlows:
                     account_id=account_id,
                     now=now,
                     usable=True,
+                    request_token_hash=(
+                        hash_opaque_token(reset_token) if reset_token is not None else None
+                    ),
                 )
         if message is not None:
             send(message)
-        return {
+        answer: dict = {
             "status": "code_sent_if_registered",
             "expires_in": int(EMAIL_CODE_TTL.total_seconds()),
         }
+        if reset_token is not None:
+            answer["reset_token"] = reset_token
+        return answer
 
     def confirm_password_reset(
         self,
@@ -503,11 +531,14 @@ class EmailCodeFlows:
         code: str,
         new_password: str,
         client_address: str = "unknown",
+        reset_token: str | None = None,
     ) -> None:
         """Set a new password with a mailed code and sign every device out.
 
         The reset also proves the supplied address, which is how a credential
-        stored before addresses were kept becomes usable again.
+        stored before addresses were kept becomes usable again. With a
+        ``reset_token`` only the code its request mailed is tried; without one,
+        only a code requested without a token (builds before the token).
         """
 
         self._require_mail()
@@ -557,6 +588,11 @@ class EmailCodeFlows:
                     EmailCode.purpose == "reset",
                     EmailCode.account_id == account.id,
                     EmailCode.email_fingerprint == fingerprint,
+                    (
+                        EmailCode.request_token_hash == hash_opaque_token(reset_token)
+                        if reset_token is not None
+                        else EmailCode.request_token_hash.is_(None)
+                    ),
                 )
                 if credential is not None and self._redeem_email_code(
                     record, code=code, now=now

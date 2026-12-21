@@ -889,6 +889,22 @@
             "title": "New Password",
             "type": "string",
             "writeOnly": true
+          },
+          "reset_token": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The reset_token of the request that mailed the code, when it asked for one.",
+            "title": "Reset Token"
           }
         },
         "required": [
@@ -909,6 +925,12 @@
             "title": "Email",
             "type": "string",
             "writeOnly": true
+          },
+          "with_token": {
+            "default": false,
+            "description": "The build sends the returned reset_token back with the code. The code then belongs to that token: nobody else's guesses or requests can retire it.",
+            "title": "With Token",
+            "type": "boolean"
           }
         },
         "required": [
@@ -924,6 +946,18 @@
           "expires_in": {
             "title": "Expires In",
             "type": "integer"
+          },
+          "reset_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only when the request asked with_token: send it back with the code.",
+            "title": "Reset Token"
           },
           "status": {
             "const": "code_sent_if_registered",

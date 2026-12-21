@@ -169,12 +169,15 @@ final class Session: ObservableObject {
 
   func cancelVerification() async { await engine?.cancelVerification() }
 
-  func requestPasswordReset(email: String) async throws -> Int {
+  func requestPasswordReset(email: String) async throws -> (expiresIn: Int, token: String?) {
     try await core().requestPasswordReset(email: email)
   }
 
-  func confirmPasswordReset(email: String, code: String, newPassword: String) async throws {
-    try await core().confirmPasswordReset(email: email, code: code, newPassword: newPassword)
+  func confirmPasswordReset(email: String, code: String, newPassword: String, token: String?)
+    async throws
+  {
+    try await core().confirmPasswordReset(
+      email: email, code: code, newPassword: newPassword, token: token)
   }
 
   func completeProfile(nickname: String) async throws {

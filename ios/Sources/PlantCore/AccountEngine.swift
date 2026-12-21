@@ -180,13 +180,17 @@ final class AccountEngine {
     }
   }
 
-  func requestPasswordReset(email: String) async throws -> Int {
+  /// The code's lifetime and the token the confirm must send back with it.
+  func requestPasswordReset(email: String) async throws -> (expiresIn: Int, token: String?) {
     let answer: PasswordResetAnswer = try await decode(AccountAPI.resetRequest(email: email))
-    return answer.expires_in ?? 900
+    return (answer.expires_in ?? 900, answer.reset_token)
   }
 
-  func confirmPasswordReset(email: String, code: String, newPassword: String) async throws {
-    try await send(AccountAPI.resetConfirm(email: email, code: code, newPassword: newPassword))
+  func confirmPasswordReset(email: String, code: String, newPassword: String, token: String?)
+    async throws
+  {
+    try await send(
+      AccountAPI.resetConfirm(email: email, code: code, newPassword: newPassword, token: token))
   }
 
   private func begin(_ request: (String) -> URLRequest) async throws {

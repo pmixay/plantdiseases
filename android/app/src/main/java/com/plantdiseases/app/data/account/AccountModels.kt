@@ -154,6 +154,8 @@ data class EmailCodeSentResponse(
 data class PasswordResetRequestedResponse(
     val status: String,
     @SerialName("expires_in") val expiresIn: Int,
+    /** The code is bound to this token: only a confirm that sends it back can use the code. */
+    @SerialName("reset_token") val resetToken: String? = null,
 )
 
 @Serializable
@@ -179,6 +181,9 @@ internal data class EmailVerifyRequest(
 @Serializable
 internal data class PasswordResetRequest(
     val email: String,
+    // Asks for a reset token, so nobody else's guesses or requests can void the mailed code.
+    // No default: the account client does not encode default values.
+    @SerialName("with_token") val withToken: Boolean,
 )
 
 @Serializable
@@ -186,6 +191,7 @@ internal data class PasswordResetConfirmRequest(
     val email: String,
     val code: String,
     @SerialName("new_password") val newPassword: String,
+    @SerialName("reset_token") val resetToken: String? = null,
 )
 
 @Serializable

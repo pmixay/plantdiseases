@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class StrictResponse(BaseModel):
@@ -99,6 +99,10 @@ class PasswordResetRequestedResponse(StrictResponse):
 
     status: Literal["code_sent_if_registered"]
     expires_in: int
+    reset_token: str | None = Field(
+        default=None,
+        description="Only when the request asked with_token: send it back with the code.",
+    )
 
 
 class SessionListResponse(StrictResponse):

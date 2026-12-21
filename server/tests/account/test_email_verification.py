@@ -96,12 +96,21 @@ def _reset_request(api, email: str):
     return _post(api, "/v1/auth/email/password-reset/request", {"email": email})
 
 
-def _reset_confirm(api, email: str, code: str, password: str = NEW_PASSWORD):
-    return _post(
-        api,
-        "/v1/auth/email/password-reset/confirm",
-        {"email": email, "code": code, "new_password": password},
+def _reset_confirm(
+    api, email: str, code: str, password: str = NEW_PASSWORD, token: str | None = None
+):
+    body = {"email": email, "code": code, "new_password": password}
+    if token is not None:
+        body["reset_token"] = token
+    return _post(api, "/v1/auth/email/password-reset/confirm", body)
+
+
+def _reset_request_with_token(api, email: str) -> str:
+    response = _post(
+        api, "/v1/auth/email/password-reset/request", {"email": email, "with_token": True}
     )
+    assert response.status_code == 202
+    return response.json()["reset_token"]
 
 
 def _wrong(code: str) -> str:
@@ -535,6 +544,87 @@ def test_reset_codes_expire_and_only_the_newest_works(api):
     api.clock.advance(timedelta(minutes=15))
 
     assert _outcome(_reset_confirm(api, "expiry@example.com", second)) == (400, "invalid_code")
+
+
+def test_a_token_reset_answers_alike_and_only_its_token_redeems_the_code(api):
+    harness._email_signup(api, email="bound@example.com")
+    known = _post(
+        api,
+        "/v1/auth/email/password-reset/request",
+        {"email": "bound@example.com", "with_token": True},
+    )
+    unknown = _post(
+        api,
+        "/v1/auth/email/password-reset/request",
+        {"email": "nobody@example.com", "with_token": True},
+    )
+    assert known.status_code == unknown.status_code == 202
+    assert set(known.json()) == set(unknown.json()) == {"status", "expires_in", "reset_token"}
+    assert known.json()["reset_token"] != unknown.json()["reset_token"]
+    token = known.json()["reset_token"]
+    code = harness._mailed_code(api, "bound@example.com")
+
+    # The right code without its token, or with another token, is refused.
+    assert _outcome(_reset_confirm(api, "bound@example.com", code)) == (400, "invalid_code")
+    other = unknown.json()["reset_token"]
+    assert _outcome(_reset_confirm(api, "bound@example.com", code, token=other)) == (
+        400,
+        "invalid_code",
+    )
+    assert _reset_confirm(api, "bound@example.com", code, token=token).status_code == 204
+    assert _login(api, "bound@example.com", NEW_PASSWORD).json()["status"] == "authenticated"
+
+
+def test_a_stranger_cannot_void_a_token_bound_reset_code(api):
+    harness._email_signup(api, email="owner@example.com")
+    token = _reset_request_with_token(api, "owner@example.com")
+    code = harness._mailed_code(api, "owner@example.com")
+
+    # Five wrong guesses without the token used to kill the code; a fresh request
+    # from anyone used to retire it.
+    for _ in range(5):
+        assert _outcome(_reset_confirm(api, "owner@example.com", _wrong(code))) == (
+            400,
+            "invalid_code",
+        )
+    assert _reset_request(api, "owner@example.com").status_code == 202
+
+    assert _reset_confirm(api, "owner@example.com", code, token=token).status_code == 204
+
+
+def test_five_wrong_guesses_with_the_token_kill_its_code(api):
+    harness._email_signup(api, email="guesser@example.com")
+    token = _reset_request_with_token(api, "guesser@example.com")
+    code = harness._mailed_code(api, "guesser@example.com")
+    for _ in range(5):
+        assert _outcome(
+            _reset_confirm(api, "guesser@example.com", _wrong(code), token=token)
+        ) == (400, "invalid_code")
+    assert _outcome(_reset_confirm(api, "guesser@example.com", code, token=token)) == (
+        400,
+        "invalid_code",
+    )
+
+
+def test_a_tokenless_reset_keeps_the_old_rules(api):
+    # Builds before the token (app 2.0) request and confirm without one.
+    harness._email_signup(api, email="legacy@example.com")
+    token = _reset_request_with_token(api, "legacy@example.com")
+    _reset_request(api, "legacy@example.com")
+    legacy_code = harness._mailed_code(api, "legacy@example.com")
+    for _ in range(5):
+        _reset_confirm(api, "legacy@example.com", _wrong(legacy_code))
+    assert _outcome(_reset_confirm(api, "legacy@example.com", legacy_code)) == (
+        400,
+        "invalid_code",
+    )
+    # The token's own code was never touched by the tokenless guesses.
+    with api.service.repository.transaction() as transaction:
+        bound = transaction.scalar(
+            select(EmailCode).where(EmailCode.request_token_hash.is_not(None))
+        )
+        assert bound is not None and bound.attempts == 0 and bound.consumed_at is None
+    assert token
 
 
 def test_an_unverified_stored_credential_signs_in_only_after_a_reset(api):

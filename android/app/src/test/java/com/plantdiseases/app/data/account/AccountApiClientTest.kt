@@ -155,7 +155,9 @@ class AccountApiClientTest {
             MockResponse()
                 .setResponseCode(202)
                 .setHeader("Content-Type", "application/json")
-                .setBody("""{"status":"code_sent_if_registered","expires_in":900}"""),
+                .setBody(
+                    """{"status":"code_sent_if_registered","expires_in":900,"reset_token":"tok-1"}""",
+                ),
         )
         server.enqueue(MockResponse().setResponseCode(204))
 
@@ -164,20 +166,24 @@ class AccountApiClientTest {
             "gardener@example.com",
             "654321",
             "brand new garden passphrase",
+            requested.resetToken,
         )
 
         assertThat(requested.status).isEqualTo("code_sent_if_registered")
         assertThat(requested.expiresIn).isEqualTo(900)
+        assertThat(requested.resetToken).isEqualTo("tok-1")
         val requestCall = server.takeRequest()
         assertThat(requestCall.path).isEqualTo("/id/v1/auth/email/password-reset/request")
         assertThat(requestCall.getHeader("Authorization")).isNull()
-        assertThat(requestCall.body.readUtf8()).isEqualTo("""{"email":"gardener@example.com"}""")
+        assertThat(requestCall.body.readUtf8())
+            .isEqualTo("""{"email":"gardener@example.com","with_token":true}""")
 
         val confirmCall = server.takeRequest()
         assertThat(confirmCall.path).isEqualTo("/id/v1/auth/email/password-reset/confirm")
         assertThat(confirmCall.getHeader("Authorization")).isNull()
         assertThat(confirmCall.body.readUtf8()).isEqualTo(
-            """{"email":"gardener@example.com","code":"654321","new_password":"brand new garden passphrase"}""",
+            """{"email":"gardener@example.com","code":"654321",""" +
+                """"new_password":"brand new garden passphrase","reset_token":"tok-1"}""",
         )
     }
 

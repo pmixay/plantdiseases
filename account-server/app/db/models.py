@@ -245,6 +245,10 @@ class EmailCode(Base):
         CheckConstraint("length(email_fingerprint) = 32", name="email_fingerprint_sha256"),
         CheckConstraint("length(code_mac) = 32", name="code_mac_sha256"),
         CheckConstraint("attempts >= 0", name="attempts_nonnegative"),
+        CheckConstraint(
+            "request_token_hash IS NULL OR length(request_token_hash) = 32",
+            name="request_token_hash_sha256",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -263,6 +267,10 @@ class EmailCode(Base):
     # Only for purpose 'add': the credential waiting for its code.
     password_hash: Mapped[str | None] = mapped_column(String(512))
     email_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary(512))
+    # Only for purpose 'reset' asked for with a token: the digest of the token
+    # the request returned. Only a confirm that presents it can guess this code,
+    # so nobody else's wrong guesses or requests can retire it.
+    request_token_hash: Mapped[bytes | None] = mapped_column(LargeBinary(32), index=True)
     attempts: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )

@@ -27,10 +27,12 @@ interface AccountApi {
 
     suspend fun requestPasswordReset(email: String): PasswordResetRequestedResponse
 
+    /** [resetToken]: the token the reset request returned; the code works only with it. */
     suspend fun confirmPasswordReset(
         email: String,
         code: String,
         newPassword: String,
+        resetToken: String?,
     )
 
     suspend fun addEmail(

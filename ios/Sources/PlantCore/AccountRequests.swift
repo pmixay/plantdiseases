@@ -45,17 +45,22 @@ enum AccountAPI {
       ])
   }
 
+  /// Asks for a reset token, so nobody else's guesses or requests can void the mailed code.
   static func resetRequest(email: String) -> URLRequest {
-    post("auth/email/password-reset/request", ["email": email.trimmingCharacters(in: .whitespaces)])
+    post(
+      "auth/email/password-reset/request",
+      ["email": email.trimmingCharacters(in: .whitespaces), "with_token": true])
   }
 
-  static func resetConfirm(email: String, code: String, newPassword: String) -> URLRequest {
-    post(
-      "auth/email/password-reset/confirm",
-      [
-        "email": email.trimmingCharacters(in: .whitespaces),
-        "code": code.trimmingCharacters(in: .whitespaces), "new_password": newPassword,
-      ])
+  static func resetConfirm(email: String, code: String, newPassword: String, token: String?)
+    -> URLRequest
+  {
+    var body: [String: Any] = [
+      "email": email.trimmingCharacters(in: .whitespaces),
+      "code": code.trimmingCharacters(in: .whitespaces), "new_password": newPassword,
+    ]
+    if let token { body["reset_token"] = token }
+    return post("auth/email/password-reset/confirm", body)
   }
 
   static func yandexExchange(providerToken: String, installation: String) -> URLRequest {

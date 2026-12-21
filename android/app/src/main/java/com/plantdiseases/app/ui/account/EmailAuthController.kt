@@ -69,6 +69,9 @@ internal class EmailAuthController(
     /** Email and password typed before the confirmation hop. Memory only, never saved. */
     private var heldAddEmail: Pair<String, String>? = null
     private var pendingSignupToken: String? = null
+
+    /** The token of the last reset request: the mailed code works only with it. */
+    private var pendingResetToken: String? = null
     private var codeExpiresMinutes: Int = DEFAULT_CODE_EXPIRY_MINUTES
     private var loading: Boolean = false
 
@@ -87,6 +90,7 @@ internal class EmailAuthController(
             ?.let { codeMode = it }
         pendingEmail = savedInstanceState.getString(STATE_PENDING_EMAIL).orEmpty()
         pendingSignupToken = savedInstanceState.getString(STATE_PENDING_SIGNUP_TOKEN)
+        pendingResetToken = savedInstanceState.getString(STATE_PENDING_RESET_TOKEN)
         codeExpiresMinutes = savedInstanceState.getInt(
             STATE_CODE_EXPIRES_MINUTES,
             DEFAULT_CODE_EXPIRY_MINUTES,
@@ -99,6 +103,7 @@ internal class EmailAuthController(
         outState.putString(STATE_CODE_MODE, codeMode.name)
         outState.putString(STATE_PENDING_EMAIL, pendingEmail)
         pendingSignupToken?.let { outState.putString(STATE_PENDING_SIGNUP_TOKEN, it) }
+        pendingResetToken?.let { outState.putString(STATE_PENDING_RESET_TOKEN, it) }
         outState.putInt(STATE_CODE_EXPIRES_MINUTES, codeExpiresMinutes)
     }
 
@@ -418,6 +423,7 @@ internal class EmailAuthController(
         runRequest(EmailAuthFlowAction.RESET_REQUEST) {
             val response = authRepository.requestPasswordReset(email)
             pendingEmail = email
+            pendingResetToken = response.resetToken
             codeExpiresMinutes = expiresInMinutes(response.expiresIn)
             binding.etResetCode.text?.clear()
             showStep(Step.FORGOT_PASSWORD_CONFIRM)
@@ -432,6 +438,8 @@ internal class EmailAuthController(
             binding.etResetEmail.requestFocus()
             return
         }
+        // The code of the last request works only with its token, which stays for its address.
+        if (!email.equals(pendingEmail, ignoreCase = true)) pendingResetToken = null
         pendingEmail = email
         codeExpiresMinutes = DEFAULT_CODE_EXPIRY_MINUTES
         binding.etResetCode.text?.clear()
@@ -472,7 +480,8 @@ internal class EmailAuthController(
             return
         }
         runRequest(EmailAuthFlowAction.RESET_CONFIRM) {
-            authRepository.confirmPasswordReset(email, code, password)
+            authRepository.confirmPasswordReset(email, code, password, pendingResetToken)
+            pendingResetToken = null
             onMessage(R.string.email_auth_reset_done)
             binding.etSignInEmail.setText(email)
             showStep(Step.SIGN_IN)
@@ -639,6 +648,7 @@ internal class EmailAuthController(
         private const val STATE_CODE_MODE = "email_auth.code_mode"
         private const val STATE_PENDING_EMAIL = "email_auth.pending_email"
         private const val STATE_PENDING_SIGNUP_TOKEN = "email_auth.pending_signup_token"
+        private const val STATE_PENDING_RESET_TOKEN = "email_auth.pending_reset_token"
         private const val STATE_CODE_EXPIRES_MINUTES = "email_auth.code_expires_minutes"
     }
 }

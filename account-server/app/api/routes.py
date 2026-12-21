@@ -93,11 +93,24 @@ class EmailVerifyRequest(StrictRequest):
 
 class PasswordResetRequest(StrictRequest):
     email: SecretStr = Field(min_length=3, max_length=254)
+    with_token: bool = Field(
+        default=False,
+        description=(
+            "The build sends the returned reset_token back with the code. The code then "
+            "belongs to that token: nobody else's guesses or requests can retire it."
+        ),
+    )
 
 
 class PasswordResetConfirmRequest(StrictRequest):
     email: SecretStr = Field(min_length=3, max_length=254)
     code: SecretStr = Field(min_length=6, max_length=6)
+    reset_token: SecretStr | None = Field(
+        default=None,
+        min_length=1,
+        max_length=256,
+        description="The reset_token of the request that mailed the code, when it asked for one.",
+    )
     new_password: SecretStr = Field(
         min_length=1,
         max_length=128,
@@ -506,6 +519,8 @@ def verify_email(
     "/v1/auth/email/password-reset/request",
     status_code=status.HTTP_202_ACCEPTED,
     response_model=PasswordResetRequestedResponse,
+    # Builds that ask for no token get the answer they always got.
+    response_model_exclude_none=True,
     tags=["authentication"],
 )
 def request_password_reset(
@@ -518,6 +533,7 @@ def request_password_reset(
     return service.request_password_reset(
         email=body.email.get_secret_value(),
         client_address=_client_address(request),
+        with_token=body.with_token,
     )
 
 
@@ -538,6 +554,9 @@ def confirm_password_reset(
         code=body.code.get_secret_value(),
         new_password=body.new_password.get_secret_value(),
         client_address=_client_address(request),
+        reset_token=(
+            body.reset_token.get_secret_value() if body.reset_token is not None else None
+        ),
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

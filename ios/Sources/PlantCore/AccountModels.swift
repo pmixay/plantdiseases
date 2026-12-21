@@ -81,6 +81,8 @@ enum AuthOutcome: Equatable {
 struct PasswordResetAnswer: Decodable {
   let status: String
   let expires_in: Int?
+  /// The mailed code works only with this token (the request asks for it with `with_token`).
+  let reset_token: String?
 }
 
 struct DeviceList: Decodable {

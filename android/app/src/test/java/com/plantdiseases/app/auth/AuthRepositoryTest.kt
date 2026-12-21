@@ -194,6 +194,7 @@ class AuthRepositoryTest {
             "gardener@example.com",
             "654321",
             "fresh unique garden passphrase",
+            "reset-token",
         )
 
         assertThat(requested.status).isEqualTo("code_sent_if_registered")
@@ -202,6 +203,7 @@ class AuthRepositoryTest {
         assertThat(api.lastPasswordResetEmail).isEqualTo("gardener@example.com")
         assertThat(api.lastPasswordResetCode).isEqualTo("654321")
         assertThat(api.lastPasswordResetNewPassword).isEqualTo("fresh unique garden passphrase")
+        assertThat(api.lastPasswordResetToken).isEqualTo("reset-token")
     }
 
     @Test

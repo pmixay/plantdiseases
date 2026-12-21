@@ -39,6 +39,8 @@ enum AccountSamples {
     """
   static let reauth = #"{"reauth_token":"7SyiJPb9_WI9-7aAQkfG","scope":"deletion","expires_in":300}"#
   static let reset = #"{"status":"code_sent_if_registered","expires_in":900}"#
+  static let resetWithToken =
+    #"{"status":"code_sent_if_registered","expires_in":900,"reset_token":"tok-1"}"#
   static let nickname =
     #"{"nickname":"Fern_43","access_token":"access-nick","token_type":"Bearer","expires_in":900}"#
   static let deletion = #"{"status":"deletion_pending"}"#
@@ -89,6 +91,9 @@ final class AccountModelTests: XCTestCase {
     XCTAssertNotNil(entitlements.valid_until.flatMap(AccountDate.parse))
     XCTAssertEqual(try decode(ReauthAnswer.self, AccountSamples.reauth).reauth_token, "7SyiJPb9_WI9-7aAQkfG")
     XCTAssertEqual(try decode(PasswordResetAnswer.self, AccountSamples.reset).expires_in, 900)
+    XCTAssertNil(try decode(PasswordResetAnswer.self, AccountSamples.reset).reset_token)
+    XCTAssertEqual(
+      try decode(PasswordResetAnswer.self, AccountSamples.resetWithToken).reset_token, "tok-1")
     XCTAssertEqual(try decode(NicknameAnswer.self, AccountSamples.nickname).nickname, "Fern_43")
     XCTAssertEqual(try decode(DeletionAnswer.self, AccountSamples.deletion).status, "deletion_pending")
     let community = try decode(CommunitySelf.self, AccountSamples.achievements)
@@ -125,9 +130,17 @@ final class AccountRequestTests: XCTestCase {
     XCTAssertEqual(
       AccountAPI.register(email: "a@b.co", password: "x", installation: "i").url?.path,
       "/id/v1/auth/email/register")
-    XCTAssertEqual(try body(AccountAPI.resetRequest(email: "a@b.co")), ["email": "a@b.co"])
+    let reset = try JSONSerialization.jsonObject(
+      with: XCTUnwrap(AccountAPI.resetRequest(email: " a@b.co").httpBody))
+    XCTAssertEqual(reset as? NSDictionary, ["email": "a@b.co", "with_token": true])
     XCTAssertEqual(
-      try body(AccountAPI.resetConfirm(email: "a@b.co", code: "123456", newPassword: "newpass12")),
+      try body(
+        AccountAPI.resetConfirm(email: "a@b.co", code: "123456", newPassword: "newpass12", token: "t")),
+      ["email": "a@b.co", "code": "123456", "new_password": "newpass12", "reset_token": "t"])
+    // A code asked for before the token (or typed in later for another address) goes without it.
+    XCTAssertEqual(
+      try body(
+        AccountAPI.resetConfirm(email: "a@b.co", code: "123456", newPassword: "newpass12", token: nil)),
       ["email": "a@b.co", "code": "123456", "new_password": "newpass12"])
     XCTAssertEqual(
       try body(AccountAPI.yandexExchange(providerToken: "y0_token", installation: "i")),

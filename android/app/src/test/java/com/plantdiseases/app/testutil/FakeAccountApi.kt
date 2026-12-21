@@ -48,6 +48,7 @@ open class FakeAccountApi : AccountApi {
     var lastPasswordResetEmail: String? = null
     var lastPasswordResetCode: String? = null
     var lastPasswordResetNewPassword: String? = null
+    var lastPasswordResetToken: String? = null
     var lastAddEmailReauthToken: String? = null
     var lastAddEmailCode: String? = null
     var emailRegistrationFailure: Exception? = null
@@ -149,11 +150,13 @@ open class FakeAccountApi : AccountApi {
         email: String,
         code: String,
         newPassword: String,
+        resetToken: String?,
     ) {
         passwordResetConfirmCalls++
         lastPasswordResetEmail = email
         lastPasswordResetCode = code
         lastPasswordResetNewPassword = newPassword
+        lastPasswordResetToken = resetToken
         passwordResetConfirmFailure?.let { throw it }
     }
 

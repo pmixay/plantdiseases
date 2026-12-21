@@ -38,7 +38,7 @@ still starts and Yandex is unaffected. Production settings: `deploy/README.md` Â
 |---|---|
 | Sign up | `/v1/auth/email/register` mails a 6-digit code and returns `verification_required`; `/v1/auth/email/verify` accepts it; then the shared `signup/complete` and `signup/confirm`. No account row exists before the code is entered. |
 | Sign in | `/v1/auth/email/login` |
-| Forgotten password | `/v1/auth/email/password-reset/request`, then `.../confirm` with the code and the new password. Every session is revoked. |
+| Forgotten password | `/v1/auth/email/password-reset/request` with `with_token: true`, then `.../confirm` with the code, the returned `reset_token` and the new password. Every session is revoked. |
 | Add email to a Yandex account | `/v1/auth/reauth` with scope `link_email`, then `/v1/auth/email/add` and `/v1/auth/email/add/confirm` from the same session. |
 | Add Yandex to an email account | `/v1/auth/email/reauth` with scope `link_yandex`, then `/v1/auth/yandex/link`. |
 
@@ -54,6 +54,11 @@ still starts and Yandex is unaffected. Production settings: `deploy/README.md` Â
   alternative. Each version displays the six digits together, once.
 - **Codes** work once, expire after 15 minutes and die after five wrong
   guesses. Only a keyed digest is stored; asking again retires the previous one.
+  A password-reset code asked for `with_token` belongs to the returned
+  `reset_token` (migration `0018`): only a confirm presenting it can guess the
+  code, and no later request retires it, so whoever knows an address cannot void
+  the owner's code. App builds that send no token (Android 2.0) keep the old
+  rules until they are gone.
 - **Limits.** Code sending (sign-up, password reset and add-email combined) is
   tracked in PostgreSQL (`email_send_events`) so counters survive restarts.
   Rows store only keyed HMAC-SHA256 fingerprints of the IP address and email

@@ -351,8 +351,13 @@ class AuthRepository(
     suspend fun requestPasswordReset(email: String): PasswordResetRequestedResponse =
         api.requestPasswordReset(email)
 
-    suspend fun confirmPasswordReset(email: String, code: String, newPassword: String) {
-        api.confirmPasswordReset(email, code, newPassword)
+    suspend fun confirmPasswordReset(
+        email: String,
+        code: String,
+        newPassword: String,
+        resetToken: String?,
+    ) {
+        api.confirmPasswordReset(email, code, newPassword, resetToken)
     }
 
     /**

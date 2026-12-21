@@ -117,7 +117,7 @@ class AccountApiClient(
     override suspend fun requestPasswordReset(email: String): PasswordResetRequestedResponse =
         client.post("v1/auth/email/password-reset/request") {
             contentType(ContentType.Application.Json)
-            setBody(PasswordResetRequest(email))
+            setBody(PasswordResetRequest(email, withToken = true))
         }.decode<PasswordResetRequestedResponse>().also { response ->
             if (response.status != "code_sent_if_registered" || response.expiresIn <= 0) {
                 invalidAuthResponse("invalid_password_reset_response")
@@ -128,10 +128,11 @@ class AccountApiClient(
         email: String,
         code: String,
         newPassword: String,
+        resetToken: String?,
     ) {
         client.post("v1/auth/email/password-reset/confirm") {
             contentType(ContentType.Application.Json)
-            setBody(PasswordResetConfirmRequest(email, code, newPassword))
+            setBody(PasswordResetConfirmRequest(email, code, newPassword, resetToken))
         }.requireSuccess()
     }
 

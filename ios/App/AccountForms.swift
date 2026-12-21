@@ -20,6 +20,8 @@ struct EmailAuthView: View {
   @State private var confirm = ""
   @State private var code = ""
   @State private var pendingEmail = ""
+  /// The token of the last reset request: the mailed code works only with it.
+  @State private var resetToken: String?
   @State private var codeMinutes = 15
   @State private var fieldErrors = [Field: String]()
   @State private var banner: String?
@@ -310,9 +312,10 @@ struct EmailAuthView: View {
     clearErrors()
     guard AccountPolicy.emailIsValid(email) else { return fieldError(.email, .emailInvalid) }
     run(.resetRequest) {
-      let seconds = try await session.requestPasswordReset(email: email)
+      let answer = try await session.requestPasswordReset(email: email)
       pendingEmail = email
-      codeMinutes = max(1, (seconds + 59) / 60)
+      resetToken = answer.token
+      codeMinutes = max(1, (answer.expiresIn + 59) / 60)
       code = ""
       show(.resetConfirm)
     }
@@ -322,6 +325,8 @@ struct EmailAuthView: View {
     let email = resetEmail.trimmingCharacters(in: .whitespaces)
     clearErrors()
     guard AccountPolicy.emailIsValid(email) else { return fieldError(.email, .emailInvalid) }
+    // The last request's code works only with its token, which stays for its address.
+    if email.lowercased() != pendingEmail.lowercased() { resetToken = nil }
     pendingEmail = email
     codeMinutes = 15
     code = ""
@@ -345,7 +350,9 @@ struct EmailAuthView: View {
       return fieldError(.email, .emailInvalid)
     }
     run(.resetConfirm) {
-      try await session.confirmPasswordReset(email: email, code: typedCode, newPassword: typed)
+      try await session.confirmPasswordReset(
+        email: email, code: typedCode, newPassword: typed, token: resetToken)
+      resetToken = nil
       notice = s.text(.resetDone)
       signInEmail = email
       code = ""
