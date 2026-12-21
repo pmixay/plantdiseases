@@ -109,10 +109,17 @@ internal class LivePass {
             leaf.lastSeen = timestampMs
             val locked = lockedId == track.id
             val region = regions[track.id]?.takeIf { sampling != null }
-            val awaitingCredit = locked && region != null && !spread.contains(track.id) &&
-                spread.remaining(region) > 0 && spread.available(timestampMs, sector) > 0
+            val awaitingCredit = locked &&
+                region != null &&
+                !spread.contains(track.id) &&
+                spread.remaining(region) > 0 &&
+                spread.available(timestampMs, sector) > 0
             InspectionOption(
-                track, leaf.ledger.verdict, region, leaf.quality, leaf.attempted,
+                track,
+                leaf.ledger.verdict,
+                region,
+                leaf.quality,
+                leaf.attempted,
                 locked = locked,
                 needsCapture = locked && (!leaf.captured || awaitingCredit),
             )

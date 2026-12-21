@@ -56,7 +56,11 @@ internal data class StageAggregate(val meanMs: Double? = null, val p90Ms: Double
 
 internal class TimingSamples {
     private val values = ArrayList<Double>(64)
-    fun addNanos(nanos: Long) { if (nanos >= 0) values += nanos / 1e6 }
+
+    fun addNanos(nanos: Long) {
+        if (nanos >= 0) values += nanos / 1e6
+    }
+
     fun aggregate(): StageAggregate {
         if (values.isEmpty()) return StageAggregate()
         val sorted = values.sorted()
