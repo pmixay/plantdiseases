@@ -5,8 +5,11 @@ import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import com.google.ar.core.ArCoreApk
+import com.google.ar.core.CameraConfig
+import com.google.ar.core.CameraConfigFilter
 import com.google.ar.core.Config
 import com.google.ar.core.Session
+import java.util.EnumSet
 
 enum class ArCoreSupport {
     SUPPORTED,
@@ -65,7 +68,12 @@ class ArCoreSessionController(
                 ArCoreApk.InstallStatus.INSTALLED -> {
                     val created = Session(activity)
                     try {
+                        selectCamera(created)
                         val config = Config(created).apply {
+                            focusMode = Config.FocusMode.AUTO
+                            lightEstimationMode = Config.LightEstimationMode.DISABLED
+                            // EIS needs per-frame 3D coordinate transforms. Both the overlay
+                            // and depth projection currently use the unwarped CPU image.
                             updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE
                             if (created.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) {
                                 depthMode = Config.DepthMode.AUTOMATIC
@@ -86,6 +94,20 @@ class ArCoreSessionController(
         } catch (_: Exception) {
             ArCoreStartResult.FAILED
         }
+    }
+
+    private fun selectCamera(created: Session) {
+        // No depth sensor requirement. Check automatic depth support after camera selection.
+        val filter = CameraConfigFilter(created)
+        filter.setFacingDirection(CameraConfig.FacingDirection.BACK)
+        filter.setTargetFps(EnumSet.of(CameraConfig.TargetFps.TARGET_FPS_30))
+        val cameras = created.getSupportedCameraConfigs(filter)
+        val sizes = cameras.map {
+            val image = it.imageSize
+            val texture = it.textureSize
+            ArStreamSize(image.width, image.height, texture.width.toLong() * texture.height)
+        }
+        ArStreamSize.best(sizes)?.let { created.setCameraConfig(cameras[it]) }
     }
 
     fun resume(): Boolean {

@@ -1,18 +1,20 @@
 package com.plantdiseases.app.ui.live
 
 import android.graphics.Bitmap
-import android.graphics.Matrix
 import android.os.Build
 import android.os.Debug
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Size
-import androidx.appcompat.app.AppCompatActivity
+import android.view.MotionEvent
+import androidx.camera.core.Camera
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -32,13 +34,16 @@ import com.plantdiseases.app.util.live.LiveFrame
 import com.plantdiseases.app.util.live.LiveFrameAnalyzer
 import com.plantdiseases.app.util.live.LiveReview
 import com.plantdiseases.app.util.live.LiveSessionReport
+import com.plantdiseases.app.util.live.LeafMetering
+import com.plantdiseases.app.util.live.UprightRgba
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Deferred
 
 /** The camera, interpreters and in-memory evidence belong to one foreground pass. */
 internal class LiveScanController(
-    private val activity: AppCompatActivity,
+    private val activity: LiveScanActivity,
     private val previewView: PreviewView,
     private val onArFrame: (LiveFrame?, Bitmap, ArProgress) -> Unit,
     private val onFrame: (LiveFrame) -> Unit,
@@ -57,6 +62,8 @@ internal class LiveScanController(
     private var arCamera: ArCameraController? = null
     private var releasingAr: Deferred<Unit>? = null
     private var provider: ProcessCameraProvider? = null
+    private var boundCamera: Camera? = null
+    private var metering = LeafMetering()
     private var preview: Preview? = null
     private var analysis: ImageAnalysis? = null
     private var analyzer: PassAnalyzer? = null
@@ -70,8 +77,11 @@ internal class LiveScanController(
     }
 
     /** A null input size means the authorized manifest was missing or the install failed. */
-    fun start(inputSize: Int?) {
+    suspend fun start(inputSize: Int?) {
         val session = ++generation
+        val large = inputSize == 320 && activity.liveModels.sync(activity.applicationContext, 640).getOrDefault(false)
+        if (session != generation) return
+        metering = LeafMetering()
         previewView.doOnLayout {
             if (generation != session) return@doOnLayout
             val future = ProcessCameraProvider.getInstance(activity)
@@ -80,35 +90,81 @@ internal class LiveScanController(
                 try {
                     val camera = future.get()
                     provider = camera
-                    val stream = Preview.Builder().build()
-                    preview = stream
-                    stream.setSurfaceProvider(previewView.surfaceProvider)
-                    val frames = ImageAnalysis.Builder()
-                        .setResolutionSelector(
-                            ResolutionSelector.Builder().setResolutionStrategy(
-                                ResolutionStrategy(Size(1280, 960), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER),
-                            ).build(),
-                        )
-                        .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
-                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                        .build()
-                    analysis = frames
-                    val pass = PassAnalyzer(session, inputSize)
+                    val back = CameraSelector.DEFAULT_BACK_CAMERA.filter(camera.availableCameraInfos).first()
+                    val stabilize = Preview.getPreviewCapabilities(back).isStabilizationSupported
+                    val pass = PassAnalyzer(session, inputSize, verifiedLarge = large)
                     analyzer = pass
-                    frames.setAnalyzer(worker, pass)
-                    // Both use cases see the same field of view. The analyzer applies its
-                    // viewport crop before rotation, so normalized boxes map to the preview.
-                    val group = UseCaseGroup.Builder()
-                        .setViewPort(checkNotNull(previewView.viewPort))
-                        .addUseCase(stream)
-                        .addUseCase(frames)
-                        .build()
-                    camera.bindToLifecycle(activity, CameraSelector.DEFAULT_BACK_CAMERA, group)
+                    try {
+                        bind(camera, pass, stabilize)
+                    } catch (error: IllegalArgumentException) {
+                        if (!stabilize) throw error
+                        // Some stream combinations disallow stabilization even on capable devices.
+                        analysis?.clearAnalyzer()
+                        preview?.let { camera.unbind(it) }
+                        analysis?.let { camera.unbind(it) }
+                        bind(camera, pass, false)
+                    }
                 } catch (_: Exception) {
                     onError()
                 }
             }, main)
         }
+    }
+
+    private fun bind(provider: ProcessCameraProvider, pass: PassAnalyzer, stabilize: Boolean) {
+        val resolution = ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+            .setResolutionStrategy(
+                ResolutionStrategy(Size(1920, 1440), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER),
+            )
+            .build()
+        val stream = Preview.Builder()
+            .setResolutionSelector(resolution)
+            .apply { if (stabilize) setPreviewStabilizationEnabled(true) }
+            .build()
+        preview = stream
+        stream.setSurfaceProvider(previewView.surfaceProvider)
+        val frames = ImageAnalysis.Builder()
+            .setResolutionSelector(resolution)
+            .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .build()
+        analysis = frames
+        frames.setAnalyzer(worker, pass)
+        val group = UseCaseGroup.Builder()
+            .setViewPort(checkNotNull(previewView.viewPort))
+            .addUseCase(stream)
+            .addUseCase(frames)
+            .build()
+        boundCamera = provider.bindToLifecycle(activity, CameraSelector.DEFAULT_BACK_CAMERA, group)
+        // CameraX continuous-picture AF is the repeating mode. Do not pin a Camera2 override:
+        // it would also override the temporary AUTO mode needed by startFocusAndMetering.
+        boundCamera?.cameraControl?.cancelFocusAndMetering()
+        previewView.setOnTouchListener { view, event ->
+            if (event.actionMasked == MotionEvent.ACTION_UP) {
+                view.performClick()
+                metering.tapped(SystemClock.elapsedRealtime())
+                focus(event.x, event.y)
+            }
+            true
+        }
+    }
+
+    private fun focus(x: Float, y: Float) {
+        val camera = boundCamera ?: return
+        val point = previewView.meteringPointFactory.createPoint(x, y)
+        val flags = FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+        val action = FocusMeteringAction.Builder(point, flags)
+            .setAutoCancelDuration(2, TimeUnit.SECONDS)
+            .build()
+        if (camera.cameraInfo.isFocusMeteringSupported(action)) camera.cameraControl.startFocusAndMetering(action)
+    }
+
+    private fun showFrame(frame: LiveFrame) {
+        metering.target(frame.leaves, SystemClock.elapsedRealtime())?.let {
+            focus((it.left + it.right) * previewView.width / 2f, (it.top + it.bottom) * previewView.height / 2f)
+        }
+        onFrame(frame)
     }
 
     /** ARCore is the sole camera owner. Only one bitmap may be waiting for inference. */
@@ -138,7 +194,7 @@ internal class LiveScanController(
                     }
                 }
             }
-        }, { main.execute { if (session == generation) onError() } })
+        }, { main.execute { if (session == generation) onError() } }, { session == generation && !busy.get() })
         arCamera = source
         if (!source.start(width, height, rotation) && session == generation) onError()
     }
@@ -159,6 +215,8 @@ internal class LiveScanController(
             it.close()
         }
         arCamera = null
+        previewView.setOnTouchListener(null)
+        boundCamera = null
         analysis?.clearAnalyzer()
         preview?.let { provider?.unbind(it) }
         analysis?.let { provider?.unbind(it) }
@@ -190,8 +248,11 @@ internal class LiveScanController(
         private val session: Int,
         private val inputSize: Int?,
         private val guide: ArScanGuide? = null,
+        private val verifiedLarge: Boolean = false,
     ) : ImageAnalysis.Analyzer {
         private val power = activity.getSystemService(PowerManager::class.java)
+        private val rgba = UprightRgba()
+        private var upright: Bitmap? = null
         private var detector: LeafDetector? = null
         private var aqua: AquaClassifier? = null
         private var processor: LiveFrameAnalyzer? = null
@@ -206,7 +267,7 @@ internal class LiveScanController(
 
         private fun loadModels() {
             val size = inputSize ?: return
-            val leaf = LeafDetector.create(activity.applicationContext, size) ?: return
+            val leaf = LeafDetector.create(activity.applicationContext, size, verifiedLarge) ?: return
             detector = leaf
             val installed = AquaClassifier.create(activity.applicationContext)
             if (installed?.classNames?.toSet() == CANONICAL_ANALYSIS_CLASS_KEYS) {
@@ -229,15 +290,26 @@ internal class LiveScanController(
                 val begin = SystemClock.elapsedRealtimeNanos()
                 val luma = meanLuma(image)
                 val frame = processor?.let { analyzer ->
-                    val upright = uprightImage(image)
-                    try {
-                        analyzer.analyze(upright, now)
-                    } finally {
-                        upright.recycle()
+                    val crop = image.cropRect
+                    val plane = image.planes.first()
+                    val rotation = image.imageInfo.rotationDegrees
+                    check(plane.pixelStride == 4)
+                    val pixels = rgba.convert(plane.buffer, plane.rowStride, crop.left, crop.top, crop.width(), crop.height(), rotation)
+                    val swap = rotation == 90 || rotation == 270
+                    val width = if (swap) crop.height() else crop.width()
+                    val height = if (swap) crop.width() else crop.height()
+                    val old = upright
+                    val bitmap = if (old == null || old.width != width || old.height != height) {
+                        old?.recycle()
+                        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { upright = it }
+                    } else {
+                        old
                     }
+                    bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
+                    analyzer.analyze(bitmap, now, pixels = pixels)
                 }
                 record(now, begin, luma, frame)
-                if (frame != null) main.execute { if (session == generation) onFrame(frame) }
+                if (frame != null) main.execute { if (session == generation) showFrame(frame) }
             } catch (_: Exception) {
                 main.execute { if (session == generation) onError() }
             } finally {
@@ -260,10 +332,10 @@ internal class LiveScanController(
                 val begin = SystemClock.elapsedRealtimeNanos()
                 val ar = checkNotNull(guide)
                 val pose = ar.pose(source.anchor, source.cameraPosition)
-                val frame = pose?.let { processor?.analyze(bitmap, now, it, source.depth) }
+                val frame = pose?.let { processor?.analyze(bitmap, now, it, source.depth, source.pixels) }
                 val progress = ar.observe(source.anchor, source.cameraPosition, attempted, !frame?.leaves.isNullOrEmpty())
                 sectors = progress.covered.size
-                record(now, begin, meanLuma(bitmap), frame)
+                record(now, begin, meanLuma(bitmap, source.pixels), frame)
                 main.execute {
                     if (session == generation) onArFrame(frame, bitmap, progress) else bitmap.recycle()
                 }
@@ -309,26 +381,18 @@ internal class LiveScanController(
         }
 
         fun close() {
+            upright?.recycle()
             detector?.close()
             aqua?.close()
         }
     }
 
-    private fun uprightImage(image: ImageProxy): Bitmap {
-        val raw = image.toBitmap()
-        val crop = image.cropRect
-        val rotation = Matrix().apply { setRotate(image.imageInfo.rotationDegrees.toFloat()) }
-        val upright = Bitmap.createBitmap(raw, crop.left, crop.top, crop.width(), crop.height(), rotation, true)
-        if (upright !== raw) raw.recycle()
-        return upright
-    }
-
-    private fun meanLuma(image: Bitmap): Int {
+    private fun meanLuma(image: Bitmap, pixels: IntArray?): Int {
         var total = 0
         var n = 0
         for (y in 0 until image.height step 32) {
             for (x in 0 until image.width step 32) {
-                val pixel = image.getPixel(x, y)
+                val pixel = pixels?.get(y * image.width + x) ?: image.getPixel(x, y)
                 total += (77 * (pixel shr 16 and 255) + 150 * (pixel shr 8 and 255) + 29 * (pixel and 255)) shr 8
                 n++
             }

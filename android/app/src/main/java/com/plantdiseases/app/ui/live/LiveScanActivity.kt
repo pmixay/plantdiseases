@@ -7,10 +7,13 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Bundle
-import android.os.SystemClock
 import android.widget.ScrollView
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
+import android.view.Gravity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -20,6 +23,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.card.MaterialCardView
 import com.plantdiseases.app.R
 import com.plantdiseases.app.auth.AuthRepository
 import com.plantdiseases.app.auth.AuthState
@@ -50,18 +54,19 @@ import com.plantdiseases.app.util.live.LiveFrame
 import com.plantdiseases.app.util.live.LiveReview
 import com.plantdiseases.app.util.live.LiveSessionReport
 import com.plantdiseases.app.util.live.VisibleLeaf
+import com.plantdiseases.app.util.live.CaptureCheckStatus
+import com.plantdiseases.app.util.live.captureChecks
+import com.plantdiseases.app.util.live.captureProgress
 import dagger.hilt.android.AndroidEntryPoint
 import java.io.File
 import javax.inject.Inject
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 @AndroidEntryPoint
 class LiveScanActivity : AppCompatActivity() {
@@ -93,7 +98,6 @@ class LiveScanActivity : AppCompatActivity() {
     private var arSupport = ArCoreSupport.TRANSIENT
     private var lastFrame: LiveFrame? = null
     private var lastProgress: ArProgress? = null
-    private var moreTime: CompletableDeferred<Boolean>? = null
     private var speciesDialog: AlertDialog? = null
     private var species: SpeciesCandidate? = null
     private var sensitivity: Job? = null
@@ -138,20 +142,15 @@ class LiveScanActivity : AppCompatActivity() {
         binding.liveAnchor.setOnClickListener { camera.requestAnchor() }
         binding.liveSpecies.setOnClickListener { showPlant() }
         binding.liveExplain.setOnClickListener { toggleExplanation() }
-        binding.liveClose.setOnClickListener { finish() }
+        binding.liveResultsExplain.setOnClickListener { toggleExplanation() }
+        binding.liveClose.setOnClickListener { requestClose() }
+        binding.liveResultsClose.setOnClickListener { requestClose() }
+        binding.liveResultsNewScan.setOnClickListener { startNewScan() }
+        binding.liveResultsShare.setOnClickListener { review?.let { shareReport(it.report) } }
         binding.liveInfo.setOnClickListener { binding.liveDebug.isVisible = !binding.liveDebug.isVisible }
         binding.liveShare.setOnClickListener { review?.let { shareReport(it.report) } }
-        binding.liveMoreTime.setOnClickListener { moreTime?.complete(true) }
-        binding.liveNext.setOnClickListener {
-            val result = review ?: return@setOnClickListener
-            if (result.frames.size < 2) return@setOnClickListener
-            reviewIndex = (reviewIndex + 1) % result.frames.size
-            showFrame(result)
-        }
         binding.liveAction.setOnClickListener {
             when {
-                // Time ran out before full coverage: this button starts the pass over.
-                moreTime != null -> switchMode(arMode)
                 pass != null -> endPass()
                 !hasCameraPermission() -> requestCamera.launch(Manifest.permission.CAMERA)
                 else -> {
@@ -160,6 +159,9 @@ class LiveScanActivity : AppCompatActivity() {
                 }
             }
         }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = requestClose()
+        })
         lifecycleScope.launch {
             auth.state.collect {
                 if (owner == null || owner != currentSession()) {
@@ -183,7 +185,8 @@ class LiveScanActivity : AppCompatActivity() {
             }
             admitted = true
             arSupport = ArCoreCapability.check(this@LiveScanActivity)
-            binding.liveControls.isVisible = true
+            binding.liveControls.isVisible = review == null
+            binding.liveResults.isVisible = review != null
             startIfReady()
         }
     }
@@ -206,12 +209,14 @@ class LiveScanActivity : AppCompatActivity() {
         }
         clearReview()
         binding.liveInfo.isVisible = true
-        binding.liveAction.isEnabled = true
+        binding.liveAction.isEnabled = false
         binding.liveHint.setText(R.string.live_scan_loading)
         binding.liveNote.setText(R.string.live_scan_local)
         binding.liveAction.setText(R.string.live_scan_stop)
         binding.liveDebug.text = null
         binding.liveProgress.isVisible = true
+        binding.liveProgressLabel.isVisible = true
+        binding.liveProgress.max = 100
         binding.liveProgress.progress = 0
         lastFrame = null
         lastProgress = null
@@ -238,45 +243,10 @@ class LiveScanActivity : AppCompatActivity() {
             } else {
                 camera.start(if (verified) size else null)
             }
-            var started = SystemClock.elapsedRealtime()
-            while (true) {
-                val elapsed = SystemClock.elapsedRealtime() - started
-                binding.liveProgress.progress = elapsed.toInt().coerceAtMost(binding.liveProgress.max)
-                if (elapsed >= Guidance.SCAN_LIMIT_MS) {
-                    if (!offerMoreTime()) break
-                    started = SystemClock.elapsedRealtime()
-                }
-                delay(200)
-            }
-            endPass()
+            // The camera job stays owned by the activity until coverage or the
+            // explicit Finish action ends it. There is no elapsed-time cutoff.
+            awaitCancellation()
         }
-    }
-
-    /**
-     * The time limit passed before the plant was fully covered. The camera keeps
-     * running while the tester chooses to continue this pass or start again;
-     * with no answer the pass ends and sends nothing.
-     */
-    private suspend fun offerMoreTime(): Boolean {
-        val choice = CompletableDeferred<Boolean>()
-        moreTime = choice
-        binding.liveHint.setText(R.string.live_scan_time_up)
-        binding.liveNote.text = gapText(LiveCoverage.gap(lastFrame, lastProgress, arMode))
-        binding.liveMoreTime.isVisible = true
-        binding.liveAction.setText(R.string.live_scan_again)
-        try {
-            return withTimeoutOrNull(MORE_TIME_WAIT_MS) { choice.await() } == true
-        } finally {
-            closeOffer()
-        }
-    }
-
-    private fun closeOffer() {
-        if (moreTime == null) return
-        moreTime = null
-        binding.liveMoreTime.isVisible = false
-        binding.liveNote.setText(R.string.live_scan_local)
-        binding.liveAction.setText(R.string.live_scan_stop)
     }
 
     private fun gapText(gap: CoverageGap?): String = when (gap) {
@@ -286,10 +256,22 @@ class LiveScanActivity : AppCompatActivity() {
         null -> ""
     }
 
+    private fun updateProgress(frame: LiveFrame?, coverageFraction: Float?, ar: Boolean) {
+        val found = frame?.foundLeaves ?: 0
+        val finished = frame?.finishedLeaves ?: 0
+        val fraction = Guidance.progressFraction(finished, found, if (ar) coverageFraction else null)
+        binding.liveProgress.progress = (fraction * 100).toInt().coerceIn(0, 100)
+        binding.liveProgressLabel.text = getString(R.string.live_scan_leaf_progress, finished, found)
+        if (pass != null) {
+            // An unfinished pass is dropped unsent, so the action says Stop, never Finish.
+            binding.liveAction.isEnabled = true
+            binding.liveAction.setText(R.string.live_scan_stop)
+        }
+    }
+
     private fun switchMode(ar: Boolean) {
         pass?.cancel()
         pass = null
-        closeOffer()
         camera.stop()
         hidePreview()
         arMode = ar
@@ -302,6 +284,126 @@ class LiveScanActivity : AppCompatActivity() {
         Toast.makeText(this, R.string.live_scan_fallback, Toast.LENGTH_SHORT).show()
         switchMode(false)
     }
+
+    private fun showResults(result: LiveReview) {
+        binding.liveControls.isVisible = false
+        binding.liveResults.isVisible = true
+        binding.liveResultVerdict.text = getString(R.string.live_scan_result_verdict)
+        binding.liveResultSummary.text = reviewSummary(result)
+        renderReviewQueue(result)
+    }
+
+    private fun setReviewStatus(@androidx.annotation.StringRes resource: Int) {
+        binding.liveResultCheck.setText(resource)
+        binding.liveNote.setText(resource)
+    }
+
+    private fun renderReviewQueue(result: LiveReview) {
+        val ids = result.frames.map { it.id }
+        val completed = result.frames.filter { result.answer(it.id) != null }.map { it.id }.toSet()
+        val checks = captureChecks(ids, result.requested, result.awaiting, checkFailed, completed)
+        binding.liveResultProgress.progress = captureProgress(checks)
+        binding.liveResultProgress.isVisible = checks.isNotEmpty()
+        binding.liveResultCheck.text = when {
+            checks.isEmpty() -> getString(R.string.live_scan_no_captures)
+            checkFailed -> getString(R.string.live_scan_check_failed)
+            result.awaiting -> getString(R.string.live_scan_checking, checks.size)
+            result.requested -> getString(R.string.live_scan_check_done, checks.size)
+            else -> getString(R.string.live_scan_check_queued, checks.size)
+        }
+        clearQueue()
+        checks.forEachIndexed { index, check ->
+            val frame = result.frames[index]
+            val row = MaterialCardView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).also { it.bottomMargin = resources.getDimensionPixelSize(R.dimen.space_sm) }
+                radius = resources.getDimension(R.dimen.radius_md)
+                setCardBackgroundColor(getColor(R.color.surface))
+                isClickable = true
+                setOnClickListener {
+                    reviewIndex = index
+                    showFrame(result)
+                }
+            }
+            val content = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(
+                    resources.getDimensionPixelSize(R.dimen.space_sm),
+                    resources.getDimensionPixelSize(R.dimen.space_sm),
+                    resources.getDimensionPixelSize(R.dimen.space_sm),
+                    resources.getDimensionPixelSize(R.dimen.space_sm),
+                )
+            }
+            val thumbnail = LiveOverlayView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(80.dp(), 80.dp())
+                val bytes = frame.jpeg
+                val image = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                if (image != null) show(listOf(VisibleLeaf(frame.id, frame.box, LeafState.UNSURE)), image)
+                contentDescription = getString(R.string.live_scan_capture_thumbnail, frame.id)
+            }
+            val text = TextView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    .also { it.marginStart = resources.getDimensionPixelSize(R.dimen.space_sm) }
+                setTextColor(getColor(R.color.on_surface))
+                textSize = resources.getDimension(R.dimen.text_body) / resources.displayMetrics.scaledDensity
+                text = getString(
+                    when (check.status) {
+                        CaptureCheckStatus.QUEUED -> R.string.live_capture_queued
+                        CaptureCheckStatus.CHECKING -> R.string.live_capture_checking
+                        CaptureCheckStatus.DONE -> R.string.live_capture_done
+                        CaptureCheckStatus.FAILED -> R.string.live_capture_failed
+                    },
+                    frame.id,
+                    frameState(result, frame.id),
+                )
+            }
+            content.addView(thumbnail)
+            content.addView(text)
+            row.addView(content)
+            binding.liveQueue.addView(row)
+        }
+    }
+
+    private fun frameState(result: LiveReview, id: Int): String {
+        val answer = result.answer(id) ?: return getString(R.string.live_scan_unsure)
+        return if (answer.isHealthy) getString(R.string.status_healthy) else getString(R.string.status_disease)
+    }
+
+    private fun clearQueue() {
+        binding.liveQueue.removeAllViews()
+    }
+
+    private fun startNewScan() {
+        if (confirmation?.isActive == true) {
+            requestClose()
+            return
+        }
+        clearReview()
+        binding.liveControls.isVisible = true
+        completed = false
+        startIfReady()
+    }
+
+    private fun requestClose() {
+        if (confirmation?.isActive == true) {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.live_scan_check_in_progress_title)
+                .setMessage(R.string.live_scan_check_in_progress_body)
+                .setNegativeButton(R.string.live_scan_keep_checking, null)
+                .setPositiveButton(R.string.live_scan_close_anyway) { _, _ ->
+                    confirmation?.cancel()
+                    finish()
+                }
+                .show()
+            return
+        }
+        finish()
+    }
+
+    private fun Int.dp(): Int = (this * resources.displayMetrics.density).toInt()
 
     private fun startAr(size: Int): Boolean {
         val session = ArCoreSessionController(this)
@@ -328,6 +430,7 @@ class LiveScanActivity : AppCompatActivity() {
         lastFrame = frame
         lastProgress = progress
         binding.liveOverlay.show(frame?.leaves.orEmpty(), bitmap, progress)
+        updateProgress(frame, progress.covered.size.toFloat() / progress.total.coerceAtLeast(1), ar = true)
         binding.liveAnchor.isVisible = progress.needsAnchor
         val label = when (progress.direction) {
             ArDirection.AIM -> R.string.live_scan_aim
@@ -365,21 +468,21 @@ class LiveScanActivity : AppCompatActivity() {
             Hint.SHOW_OLDER_LEAVES -> R.string.live_scan_older
             Hint.SHOW_NEWEST_LEAVES -> R.string.live_scan_newest
             Hint.KEEP_GOING -> R.string.live_scan_continue
+            Hint.FIND_LEAVES -> R.string.live_scan_find_leaves
             else -> R.string.live_scan_ready
         }
         val text = getString(hint, current.visible)
+        updateProgress(lastFrame, null, ar = false)
         val metrics = current.metrics
         // The offer to continue owns the hint and the note until it is answered.
-        if (moreTime == null) {
-            if (binding.liveHint.text != text) binding.liveHint.text = text
-            binding.liveNote.setText(
-                when {
-                    !metrics.inference -> R.string.live_scan_unavailable
-                    !current.judging -> R.string.live_scan_finder
-                    else -> R.string.live_scan_local
-                },
-            )
-        }
+        if (binding.liveHint.text != text) binding.liveHint.text = text
+        binding.liveNote.setText(
+            when {
+                !metrics.inference -> R.string.live_scan_unavailable
+                !current.judging -> R.string.live_scan_finder
+                else -> R.string.live_scan_local
+            },
+        )
         if (arSupport == ArCoreSupport.TRANSIENT) arSupport = ArCoreCapability.check(this)
         binding.liveMode.isVisible = arMode || (metrics.inference && arSupport in setOf(ArCoreSupport.SUPPORTED, ArCoreSupport.NEEDS_INSTALL))
         binding.liveMode.setText(if (arMode) R.string.live_scan_use_2d else R.string.live_scan_use_ar)
@@ -419,19 +522,19 @@ class LiveScanActivity : AppCompatActivity() {
         binding.liveOverlay.isVisible = false
         binding.livePreview.isVisible = false
         binding.liveProgress.isVisible = false
+        binding.liveProgressLabel.isVisible = false
         binding.liveDebug.isVisible = false
     }
 
     /**
      * [covered] is true only when the pass reached full coverage ([LiveCoverage]).
-     * Such a pass is sent by itself. Any other end (time limit, the stop button,
-     * an interruption) sends nothing and costs nothing.
+     * Such a pass is sent by itself. An explicit Finish before coverage sends
+     * nothing and costs nothing.
      */
     private fun endPass(error: Int? = null, covered: Boolean = false) {
         val gap = LiveCoverage.gap(lastFrame, lastProgress, arMode)
         pass?.cancel()
         pass = null
-        closeOffer()
         completed = true
         hidePreview()
         arMode = false
@@ -453,9 +556,9 @@ class LiveScanActivity : AppCompatActivity() {
                 return@stop
             }
             review = result
-            binding.liveShare.isVisible = true
             if (covered) {
                 result.markCovered()
+                showResults(result)
                 send(result)
             } else {
                 // Keep the image-free report for sharing; the frames are dropped unsent.
@@ -479,12 +582,12 @@ class LiveScanActivity : AppCompatActivity() {
         if (!admitted || session != currentSession()) return
         val batch = result.begin()
         val plant = result.takePlant()
+        showResults(result)
         if (batch.isEmpty() && plant == null) {
-            binding.liveNote.setText(R.string.live_scan_no_selection)
+            setReviewStatus(R.string.live_scan_no_selection)
             return
         }
-        binding.liveShare.isVisible = false
-        binding.liveNote.setText(R.string.live_scan_sending)
+        setReviewStatus(R.string.live_scan_sending)
         if (batch.isNotEmpty()) showFrame(result)
         if (plant != null) {
             binding.liveTitle.isVisible = false
@@ -514,15 +617,17 @@ class LiveScanActivity : AppCompatActivity() {
             if (plant != null) {
                 binding.liveSpecies.isEnabled = species != null
                 binding.liveSpecies.text = species?.scientificName ?: getString(R.string.live_scan_plant_failed)
+                binding.liveResultVerdict.text = species?.scientificName
+                    ?: getString(R.string.live_scan_result_verdict)
             }
-            binding.liveShare.isVisible = true
+            renderReviewQueue(result)
             if (batch.isEmpty() && denied == null) {
-                binding.liveNote.setText(
+                setReviewStatus(
                     if (species != null) R.string.live_scan_sent_plant else R.string.live_scan_no_selection,
                 )
             }
             denied?.let { limit ->
-                binding.liveNote.text = MeteredAccessUi.body(this@LiveScanActivity, limit)
+                binding.liveResultCheck.text = MeteredAccessUi.body(this@LiveScanActivity, limit)
                 if (resumed) MeteredAccessUi.showDialog(this@LiveScanActivity, limit)
             }
         }
@@ -530,6 +635,10 @@ class LiveScanActivity : AppCompatActivity() {
 
     private fun showFrame(result: LiveReview) {
         resetExplanation()
+        if (result.frames.isEmpty()) {
+            renderReviewQueue(result)
+            return
+        }
         val frame = result.frames[reviewIndex]
         val answer = result.answer(frame.id)
         val state = when {
@@ -549,8 +658,9 @@ class LiveScanActivity : AppCompatActivity() {
             result.awaiting -> getString(R.string.live_scan_sending)
             else -> reviewSummary(result)
         }
-        binding.liveNext.isVisible = result.frames.size > 1
-        binding.liveNext.text = getString(R.string.live_scan_next, reviewIndex + 1, result.frames.size)
+        binding.liveResultVerdict.text = getString(R.string.live_scan_result_verdict)
+        binding.liveResultSummary.text = reviewSummary(result)
+        renderReviewQueue(result)
         val article = answer?.classKey?.let(GuideDataProvider::guideIdForDisease)
         binding.liveGuide.isVisible = article != null
         binding.liveReview.isVisible = false
@@ -573,6 +683,7 @@ class LiveScanActivity : AppCompatActivity() {
             binding.liveReview.show(listOf(VisibleLeaf(frame.id, frame.box, state)), image)
             binding.liveReview.isVisible = true
             binding.liveExplain.isVisible = state == LeafState.DISEASED
+            binding.liveResultsExplain.isVisible = state == LeafState.DISEASED
         }
     }
 
@@ -599,8 +710,12 @@ class LiveScanActivity : AppCompatActivity() {
         sensitivity = null
         showingMap = false
         binding.liveExplain.isVisible = false
+        binding.liveResultsExplain.isVisible = false
         binding.liveExplain.isEnabled = true
+        binding.liveResultsExplain.isEnabled = true
         binding.liveExplain.setText(R.string.live_scan_explain)
+        binding.liveResultsExplain.setText(R.string.live_scan_explain)
+        binding.liveResultsNote.text = null
         binding.liveReview.highlight(emptyList())
     }
 
@@ -611,11 +726,14 @@ class LiveScanActivity : AppCompatActivity() {
         if (showingMap) {
             resetExplanation()
             binding.liveExplain.isVisible = true
+            binding.liveResultsExplain.isVisible = true
             binding.liveNote.text = reviewSummary(result)
             return
         }
         binding.liveNote.setText(R.string.live_scan_explaining)
+        binding.liveResultsNote.setText(R.string.live_scan_explaining)
         binding.liveExplain.isEnabled = false
+        binding.liveResultsExplain.isEnabled = false
         sensitivity = lifecycleScope.launch {
             val cells = withContext(Dispatchers.Default) {
                 val bytes = frame.jpeg
@@ -629,13 +747,18 @@ class LiveScanActivity : AppCompatActivity() {
             if (review !== result || result.frames.getOrNull(reviewIndex) !== frame) return@launch
             if (cells.isEmpty()) {
                 binding.liveExplain.isVisible = false
+                binding.liveResultsExplain.isVisible = false
                 binding.liveNote.setText(R.string.live_scan_no_map)
+                binding.liveResultsNote.setText(R.string.live_scan_no_map)
             } else {
                 showingMap = true
                 binding.liveReview.highlight(cells)
                 binding.liveNote.setText(R.string.live_scan_map_note)
+                binding.liveResultsNote.setText(R.string.live_scan_map_note)
                 binding.liveExplain.setText(R.string.live_scan_hide_map)
+                binding.liveResultsExplain.setText(R.string.live_scan_hide_map)
                 binding.liveExplain.isEnabled = true
+                binding.liveResultsExplain.isEnabled = true
             }
         }
     }
@@ -658,9 +781,9 @@ class LiveScanActivity : AppCompatActivity() {
         binding.liveReview.show(emptyList())
         binding.liveReview.isVisible = false
         binding.liveShare.isVisible = false
-        binding.liveMoreTime.isVisible = false
         binding.liveGuide.isVisible = false
-        binding.liveNext.isVisible = false
+        binding.liveResults.isVisible = false
+        clearQueue()
     }
 
     private fun shareReport(result: LiveSessionReport) {
@@ -710,8 +833,4 @@ class LiveScanActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private companion object {
-        /** How long the offer to continue an uncovered pass waits before the pass ends. */
-        const val MORE_TIME_WAIT_MS = 20_000L
-    }
 }

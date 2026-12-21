@@ -1,0 +1,112 @@
+package com.plantdiseases.app.util.live
+
+import android.app.Application
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], application = Application::class)
+class LeafTilesTest {
+    private val grid = LeafTiles(900, 450)
+    private val square = Box(0f, 0f, 1f, 1f)
+
+    @Test
+    fun twentyPercentOverlapAndCornerProjectionSurviveOddSizes() {
+        assertEquals(LeafTile(400, 200, 500, 250), grid.corners.last())
+        val odd = LeafTiles(901, 451)
+        val mapped = odd.corners.last().project(square, odd.frame)
+        assertEquals(1f, mapped.right, 0f)
+        assertEquals(1f, mapped.bottom, 0f)
+        assertTrue(mapped.left < 0.5f && mapped.top < 0.5f)
+        assertFalse(grid.corners.first().truncated(Box(0f, 0f, 0.3f, 0.3f), grid.frame))
+        assertTrue(grid.corners.first().truncated(Box(0.6f, 0.2f, 1f, 0.4f), grid.frame))
+    }
+
+    @Test
+    fun cpuCyclesCornersAndAcceleratedFramesRunAllFive() {
+        repeat(8) { assertEquals(listOf(it % 4), grid.next(false).toList()) }
+        val visited = mutableListOf<LeafTile>()
+        grid.merge(true, 0.5f) {
+            visited.add(it)
+            emptyList()
+        }
+        assertEquals(listOf(grid.frame) + grid.corners, visited)
+    }
+
+    @Test
+    fun fragmentCannotDisplaceCompleteBoxOrConfirmItself() {
+        val partial = LeafDetection(Box(0.7f, 0.2f, 1f, 0.4f), 0.95f)
+        val full = LeafDetection(Box(350 / 900f, 50 / 450f, 510 / 900f, 100 / 450f), 0.7f)
+        fun merge(frame: List<LeafDetection>) = grid.merge(true, 0.5f) {
+            when (it) {
+                grid.frame -> frame
+                grid.corners.first() -> listOf(partial, partial)
+                else -> emptyList()
+            }
+        }
+        assertTrue(merge(emptyList()).isEmpty())
+        assertEquals(listOf(full), merge(listOf(full)))
+    }
+
+    @Test
+    fun differentTilesCanConfirmAndMergeAtSidecarIou() {
+        val left = LeafDetection(Box(0.8f, 0.2f, 1f, 0.4f), 0.9f)
+        val right = LeafDetection(Box(0f, 0.2f, 0.2f, 0.4f), 0.8f)
+        val merged = grid.merge(true, 0.5f) {
+            when (it) {
+                grid.corners[0] -> listOf(left)
+                grid.corners[1] -> listOf(right)
+                else -> emptyList()
+            }
+        }
+        assertEquals(0.9f, merged.single().score, 0f)
+        assertEquals(400 / 900f, merged.single().box.left, 0.0001f)
+    }
+
+    @Test
+    fun mergedCapBoundsDrawingAndDenseTracksKeepIdsWhenRankReverses() {
+        val many = (0 until 80).map {
+            val x = it % 10 / 10f
+            val y = it / 10 / 10f
+            LeafDetection(Box(x, y, x + 0.05f, y + 0.05f), 0.8f)
+        }
+        val merged = grid.merge(false, 0.5f) { if (it == grid.frame) many else emptyList() }
+        assertEquals(LeafTiles.MAX_MERGED, merged.size)
+        val tracker = LeafTracker()
+        val before = tracker.update(merged, 0).associate { it.box to it.id }
+        val after = tracker.update(merged.reversed(), 100).associate { it.box to it.id }
+        assertEquals(before, after)
+    }
+
+    @Test
+    fun cameraRanksCpuFirstThenTextureWithinPixelBudget() {
+        val small = ArStreamSize(640, 480, 8_000_000L)
+        val hd = ArStreamSize(1920, 1080, 2_000_000L)
+        val huge = ArStreamSize(3840, 2160, 8_000_000L)
+        assertEquals(2, ArStreamSize.best(listOf(small, hd, hd.copy(texturePixels = 3_000_000L), huge)))
+        assertNull(ArStreamSize.best(listOf(huge)))
+        assertNull(ArStreamSize.best(emptyList()))
+    }
+
+    @Test
+    fun largestLeafGetsPeriodicMeteringButTapsTakePriority() {
+        val meter = LeafMetering()
+        val leaf = VisibleLeaf(1, square, LeafState.SCANNING)
+        val small = leaf.copy(id = 2, box = square.copy(right = 0.5f))
+        val pair = listOf(small, leaf)
+        assertNull(meter.target(emptyList(), 0))
+        assertEquals(square, meter.target(pair, 0))
+        assertNull(meter.target(listOf(small), 3999))
+        assertNull(meter.target(pair, 4000))
+        assertEquals(square, meter.target(pair, 8000))
+        meter.tapped(9000)
+        assertNull(meter.target(pair, 13999))
+        assertEquals(small.box, meter.target(listOf(small), 14000))
+    }
+}

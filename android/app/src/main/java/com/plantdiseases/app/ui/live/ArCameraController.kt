@@ -2,7 +2,6 @@ package com.plantdiseases.app.ui.live
 
 import android.graphics.Bitmap
 import android.graphics.ImageFormat
-import android.graphics.Matrix
 import android.media.Image
 import android.opengl.EGL14
 import android.opengl.EGLConfig
@@ -23,6 +22,7 @@ import com.plantdiseases.app.util.live.ArCoreSessionController
 import com.plantdiseases.app.util.live.ArDepthSnapshot
 import com.plantdiseases.app.util.live.ArPlantAnchor
 import com.plantdiseases.app.util.live.ArWorldPoint
+import com.plantdiseases.app.util.live.UprightYuv
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
 
@@ -34,6 +34,8 @@ data class ArCameraFrame(
     val anchor: ArPlantAnchor?,
     val anchorRequested: Boolean,
     val depth: ArDepthSnapshot? = null,
+    // Valid only until the consumer indicates it can take another frame.
+    val pixels: IntArray? = null,
 )
 
 enum class ArCameraError {
@@ -53,8 +55,10 @@ class ArCameraController(
     private val session: ArCoreSessionController,
     private val onFrame: (ArCameraFrame) -> Unit,
     private val onError: (ArCameraError) -> Unit = {},
+    private val ready: () -> Boolean = { true },
 ) : AutoCloseable {
     val released = CompletableDeferred<Unit>()
+    private val converter = UprightYuv()
     private val thread = HandlerThread("plant-ar-camera")
     private var handler: Handler? = null
     private var gl: OffscreenGl? = null
@@ -173,8 +177,10 @@ class ArCameraController(
             duplicateTimestamps = 0
             val tracking = current.camera.trackingState == TrackingState.TRACKING
             refreshAnchor(tracking)
-            val request = anchorRequested.getAndSet(false)
-            if (request) updateAnchor(current)
+            if (!ready()) {
+                scheduleNext()
+                return
+            }
             val image = runCatching { current.acquireCameraImage() }.getOrNull()
             if (image == null) {
                 if (++unavailableImages >= MAX_TRANSIENT_MISSES) {
@@ -186,26 +192,29 @@ class ArCameraController(
             }
             try {
                 unavailableImages = 0
-                val bitmap = ArCameraImageConverter.decode(
-                    image,
+                val request = anchorRequested.getAndSet(false)
+                if (request) updateAnchor(current)
+                val frameRotation = ArCameraImageConverter.orientationDegrees(
                     displayRotation,
+                    image.width,
+                    image.height,
                     viewportWidth,
                     viewportHeight,
                     sensorOrientationDegrees,
                 )
-                if (bitmap == null) {
+                val pixels = ArCameraImageConverter.decode(image, converter, frameRotation.toInt())
+                if (pixels == null) {
                     onError(ArCameraError.IMAGE_DECODE_FAILED)
                 } else {
+                    val swap = frameRotation == 90f || frameRotation == 270f
+                    val bitmap = Bitmap.createBitmap(
+                        pixels,
+                        if (swap) image.height else image.width,
+                        if (swap) image.width else image.height,
+                        Bitmap.Config.ARGB_8888,
+                    )
                     val position = if (tracking) worldPoint(current.camera.pose) else null
                     val visibleAnchor = if (tracking) plantAnchor else null
-                    val frameRotation = ArCameraImageConverter.orientationDegrees(
-                        displayRotation,
-                        image.width,
-                        image.height,
-                        viewportWidth,
-                        viewportHeight,
-                        sensorOrientationDegrees,
-                    )
                     onFrame(
                         ArCameraFrame(
                             SystemClock.elapsedRealtime(),
@@ -214,6 +223,7 @@ class ArCameraController(
                             visibleAnchor,
                             request,
                             if (tracking && visibleAnchor != null) ArDepthSnapshot.capture(current, frameRotation) else null,
+                            pixels,
                         )
                     )
                 }
@@ -367,37 +377,20 @@ private class OffscreenGl private constructor(
 
 /** Converts a YUV_420_888 image without retaining the native Image. */
 internal object ArCameraImageConverter {
-    fun decode(
-        image: Image,
-        rotation: Int,
-        viewportWidth: Int = image.width,
-        viewportHeight: Int = image.height,
-        sensorOrientationDegrees: Int? = null,
-    ): Bitmap? {
-        val pixels = toArgb(image) ?: return null
-        val decoded = Bitmap.createBitmap(pixels, image.width, image.height, Bitmap.Config.ARGB_8888)
-        val degrees = orientationDegrees(
-            rotation,
-            image.width,
-            image.height,
-            viewportWidth,
-            viewportHeight,
-            sensorOrientationDegrees,
-        )
-        if (degrees == 0f) return decoded
-        val rotated = runCatching {
-            Bitmap.createBitmap(
-                decoded,
-                0,
-                0,
-                decoded.width,
-                decoded.height,
-                Matrix().apply { postRotate(degrees) },
-                true,
-            )
-        }.getOrNull()
-        if (rotated !== decoded) decoded.recycle()
-        return rotated
+    fun decode(image: Image, converter: UprightYuv, degrees: Int): IntArray? {
+        val planes = image.planes
+        if (image.format != ImageFormat.YUV_420_888 || image.width <= 0 || image.height <= 0 || planes.size < 3) return null
+        val chroma = (image.width + 1) / 2
+        return try {
+            planes[0].let { converter.y.bind(it.buffer, it.rowStride, it.pixelStride, image.width) }
+            planes[1].let { converter.u.bind(it.buffer, it.rowStride, it.pixelStride, chroma) }
+            planes[2].let { converter.v.bind(it.buffer, it.rowStride, it.pixelStride, chroma) }
+            converter.convert(image.width, image.height, degrees)
+        } finally {
+            converter.y.release()
+            converter.u.release()
+            converter.v.release()
+        }
     }
 
     internal fun rotationDegrees(
@@ -437,34 +430,6 @@ internal object ArCameraImageConverter {
         val green = ((298 * c - 100 * d - 208 * e + 128) shr 8).coerceIn(0, 255)
         val blue = ((298 * c + 516 * d + 128) shr 8).coerceIn(0, 255)
         return (0xff shl 24) or (red shl 16) or (green shl 8) or blue
-    }
-
-    private fun toArgb(image: Image): IntArray? {
-        if (image.format != ImageFormat.YUV_420_888 || image.width <= 0 || image.height <= 0 || image.planes.size < 3) return null
-        val width = image.width
-        val height = image.height
-        val planes = image.planes
-        val result = IntArray(width * height)
-        val y = planes[0]
-        val u = planes[1]
-        val v = planes[2]
-        val luma = y.buffer
-        val cb = u.buffer
-        val cr = v.buffer
-        for (row in 0 until height) {
-            for (column in 0 until width) {
-                val yIndex = luma.position() + row * y.rowStride + column * y.pixelStride
-                val uIndex = cb.position() + (row / 2) * u.rowStride + (column / 2) * u.pixelStride
-                val vIndex = cr.position() + (row / 2) * v.rowStride + (column / 2) * v.pixelStride
-                if (yIndex >= luma.limit() || uIndex >= cb.limit() || vIndex >= cr.limit()) return null
-                result[row * width + column] = yuvToArgb(
-                    luma.get(yIndex).toInt() and 0xff,
-                    cb.get(uIndex).toInt() and 0xff,
-                    cr.get(vIndex).toInt() and 0xff,
-                )
-            }
-        }
-        return result
     }
 
     private fun displayDegrees(rotation: Int): Int = when (rotation) {

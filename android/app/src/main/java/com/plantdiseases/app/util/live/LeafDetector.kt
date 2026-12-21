@@ -1,15 +1,16 @@
 package com.plantdiseases.app.util.live
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import com.plantdiseases.app.util.PilResize
 import org.json.JSONObject
-import org.tensorflow.lite.DataType
-import org.tensorflow.lite.Interpreter
+import org.tensorflow.lite.schema.TensorType
+import org.tensorflow.lite.support.metadata.MetadataExtractor
+import com.google.ai.edge.litert.Accelerator
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.MappedByteBuffer
 import java.nio.channels.FileChannel
 import kotlin.math.max
 import kotlin.math.min
@@ -98,20 +99,46 @@ object DetectorMath {
         return if (union > 0f) intersection / union else 0f
     }
 
+    /** Sort the private decode list in place. Scratch results expire on the next region. */
+    internal class RegionNms {
+        private val accepted = ArrayList<LeafDetection>()
+        private val kept = ArrayList<LeafDetection>()
+
+        fun run(values: FloatArray, box: DetectorLetterbox, config: DetectorConfig): List<LeafDetection> {
+            accepted.clear()
+            kept.clear()
+            decode(values, box, config.scoreThreshold, accepted)
+            suppress(accepted, config.nmsIouThreshold, config.maxDetections, kept)
+            return kept
+        }
+    }
+
+    private val byScore = Comparator<LeafDetection> { a, b -> b.score.compareTo(a.score) }
+
     internal fun nms(
         detections: List<LeafDetection>,
         iouThreshold: Float,
         maxDetections: Int,
     ): List<LeafDetection> {
-        require(iouThreshold in 0f..1f && maxDetections > 0)
         val keep = ArrayList<LeafDetection>(min(maxDetections, detections.size))
-        for (candidate in detections.sortedByDescending { it.score }) {
+        suppress(detections.toMutableList(), iouThreshold, maxDetections, keep)
+        return keep
+    }
+
+    private fun suppress(
+        detections: MutableList<LeafDetection>,
+        iouThreshold: Float,
+        maxDetections: Int,
+        keep: MutableList<LeafDetection>,
+    ) {
+        require(iouThreshold in 0f..1f && maxDetections > 0)
+        detections.sortWith(byScore)
+        for (candidate in detections) {
             if (keep.none { iou(it.box, candidate.box) > iouThreshold }) {
                 keep += candidate
                 if (keep.size == maxDetections) break
             }
         }
-        return keep
     }
 
     /** Decode contiguous [cx, cy, width, height, score] rows from the graph. */
@@ -119,9 +146,9 @@ object DetectorMath {
         values: FloatArray,
         letterbox: DetectorLetterbox,
         scoreThreshold: Float,
+        accepted: MutableList<LeafDetection> = ArrayList(),
     ): List<LeafDetection> {
         require(values.size % 5 == 0)
-        val accepted = ArrayList<LeafDetection>()
         for (offset in values.indices step 5) {
             val score = values[offset + 4]
             val cx = values[offset]
@@ -149,6 +176,8 @@ object DetectorMath {
 internal class DetectorInput(config: DetectorConfig) {
     private val size = config.inputSize
     private val buffer = ByteBuffer.allocateDirect(4 * size * size * 3).order(ByteOrder.nativeOrder())
+    private val floats = buffer.asFloatBuffer()
+    private val rgb = FloatArray(size * 3)
     private val normalized = Array(3) { channel ->
         FloatArray(256) { (it / 255f - config.mean[channel]) / config.std[channel] }
     }
@@ -156,86 +185,118 @@ internal class DetectorInput(config: DetectorConfig) {
     fun write(resized: IntArray, box: DetectorLetterbox): ByteBuffer {
         require(box.inputSize == size && resized.size == box.resizedWidth * box.resizedHeight)
         buffer.clear()
+        floats.clear()
         var index = 0
         for (row in 0 until size) {
             val inside = row - box.padTop in 0 until box.resizedHeight
+            var offset = 0
             for (column in 0 until size) {
                 val pixel = if (inside && column - box.padLeft in 0 until box.resizedWidth) {
                     resized[index++]
                 } else {
                     0x727272 // PIL letterbox uses grey 114.
                 }
-                buffer.putFloat(normalized[0][pixel shr 16 and 255])
-                buffer.putFloat(normalized[1][pixel shr 8 and 255])
-                buffer.putFloat(normalized[2][pixel and 255])
+                rgb[offset++] = normalized[0][pixel shr 16 and 255]
+                rgb[offset++] = normalized[1][pixel shr 8 and 255]
+                rgb[offset++] = normalized[2][pixel and 255]
             }
+            floats.put(rgb)
         }
         buffer.rewind()
         return buffer
     }
 }
 
-/** Optional LiteRT detector. Any graph/sidecar mismatch returns no detector. */
-class LeafDetector private constructor(
-    private val interpreter: Interpreter,
-    private val config: DetectorConfig,
-    val modelVersion: String,
-) {
-    val inputSize get() = config.inputSize
-    private var closed = false
+/** Resize plans depend on frame geometry and the selected graph, never on a particular leaf. */
+private class DetectorFrame(val width: Int, val height: Int, val config: DetectorConfig) {
+    private val regions = LeafTiles(width, height)
     private val input = DetectorInput(config)
-    private val output = ByteBuffer.allocateDirect(interpreter.getOutputTensor(0).numBytes())
-        .order(ByteOrder.nativeOrder())
+    private val nms = DetectorMath.RegionNms()
+    private val whole = Region(regions.frame)
+    private val corner = Region(regions.corners.first())
+
+    private inner class Region(tile: LeafTile) {
+        val box = DetectorMath.letterbox(tile.width, tile.height, config.inputSize)
+        val plan = PilResize.Plan(tile.width, tile.height, box.resizedWidth, box.resizedHeight)
+    }
+
+    fun detect(pixels: IntArray, runner: DetectorRunner, accelerated: Boolean): List<LeafDetection> =
+        regions.merge(accelerated, config.nmsIouThreshold) { tile ->
+            val region = if (tile === regions.frame) whole else corner
+            val resized = region.plan.resize(pixels, width, tile.y * width + tile.x)
+            val values = runner.run(input.write(resized, region.box))
+            nms.run(values, region.box, config)
+        }
+}
+
+/** Optional LiteRT detector. Any graph/sidecar mismatch returns no detector. */
+class LeafDetector private constructor(private val selection: DetectorSelection) {
+    val inputSize get() = selection.graph.config.inputSize
+    val modelVersion get() = selection.graph.bundle.version
+    val delegate get() = selection.target.name.lowercase()
+    private var frame: DetectorFrame? = null
+    private var scratch = IntArray(0)
 
     @Synchronized
-    fun detect(bitmap: Bitmap): List<LeafDetection> {
-        if (closed || bitmap.width <= 0 || bitmap.height <= 0) return emptyList()
-        val box = DetectorMath.letterbox(bitmap.width, bitmap.height, config.inputSize)
-        val resized = PilResize.resize(
-            bitmap.width,
-            bitmap.height,
-            box.resizedWidth,
-            box.resizedHeight,
-        ) { y, row -> bitmap.getPixels(row, 0, bitmap.width, 0, y, bitmap.width, 1) }
-        output.clear()
-        interpreter.run(input.write(resized, box), output)
-        output.rewind()
-
-        // The verified graph contract is a contiguous [1,N,5] row tensor.
-        val values = FloatArray(output.remaining() / Float.SIZE_BYTES) { output.float }
-        val accepted = DetectorMath.decode(values, box, config.scoreThreshold)
-        return DetectorMath.nms(accepted, config.nmsIouThreshold, config.maxDetections)
+    fun detect(bitmap: Bitmap, uprightPixels: IntArray? = null): List<LeafDetection> {
+        val width = bitmap.width
+        val height = bitmap.height
+        if (width <= 0 || height <= 0) return emptyList()
+        val pixels = uprightPixels ?: run {
+            if (scratch.size < width * height) scratch = IntArray(width * height)
+            bitmap.getPixels(scratch, 0, width, 0, 0, width, height)
+            scratch
+        }
+        return selection.detect { graph, runner ->
+            val previous = frame
+            val current = if (previous == null || previous.width != width || previous.height != height || previous.config !== graph.config) {
+                DetectorFrame(width, height, graph.config).also { frame = it }
+            } else {
+                previous
+            }
+            current.detect(pixels, runner, selection.target != Accelerator.CPU)
+        }
     }
 
     @Synchronized
     fun close() {
-        if (!closed) {
-            closed = true
-            interpreter.close()
-        }
+        selection.close()
+        frame = null
+        scratch = IntArray(0)
     }
 
     companion object {
         private const val TAG = "LeafDetector"
 
-        fun create(context: android.content.Context, inputSize: Int = 320): LeafDetector? {
-            val bundle = LiveModelManager.verifiedBundle(context, inputSize) ?: return null
+        /** Only use a second graph after an independent, successful authorized sync in this pass. */
+        fun create(context: Context, inputSize: Int = 320, verifiedLarge: Boolean = false): LeafDetector? {
+            val cpu = load(context, inputSize) ?: return null
+            val fast = when {
+                inputSize == 640 -> cpu
+                verifiedLarge -> load(context, 640)?.takeIf { cpu.matches(it) }
+                else -> null
+            }
+            val selection = DetectorSelection(
+                context.getSharedPreferences("live_accelerators", Context.MODE_PRIVATE),
+                cpu,
+                fast,
+            ) { graph, target -> DetectorRuntime.open(context, graph, target) }
+            return if (selection.advance()) LeafDetector(selection) else null
+        }
+
+        private fun load(context: Context, size: Int): DetectorGraph? {
+            val bundle = LiveModelManager.verifiedBundle(context, size) ?: return null
             return try {
                 val sidecar = JSONObject(bundle.classesFile.readText())
-                val config = parseConfig(sidecar, inputSize)
-                val interpreter = Interpreter(
-                    loadModel(bundle.modelFile),
-                    Interpreter.Options().apply { setNumThreads(2) },
-                )
-                try {
-                    validateContract(interpreter, inputSize)
-                    LeafDetector(interpreter, config, bundle.version)
-                } catch (error: Exception) {
-                    interpreter.close()
-                    throw error
+                val config = parseConfig(sidecar, size)
+                val partner = sidecar.getJSONObject("graph_sha256").getString(if (size == 320) "640" else "320")
+                val count = RandomAccessFile(bundle.modelFile, "r").use { file ->
+                    val bytes = file.channel.map(FileChannel.MapMode.READ_ONLY, 0, file.length())
+                    validateContract(MetadataExtractor(bytes), size)
                 }
+                DetectorGraph(bundle, config, count, partner.lowercase())
             } catch (error: Exception) {
-                Log.w(TAG, "Live detector unavailable", error)
+                Log.w(TAG, "Invalid live graph", error)
                 null
             }
         }
@@ -265,19 +326,15 @@ class LeafDetector private constructor(
             )
         }
 
-        private fun validateContract(interpreter: Interpreter, inputSize: Int) {
-            require(interpreter.inputTensorCount == 1 && interpreter.outputTensorCount == 1)
-            val input = interpreter.getInputTensor(0)
-            require(input.dataType() == DataType.FLOAT32)
-            require(input.shape().contentEquals(intArrayOf(1, inputSize, inputSize, 3)))
-            val output = interpreter.getOutputTensor(0)
-            require(output.dataType() == DataType.FLOAT32)
-            val shape = output.shape()
+        private fun validateContract(graph: MetadataExtractor, inputSize: Int): Int {
+            require(graph.inputTensorCount == 1 && graph.outputTensorCount == 1)
+            require(graph.getInputTensorType(0) == TensorType.FLOAT32)
+            require(graph.getOutputTensorType(0) == TensorType.FLOAT32)
+            require(graph.getInputTensorShape(0).contentEquals(intArrayOf(1, inputSize, inputSize, 3)))
+            val shape = graph.getOutputTensorShape(0)
             require(outputShapeMatches(shape, inputSize))
+            return shape[1] * shape[2]
         }
-
-        private fun loadModel(file: java.io.File): MappedByteBuffer =
-            RandomAccessFile(file, "r").use { it.channel.map(FileChannel.MapMode.READ_ONLY, 0, it.length()) }
 
         internal fun outputShapeMatches(shape: IntArray, inputSize: Int): Boolean {
             val expectedRows = when (inputSize) {

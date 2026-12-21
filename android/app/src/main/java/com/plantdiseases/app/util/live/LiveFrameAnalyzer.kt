@@ -1,6 +1,9 @@
 package com.plantdiseases.app.util.live
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
 import android.os.SystemClock
 import com.plantdiseases.app.util.AquaClassifier
 import com.plantdiseases.app.util.BlurGate
@@ -11,6 +14,18 @@ import kotlin.math.roundToInt
 /** Coordinates, votes and confirmation JPEGs always refer to the same upright camera image. */
 internal class LiveFrameAnalyzer(private val detector: LeafDetector, private val aqua: AquaClassifier?) {
     private val pass = LivePass()
+    private val buffer = ByteArrayOutputStream()
+    private val qualities = intArrayOf(90, 75)
+    private val limit = BlurGate.DOWNSCALE_MAX_SIDE
+    private val pixels = IntArray(limit * limit)
+    private val gray = IntArray(limit * limit)
+    private val tiles = IntArray(72)
+    private val counts = IntArray(72)
+    private val source = Rect()
+    private val destination = Rect()
+    private val canvas = Canvas()
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private var scratch: Bitmap? = null
     private var detectorNs = 0L
     private var detectorCalls = 0
     private var aquaNs = 0L
@@ -23,9 +38,10 @@ internal class LiveFrameAnalyzer(private val detector: LeafDetector, private val
         timestampMs: Long,
         pose: LeafPose? = null,
         depth: ArDepthSnapshot? = null,
+        pixels: IntArray? = null,
     ): LiveFrame {
         val begin = SystemClock.elapsedRealtimeNanos()
-        val detections = detector.detect(image)
+        val detections = detector.detect(image, pixels)
         detectorNs += SystemClock.elapsedRealtimeNanos() - begin
         detectorCalls++
         return pass.observe(detections, timestampMs, depth, { track ->
@@ -40,7 +56,7 @@ internal class LiveFrameAnalyzer(private val detector: LeafDetector, private val
         metrics.copy(
             modelVersion = detector.modelVersion,
             inputSize = detector.inputSize,
-            delegate = "cpu",
+            delegate = detector.delegate,
             detectorMs = if (detectorCalls > 0) detectorNs / 1e6 / detectorCalls else null,
             aquaMs = if (aquaCalls > 0) aquaNs / 1e6 / aquaCalls else null,
         )
@@ -50,73 +66,106 @@ internal class LiveFrameAnalyzer(private val detector: LeafDetector, private val
         val top = (box.top * frame.height).toInt().coerceIn(0, frame.height - 1)
         val width = ceil(box.right * frame.width).toInt().coerceIn(left + 1, frame.width) - left
         val height = ceil(box.bottom * frame.height).toInt().coerceIn(top + 1, frame.height) - top
-        val crop = Bitmap.createBitmap(frame, left, top, width, height)
-        try {
-            val small = limitSize(crop, BlurGate.DOWNSCALE_MAX_SIDE)
-            val w = small.width
-            val h = small.height
-            val pixels = IntArray(w * h)
-            small.getPixels(pixels, 0, w, 0, 0, w, h)
-            if (small !== crop) small.recycle()
-            val quality = Quality(
-                minOf(width, height),
-                BlurGate.laplacianVariance(pixels, w, h),
-                pixels.sumOf { luma(it) } / (255f * pixels.size),
-            )
-            if (!quality.usable || aqua == null) return LeafObservation(quality)
-            val begin = SystemClock.elapsedRealtimeNanos()
-            val prediction = aqua.classify(crop)
-            aquaNs += SystemClock.elapsedRealtimeNanos() - begin
-            aquaCalls++
-            return LeafObservation(
-                quality,
-                prediction.probabilities,
-                prediction.outOfDistribution,
-                if (w >= 9 && h >= 8) differenceHash(pixels, w, h) else null,
-            )
-        } finally {
-            // createBitmap may return the input for a full-frame leaf.
-            if (crop !== frame) crop.recycle()
-        }
+        source.set(left, top, left + width, top + height)
+        val small = render(frame, limit)
+        val w = small.width
+        val h = small.height
+        small.getPixels(pixels, 0, w, 0, 0, w, h)
+        var exposure = 0
+        for (i in 0 until w * h) exposure += luma(pixels[i])
+        val quality = Quality(
+            minOf(width, height),
+            variance(pixels, w, h, gray),
+            exposure / (255f * (w * h)),
+        )
+        if (!quality.usable || aqua == null) return LeafObservation(quality)
+
+        // Only materialize a native-size crop after passing quality. Aqua consumes it synchronously.
+        val crop = if (w == width && h == height) small else render(frame, maxOf(width, height))
+        val begin = SystemClock.elapsedRealtimeNanos()
+        val prediction = aqua.classify(crop)
+        aquaNs += SystemClock.elapsedRealtimeNanos() - begin
+        aquaCalls++
+        return LeafObservation(
+            quality,
+            prediction.probabilities,
+            prediction.outOfDistribution,
+            if (w >= 9 && h >= 8) differenceHash(pixels, w, h, tiles, counts) else null,
+        )
     }
 
     private fun encodeFrame(image: Bitmap): ByteArray? {
-        val scaled = limitSize(image, 1024)
-        return try {
-            val buffer = ByteArrayOutputStream()
-            for (quality in intArrayOf(90, 75)) {
-                buffer.reset()
-                if (scaled.compress(Bitmap.CompressFormat.JPEG, quality, buffer) && buffer.size() in 1..1_048_576) {
-                    return buffer.toByteArray()
-                }
+        source.set(0, 0, image.width, image.height)
+        val scaled = render(image, 1024)
+        for (quality in qualities) {
+            buffer.reset()
+            if (scaled.compress(Bitmap.CompressFormat.JPEG, quality, buffer) && buffer.size() in 1..1_048_576) {
+                return buffer.toByteArray()
             }
-            null
-        } finally {
-            if (scaled !== image) scaled.recycle()
         }
+        return null
     }
 
-    private fun limitSize(image: Bitmap, limit: Int): Bitmap {
-        val longest = maxOf(image.width, image.height)
-        if (longest <= limit) return image
-        val ratio = limit.toFloat() / longest
-        return Bitmap.createScaledBitmap(
-            image,
-            (image.width * ratio).roundToInt().coerceAtLeast(1),
-            (image.height * ratio).roundToInt().coerceAtLeast(1),
-            true,
-        )
+    /** Worker-only bitmap. Neither a view nor the evidence ledger retains it. */
+    private fun render(frame: Bitmap, maxSide: Int): Bitmap {
+        val scale = minOf(1f, maxSide.toFloat() / maxOf(source.width(), source.height()))
+        val width = (source.width() * scale).roundToInt().coerceAtLeast(1)
+        val height = (source.height() * scale).roundToInt().coerceAtLeast(1)
+        if (width == frame.width && height == frame.height) return frame
+        val old = scratch
+        val out = if (old == null || old.allocationByteCount < width * height * 4) {
+            old?.recycle()
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { scratch = it }
+        } else {
+            old.reconfigure(width, height, Bitmap.Config.ARGB_8888)
+            old
+        }
+        destination.set(0, 0, width, height)
+        canvas.setBitmap(out)
+        canvas.drawBitmap(frame, source, destination, paint)
+        canvas.setBitmap(null)
+        return out
     }
 
     companion object {
         private fun luma(pixel: Int): Int =
             (77 * (pixel shr 16 and 255) + 150 * (pixel shr 8 and 255) + 29 * (pixel and 255)) shr 8
 
+        /** BlurGate.laplacianVariance with caller-owned gray storage. Tested against that implementation. */
+        internal fun variance(pixels: IntArray, width: Int, height: Int, gray: IntArray): Double {
+            if (width < 3 || height < 3) return 0.0
+            for (i in 0 until width * height) {
+                val pixel = pixels[i]
+                val red = pixel shr 16 and 255
+                val green = pixel shr 8 and 255
+                gray[i] = (red * 19595 + green * 38470 + (pixel and 255) * 7471 + 32768) shr 16
+            }
+            var sum = 0.0
+            var squares = 0.0
+            for (y in 1 until height - 1) {
+                for (x in 1 until width - 1) {
+                    val i = y * width + x
+                    val lap = gray[i - width] + gray[i + width] + gray[i - 1] + gray[i + 1] - 4 * gray[i]
+                    sum += lap
+                    squares += lap.toDouble() * lap
+                }
+            }
+            val count = (width - 2) * (height - 2)
+            val mean = sum / count
+            return squares / count - mean * mean
+        }
+
         /** Average 9 x 8 tiles before comparing neighbours so pixel noise cannot cast extra votes. */
-        internal fun differenceHash(pixels: IntArray, width: Int, height: Int): Long {
-            require(width >= 9 && height >= 8 && pixels.size == width * height)
-            val tiles = IntArray(72)
-            val counts = IntArray(72)
+        internal fun differenceHash(
+            pixels: IntArray,
+            width: Int,
+            height: Int,
+            tiles: IntArray = IntArray(72),
+            counts: IntArray = IntArray(72),
+        ): Long {
+            require(width >= 9 && height >= 8 && pixels.size >= width * height)
+            tiles.fill(0)
+            counts.fill(0)
             for (y in 0 until height) {
                 val row = y * 8 / height * 9
                 for (x in 0 until width) {

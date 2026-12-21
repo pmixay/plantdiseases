@@ -45,13 +45,22 @@ class GuidanceTest {
     }
 
     @Test
-    fun onlyFinishedLeavesWithSufficientCoverageOrTimeoutEndAScan() {
+    fun onlyFinishedLeavesWithSufficientCoverageEndAScan() {
         val complete = listOf(unsure.copy(independentViews = 4), LeafVerdict(LeafState.HEALTHY, 2))
-        assertFalse(Guidance.shouldStop(0, emptyList()))
-        assertFalse(Guidance.shouldStop(1_000, complete + unsure))
-        assertTrue(Guidance.shouldStop(1_000, complete))
-        assertFalse(Guidance.shouldStop(44_999, complete, 0.69f))
-        assertTrue(Guidance.shouldStop(44_999, complete, 0.70f))
-        assertTrue(Guidance.shouldStop(45_000, emptyList(), 0f))
+        assertFalse(Guidance.shouldStop(emptyList()))
+        assertFalse(Guidance.shouldStop(complete + unsure))
+        assertTrue(Guidance.shouldStop(complete))
+        assertFalse(Guidance.shouldStop(complete, 0.69f))
+        assertTrue(Guidance.shouldStop(complete, 0.70f))
+        assertFalse(Guidance.shouldStop(emptyList(), 1f))
+    }
+
+    @Test
+    fun progressCountsFinishedLeavesAndCapsArAtMinimumCoverage() {
+        assertEquals(0f, Guidance.progressFraction(0, 0), 0.001f)
+        assertEquals(0.5f, Guidance.progressFraction(1, 2), 0.001f)
+        assertEquals(0.5f, Guidance.progressFraction(2, 2, 0.35f), 0.001f)
+        assertEquals(1f, Guidance.progressFraction(2, 2, 0.70f), 0.001f)
+        assertEquals(1f, Guidance.progressFraction(8, 2, 1f), 0.001f)
     }
 }

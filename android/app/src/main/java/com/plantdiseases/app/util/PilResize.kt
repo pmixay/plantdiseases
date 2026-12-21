@@ -98,7 +98,81 @@ object PilResize {
         }
     }
 
-    private fun horizontalRow(row: IntArray, kernel: Kernel, out: IntArray, offset: Int) {
+    /**
+     * Fixed-geometry live path. One plan per frame or tile size, owned by the inference worker.
+     * Read a strided region directly and return borrowed storage valid until the next call.
+     * Keep the same pass order, including the byte rounding between passes.
+     */
+    internal class Plan(
+        private val width: Int,
+        private val height: Int,
+        private val outWidth: Int,
+        private val outHeight: Int,
+    ) {
+        private val horizontal = if (width == outWidth) null else Kernel.of(width, outWidth)
+        private val vertical = if (height == outHeight) null else Kernel.of(height, outHeight)
+        private val verticalFirst = height > outHeight && height - outHeight > (width - outWidth) * 2
+        private val intermediate = when {
+            horizontal == null || vertical == null -> IntArray(0)
+            verticalFirst -> IntArray(width * outHeight)
+            else -> IntArray(outWidth * height)
+        }
+        private val output = IntArray(outWidth * outHeight)
+        private val columns = if (verticalFirst) width else outWidth
+        private val red = IntArray(columns)
+        private val green = IntArray(columns)
+        private val blue = IntArray(columns)
+
+        fun resize(source: IntArray, stride: Int, start: Int): IntArray {
+            require(stride >= width && start >= 0 && start + (height - 1) * stride + width <= source.size)
+            when {
+                horizontal == null && vertical == null -> {
+                    for (y in 0 until height) {
+                        System.arraycopy(source, start + y * stride, output, y * width, width)
+                    }
+                }
+                horizontal == null -> filterColumns(source, stride, start, output)
+                vertical == null -> filterRows(source, stride, start, height, output)
+                verticalFirst -> {
+                    filterColumns(source, stride, start, intermediate)
+                    filterRows(intermediate, width, 0, outHeight, output)
+                }
+                else -> {
+                    filterRows(source, stride, start, height, intermediate)
+                    filterColumns(intermediate, outWidth, 0, output)
+                }
+            }
+            return output
+        }
+
+        private fun filterRows(source: IntArray, stride: Int, start: Int, rows: Int, into: IntArray) {
+            val kernel = checkNotNull(horizontal)
+            for (y in 0 until rows) horizontalRow(source, kernel, into, y * outWidth, start + y * stride)
+        }
+
+        private fun filterColumns(source: IntArray, stride: Int, start: Int, into: IntArray) {
+            val kernel = checkNotNull(vertical)
+            for (y in 0 until outHeight) {
+                val first = start + kernel.bounds[2 * y] * stride
+                red.fill(HALF)
+                green.fill(HALF)
+                blue.fill(HALF)
+                for (tap in 0 until kernel.bounds[2 * y + 1]) {
+                    val weight = kernel.weights[y * kernel.size + tap]
+                    val row = first + tap * stride
+                    for (x in 0 until columns) {
+                        val pixel = source[row + x]
+                        red[x] += ((pixel shr RED_SHIFT) and CHANNEL_MASK) * weight
+                        green[x] += ((pixel shr GREEN_SHIFT) and CHANNEL_MASK) * weight
+                        blue[x] += (pixel and CHANNEL_MASK) * weight
+                    }
+                }
+                for (x in 0 until columns) into[y * columns + x] = pack(red[x], green[x], blue[x])
+            }
+        }
+    }
+
+    private fun horizontalRow(row: IntArray, kernel: Kernel, out: IntArray, offset: Int, start: Int = 0) {
         for (xx in 0 until kernel.outSize) {
             val min = kernel.bounds[xx * 2]
             val taps = kernel.bounds[xx * 2 + 1]
@@ -107,7 +181,7 @@ object PilResize {
             var g = HALF
             var b = HALF
             for (x in 0 until taps) {
-                val pixel = row[min + x]
+                val pixel = row[start + min + x]
                 val weight = kernel.weights[base + x]
                 r += ((pixel shr RED_SHIFT) and CHANNEL_MASK) * weight
                 g += ((pixel shr GREEN_SHIFT) and CHANNEL_MASK) * weight

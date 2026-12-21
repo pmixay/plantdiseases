@@ -21,6 +21,8 @@ internal data class LiveFrame(
     val hint: Hint,
     val ready: Boolean,
     val pending: Int = 0,
+    val foundLeaves: Int = 0,
+    val finishedLeaves: Int = 0,
 )
 
 /** One instance per pass, confined to the camera executor until [finish]. */
@@ -94,8 +96,10 @@ internal class LivePass {
         return LiveFrame(
             visible,
             hint,
-            tracks.isNotEmpty() && Guidance.shouldStop(0L, active.values.map { it.verdict }),
+            tracks.isNotEmpty() && Guidance.shouldStop(active.values.map { it.verdict }),
             active.values.count { !it.verdict.finished },
+            reports.size,
+            reports.values.count { it.state == LeafState.HEALTHY || it.views >= EvidenceLedger.MAX_VIEWS },
         )
     }
 

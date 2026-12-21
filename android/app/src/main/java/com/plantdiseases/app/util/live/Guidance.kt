@@ -40,7 +40,6 @@ enum class Hint {
 
 object Guidance {
     const val MIN_COVERAGE = 0.70f
-    const val SCAN_LIMIT_MS = 45_000L
 
     /** Mean luma normalized to [0, 1]. Available even before finding the first leaf. */
     fun lightingHint(exposure: Float): Hint? = when {
@@ -65,10 +64,16 @@ object Guidance {
         }
     }
 
-    /** Null coverage means a 2D session. No early completion while there are no observations. */
-    fun shouldStop(elapsedMs: Long, leaves: Collection<LeafVerdict>, coverageFraction: Float? = null): Boolean {
-        if (elapsedMs >= SCAN_LIMIT_MS) return true
+    /** Null coverage means a 2D session. A pass never ends because time elapsed. */
+    fun shouldStop(leaves: Collection<LeafVerdict>, coverageFraction: Float? = null): Boolean {
         if (coverageFraction != null && coverageFraction !in MIN_COVERAGE..1f) return false
         return leaves.isNotEmpty() && leaves.all { it.finished }
+    }
+
+    /** Progress for the scan bar. AR coverage is capped at [MIN_COVERAGE]. */
+    fun progressFraction(finishedLeaves: Int, foundLeaves: Int, coverageFraction: Float? = null): Float {
+        val leaves = if (foundLeaves <= 0) 0f else (finishedLeaves.toFloat() / foundLeaves).coerceIn(0f, 1f)
+        val coverage = coverageFraction?.let { (it / MIN_COVERAGE).coerceIn(0f, 1f) }
+        return minOf(leaves, coverage ?: 1f)
     }
 }

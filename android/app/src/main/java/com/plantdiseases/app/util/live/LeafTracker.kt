@@ -71,6 +71,14 @@ class LeafTracker(
     private data class Match(val id: Int, val index: Int, val iou: Float)
 
     private val tracks = mutableMapOf<Int, Motion>()
+    private val strong = ArrayList<LeafDetection>()
+    private val weak = ArrayList<LeafDetection>()
+    private val unmatched = ArrayList<LeafTrack>()
+    private val matches = ArrayList<Match>()
+    private val spatial = ArrayList<Match>()
+    private val ranked = compareByDescending<Match> { it.iou }
+    private var positions = arrayOfNulls<ArWorldPoint>(LeafTiles.MAX_MERGED)
+    private var used = BooleanArray(positions.size)
     private var nextId = 1
     private var lastTimestamp = -1L
 
@@ -91,34 +99,41 @@ class LeafTracker(
         tracks.values.removeAll {
             timestampMs - it.track.lastSeenMs >= if (it.stableDepth) DEPTH_TTL_MS else IMAGE_TTL_MS
         }
-        val (strong, weak) = detections
-            .filter { it.box.valid && it.score in keepScore..1f }
-            .partition { it.score >= startScore }
-        val positions = (strong + weak).associateWith { depth?.position(it.box) }
-        val unmatched = associate(strong, timestampMs, positions, depth)
-        associate(weak, timestampMs, positions, depth)
-        for (detection in unmatched) {
-            val id = nextId++
-            tracks[id] = Motion(LeafTrack(id, detection.box, detection.score, timestampMs, positions[detection]))
+        strong.clear()
+        weak.clear()
+        unmatched.clear()
+        for (detection in detections) {
+            if (!detection.box.valid || detection.score !in keepScore..1f) continue
+            if (detection.score >= startScore) strong.add(detection) else weak.add(detection)
         }
+        if (detections.size > positions.size) {
+            positions = arrayOfNulls(detections.size)
+            used = BooleanArray(positions.size)
+        }
+        associate(strong, timestampMs, depth)
+        associate(weak, timestampMs, depth)
+        for (track in unmatched) tracks[track.id] = Motion(track)
         return tracks.values.mapNotNull { it.track.takeIf { track -> track.lastSeenMs == timestampMs } }
     }
 
     private fun associate(
         detections: List<LeafDetection>,
         now: Long,
-        positions: Map<LeafDetection, ArWorldPoint?>,
         depth: ArDepthSnapshot?,
-    ): List<LeafDetection> {
-        if (detections.isEmpty()) return emptyList()
-        val matches = mutableListOf<Match>()
-        val spatial = mutableListOf<Match>()
+    ) {
+        if (detections.isEmpty()) return
+        matches.clear()
+        spatial.clear()
+        used.fill(false, 0, detections.size)
+        for (i in detections.indices) positions[i] = depth?.position(detections[i].box)
         for ((id, motion) in tracks) {
             if (motion.track.lastSeenMs == now) continue
+            val stale = now - motion.track.lastSeenMs >= IMAGE_TTL_MS
+            if (stale && (depth == null || detections === weak)) continue
             val predicted = motion.predict(now)
             for ((index, detection) in detections.withIndex()) {
                 val before = motion.track.world
-                val point = positions[detection]
+                val point = positions[index]
                 if (before != null && point != null) {
                     val distance = before.distanceTo(point)
                     if (distance > MAX_DRIFT_METERS * 2f) continue
@@ -131,7 +146,7 @@ class LeafTracker(
                     }
                 }
                 // A stale motion prediction alone can never recover an ID.
-                if (now - motion.track.lastSeenMs >= IMAGE_TTL_MS) continue
+                if (stale) continue
                 // Prefer the extrapolation. Keep a discounted stationary hypothesis
                 // for a sudden stop, especially after an occlusion.
                 val iou = maxOf(
@@ -143,17 +158,23 @@ class LeafTracker(
         }
         // Reject ambiguous depth matches in either direction. A merge of two
         // physical leaves could otherwise combine unrelated classification votes.
-        val choices = spatial.groupingBy { it.id }.eachCount()
-        val contenders = spatial.groupingBy { it.index }.eachCount()
-        matches += spatial.filter { choices[it.id] == 1 && contenders[it.index] == 1 }
-        val used = BooleanArray(detections.size)
-        for ((id, index) in matches.sortedByDescending { it.iou }) {
+        if (spatial.isNotEmpty()) {
+            val choices = spatial.groupingBy { it.id }.eachCount()
+            val contenders = spatial.groupingBy { it.index }.eachCount()
+            spatial.filterTo(matches) { choices[it.id] == 1 && contenders[it.index] == 1 }
+        }
+        matches.sortWith(ranked)
+        for ((id, index) in matches) {
             val track = tracks.getValue(id)
             if (used[index] || track.track.lastSeenMs == now) continue
-            tracks[id] = track.matched(detections[index], now, positions[detections[index]])
+            tracks[id] = track.matched(detections[index], now, positions[index])
             used[index] = true
         }
-        return detections.filterIndexed { index, _ -> !used[index] }
+        if (detections === strong) {
+            for ((index, detection) in detections.withIndex()) {
+                if (!used[index]) unmatched.add(LeafTrack(nextId++, detection.box, detection.score, now, positions[index]))
+            }
+        }
     }
 
     private companion object {
