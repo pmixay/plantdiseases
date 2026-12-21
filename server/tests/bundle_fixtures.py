@@ -11,6 +11,8 @@ from __future__ import annotations
 import hashlib
 import json
 
+from tools import export_live_detector
+
 
 def record(path):
     body = path.read_bytes()
@@ -170,4 +172,28 @@ def write_bundle(tmp_path):
         "serving_contract": serving_contract(),
     }
     write_manifest(tmp_path, manifest)
+    return manifest
+
+
+def add_live_profile(root, manifest, **overrides):
+    """Bind the exporter's schema 1 metadata to opaque byte fixtures."""
+    directory = root / "live"
+    directory.mkdir()
+    artifacts = manifest["artifacts"]
+
+    def bind(role, filename, data):
+        path = directory / filename
+        path.write_bytes(data)
+        artifacts[role] = {**record(path), "path": f"live/{filename}"}
+
+    graphs = {}
+    for size in (320, 640):
+        role = f"live_detector_{size}"
+        bind(role, f"detector_{size}.tflite", f"detector-{size}".encode())
+        graphs[str(size)] = artifacts[role]["sha256"]
+    classes = export_live_detector.build_classes(manifest["model_version"], graphs) | overrides
+    bind("live_classes", "classes.json", json.dumps(classes).encode())
+    profile = export_live_detector.build_manifest(directory, classes)
+    bind("live_manifest", "live_manifest.json", json.dumps(profile).encode())
+    write_manifest(root, manifest)
     return manifest

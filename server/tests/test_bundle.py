@@ -8,6 +8,7 @@ import json
 import pytest
 
 from bundle import BundleLoadError, _validate_served_gate, verify_bundle
+from tests.bundle_fixtures import add_live_profile
 from tests.bundle_fixtures import record as _record
 from tests.bundle_fixtures import write_bundle as _bundle
 from tests.bundle_fixtures import write_manifest as _write_manifest
@@ -23,56 +24,6 @@ def _record_relative(path, relative):
     }
 
 
-def _add_live_profile(tmp_path, manifest):
-    live = tmp_path / "live"
-    live.mkdir()
-    graphs = {}
-    for size in (320, 640):
-        path = live / f"detector_{size}.tflite"
-        path.write_bytes(f"detector-{size}".encode())
-        graphs[str(size)] = hashlib.sha256(path.read_bytes()).hexdigest()
-    classes = {
-        "model_family": "live_detector",
-        "model_version": "9.0.0",
-        "training": {"img_size": 640, "input_sizes": [320, 640]},
-        "graph_sha256": graphs,
-    }
-    classes_path = live / "classes.json"
-    classes_path.write_text(json.dumps(classes))
-    manifest_path = live / "live_manifest.json"
-    models = {}
-    for size in (320, 640):
-        size_classes = {**classes, "training": {**classes["training"], "img_size": size}}
-        classes_sha = hashlib.sha256(json.dumps(
-            size_classes, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
-        ).encode()).hexdigest()
-        bundle_sha = hashlib.sha256(
-            b"plantvision-live-detector-v1\0"
-            + bytes.fromhex(graphs[str(size)]) + bytes.fromhex(classes_sha)
-        ).hexdigest()
-        models[str(size)] = {
-            "filename": f"detector_{size}.tflite",
-            "sha256": graphs[str(size)],
-            "size_bytes": (live / f"detector_{size}.tflite").stat().st_size,
-            "classes": size_classes,
-            "classes_sha256": classes_sha,
-            "bundle_sha256": bundle_sha,
-        }
-    manifest_path.write_text(json.dumps({
-        "available": True,
-        "version": classes["model_version"],
-        "models": models,
-    }))
-    manifest["artifacts"].update({
-        "live_detector_320": _record_relative(live / "detector_320.tflite", "live/detector_320.tflite"),
-        "live_detector_640": _record_relative(live / "detector_640.tflite", "live/detector_640.tflite"),
-        "live_classes": _record_relative(classes_path, "live/classes.json"),
-        "live_manifest": _record_relative(manifest_path, "live/live_manifest.json"),
-    })
-    _write_manifest(tmp_path, manifest)
-    return manifest
-
-
 def test_verify_bundle_returns_only_manifest_selected_graphs(tmp_path):
     _bundle(tmp_path)
     verified = verify_bundle(tmp_path)
@@ -82,10 +33,45 @@ def test_verify_bundle_returns_only_manifest_selected_graphs(tmp_path):
     assert len(verified.serving_contract_sha256) == 64
 
 
-def test_verify_bundle_accepts_complete_optional_live_profile(tmp_path):
-    manifest = _add_live_profile(tmp_path, _bundle(tmp_path))
+def test_verify_bundle_accepts_complete_optional_live_profile(tmp_path, capsys):
+    manifest = add_live_profile(tmp_path, _bundle(tmp_path))
     verified = verify_bundle(tmp_path)
     assert verified.manifest["bundle_id"] == manifest["bundle_id"]
+    assert verify_bundle_cli.main([str(tmp_path)]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "valid"
+
+
+@pytest.mark.parametrize("override", [
+    {"inference": {}}, {"class_names": []}, {"training": {"img_size": 480}},
+    {"detector": {"max_detections": 257}}, {"detector": {"score_threshold": -0.1}},
+    {"detector": {"nms_iou_threshold": 1.1}}, {"_classes_sha256": "reserved"},
+])
+def test_preflight_rejects_consistently_hashed_but_unusable_profile(tmp_path, override):
+    add_live_profile(tmp_path, _bundle(tmp_path), **override)
+    with pytest.raises(BundleLoadError, match="live/classes.json"):
+        verify_bundle(tmp_path)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("bundle_schema_version", True), ("default_input_size", 640), ("classes", {}),
+    ("classes_sha256", "0" * 64), ("bundle_sha256", "0" * 64),
+    ("models.640.bundle_sha256", "0" * 64), ("models.640.classes_sha256", "0" * 64),
+    ("models.640.size_bytes", 12.0), ("models.640.classes.training.img_size", 320),
+])
+def test_preflight_rejects_drift_in_bound_live_manifest(tmp_path, field, value):
+    manifest = add_live_profile(tmp_path, _bundle(tmp_path))
+    path = tmp_path / "live" / "live_manifest.json"
+    payload = json.loads(path.read_text())
+    target = payload
+    *parents, key = field.split(".")
+    for parent in parents:
+        target = target[parent]
+    target[key] = value
+    path.write_text(json.dumps(payload))
+    manifest["artifacts"]["live_manifest"] = _record_relative(path, "live/live_manifest.json")
+    _write_manifest(tmp_path, manifest)
+    with pytest.raises(BundleLoadError, match="live/live_manifest.json"):
+        verify_bundle(tmp_path)
 
 
 def test_verify_bundle_requires_live_profile_all_or_none(tmp_path):
@@ -102,7 +88,7 @@ def test_verify_bundle_requires_live_profile_all_or_none(tmp_path):
 
 
 def test_verify_bundle_rejects_live_digest_drift(tmp_path):
-    manifest = _add_live_profile(tmp_path, _bundle(tmp_path))
+    manifest = add_live_profile(tmp_path, _bundle(tmp_path))
     classes_path = tmp_path / "live" / "classes.json"
     classes = json.loads(classes_path.read_text())
     classes["graph_sha256"]["320"] = "0" * 64

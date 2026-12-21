@@ -96,6 +96,46 @@ def test_bad_batch_rejected_before_authorization_or_inference(client, ready, mon
     assert main._inference_inflight == 0
 
 
+def test_unfinished_multipart_never_charges_for_completed_prefix(client, ready):
+    part = (
+        b'--batch\r\nContent-Disposition: form-data; name="frames"; filename="leaf.jpg"\r\n'
+        b"Content-Type: image/jpeg\r\n\r\n"
+    )
+    response = client.post(
+        PATH, content=part + _jpeg() + b"\r\n" + part + _jpeg()[:100],
+        headers={**_auth("admin"), "Content-Type": "multipart/form-data; boundary=batch"},
+    )
+    assert response.status_code == 400
+    assert not ready.calls
+    assert "results" not in response.json()
+    assert main._inference_inflight == 0
+
+
+def test_inclusive_frame_limits_and_replay_of_same_batch(client, ready, monkeypatch):
+    seen = []
+    analyze = main.pipeline.analyze
+    consume = ready.consume
+
+    def once(**kwargs):
+        replayed = bool(ready.calls)
+        return replace(consume(**kwargs), replayed=replayed)
+
+    def track(image):
+        seen.append(image.width)
+        return analyze(image)
+
+    monkeypatch.setattr(ready, "consume", once)
+    monkeypatch.setattr(main.pipeline, "analyze", track)
+    headers = {**_auth("admin"), "X-Idempotency-Key": str(uuid4())}
+    files = [_frame(_jpeg(main.MIN_IMAGE_DIMENSION)), _frame(_jpeg(1024).ljust(1024 * 1024, b"\0"))]
+    assert client.post(PATH, files=files, headers=headers).status_code == 200
+    replay = client.post(PATH, files=files, headers=headers)
+    assert replay.status_code == 409
+    assert replay.json()["detail"] == "operation_already_consumed"
+    assert ready.calls[0] == ready.calls[1]
+    assert seen == [main.MIN_IMAGE_DIMENSION, 1024]
+
+
 @pytest.mark.parametrize("status", [409, 429])
 def test_denial_and_replay_never_run_inference(client, ready, monkeypatch, status):
     original = ready.consume

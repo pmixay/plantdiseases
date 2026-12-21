@@ -109,6 +109,7 @@ object LiveModelManager {
             require(bundle.modelFile.isFile && bundle.modelFile.length() in 1..MAX_MODEL_BYTES)
             require(bundle.classesFile.isFile)
             val sidecar = AppJson.parseToJsonElement(bundle.classesFile.readText()).jsonObject
+            require(bindingsMatch(sidecar, bundle))
             require(validSidecar(sidecar, inputSize, bundle.version, bundle.modelSha256))
             val semantic = JsonObject(sidecar.filterKeys { it !in RESERVED_BINDINGS })
             require(classesSha256(semantic).equals(bundle.classesSha256, ignoreCase = true))
@@ -135,7 +136,8 @@ object LiveModelManager {
         val classesSha = expectedClassesSha.lowercase()
         val bundleSha = expectedBundleSha.lowercase()
         val semantic = JsonObject(classes.filterKeys { it !in RESERVED_BINDINGS })
-        if (!listOf(modelSha, classesSha, bundleSha).all(::validDigest) ||
+        if (hasReservedBindings(classes) ||
+            !listOf(modelSha, classesSha, bundleSha).all(::validDigest) ||
             !validSidecar(semantic, inputSize, version, modelSha) ||
             classesSha256(semantic) != classesSha ||
             bundleSha256(modelSha, classesSha) != bundleSha
@@ -248,6 +250,16 @@ object LiveModelManager {
                 }
         }
     }.getOrDefault(false)
+
+    internal fun bindingsMatch(sidecar: JsonObject, bundle: InstalledBundle): Boolean = runCatching {
+        sidecar["_model_sha256"]?.jsonPrimitive?.content?.lowercase() == bundle.modelSha256 &&
+            sidecar["_classes_sha256"]?.jsonPrimitive?.content?.lowercase() == bundle.classesSha256 &&
+            sidecar["_bundle_sha256"]?.jsonPrimitive?.content?.lowercase() == bundle.bundleSha256 &&
+            sidecar["_model_version"]?.jsonPrimitive?.content == bundle.version
+    }.getOrDefault(false)
+
+    internal fun hasReservedBindings(classes: JsonObject): Boolean =
+        RESERVED_BINDINGS.any(classes::containsKey)
 
     private fun sha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")

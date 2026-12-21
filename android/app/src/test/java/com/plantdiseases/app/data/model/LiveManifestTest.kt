@@ -1,6 +1,8 @@
 package com.plantdiseases.app.data.model
 
 import com.plantdiseases.app.util.AppJson
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -50,5 +52,234 @@ class LiveManifestTest {
         )) {
             assertNull(manifest.copy(models = manifest.models + ("320" to invalid)).modelFor(320))
         }
+    }
+
+    @Test
+    fun realLive3ManifestAndClassesSidecarParseAndExposeBothGraphs() {
+        val realManifest = AppJson.decodeFromString<LiveManifest>(REAL_MANIFEST)
+        val realClasses = AppJson.parseToJsonElement(REAL_CLASSES).jsonObject
+
+        assertEquals(true, realManifest.available)
+        assertEquals("2.7.6", realManifest.version)
+        assertEquals(1, realManifest.bundleSchemaVersion)
+        assertEquals(setOf("320", "640"), realManifest.models.keys)
+        assertEquals(realClasses, realManifest.models.getValue("640").classes)
+        assertEquals(
+            320,
+            realManifest.modelFor(320)?.classes?.getValue("training")
+                ?.jsonObject?.getValue("img_size")?.jsonPrimitive?.int,
+        )
+        assertEquals(
+            640,
+            realManifest.modelFor(640)?.classes?.getValue("training")
+                ?.jsonObject?.getValue("img_size")?.jsonPrimitive?.int,
+        )
+    }
+
+    private companion object {
+        const val REAL_MANIFEST = """
+{
+  "available": true,
+  "bundle_schema_version": 1,
+  "bundle_sha256": "8c997c86eb241bed6806ce96cb29a0ff1ded248caa639c9791cb03c139a3732e",
+  "classes": {
+    "class_names": [
+      "plant_leaf"
+    ],
+    "detector": {
+      "max_detections": 32,
+      "nms_iou_threshold": 0.5,
+      "score_threshold": 0.35
+    },
+    "detector_classes": [
+      "plant_leaf"
+    ],
+    "graph_sha256": {
+      "320": "e13835b6592edf3cccb00db56b86993c8f914d71682e6b0548c6169e1508703e",
+      "640": "8484a0fc585285a1294190dff9f996102c87a11b7d9896fc842fe835f6aec17d"
+    },
+    "inference": {
+      "layout": "NHWC",
+      "letterbox": {
+        "padding": 114,
+        "resize": "aspect_preserving_center"
+      },
+      "normalize_mean": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "normalize_std": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "output_semantics": "boxes_cxcywh_score_pixels"
+    },
+    "model_family": "live_detector",
+    "model_version": "2.7.6",
+    "training": {
+      "img_size": 320,
+      "input_sizes": [
+        320,
+        640
+      ]
+    }
+  },
+  "classes_sha256": "ce1531e7549f0d4762fdf8adfe496e8f38d876a806e881fe6bb5d30471a72357",
+  "default_input_size": 320,
+  "models": {
+    "320": {
+      "bundle_sha256": "8c997c86eb241bed6806ce96cb29a0ff1ded248caa639c9791cb03c139a3732e",
+      "classes": {
+        "class_names": [
+          "plant_leaf"
+        ],
+        "detector": {
+          "max_detections": 32,
+          "nms_iou_threshold": 0.5,
+          "score_threshold": 0.35
+        },
+        "detector_classes": [
+          "plant_leaf"
+        ],
+        "graph_sha256": {
+          "320": "e13835b6592edf3cccb00db56b86993c8f914d71682e6b0548c6169e1508703e",
+          "640": "8484a0fc585285a1294190dff9f996102c87a11b7d9896fc842fe835f6aec17d"
+        },
+        "inference": {
+          "layout": "NHWC",
+          "letterbox": {
+            "padding": 114,
+            "resize": "aspect_preserving_center"
+          },
+          "normalize_mean": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "normalize_std": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "output_semantics": "boxes_cxcywh_score_pixels"
+        },
+        "model_family": "live_detector",
+        "model_version": "2.7.6",
+        "training": {
+          "img_size": 320,
+          "input_sizes": [
+            320,
+            640
+          ]
+        }
+      },
+      "classes_sha256": "ce1531e7549f0d4762fdf8adfe496e8f38d876a806e881fe6bb5d30471a72357",
+      "filename": "detector_320.tflite",
+      "sha256": "e13835b6592edf3cccb00db56b86993c8f914d71682e6b0548c6169e1508703e",
+      "size_bytes": 12610168
+    },
+    "640": {
+      "bundle_sha256": "0d943963020d8251208009896c05efdc00d1e3f37abd4b43bbfac785c120c64a",
+      "classes": {
+        "class_names": [
+          "plant_leaf"
+        ],
+        "detector": {
+          "max_detections": 32,
+          "nms_iou_threshold": 0.5,
+          "score_threshold": 0.35
+        },
+        "detector_classes": [
+          "plant_leaf"
+        ],
+        "graph_sha256": {
+          "320": "e13835b6592edf3cccb00db56b86993c8f914d71682e6b0548c6169e1508703e",
+          "640": "8484a0fc585285a1294190dff9f996102c87a11b7d9896fc842fe835f6aec17d"
+        },
+        "inference": {
+          "layout": "NHWC",
+          "letterbox": {
+            "padding": 114,
+            "resize": "aspect_preserving_center"
+          },
+          "normalize_mean": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "normalize_std": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "output_semantics": "boxes_cxcywh_score_pixels"
+        },
+        "model_family": "live_detector",
+        "model_version": "2.7.6",
+        "training": {
+          "img_size": 640,
+          "input_sizes": [
+            320,
+            640
+          ]
+        }
+      },
+      "classes_sha256": "f537c10a61bb25a46542dc2ada807817c4e79cd57934defc94d894f6d9f739ac",
+      "filename": "detector_640.tflite",
+      "sha256": "8484a0fc585285a1294190dff9f996102c87a11b7d9896fc842fe835f6aec17d",
+      "size_bytes": 12685768
+    }
+  },
+  "version": "2.7.6"
+}
+"""
+        const val REAL_CLASSES = """
+{
+  "class_names": [
+    "plant_leaf"
+  ],
+  "detector": {
+    "max_detections": 32,
+    "nms_iou_threshold": 0.5,
+    "score_threshold": 0.35
+  },
+  "detector_classes": [
+    "plant_leaf"
+  ],
+  "graph_sha256": {
+    "320": "e13835b6592edf3cccb00db56b86993c8f914d71682e6b0548c6169e1508703e",
+    "640": "8484a0fc585285a1294190dff9f996102c87a11b7d9896fc842fe835f6aec17d"
+  },
+  "inference": {
+    "layout": "NHWC",
+    "letterbox": {
+      "padding": 114,
+      "resize": "aspect_preserving_center"
+    },
+    "normalize_mean": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "normalize_std": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "output_semantics": "boxes_cxcywh_score_pixels"
+  },
+  "model_family": "live_detector",
+  "model_version": "2.7.6",
+  "training": {
+    "img_size": 640,
+    "input_sizes": [
+      320,
+      640
+    ]
+  }
+}
+"""
     }
 }

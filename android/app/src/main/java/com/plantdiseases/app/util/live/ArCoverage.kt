@@ -1,5 +1,6 @@
 package com.plantdiseases.app.util.live
 
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.floor
 import kotlin.math.hypot
@@ -82,10 +83,15 @@ class ArCoverageGrid(
         val dz = point.z - anchor.point.z
         val radius = hypot(dx.toDouble(), dz.toDouble()).toFloat()
         if (!radius.isFinite() || radius !in minRadiusMeters..maxRadiusMeters) return null
+        // The two height bands describe the plant's local vertical span. Do
+        // not clamp a camera far above or below that span into an edge band,
+        // because that would count coverage from an invalid pose.
+        val relativeHeight = point.y - anchor.point.y
+        if (!relativeHeight.isFinite() || abs(relativeHeight) > verticalRangeMeters) return null
         val azimuth = normalizeDegrees(Math.toDegrees(atan2(dx.toDouble(), -dz.toDouble())))
         val azimuthIndex = floor(azimuth / DEGREES_PER_TURN * azimuthSectors).toInt()
             .coerceIn(0, azimuthSectors - 1)
-        val height = ((point.y - anchor.point.y) / verticalRangeMeters + 1f) / 2f
+        val height = (relativeHeight / verticalRangeMeters + 1f) / 2f
         val heightBand = floor(height.coerceIn(0f, 0.999999f) * heightBands).toInt()
         return ArCoverageSector(
             azimuthIndex,

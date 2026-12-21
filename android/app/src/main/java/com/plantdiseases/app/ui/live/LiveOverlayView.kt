@@ -53,14 +53,17 @@ class LiveOverlayView(context: Context, attrs: AttributeSet? = null) : View(cont
     }
     private val viewport = RectF()
     private val outline = RectF()
+    private val retiredImages = mutableListOf<Bitmap>()
 
     internal fun show(next: List<VisibleLeaf>, frame: Bitmap? = null, progress: ArProgress? = null) {
         // A hardware canvas can still be drawing the previous bitmap after an invalidate.
+        image?.takeIf { it !== frame }?.let(retiredImages::add)
         image = frame
         coverage = progress
         cells = emptyList()
         leaves = next.filter { it.box.valid }
         postInvalidateOnAnimation()
+        if (frame == null) post { if (image == null) recycleRetiredImages() }
     }
 
     internal fun highlight(next: List<SensitivityCell>) {
@@ -69,12 +72,19 @@ class LiveOverlayView(context: Context, attrs: AttributeSet? = null) : View(cont
     }
 
     override fun onDetachedFromWindow() {
+        image?.let { bitmap ->
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
         image = null
+        recycleRetiredImages()
         super.onDetachedFromWindow()
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        // Recycle only at the start of a later draw. This gives the hardware
+        // renderer time to finish the draw that used the previous bitmap.
+        recycleRetiredImages()
         viewport.set(0f, 0f, width.toFloat(), height.toFloat())
         val bitmap = image
         if (bitmap != null) {
@@ -86,6 +96,13 @@ class LiveOverlayView(context: Context, attrs: AttributeSet? = null) : View(cont
         if (coverage?.needsAnchor == true || (leaves.isEmpty() && bitmap == null)) drawReticle(canvas)
         leaves.forEach { drawLeaf(canvas, it) }
         coverage?.takeIf { !it.needsAnchor }?.let { drawCoverage(canvas, it) }
+    }
+
+    private fun recycleRetiredImages() {
+        retiredImages.forEach { bitmap ->
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
+        retiredImages.clear()
     }
 
     private fun drawSensitivity(canvas: Canvas) {

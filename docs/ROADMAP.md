@@ -107,10 +107,10 @@ before proposing a lever.
       compare them with a few real plants before trusting a red "Poor condition".
       Android and iOS share 13 synthetic histories in `android/app/src/test/resources/health.csv`
       to check boundary behavior. Real-world calibration is still open.
-- [ ] ★ **Live scan, Android admin test ([design](LIVE_SCAN.md)).** Run the
-      [detector export](LIVE_DETECTOR_EXPORT.md) on the GPU worker, verify both
-      TFLite graphs and check the complete bundle. A missing bundle leaves only
-      framing and lighting guidance. Exercise the 2D and AR camera paths,
+- [ ] ★ **Live scan, Android admin test ([design](LIVE_SCAN.md)).** Verify the
+      complete bundle from the [detector export](LIVE_DETECTOR_EXPORT.md)
+      and both admin downloads. A valid bundle without the live group leaves
+      only framing and lighting guidance. Exercise 2D (320 px) and ARCore (640 px),
       per-leaf Aqua votes, explicit Gamma and species review, local highlights
       and image-free reports on real phones. Measure FPS, memory, thermal load,
       tracking loss and model parity. ★ Set exit criteria in §4.7 before testing.

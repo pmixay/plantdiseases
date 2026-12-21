@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import io
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
+from contextlib import aclosing
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from PIL import Image
 from python_multipart.exceptions import MultipartParseError
+from python_multipart.multipart import parse_options_header
 from starlette.datastructures import UploadFile
+from starlette.formparsers import MultiPartException, MultiPartParser
 
 try:
     from . import analysis_payload
@@ -75,22 +78,50 @@ def _decode(m, data: bytes) -> Image.Image:
     return m._open_image(data)
 
 
+class _FrameParser(MultiPartParser):
+    """Reject an incomplete final part before Starlette returns a partial form."""
+
+    def __init__(self, request: Request):
+        self.complete = False
+        super().__init__(request.headers, self._stream(request), max_files=MAX_FRAMES, max_fields=0)
+
+    def on_end(self) -> None:
+        self.complete = True
+
+    async def _stream(self, request: Request) -> AsyncGenerator[bytes, None]:
+        async with aclosing(request.stream()) as stream:
+            async for chunk in stream:
+                yield chunk
+        # python-multipart.finalize() accepts EOF without a closing boundary.
+        # Raise inside parse() so Starlette closes even unfinished uploads.
+        if not self.complete:
+            raise MultiPartException("Missing final multipart boundary")
+
+
 async def _frames(m, request: Request) -> list[Image.Image]:
     frames = []
+    media_type, _ = parse_options_header(request.headers.get("content-type"))
+    if media_type != b"multipart/form-data":
+        raise HTTPException(400, "invalid_live_form")
+    parser = _FrameParser(request)
     try:
-        async with request.form(max_files=MAX_FRAMES, max_fields=0) as form:
-            parts = form.multi_items()
-            if not 1 <= len(parts) <= MAX_FRAMES:
-                raise HTTPException(400, "invalid_live_frame_count")
-            for key, part in parts:
-                if key != "frames" or not isinstance(part, UploadFile) or part.content_type != "image/jpeg":
-                    raise HTTPException(400, "expected_live_jpeg")
-                data = await part.read(MAX_FRAME_BYTES + 1)
-                if len(data) > MAX_FRAME_BYTES:
-                    raise HTTPException(400, "live_frame_too_large")
-                frames.append(await asyncio.to_thread(_decode, m, data))
-    except MultipartParseError as exc:
+        async with aclosing(parser.stream):
+            form = await parser.parse()
+    except (MultiPartException, MultipartParseError) as exc:
         raise HTTPException(400, "invalid_live_form") from exc
+    try:
+        parts = form.multi_items()
+        if not 1 <= len(parts) <= MAX_FRAMES:
+            raise HTTPException(400, "invalid_live_frame_count")
+        for key, part in parts:
+            if key != "frames" or not isinstance(part, UploadFile) or part.content_type != "image/jpeg":
+                raise HTTPException(400, "expected_live_jpeg")
+            data = await part.read(MAX_FRAME_BYTES + 1)
+            if len(data) > MAX_FRAME_BYTES:
+                raise HTTPException(400, "live_frame_too_large")
+            frames.append(await asyncio.to_thread(_decode, m, data))
+    finally:
+        await form.close()
     return frames
 
 
@@ -124,7 +155,17 @@ def register(router: APIRouter, m, manifest: Callable[[Path], dict]) -> None:
     @router.post(
         "/live/confirm",
         dependencies=[Depends(m.community_bearer), Depends(m.deps.admin_required(m))],
-        openapi_extra={"requestBody": _REQUEST_BODY},
+        openapi_extra={
+            "requestBody": _REQUEST_BODY,
+            "parameters": [{
+                "name": "X-Idempotency-Key",
+                "in": "header",
+                "required": False,
+                "schema": {"type": "string", "format": "uuid"},
+                "description": "Use one UUID per batch and reuse it across a 401 token refresh.",
+            }],
+            "responses": {"409": {"description": "Operation already consumed."}},
+        },
     )
     async def live_confirm(request: Request):
         """Confirm 1–8 ordered JPEG frames for a single Gamma analysis unit."""

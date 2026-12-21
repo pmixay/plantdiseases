@@ -472,10 +472,16 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "Detector graph or JSON with available=false.",
             "content": {
               "application/json": {
                 "schema": {}
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
               }
             }
           },
@@ -531,11 +537,26 @@
                 "schema": {}
               }
             }
+          },
+          "409": {
+            "description": "Operation already consumed."
           }
         },
         "security": [
           {
             "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Use one UUID per batch and reuse it across a 401 token refresh."
           }
         ]
       }

@@ -215,7 +215,7 @@
     <string name="live_scan_explaining">Проверяем, какие области повлияли на оценку Aqua на телефоне…</string>
     <string name="live_scan_hide_map">Скрыть подсветку</string>
     <string name="live_scan_no_map">Aqua не смогла уверенно выделить область.</string>
-    <string name="live_scan_map_note">Золотым отмечены места, где перекрытие листа повлияло на оценку Aqua. Подсветка примерная и не определяет очаги болезни.</string>
+    <string name="live_scan_map_note">Золотым отмечены места, где перекрытие листа повлияло на оценку Aqua. Подсветка примерная и не определяет расположение, размер или тяжесть повреждения.</string>
     <string name="live_scan_debug_models">%1$d пикс., %2$s, %3$d МБ\nПоиск %4$.1f мс, Aqua %5$.1f мс</string>
     <string name="live_scan_summary">Треков: %1$d. Среди отправленных снимков подтверждено: %2$d, без подтверждения: %3$d</string>
     <string name="live_scan_ar_install">Для AR-режима нужны сервисы Google Play для AR</string>

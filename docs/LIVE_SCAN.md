@@ -9,30 +9,38 @@ and [the audit procedure](LIVE_SCAN_AUDIT.md).
 
 ### Trying a pass
 
-1. Open the scan tab as a community admin. Choose **Live scan (test)**.
+Use an Android 12+ build containing the live screen. This tree reports
+2.0 (versionCode 20), so record the build revision too. Sign in online as
+a community admin (§4.1) and allow camera access.
+
+1. Open the ordinary scan tab. Tap the top-right **Live scan (test)** icon.
    The app checks the role again and requests a fresh detector manifest.
    Without a verified 320 px graph the 2D camera offers framing and lighting
-   feedback only. With the detector, it tracks leaves. It also checks for the
-   current Aqua bundle. If Aqua is missing, health voting stays off.
-2. Keep the plant in view and change the angle slowly. The app samples two
-   leaves per frame. Focus, exposure and leaf size affect each vote. Repeated
-   views can improve the selected photo without adding evidence.
+   feedback only. With the detector, it checks for an Aqua update before
+   tracking leaves. A failed update can leave the last verified Aqua active.
+   Without usable Aqua votes there are no photos for Gamma or PlantNet.
+2. Keep one leaf in focus in good light. Change both angle and distance
+   slowly in 2D. The app inspects up to two unfinished tracks per analysed
+   frame. A repeated view can improve the selected photo without adding a vote.
 3. On a compatible phone, **Restart in AR** discards the current pass and
    requests the 640 px graph. Aim the dot at the centre of one plant and tap
-   **Set plant centre**. A failed hit asks for another attempt. The two rings
+   **Set plant centre**. If the dot remains, move slowly and retry. The two rings
    represent 12 angles at two heights. White marks the camera sector, mint a
    visited sector and amber the next suggested sector. The count advances
    only with a tracked anchor, a valid camera position and visible leaves.
    AR startup failure returns to the 2D camera. Both modes have a 45 s limit.
-4. Finish the pass and review the numbered photos. **Send all to Gamma** is a
-   separate action for the whole displayed selection. Only a matching accepted
-   answer can turn a leaf red. Tap its photo or **Open guide** for the article.
-   **Identify this plant** previews one wide frame and asks separately before
-   sending it to PlantNet. Treat its best species match as a suggestion.
+4. Tap **Finish test** and use **Next** to review any selected photos.
+   **Send all to Gamma** sends the entire selection, including photos you
+   have not opened. Only a matching accepted answer can turn a leaf red.
+   Tap its photo or **Open guide** for the article.
+   **Identify this plant** previews one frame and asks separately before
+   sending it to the PlantNet proxy. Check the framing first. Treat the best
+   species match as a suggestion.
 5. On a confirmed diseased leaf, **Show approximate highlights** runs Aqua
    locally. Gold indicates where masking an area changed the class score.
    The highlights cannot establish the location, size or severity of damage.
-   The share button exports an image-free report.
+   Share the image-free report after any Gamma request finishes, before
+   starting again or closing the screen.
 
 ### Boundaries
 
@@ -55,24 +63,23 @@ observation, not ninety. Averaging them makes the model look far more sure than 
 is, the same mistake as a random split instead of a split by plant. Section 3.3
 counts only views that are really new.
 
-**A plant has many leaves.** If each leaf has a 3% chance of a false alarm, a 20-leaf
+**A plant has many leaves.** With independent 3% false alarm risks, a 20-leaf
 plant shows at least one false red box 46% of the time (1 - 0.97^20). The rule for
-turning red is therefore set and measured per **plant**, not per leaf, and a box turns
-red only after the server confirms it (section 3.4).
+turning a reviewed box red requires server confirmation for that track
+(section 3.4). Evaluate false reds per **plant** in the [audit](LIVE_SCAN_AUDIT.md).
 
-Every box has one of these states, and the colour changes only with hysteresis, so a
-box never flickers:
+Outlines show the following states. Hysteresis reduces colour changes on an
+existing track. A missed detection can still make its box disappear.
 
 | State | Look | When |
 |---|---|---|
 | Scanning | grey outline | found, not judged yet |
 | Seen | white | judged, nothing worrying |
-| Not sure | amber | uncertain: the guide asks to look closer |
-| Healthy | green | firm healthy verdict from enough independent views |
-| Diseased | red | confirmed by the server, or (later, once measured) by enough independent confident views on the phone |
+| Not sure | amber | uncertain, pending review or unconfirmed |
+| Healthy | green | firm local healthy verdict or a healthy confirmation in review |
+| Diseased | red | confirmed by the server during review |
 
-Before the track-level calibration in section 3.3 exists, the phone alone never shows
-red.
+The phone alone never shows red.
 
 ---
 
@@ -97,10 +104,10 @@ server only checks a few chosen frames.
 
 | Loop | Speed | Where | Job |
 |---|---|---|---|
-| Tracking | every frame | phone | Camera pose and depth (ARCore / ARKit, phase 3); in 2D, plain frame-to-frame box matching |
-| Finding | 5 to 10 per second | phone | Leaf detector, tracker (stable leaf IDs), blur check |
-| Judging | each leaf, in turn | phone | Aqua on the leaf's crop, a per-leaf verdict built from independent views |
-| Confirming | a few frames per scan | server | The served gamma pipeline on the best frame of each leaf that needs it |
+| Tracking | each analysed detector frame | phone | Box matching, with optional ARCore pose and depth |
+| Finding | up to 10 per second | phone | Leaf detector, track IDs, sampled crop quality |
+| Judging | up to two unfinished tracks per analysed frame | phone | Aqua on usable crops, a per-track verdict built from distinct views |
+| Confirming | up to eight frames per scan | server | The served Gamma pipeline on selected full frames after consent |
 
 ### 3.1 Finding: the leaf detector on the phone
 
@@ -116,7 +123,8 @@ server only checks a few chosen frames.
   what a near-miss resize costs: top-1 changed on 3 to 4 of 20 photos.
 - **Camera frames.** CameraX `ImageAnalysis` with `OUTPUT_IMAGE_FORMAT_RGBA_8888` and
   `STRATEGY_KEEP_ONLY_LATEST`, rotated by `imageInfo.rotationDegrees`, bound next to
-  `Preview`. The analysis resolution is chosen so the detector's input is a downscale.
+  `Preview`. CameraX requests 1280 x 960, preferring a lower resolution on
+  fallback. The app crops to the shared viewport before rotation.
 - **Later.** Retrain the detector on video frames (motion blur, half-visible leaves) as
   its own run, one knob, once the closed test has shown where it fails.
 
@@ -124,7 +132,9 @@ server only checks a few chosen frames.
 
 - **2D (phases 1 and 2).** IoU matching with a constant-velocity box model, in the
   spirit of ByteTrack: high-score boxes first, low-score boxes only to keep existing
-  tracks alive, a track dies after about 1 s unseen. A track is one leaf.
+  tracks alive, a track dies after 1 s unseen. The detector passes scores
+  of at least 0.35 in this profile. A new track requires 0.50. Track IDs
+  are estimates and restart each pass.
 - **AR (phase 3).** When a tracked camera supplies a depth map, the app
   transforms the upright box centre into CPU image coordinates and samples
   nine nearby depths. It requires seven valid samples from 0.2 to 3 m
@@ -140,47 +150,49 @@ server only checks a few chosen frames.
 
 - Aqua runs on at most two track crops per frame, round robin, with the same
   preprocessing as today (`AquaClassifier`, now Pillow-exact).
-- **Evidence ledger.** Each track keeps its best crop and a list of *independent*
-  views. A new view counts only if the viewpoint really changed: in AR, the camera
-  turned by about 15 degrees or more around the leaf or plant anchor, or its distance changed by about
-  25%; in 2D, a 64-bit appearance hash changes by at least 10 bits and the short side changes by at least 15%.
-  Frames in between update the best crop and nothing else.
+- **Evidence ledger.** Each track records the best frame timestamp and up
+  to four votes. Each vote after the first must differ from every previous
+  view. AR poses with the same reference type (leaf or plant) need at least
+  15 degrees of azimuth change or 25% change in distance. In 2D or when the
+  reference type changes, the 64-bit appearance hash must change by at least
+  10 bits and the crop short side by at least 15%. Intermediate views can
+  still improve the best photo while the track is unfinished.
 - **Quality weights.** Blur statistic (the same as `util/BlurGate.kt`), crop size
   (at least 160 px on the short side), exposure. A view below the floors is ignored.
-- **Fusion and calibration.** The verdict is the mean of the independent views'
-  probabilities, with a track-level temperature fitted on the closed test's labelled
-  scans. Until that fit exists, phone verdicts can show grey, white, amber or green,
-  never red.
+- **Fusion and calibration.** The phone uses a quality-weighted mean of
+  accepted probability vectors. Local green needs at least two consistent
+  views and stops further sampling of that track. Fitting a track-level
+  temperature still requires labelled scans.
 
 ### 3.4 Confirming: the server checks the best frames
 
-- **What is sent.** For each leaf that needs it, the frame where that leaf is
-  sharpest and largest, downscaled to a 1024 px long side like the photo upload
-  (`util/UploadImageSanitizer.kt`). The guide has brought the camera close, so this
-  frame is mostly that leaf.
-- **What runs.** The served pipeline (`pipeline.analyze`), unchanged: the statistic
-  notebook §6 measured. Running the classifier on cut-out crops instead would be a new,
-  unmeasured statistic: on `val_realworld` (#32) crops alone scored 0.758 disease
-  macro-F1 against 0.876 for the served vote.
+- **What is sent.** The best retained upright full frame for each selected
+  track. A single detection takes priority over higher crop quality in a
+  crowded frame. `LiveFrameAnalyzer` re-encodes the image as a JPEG with a
+  long side of at most 1024 px. Review the background before sending.
+- **What runs.** The server calls `pipeline.analyze` on each frame using
+  the vote measured in notebook §6. On `val_realworld` (#32) crops alone
+  scored 0.758 disease macro-F1 against 0.876 for the served vote.
 - **Which leaves.** Rank uncertain tracks first and use spare slots for up to
   two healthy audits. Prefer good frames with a single detection. A frame
   shared by two tracks has one upload slot and one target. At most eight
   full frames are sent per scan, in review order.
-- **Species.** One whole-plant frame per plant through the existing identification
+- **Species.** Up to one overview per pass through the existing identification
   path (`POST /api/identify`, PlantNet, the `plant_identification` quota). The species
   appears on the review screen through `SpeciesInfoCardView`. A separate prompt
-  shows the exact photo and the allowance it uses.
-- **Cost.** One frame costs about one photo analysis (about 0.6 s on the 4-core host
-  above), so a scan costs at most 8. During the closed test each confirm call uses one
-  `gamma_analysis` unit, the cost of one scan; pricing for a public release is decided
-  later.
+  shows the exact photo and the allowance it can use. The app prefers a
+  frame with several complete leaves. The same image can also be selected
+  for Gamma. A PlantNet cache hit spends no identification unit.
+- **Cost.** Allow roughly 0.6 s per frame on the four-core reference host,
+  for up to eight analyses. The closed test charges one `gamma_analysis`
+  unit per authorized batch. Public pricing is open.
 
 ### 3.5 Guidance
 
 - **2D hints (phase 1).** From quality only: "closer" (crop under 160 px), "hold
   still" (blur), "more light" (exposure), "found N leaves, keep going".
-- **Question-driven hints (phase 2).** When a leaf's top two classes are a known
-  confusion, the guide asks for the view that separates them:
+- **Question-driven hints (phase 2).** For unfinished amber tracks, quality
+  permitting, the first matching rule on the top two classes wins.
   - `pests` in the top two: "show the underside of this leaf";
   - `leaf_scorch_underwatering` against `nutrient_deficiency`: "show the lower, older
     leaves" (deficiency tends to start on old leaves);
@@ -188,9 +200,10 @@ server only checks a few chosen frames.
 - **Coverage (phase 3).** With AR, the space around the plant's anchor is split into
   sectors (12 around, 2 heights). The direction favours the nearest sector
   that has yet to contain an observation. No unseen leaves are inferred.
-- **Stop rule.** Every leaf has a firm verdict or an honest "not sure" after 4
-  independent views, and (in AR) at least 70% of sectors are covered; or 45 s have
-  passed. People will not walk around a plant much longer than that.
+- **Stop rule.** Early finish requires a visible track and all active tracks
+  green or at four views. AR also requires at least 70% coverage (17 of 24
+  sectors). Expired tracks remain in the report. Either mode ends after
+  45 s or when the tester finishes it.
 
 ### 3.6 Result and help
 
@@ -207,8 +220,8 @@ server only checks a few chosen frames.
 - Where the damage sits says a lot: "3 of 14 leaves, all low, brown edges" points to a
   different cause than "clustered on new growth". This is the "from leaf classifier to
   plant doctor" step in `ROADMAP.md` (Later, 2.8).
-- The classifier's embeddings can recognise the same leaf next week, so a rescan can
-  say "2 new spots since last scan".
+- Recognising the same leaf next week and measuring new spots would require
+  validated cross-session matching and spot localisation.
 
 ---
 
@@ -216,8 +229,10 @@ server only checks a few chosen frames.
 
 ### 4.1 Who gets it
 
-Accounts that hold the community **`admin`** role (role grants live in the account
-service and are managed from the staff panel). Moderators and experts do not get it.
+Only accounts with the community **`admin`** role qualify. The operator
+grants it through the account service on the host (see
+[deployment §8.3](../deploy/README.md#83-staff-roles)). The staff panel can grant moderator
+and expert roles. Neither grants live access.
 
 ### 4.2 The hidden button on the scan screen
 
@@ -232,9 +247,10 @@ service and are managed from the staff panel). Moderators and experts do not get
   a guest, a failed or offline request, `available: false`, any other role. No
   placeholder, no toast, no hint that something is hidden.
 - **When it is checked.** While the camera tab is resumed, it observes the
-  session and connectivity. A positive shortcut check is cached in memory
-  for up to five minutes for that session. Signing out or going offline
-  clears the cache.
+  session and connectivity. On resume or a change of online session, the
+  shortcut can reuse a positive answer for that session for up to five
+  minutes. Observed sign-out or offline state clears it. Cache expiry alone
+  does not hide an already visible button.
 - **The screen.** The button opens `ui/live/LiveScanActivity` (`exported="false"`).
   The activity asks `staffMe()` again on start and finishes if the answer is not admin.
 
@@ -243,14 +259,18 @@ service and are managed from the staff panel). Moderators and experts do not get
 - Every live route depends on `deps.admin_required(m)`: 401 without a session,
   403 `admin_required` for any other role, 503 when roles cannot be read (it fails
   closed). The server caches roles for 60 s (`account_roles.ROLE_CACHE_SECONDS`), so a
-  revoked admin loses access within a minute.
+  new requests can still succeed briefly after revocation. An open pass
+  does not poll the role.
 - Someone who unpacks the APK could at most open an empty screen: without the role
   there is no model to download and no confirmation.
 
-Without the complete detector bundle, all three routes answer an admin with
-HTTP 200, `{"available":false}` and `Cache-Control: no-store`. Confirmation also
-requires the real Gamma pipeline. An unavailable server skips multipart parsing,
-inference and account quota consumption.
+A valid bundle can omit the entire live group. In that case all three
+routes answer an admin with HTTP 200, `{"available":false}` and
+`Cache-Control: no-store`. A partial or unbound group can prevent the
+main pipeline from starting. At request time the server rebuilds the
+manifest from `classes.json` and both graph files. Confirmation also
+requires the real Gamma pipeline. When unavailable, the handler skips
+multipart parsing, inference and account quota consumption.
 
 | Route | Phase | Enabled response |
 |---|---|---|
@@ -261,16 +281,19 @@ inference and account quota consumption.
 Send one to eight JPEG files as repeated multipart fields named `frames`.
 Each file must be at most 1 MiB and 1024 px on its longest side. Both
 dimensions must meet the existing photo minimum (48 px by default). The server
-validates the whole batch before reserving one `gamma_analysis` unit.
+checks the per-IP daily analysis limit before parsing and validates the
+whole batch before reserving one `gamma_analysis` unit.
 The app sends a fresh UUID as `X-Idempotency-Key` for each batch and keeps
 that UUID across a single 401 token refresh. A consumed UUID returns 409
 without running inference again. A failed batch has no partial results.
+Failure during inference can still cost the unit.
 Confirmation skips PlantNet, the photo response cache, scan history,
 publication and feedback tokens, and training capture.
 
 Android only confirms a track if the submitted timestamp still identifies
 its best frame. Gamma must accept the diagnosis with a consistent probability
-vector, no warnings and at least 0.75 confidence. If a prediction set is
+vector, no warnings and at least 0.75 confidence. A viral verdict always
+carries a warning, so it remains unresolved. If a prediction set is
 present, it must contain only the winning class. Gamma combines votes from
 detected regions, so Android leaves a multi-region result unconfirmed.
 The sole detected region must also be the primary region and must overlap
@@ -280,30 +303,28 @@ checks. Track-level calibration still requires labelled scans.
 
 ### 4.4 Model files
 
-- The detector TFLite and its sidecar go into the bundle as a new artefact group
-  (`live/detector_320.tflite`, `live/detector_640.tflite`, `live/classes.json`
-  and `live/live_manifest.json`), bound
-  by `bundle_manifest.json` like every artefact, all or none, as `bundle.py` already
-  does for the Aqua group. `tools/verify_bundle.py` grades it.
-- The server serves the files from `LIVE_STATIC_DIR`, in production the bundle's own
-  `live/` folder (a new setting in `deploy/compose.yml`, the same pattern as
-  `AQUA_STATIC_DIR`). Never committed, never in the APK.
-- The app downloads them into `filesDir/live/` with the SHA-256 check that
-  `AquaModelManager` uses. The client checks both sidecars against the two
-  graph digests and keeps one previous generation per size. The app checks
-  for an Aqua update before opening the camera with the verified detector.
+- The optional group contains `live/detector_320.tflite`,
+  `live/detector_640.tflite`, `live/classes.json` and `live/live_manifest.json`.
+  `bundle.py` and `tools/verify_bundle.py` require `bundle_manifest.json` to
+  bind all four together.
+- Production sets `LIVE_STATIC_DIR` to the bundle's own `live/` folder in
+  `deploy/compose.yml`. Keep the models out of git and the APK.
+- The app checks both manifest entries against both graph digests, then
+  verifies the requested graph, sidecar and bundle hashes. It stores them
+  under `filesDir/live/` and keeps one previous generation per size. Even
+  a cached detector needs a fresh authorized manifest. The app checks for
+  an Aqua update before opening the camera with the verified detector.
 
 ### 4.5 What ships in the build
 
 - The code ships in the normal release build: there is no staging variant and no
   separate flavour. The gate is the role.
 - Strings are bilingual like every other string, and follow the typography rules.
-- iPhone: not part of the closed test. When the Android button ships, `ios/README.md`
-  gets a line in its list of differences.
+- [iPhone](../ios/README.md) is outside the closed test.
 
 ### 4.6 Privacy
 
-- Camera frames, poses, coverage directions and Aqua probes stay on the phone.
+- Unsent frames, poses, coverage directions and Aqua probes stay on the phone.
   The app checks authorization and downloads models before recognition.
 - Gamma receives up to eight metadata-free JPEGs after the user chooses
   **Send all to Gamma**. Live confirmation does not write scan history, publish
@@ -311,6 +332,7 @@ checks. Track-level calibration still requires labelled scans.
 - Optionally the user may send one separately previewed photo through the
   existing PlantNet proxy. Its identification quota and caching policy apply.
   Neither the confirmation batch nor the session report contains this request.
+  Choosing one upload never authorizes the other.
 - **Before any public release** the data disclosure is reviewed and, if it changes,
   `android/app/src/main/assets/privacy_policy.html` and the hosted `privacy.html` are
   updated together.
@@ -329,10 +351,10 @@ Fix the target numbers before the test starts, not after.
 | Question | Measured by |
 |---|---|
 | Does it run? | Per device: detector ms at 320 and 640 px, sustained fps over a 45 s scan, thermal status, memory |
-| Does tracking hold? | Tracks per real leaf (ID switches) in the session reports |
+| Does tracking hold? | Manually map on-screen IDs to real leaves and log switches. Reports list tracks without physical leaf identities. |
 | Is the phone honest? | Agreement of phone verdicts with server confirmation; the miss rate on the audit leaves |
-| Are red boxes safe? | False red rate per plant on at least 50 plants that testers label (healthy or the true disease), with an interval |
-| Is it usable? | Median time to finish a pass, share of scans finished |
+| Are red boxes safe? | Use at least 50 independently labelled audit plants. Report the false red rate and Wilson 95% interval for plants with an accepted confirmation, alongside the full plant count. |
+| Is it usable? | Log starts, interruptions and finishes separately. Compute median completion time and share finished. JSON elapsed time spans the first and last analysed frames. |
 
 ---
 
@@ -345,7 +367,7 @@ unsupported combinations explicitly. Keep manual ground truth separate.
 
 | Exercise | Expected result |
 |---|---|
-| Guest, moderator, failed role lookup or withdrawn role | No shortcut or immediate exit. Direct API calls fail closed. |
+| Guest, moderator, failed role lookup or withdrawn role | Check a fresh lookup and retry after cache expiry (§4.2 and §4.3). The activity exits on a failed start check. Direct API calls require admin. |
 | Missing graph, bad checksum, unavailable Aqua | Framing only for a bad detector. Usable boxes without health votes for a missing classifier. |
 | Camera permission denied and later granted | No camera starts before permission. The same screen can retry. |
 | Normal and inverted portrait, asymmetric test image | Boxes coincide with the visible leaf in the preview and in the reviewed JPEG. |
@@ -361,13 +383,15 @@ unsupported combinations explicitly. Keep manual ground truth separate.
 
 ## 5. Phases
 
+These are scope and effort estimates. Device acceptance is still open.
+
 | Phase | What it delivers | Rough size |
 |---|---|---|
 | 0. Gate and skeleton | The hidden button, `LiveScanActivity` with Preview + ImageAnalysis, the debug overlay, the live routes returning `available: false` | about 1 week |
 | 1. Live leaf finder (2D) | Detector TFLite export (one GPU run), tracker, boxes, quality hints, session report | 4 to 6 weeks |
-| 2. Per-leaf verdicts | Evidence ledger, question-driven hints, `/api/live/confirm`, the result screen with leaf boxes, a labelled set of 300 to 500 scans for track-level calibration | 6 to 8 weeks, mostly data |
-| 3. AR | ARCore on Android, boxes anchored in 3D, coverage arrows, rescans | 2 to 3 months |
-| 4. Spot-level boxes | A spot detector and thousands of hand-drawn spot boxes; a soft heatmap first, labelled as approximate | 3 to 4 months, mostly labelling |
+| 2. Per-leaf verdicts | Ledger, question-driven hints, `/api/live/confirm` and boxed review are implemented. Collect 300 to 500 labelled passes and fit track calibration. | 6 to 8 weeks, mostly data |
+| 3. AR | Android ARCore plant anchor, coverage arrows and short-term depth matching. Boxes follow current detections. Persistent 3D boxes and cross-session rescans remain open. | 2 to 3 months |
+| 4. Spot-level boxes | Approximate Aqua highlights only. A spot detector and thousands of hand-drawn spot boxes remain open. | 3 to 4 months, mostly labelling |
 
 ### What still needs validation
 
@@ -387,8 +411,9 @@ defines the intrinsics and orientation used to project leaf centres.
 The phase 4 preview masks a 3 by 3 grid on a quality-approved crop. Aqua
 must agree with Gamma at a baseline score of at least 0.75. A candidate
 must reduce that score by at least 0.08 and exceed the median reduction
-by 0.05. At most two cells get a second, smaller mask. An abstention,
-ambiguous result or insufficient change suppresses the illustration.
+by at least 0.05. At most two cells get a second, smaller mask and must
+pass both thresholds again. Invalid scores, an out-of-distribution result
+or a top `not_a_plant` score suppress the illustration.
 This costs at most 12 inferences on demand and never changes the verdict.
 A spot model still needs independent location annotations and evaluation.
 
@@ -396,44 +421,46 @@ A spot model still needs independent location annotations and evaluation.
 
 ## 6. Hardware
 
-**Server.** The closed test (a few admins) fits the current host, with the inference
-slot held for up to about 5 s per scan. A public release needs about 8 CPU cores and
-8 to 16 GB of RAM; frontier confirmation costs about 4 times gamma per frame. A GPU
-only makes sense for streaming video, which this design avoids.
+**Server.** Production configures one inference worker. The roughly 5 s
+estimate for eight frames uses the four-core timings in §2. Measure on the
+test host. Admission covers upload parsing, decoding, quota authorization
+and sequential Gamma analysis. The default 30 s inference timeout covers
+the whole analysis loop. Public capacity and accelerator needs remain open.
 
 **Phone** (the phone timings are estimates; the closed test measures them):
 
 | Tier | Phones | Runs |
 |---|---|---|
-| 2D live (phases 0 to 2) | Every phone the app supports: Android 12+ with 4 GB RAM | Detector at 320 px, 5 to 10 fps, on CPU or GPU delegate; Aqua a few ms per leaf |
-| AR (phase 3), Android | Android 12+ with Google Play Services for AR. Test 6 GB devices, including devices with no depth support. | Prototype uses a 640 px detector on CPU. Measure before considering GPU or neural acceleration. |
-| AR (phase 3), iPhone | Every iPhone on iOS 18 (XS / XR and newer): all have ARKit and a Neural Engine; LiDAR on Pro models helps, not required | Same, through Core ML |
+| 2D live (phases 0 to 2) | Android 12+. Include 4 GB devices in testing. | 320 px detector on CPU. Target 5 to 10 fps and measure Aqua time per crop. |
+| AR (phase 3), Android | ARCore-supported Android 12+ phone with Google Play Services for AR installed or installable. Test 6 GB devices with and without depth. | 640 px detector on CPU. Measure before considering acceleration. |
 
-The whole live session (camera buffers, AR session, models) should stay within 300 to
-500 MB; 45 s scans are short enough for thermals.
+Check the 300 to 500 MB process memory estimate and watch thermal status
+over repeated 45 s passes. Neither RAM figure is an app requirement.
 
 ---
 
 ## 7. Where the code goes
 
-Screens are activity + controller + repository (no ViewModel). Everything that is not
-a view is plain Kotlin and tested on the JVM.
+The activity uses controllers and repositories directly. JVM tests cover
+the decision logic and selected Android components. Camera, ARCore and
+interpreter integration still need device tests.
 
 **Android**
 
 | File | What |
 |---|---|
-| `ui/camera/CameraFragment.kt`, `res/layout/fragment_camera.xml` | The hidden button and the admin check |
+| `ui/camera/CameraFragment.kt`, `ui/live/LiveScanGate.kt`, `res/layout/fragment_camera.xml` | The hidden button and the admin check |
 | `ui/live/LiveScanActivity.kt`, `LiveScanController.kt`, `res/layout/activity_live_scan.xml` | The live screen |
 | `ui/live/LiveOverlayView.kt` | Upright preview, review, coverage rings and highlights |
 | `ui/live/ArCameraController.kt`, `util/live/ArCoreSessionController.kt` | Optional camera ownership and plant anchor |
 | `util/live/ArCoverage.kt`, `ArScanGuide.kt` | Pose, sector counts and movement hints |
 | `util/live/ArDepthSnapshot.kt` | Depth, leaf centres and reprojection for short rescans |
 | `util/live/LiveFrameAnalyzer.kt`, `LivePass.kt`, `LiveCandidates.kt` | Frame quality, bounded evidence, review and consent |
+| `util/live/LiveConfirmationPolicy.kt`, `LiveSessionReport.kt` | Acceptance checks and image-free report |
 | `util/live/LeafSensitivity.kt` | On-demand approximate highlights |
 | `util/live/LeafDetector.kt` | LiteRT detector, letterbox through `PilResize` |
 | `util/live/LeafTracker.kt`, `EvidenceLedger.kt`, `Guidance.kt` | Tracking, fusion, hints (pure Kotlin) |
-| `util/live/LiveModelManager.kt` | Download and SHA-256 check, like `AquaModelManager` |
+| `util/live/LiveModelManager.kt` | Installation, SHA-256 checks and storage |
 | `data/repository/LiveModelRepository.kt`, `LiveScanRepository.kt` | Manifest, model, confirmation and optional identification |
 | `res/values/strings.xml`, `values-ru/strings.xml` | EN and RU strings |
 | Tests | `LiveScanGateTest` (Robolectric, `@Config(sdk = [33])`: gone for a guest, an error, `available: false` and non-admins, shown for an admin), `LeafTrackerTest`, `EvidenceLedgerTest`, `GuidanceTest`, a letterbox parity test against Pillow digests |
@@ -442,11 +469,12 @@ a view is plain Kotlin and tested on the JVM.
 
 | File | What |
 |---|---|
-| `routes_live.py` | `register(router, m)`, the three routes, each behind `deps.admin_required(m)` |
+| `routes_live.py`, `live_confirm.py` | `register(router, m)` registers the two downloads and delegates confirmation. All three require `deps.admin_required(m)`. |
+| `tools/export_live_detector.py`, `tools/audit_live_scan.py` | Detector conversion and parity, offline audit of labelled reports |
 | `bundle.py`, `tools/verify_bundle.py` | The `live` artefact group |
 | `tests/test_live_routes.py` | 401, 403, 503 (roles unavailable) and 200 for each route |
 | `tests/app_contract.py` | A `ROUTES` entry per route the app calls |
-| `openapi.json` | Regenerated with `tools/export_openapi.py` in the same commit |
+| `openapi.json` | Regenerate with `tools/export_openapi.py` alongside route changes. The model endpoint returns binary on success despite the JSON-only response entry. |
 | `pyproject.toml` | `routes_live` in both mypy override lists |
 | `deploy/compose.yml` | `LIVE_STATIC_DIR` |
 

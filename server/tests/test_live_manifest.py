@@ -5,9 +5,12 @@ import json
 
 import pytest
 
+import bundle
 import main
 import routes_live
+from tests.bundle_fixtures import add_live_profile, write_bundle
 from tests.test_admin_ops import FakeRoles, _auth
+from tools import export_live_detector
 
 
 @pytest.fixture
@@ -23,7 +26,7 @@ def distribution(tmp_path, monkeypatch):
         },
     }
     # Exercise HTTP byte integrity independently of graph export, without shipping weights.
-    fixtures = {320: "small.bin", 640: "large.bin"}
+    fixtures = {320: "detector_320.tflite", 640: "detector_640.tflite"}
     for size, name in fixtures.items():
         (tmp_path / name).write_bytes(str(size).encode())
     metadata["graph_sha256"] = {
@@ -31,7 +34,7 @@ def distribution(tmp_path, monkeypatch):
         for size in fixtures
     }
     (tmp_path / "classes.json").write_text(json.dumps(metadata))
-    monkeypatch.setattr(routes_live, "MODEL_FILES", fixtures)
+    (tmp_path / "live_manifest.json").write_text(json.dumps(export_live_detector.build_manifest(tmp_path, metadata)))
     monkeypatch.setattr(main, "LIVE_STATIC_DIR", tmp_path)
     monkeypatch.setattr(main, "community_roles", FakeRoles({"admin": [("admin", "*")]}))
     return tmp_path
@@ -40,6 +43,7 @@ def distribution(tmp_path, monkeypatch):
 def test_each_graph_binds_its_own_input_size_and_download(client, distribution):
     headers = _auth("admin")
     manifest = client.get("/api/live/manifest", headers=headers).json()
+    assert manifest == json.loads((distribution / "live_manifest.json").read_text())
     assert manifest["available"]
     assert manifest["default_input_size"] == 320
     for field in ("classes", "classes_sha256", "bundle_sha256"):
@@ -63,11 +67,13 @@ def test_each_graph_binds_its_own_input_size_and_download(client, distribution):
 
 def test_identity_graph_download_preserves_exact_length_above_gzip_threshold(client, distribution):
     data = b"graph" * 30_000
-    (distribution / "small.bin").write_bytes(data)
+    (distribution / "detector_320.tflite").write_bytes(data)
     sidecar = distribution / "classes.json"
     classes = json.loads(sidecar.read_text())
     classes["graph_sha256"]["320"] = hashlib.sha256(data).hexdigest()
     sidecar.write_text(json.dumps(classes))
+    manifest_path = distribution / "live_manifest.json"
+    manifest_path.write_text(json.dumps(export_live_detector.build_manifest(distribution, classes)))
 
     headers = {**_auth("admin"), "Accept-Encoding": "identity"}
     manifest = client.get("/api/live/manifest", headers=headers).json()
@@ -77,9 +83,15 @@ def test_identity_graph_download_preserves_exact_length_above_gzip_threshold(cli
     assert "content-encoding" not in response.headers
     assert int(response.headers["content-length"]) == manifest["models"]["320"]["size_bytes"]
     assert response.content == data
+    assert response.headers["cache-control"] == "no-cache"
+    assert response.headers["accept-ranges"] == "bytes"
+    partial = client.get("/api/live/model", headers={**headers, "Range": "bytes=3-9"})
+    assert partial.status_code == 206
+    assert partial.headers["content-range"] == f"bytes 3-9/{len(data)}"
+    assert partial.content == data[3:10]
 
 
-@pytest.mark.parametrize("name", ["small.bin", "large.bin", "classes.json"])
+@pytest.mark.parametrize("name", ["detector_320.tflite", "detector_640.tflite", "classes.json", "live_manifest.json"])
 def test_missing_or_empty_file_disables_whole_distribution(distribution, name):
     path = distribution / name
     path.write_bytes(b"")
@@ -97,3 +109,29 @@ def test_bad_sidecar_has_no_available_graphs(distribution, update):
     path = distribution / "classes.json"
     path.write_text(json.dumps(json.loads(path.read_text()) | update))
     assert routes_live.live_manifest_payload(distribution) == {"available": False}
+
+
+@pytest.mark.parametrize("change", ["missing", "stale", "unbound"])
+def test_profile_loss_disables_every_route_before_parsing(client, tmp_path, monkeypatch, change):
+    outer = write_bundle(tmp_path)
+    if change != "unbound":
+        add_live_profile(tmp_path, outer)
+    verified = bundle.verify_bundle(tmp_path)
+    monkeypatch.setattr(main.pipeline, "verified_bundle", verified, raising=False)
+    monkeypatch.setattr(main, "LIVE_STATIC_DIR", tmp_path / "live")
+    monkeypatch.setattr(main, "community_roles", FakeRoles({"admin": [("admin", "*")]}))
+    if change == "unbound":
+        add_live_profile(tmp_path, outer)
+    else:
+        assert client.get("/api/live/manifest", headers=_auth("admin")).json()["available"]
+        path = tmp_path / "live" / "live_manifest.json"
+        if change == "missing":
+            path.unlink()
+        else:
+            path.write_text(json.dumps(json.loads(path.read_text()) | {"version": "another-run"}))
+
+    for method, path in (("GET", "manifest"), ("GET", "model"), ("POST", "confirm")):
+        response = client.request(method, f"/api/live/{path}", headers=_auth("admin"))
+        assert response.status_code == 200
+        assert response.json() == {"available": False}
+        assert response.headers["cache-control"] == "no-store"

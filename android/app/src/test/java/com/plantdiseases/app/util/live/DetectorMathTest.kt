@@ -52,6 +52,33 @@ class DetectorMathTest {
     }
 
     @Test
+    fun decodeRowsFiltersInvalidScoresAndRestoresPixelBoxes() {
+        val transform = DetectorMath.letterbox(800, 400, 320)
+        val decoded = DetectorMath.decode(
+            floatArrayOf(
+                160f, 160f, 160f, 160f, 0.9f,
+                160f, 160f, 160f, 160f, 0.34f,
+                160f, 160f, 0f, 160f, 0.99f,
+                Float.NaN, 160f, 160f, 160f, 0.99f,
+            ),
+            transform,
+            scoreThreshold = 0.35f,
+        )
+        assertThat(decoded).containsExactly(
+            LeafDetection(Box(0.25f, 0f, 0.75f, 1f), 0.9f),
+        )
+    }
+
+    @Test
+    fun outputContractUsesThePublishedAnchorCountAndRowsLastLayout() {
+        assertThat(LeafDetector.outputShapeMatches(intArrayOf(1, 2100, 5), 320)).isTrue()
+        assertThat(LeafDetector.outputShapeMatches(intArrayOf(1, 8400, 5), 640)).isTrue()
+        assertThat(LeafDetector.outputShapeMatches(intArrayOf(1, 5, 2100), 320)).isFalse()
+        assertThat(LeafDetector.outputShapeMatches(intArrayOf(2100, 5), 320)).isFalse()
+        assertThat(LeafDetector.outputShapeMatches(intArrayOf(1, 2100, 5), 640)).isFalse()
+    }
+
+    @Test
     fun nmsKeepsHighestScoringOverlappingBoxAndIndependentBox() {
         val kept = DetectorMath.nms(
             listOf(
