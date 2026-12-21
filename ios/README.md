@@ -15,8 +15,8 @@ Glass, the main one tinted with Android's `primary`. Only `App/Design.swift` cal
 APIs, each with its fallback before iOS 26.
 
 It talks to the production services (`https://pdis.arbuz.lol/api/` and the account
-service under `/id/v1/`). Nothing here has been run on a physical iPhone yet: see
-"Not checked on a device" below before trusting a screen.
+service under `/id/v1/`). The owner has run it on a physical iPhone: see "Checked on a
+device" below for the one path still unchecked.
 
 The live plant-recognition closed test is Android-only. This iPhone app does not
 show the admin live-scan shortcut, download a live detector, or send live-scan
@@ -171,22 +171,15 @@ They use no network and no account.
 | Offline | Aqua download and updates checked against the manifest's digests, the model fed by its sidecar (Pillow's resize, the out-of-distribution floor), blur gate, on-device inference, basic offline care | A release with classes the app does not know is not installed (Android installs it) |
 | Guide, symptoms, notifications, legal, my scans | Android's plant-care guide (26 articles in five tabs, search with highlight and recent searches, article sheet and article page with in-text links), the symptom checker, the notification centre, the privacy policy and community rules as native text with a RU/EN switch, my scans with filters, delete and clear history | Notifications are what the app finds when the screen opens (due care reminders, Community answers and moderators' decisions), not pushes. A decision opens in its row, as on Android, with its post, an active mute or ban and the Appeal button. The privacy policy is the Android app's text. Guide photos other than the eight bundled class photos come from the server and are not cached for offline |
 
-## Not checked on a device
+## Checked on a device
 
 The macOS job proves that the app compiles and that the PlantCore tests pass;
 `simulator.sh` on a Mac shows that the demo-mode UI tests pass and keeps a screenshot of
-every main screen. Neither proves anything about the following, which need a signed build
-on a phone (what was checked by hand without one is dated in
-`docs/ROADMAP.md`):
-
-- every screen that talks to the live services: sign-in and registration, token renewal,
-  account deletion, community writes, sharing a scan, the map and its location prompt;
-- the Keychain vault, and the revocation of a kept session after a reinstall;
-- the camera, the photo picker, notification delivery and the permission-denied paths;
-- Aqua on the LiteRT runtime: the 2.7.6 download and a later update, speed, memory, and
-  its results against the Android build for the same photos;
-- layout with large Dynamic Type and on small phones, and how the glass controls look
-  over real content.
+every main screen. The owner ran a signed build on a physical iPhone on 2026-12-21 and
+found it working. One path ordinary use does not reach is still unchecked: deleting the
+app while signed in and installing it again. The Keychain keeps the old session across
+the reinstall; the new install must start as a guest and revoke that session
+(`AccountEngine.forgetEarlierInstall`).
 
 Health tests reuse [Android's 13 generated histories](../android/app/src/test/resources/health.csv).
 They check that the two implementations agree, not that the thresholds are right.

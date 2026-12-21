@@ -18,13 +18,13 @@ counts are approximate; re-measure before acting on one.
 
 | track | now |
 |---|---|
-| **App** | 2.0 / versionCode 20 on RuStore since 2026-12-20 (the recovery build is 21); the listing text is left (P0). Plus and Pro are hidden in 2.0 and come back in 2.1 (`ProUi.ENABLED = false`); payment stays off (`ProUi.PAYMENTS_OPEN = false`). |
+| **App** | 2.0 / versionCode 20 on RuStore since 2026-12-20; the listing text is left (P0). Plus and Pro are hidden in 2.0 and come back in 2.1 (`ProUi.ENABLED = false`); payment stays off (`ProUi.PAYMENTS_OPEN = false`). |
 | **Server** | `main`'s app API and account service have the second-opinion system retired and scan likes, author profiles and scan report/block removed, and following spaces added. Those routes are gone on the server, including the empty answers 1.9's reads got (removed 2026-12-21): 1.9 shows a failed action, and its signed-in installs re-poll the opinion route on backoff until they update. |
-| **Model** | 2.7.6 deployed 2026-12-18 (dataset v9; ledger and served holdout table in `MODEL_HISTORY.md`): gamma and Aqua from `combined-336` (ledger #32), 90.0% accuracy on the 653-photo v9 holdout against 76.7% for 2.7.5, and frontier switched on with ledger #35 (336 px, smooth-mixed INT8), 93.7% on that holdout. The owner judged it sound in production on 2026-12-21, so the FP32 frontier (#30) kept on the host for rollback can go. The default notebook recipe is gamma at 336 px with the area-weighted vote sealed in `classes.json`; frontier also trains at 336 px with that vote. |
+| **Model** | 2.7.6 deployed 2026-12-18 (dataset v9; ledger and served holdout table in `MODEL_HISTORY.md`): gamma and Aqua from `combined-336` (ledger #32), 90.0% accuracy on the 653-photo v9 holdout against 76.7% for 2.7.5, and frontier switched on with ledger #35 (336 px, smooth-mixed INT8), 93.7% on that holdout. The owner judged it sound in production on 2026-12-21 and removed the FP32 frontier (#30) kept on the host for rollback. The default notebook recipe is gamma at 336 px with the area-weighted vote sealed in `classes.json`; frontier also trains at 336 px with that vote. |
 | **iPhone** | A SwiftUI app in `ios/` (iOS 18 and later, Liquid Glass on iOS 26 and later) whose screens are rebuilt after the Android app's, with its texts, icons and colours read from the Android sources at build time: scanner, result, species page, plant doctor, garden and care, guide, community with posting and the map, Yandex ID and email sign-in, the account screens. CI runs the PlantCore tests and builds an unsigned `.ipa`; the demo-mode UI tests run on a Mac with `ios/simulator.sh`. The owner has tested it on a physical iPhone; it is not on the App Store. Coverage and differences from Android: `../ios/README.md`. |
 | **Accounts backend** | Live on the production VDS under `/id/`; real Yandex flow and deletion verified; email sign-in live (owner, 2026-12-14); push wake-ups through FCM on; privacy policy served at `/privacy.html`; a Telegram alert watches for stuck deletions. No backup job (owner's decision). |
 | **Data** | Supplement v9 is published (Kaggle revision of the same handle, 2026-12-07): 3,910 rows after `filter_supplement`, 214 early-scorch and 118 houseplant `leaf_spot` families agreed by agent review, 77 v8 brown-tip negatives relabelled to scorch, leaf boxes on 419 rows. The 2.7.6 experiment batch (13 arms, none deployed) trained on v9 (14,154 train rows on the s0 snapshot; 653-photo holdout with 0 viral and 3 pests photos). OOD benchmark v3 was built and published on 2026-12-19 (private Kaggle `maxayyt5/plantvision-ood-benchmark-v3`): 649 photos, one family each, with scorch on 12 houseplant species (101 families), healthy false-fire from the same species (116), non-plant (246) and difficult plant (186). Since 2026-12-20, notebook §6 gates gamma (including combined) and frontier on their own rule A classifier-head limits (`REQUIRE_OOD_BENCHMARK = True`). Unmeasured modes report gamma references only. The locked set of real app photos (formerly T_v1) is planned as an arm of v4. |
-| **Code / CI** | `main` is at #190. Work since 2026-11-24 is on `claude/likikikpa` (PR #191, open): OpenRouter replaced by an OpenAI-compatible backend (codex-lb), consented error reports enabled in production, the dataset round tool (`server/tools/dataset_round.py`), the in-app Community Rules accepted at sign-in, a prompt-cache check on the staff panel's Status page, the Plus plan and the panel's Subscriptions page, the YooKassa order ledger (merged 2026-12-14, switched off), push delivery through FCM (2026-12-14; on, with the key on the host), shared-scan moderation in the staff panel, season defaults that follow the phone's hemisphere, Android UI polish. Deployment is one Docker stack for both services (`deploy/compose.yml`, the only production configuration; the systemd unit, start scripts and `config.example.json` are gone); the host has run it since 2026-12-14, and the old install is removed. Compatibility code for app and server versions before 1.8 was removed on 2026-12-14: the app's database migrations start at schema 5 and the community store upgrades from the 1.8-era server's shape. The server job gates on ruff, mypy (every server module) and pytest; every app response is checked against the app's own models (`tests/app_contract.py`). |
+| **Code / CI** | Since 2026-11-24: OpenRouter replaced by an OpenAI-compatible backend (codex-lb), consented error reports enabled in production, the dataset round tool (`server/tools/dataset_round.py`), the in-app Community Rules accepted at sign-in, a prompt-cache check on the staff panel's Status page, the Plus plan and the panel's Subscriptions page, the YooKassa order ledger (merged 2026-12-14, switched off), push delivery through FCM (2026-12-14; on, with the key on the host), shared-scan moderation in the staff panel, season defaults that follow the phone's hemisphere, Android UI polish. Deployment is one Docker stack for both services (`deploy/compose.yml`, the only production configuration; the systemd unit, start scripts and `config.example.json` are gone); the host has run it since 2026-12-14, and the old install is removed. Compatibility code for app and server versions before 1.8 was removed on 2026-12-14: the app's database migrations start at schema 5 and the community store upgrades from the 1.8-era server's shape. The server job gates on ruff, mypy (every server module) and pytest; every app response is checked against the app's own models (`tests/app_contract.py`). |
 
 ---
 
@@ -62,12 +62,6 @@ plant photos. The Kaggle README holds the build, review and independence record.
       vote change cannot be judged yet: label the owner's evaluation photos as a
       collection round (`DATASET_LABELING_PLAN.md`), report served accuracy on a
       wide-shot slice, and only then try a frame weight below 1.0 as one knob.
-
----
-
-## P2 — Code that unblocks the data loop (no data needed)
-
-Nothing open.
 
 ---
 
@@ -281,7 +275,6 @@ Run-to-run noise is ~2 pp at `SEED=0`; read any single-knob delta inside it as n
 - **Release signing runs in CI** (owner's decision, 2026-11-14): the android job
   signs with the permanent key from repository secrets.
 - **Yandex is the only external sign-in** (owner's decision, 2026-11-28).
-  Email/password is the next auth item (P4).
 - **Yandex verification is not pursued** (owner's decision, 2026-11-28): the app
   works unverified.
 - **VK ID and subscriptions wait in "Later"**, blocked on an owner with a
@@ -328,8 +321,8 @@ Run-to-run noise is ~2 pp at `SEED=0`; read any single-knob delta inside it as n
   Gson-era app keep decoding.
 - **No Compose migration, single `:app` module.**
 - **Stay free and honest.** Calibrated, OOD-aware, offline-capable, privacy-first.
-  Diagnosis and Community reading need no account; Community writes need a verified
-  Yandex sign-in (email/password is in no released app yet). Posts stay linked to
+  Diagnosis and Community reading need no account; Community writes need a sign-in
+  (Yandex ID or email and password). Posts stay linked to
   the pseudonymous actor until the account is deleted.
 - **Not planned:** a first-launch intro video; room-level care defaults
   (`RoomEntity.baselineLux` stays unused).
