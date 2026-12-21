@@ -6,6 +6,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.plantdiseases.app.R
@@ -51,7 +52,14 @@ object MeteredAccessUi {
 
     /** Returns false for unrelated failures so callers can keep existing UX. */
     fun showDialog(context: Context, error: Throwable): Boolean {
-        val policy = meteredDialogPolicy(error) ?: return false
+        val dialog = createDialog(context, error) ?: return false
+        dialog.show()
+        return true
+    }
+
+    /** For hosts that need to dismiss the window on pause or configuration change. */
+    internal fun createDialog(context: Context, error: Throwable): AlertDialog? {
+        val policy = meteredDialogPolicy(error) ?: return null
         val view = LayoutInflater.from(context).inflate(R.layout.dialog_metered_limit, null)
         view.findViewById<ImageView>(R.id.iv_metered_icon).setImageResource(policy.icon)
         view.findViewById<TextView>(R.id.tv_metered_title).setText(policy.title)
@@ -79,8 +87,7 @@ object MeteredAccessUi {
                 context.startActivity(AccountActivity.intent(context))
             }
         }
-        builder.show()
-        return true
+        return builder.create()
     }
 }
 

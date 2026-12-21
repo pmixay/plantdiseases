@@ -1,9 +1,15 @@
 package com.plantdiseases.app.util.live
 
+import android.app.Application
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], application = Application::class)
 class LeafTrackerTest {
     private val tracker = LeafTracker()
 
@@ -47,6 +53,38 @@ class LeafTrackerTest {
         tracker.update(emptyList(), 1_999)
         assertTrue(tracker.activeIds.isEmpty())
         assertTrue(tracker.update(listOf(leaf(0.2f)), 2_000).single().id != id)
+    }
+
+    @Test
+    fun panBeyondOneBoxWidthCarriesAMissedLeafAcrossTwoSlowFrames() {
+        fun scene(offset: Float) = (0..3).map {
+            val top = 0.1f + it * 0.15f + it * it * 0.024f
+            LeafDetection(Box(0.1f + offset, top, 0.18f + offset, top + 0.1f), 0.95f)
+        }
+        val first = tracker.update(scene(0f), 100L)
+        val moved = tracker.update(scene(0.14f).drop(1).reversed(), 500L)
+        assertEquals(first.drop(1).map { it.id }, moved.map { it.id })
+        val next = tracker.update(scene(0.28f).reversed(), 900L)
+        assertEquals(first.map { it.id }, next.map { it.id })
+        assertEquals(scene(0.28f).map { it.box }, next.map { it.box })
+    }
+
+    @Test
+    fun recoveryNeedsOneCompatibleStrongNeighbourAndExpires() {
+        fun small(left: Float) = LeafDetection(Box(left, 0.1f, left + 0.1f, 0.2f), 0.9f)
+        val id = tracker.update(listOf(small(0.1f)), 0).single().id
+        assertTrue(tracker.update(emptyList(), 300).isEmpty())
+        assertEquals(id, tracker.update(listOf(small(0.18f)), 600).single().id)
+        tracker.reset()
+        tracker.update(listOf(small(0.1f)), 0)
+        tracker.update(emptyList(), 300)
+        val ambiguous = tracker.update(listOf(small(0.02f), small(0.18f)), 600)
+        assertTrue(ambiguous.none { it.id == id })
+        tracker.reset()
+        tracker.update(listOf(small(0.1f)), 0)
+        assertTrue(tracker.update(listOf(small(0.18f).copy(score = 0.4f)), 600).isEmpty())
+        assertEquals(id, tracker.update(listOf(small(0.1f)), 1_300, locked = id).single().id)
+        assertTrue(tracker.update(listOf(small(0.1f)), 3_100, locked = id).single().id != id)
     }
 
     @Test

@@ -40,18 +40,30 @@ class LiveSessionReportTest {
             frames = 6,
             inputSize = 320,
             totalTracks = 2,
+            detectorFrames = 4,
+            viewsPerTrack = listOf(0, 0, 2, 0, 0),
             scanType = ScanType.SAMPLE,
             sampleTarget = 12,
             tracks = listOf(track, track.copy(id = 2, confirmedClass = null)),
         )
         val json = Json.parseToJsonElement(session.toJson()).jsonObject
         assertEquals(5.0, json.getValue("fps").jsonPrimitive.double, 0.0)
+        assertEquals(0.5, json.getValue("new_ids_per_frame").jsonPrimitive.double, 0.0)
+        assertEquals("[0,0,2,0,0]", json.getValue("views_per_track").toString())
         assertEquals(
             setOf(
                 "scan_type", "sample_target",
+                "new_ids_per_frame", "views_per_track", "detector_frames", "tiled_frames", "tiled_ms",
+                "full_only_ms", "prepare_ms", "runner_ms", "crop_checks", "small_crops", "aqua_calls",
                 "device_model", "elapsed_ms", "frames", "mean_analysis_ms", "thermal_status", "input_size",
                 "detector_ms", "aqua_ms", "total_tracks", "tracks", "delegate", "model_version",
                 "completed", "ar_sectors", "peak_memory_mb", "covered", "frontier_status", "inference", "fps",
+                "achieved_fps", "convert_mean_ms", "convert_p90_ms", "detect_inference_mean_ms",
+                "detect_inference_p90_ms", "detect_frame_mean_ms", "detect_frame_p90_ms", "decode_nms_mean_ms",
+                "decode_nms_p90_ms", "tracker_mean_ms", "tracker_p90_ms", "aqua_crop_mean_ms", "aqua_crop_p90_ms",
+                "aqua_inference_mean_ms", "aqua_inference_p90_ms", "aqua_frame_mean_ms", "aqua_frame_p90_ms",
+                "jpeg_mean_ms", "jpeg_p90_ms", "detector_accelerator", "aqua_accelerator", "fallback_reason",
+                "xnnpack_threads", "thermal_start", "thermal_end",
             ),
             json.keys,
         )

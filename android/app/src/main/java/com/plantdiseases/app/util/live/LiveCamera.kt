@@ -25,7 +25,7 @@ internal class LeafMetering {
 
     fun target(leaves: List<VisibleLeaf>, now: Long): Box? {
         if (now < next) return null
-        val main = leaves.maxByOrNull { it.box.width * it.box.height } ?: return null
+        val main = leaves.firstOrNull { it.locked } ?: leaves.maxByOrNull { it.box.width * it.box.height } ?: return null
         val last = previous
         if (last != null && main.id == last.id && main.box.iou(last.box) >= 0.6f && now < next + 4_000) {
             return null

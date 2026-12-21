@@ -87,12 +87,11 @@ class DetectorSelectionTest {
         val probes = mutableListOf<Fake>()
         fun choose(sha: String) = DetectorSelection(prefs, graph("small"), graph(sha)) { _, target ->
             opened.add(target)
-            if (target == Accelerator.NPU) error("no provider")
             Fake(row).also { probes.add(it) }
         }.also { assertTrue(it.advance()) }
 
         val first = choose("large")
-        assertEquals(listOf(Accelerator.NPU, Accelerator.GPU, Accelerator.CPU), opened)
+        assertEquals(listOf(Accelerator.GPU, Accelerator.CPU), opened)
         assertEquals(Accelerator.GPU, first.target)
         assertEquals(1, probes.first().calls)
         assertTrue(probes.last().closed)
@@ -121,7 +120,7 @@ class DetectorSelectionTest {
     }
 
     @Test
-    fun mismatchRejectsNpuAndGpuAndCpuLoadFailureFailsClosed() {
+    fun mismatchRejectsGpuAndCpuLoadFailureFailsClosed() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val prefs = context.getSharedPreferences("mismatch", Context.MODE_PRIVATE)
         val selection = DetectorSelection(prefs, graph("cpu"), graph("fast")) { graph, target ->
@@ -133,12 +132,12 @@ class DetectorSelectionTest {
     }
 
     @Test
-    fun supportedNpuWinsBeforeGpu() {
+    fun supportedGpuWinsBeforeCpu() {
         val context = ApplicationProvider.getApplicationContext<Application>()
-        val prefs = context.getSharedPreferences("npu", Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences("gpu", Context.MODE_PRIVATE)
         val selection = DetectorSelection(prefs, graph("cpu"), graph("fast")) { _, _ -> Fake(row) }
         assertTrue(selection.advance())
-        assertEquals(Accelerator.NPU, selection.target)
+        assertEquals(Accelerator.GPU, selection.target)
         selection.close()
     }
 }

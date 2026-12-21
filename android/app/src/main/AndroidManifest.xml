@@ -192,6 +192,10 @@
             android:screenOrientation="portrait" />
 
         <activity
+            android:name=".ui.live.LiveResultActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".ui.camera.LightMeterActivity"
             android:exported="false"
             android:screenOrientation="portrait" />
@@ -293,6 +297,12 @@
                 <action android:name="com.plantdiseases.action.REMINDER_SNOOZE" />
             </intent-filter>
         </receiver>
+
+        <provider
+            android:name=".ui.live.LiveReportProvider"
+            android:authorities="${applicationId}.livereports"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

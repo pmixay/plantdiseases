@@ -96,6 +96,9 @@ class EvidenceLedger {
         embeddingHash: Long? = null,
         pose: LeafPose? = null,
         isolated: Boolean = false,
+        capture: Boolean = false,
+        photoOnly: Boolean = false,
+        canStorePhoto: () -> Boolean = { true },
     ): LeafVerdict {
         if (verdict.serverConfirmed || timestampMs <= lastTimestamp) return verdict
         lastTimestamp = timestampMs
@@ -106,11 +109,12 @@ class EvidenceLedger {
         // Gamma can only confirm a single detected region. Prefer an isolated
         // quality-approved leaf for the photo, without changing its vote weight.
         val photoRank = quality.weight + if (isolated) 1f else 0f
-        if (photoRank > bestWeight) {
+        // Do not invalidate an earlier candidate when encoding the replacement fails.
+        if ((capture || photoRank > bestWeight) && canStorePhoto()) {
             bestWeight = photoRank
             verdict = verdict.copy(bestTimestampMs = timestampMs)
         }
-        if (views.size == MAX_VIEWS) return verdict
+        if (photoOnly || views.size == MAX_VIEWS) return verdict
         val view = View(quality, probabilities.toMap(), embeddingHash, pose)
         if (!views.all { view.distinctFrom(it) }) return verdict
         views.add(view)

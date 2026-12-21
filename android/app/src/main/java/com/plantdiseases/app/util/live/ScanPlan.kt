@@ -39,7 +39,7 @@ internal data class SampleRegion(val band: Int?, val sector: Int?) {
     val angle = sector?.rem(ArCoverageGrid.DEFAULT_AZIMUTH_SECTORS)
 }
 
-/** The sample is bounded even when tracks expire. Only the frame that finishes a leaf earns credit. */
+/** The sample is bounded even when tracks expire. Credit the finishing frame or an approved tap capture. */
 internal class SampleSpread {
     private val samples = mutableMapOf<Int, SampleRegion>()
     private val times = ArrayDeque<Long>()
@@ -82,9 +82,6 @@ internal class SampleSpread {
             track.id to SampleRegion(band, null)
         }
     }
-
-    private val Box.centerY get() = (top + bottom) / 2f
-    private val Box.centerX get() = (left + right) / 2f
 
     private fun third(offset: Float, span: Float) = (3 * offset / span).toInt().coerceIn(0, 2)
 

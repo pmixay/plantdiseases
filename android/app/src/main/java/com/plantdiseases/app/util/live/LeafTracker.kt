@@ -1,9 +1,19 @@
 package com.plantdiseases.app.util.live
 
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
 /** Coordinates in the upright image, normalized to [0, 1] before the preview's crop. */
 data class Box(val left: Float, val top: Float, val right: Float, val bottom: Float) {
     val width get() = right - left
     val height get() = bottom - top
+    internal val centerX get() = (left + right) / 2f
+    internal val centerY get() = (top + bottom) / 2f
+
+    internal fun shifted(dx: Float, dy: Float) = Box(left + dx, top + dy, right + dx, bottom + dy)
+
+    internal fun similarSize(other: Box): Boolean =
+        width / other.width in 0.7f..1.43f && height / other.height in 0.7f..1.43f
 
     internal val valid: Boolean
         get() = left >= 0f && top >= 0f && right <= 1f && bottom <= 1f && width > 0f && height > 0f
@@ -27,6 +37,59 @@ data class LeafTrack(
     val world: ArWorldPoint? = null,
 )
 
+/** Vote for a common translation before requiring any overlap. Only adjacent observations vote. */
+private class PanEstimate {
+    private val votes = IntArray(SIDE * SIDE)
+    private val source = IntArray(votes.size)
+    private val destinations = LongArray(votes.size)
+    private val dx = FloatArray(votes.size)
+    private val dy = FloatArray(votes.size)
+
+    fun estimate(previous: List<LeafTrack>, current: List<LeafDetection>): Pair<Float, Float>? {
+        val count = minOf(previous.size, current.size)
+        if (count < 2) return null
+        votes.fill(0)
+        source.fill(-1)
+        destinations.fill(0L)
+        for ((i, track) in previous.withIndex()) {
+            val before = track.box
+            for ((j, leaf) in current.withIndex()) {
+                if (!before.similarSize(leaf.box)) continue
+                val x = leaf.box.centerX - before.centerX
+                val y = leaf.box.centerY - before.centerY
+                val column = (x * SCALE).roundToInt() + SIDE / 2
+                val row = (y * SCALE).roundToInt() + SIDE / 2
+                if (column !in 0 until SIDE || row !in 0 until SIDE) continue
+                val bin = row * SIDE + column
+                // The merged list has at most 64 boxes. Count each end once per translation.
+                val bit = 1L shl j
+                if (source[bin] == i || (destinations[bin] and bit) != 0L) continue
+                source[bin] = i
+                destinations[bin] = destinations[bin] or bit
+                if (votes[bin] == 0) {
+                    dx[bin] = 0f
+                    dy[bin] = 0f
+                }
+                votes[bin]++
+                dx[bin] += x
+                dy[bin] += y
+            }
+        }
+        val best = votes.indices.maxBy { votes[it] }
+        val support = votes[best]
+        if (support < 2 || support * 5 < count) return null
+        // A stationary pair could also be two leaves crossing at opposite velocities.
+        if (support == 2 && best == votes.size / 2) return null
+        if (votes.indices.any { it != best && votes[it] == support }) return null
+        return dx[best] / support to dy[best] / support
+    }
+
+    private companion object {
+        const val SIDE = 17
+        const val SCALE = 32
+    }
+}
+
 /**
  * Session-local, single-threaded tracker. Only strong detections can start a track.
  * A weak detection can rescue an unmatched track but can never steal a strong match.
@@ -47,13 +110,15 @@ class LeafTracker(
         val vx: Float = 0f,
         val vy: Float = 0f,
         val stableDepth: Boolean = false,
+        var carried: Box? = null,
     ) {
         fun predict(now: Long): Box {
+            carried?.let { return it }
             // Extrapolate over a short dropout only. A single jittery frame should
             // not send a prediction across the whole screen during a long pause.
             val dt = (now - track.lastSeenMs).coerceAtMost(250L)
             val b = track.box
-            return Box(b.left + dt * vx, b.top + dt * vy, b.right + dt * vx, b.bottom + dt * vy)
+            return b.shifted(dt * vx, dt * vy)
         }
 
         fun matched(detection: LeafDetection, now: Long, point: ArWorldPoint?): Motion {
@@ -76,6 +141,9 @@ class LeafTracker(
     private val unmatched = ArrayList<LeafTrack>()
     private val matches = ArrayList<Match>()
     private val spatial = ArrayList<Match>()
+    private val recovery = ArrayList<Match>()
+    private val pan = PanEstimate()
+    private var previous = emptyList<LeafTrack>()
     private val ranked = compareByDescending<Match> { it.iou }
     private var positions = arrayOfNulls<ArWorldPoint>(LeafTiles.MAX_MERGED)
     private var used = BooleanArray(positions.size)
@@ -88,16 +156,26 @@ class LeafTracker(
     /** Clear session state before a new camera pass. */
     fun reset() {
         tracks.clear()
+        previous = emptyList()
         nextId = 1
         lastTimestamp = -1L
     }
 
     /** Returns only observed leaves. Predicted boxes must never contribute evidence. */
-    fun update(detections: List<LeafDetection>, timestampMs: Long, depth: ArDepthSnapshot? = null): List<LeafTrack> {
+    fun update(
+        detections: List<LeafDetection>,
+        timestampMs: Long,
+        depth: ArDepthSnapshot? = null,
+        locked: Int? = null,
+    ): List<LeafTrack> {
         if (timestampMs <= lastTimestamp) return emptyList()
-        lastTimestamp = timestampMs
         tracks.values.removeAll {
-            timestampMs - it.track.lastSeenMs >= if (it.stableDepth) DEPTH_TTL_MS else IMAGE_TTL_MS
+            val ttl = when {
+                it.stableDepth -> DEPTH_TTL_MS
+                it.track.id == locked -> LOCK_TTL_MS
+                else -> IMAGE_TTL_MS
+            }
+            timestampMs - it.track.lastSeenMs >= ttl
         }
         strong.clear()
         weak.clear()
@@ -110,10 +188,19 @@ class LeafTracker(
             positions = arrayOfNulls(detections.size)
             used = BooleanArray(positions.size)
         }
+        if (timestampMs - lastTimestamp < IMAGE_TTL_MS) {
+            pan.estimate(previous, strong)?.let { (dx, dy) ->
+                for (motion in tracks.values) {
+                    motion.carried = (motion.carried ?: motion.track.box).shifted(dx, dy)
+                }
+            }
+        }
         associate(strong, timestampMs, depth)
         associate(weak, timestampMs, depth)
         for (track in unmatched) tracks[track.id] = Motion(track)
-        return tracks.values.mapNotNull { it.track.takeIf { track -> track.lastSeenMs == timestampMs } }
+        lastTimestamp = timestampMs
+        previous = tracks.values.mapNotNull { it.track.takeIf { track -> track.lastSeenMs == timestampMs } }
+        return previous
     }
 
     private fun associate(
@@ -124,12 +211,13 @@ class LeafTracker(
         if (detections.isEmpty()) return
         matches.clear()
         spatial.clear()
+        recovery.clear()
         used.fill(false, 0, detections.size)
         for (i in detections.indices) positions[i] = depth?.position(detections[i].box)
         for ((id, motion) in tracks) {
             if (motion.track.lastSeenMs == now) continue
             val stale = now - motion.track.lastSeenMs >= IMAGE_TTL_MS
-            if (stale && (depth == null || detections === weak)) continue
+            if (stale && detections === weak) continue
             val predicted = motion.predict(now)
             for ((index, detection) in detections.withIndex()) {
                 val before = motion.track.world
@@ -145,24 +233,27 @@ class LeafTracker(
                         spatial += Match(id, index, 2f)
                     }
                 }
-                // A stale motion prediction alone can never recover an ID.
-                if (stale) continue
+                // Stable AR tracks still require depth beyond the image window.
+                if (stale && motion.stableDepth) continue
                 // Prefer the extrapolation. Keep a discounted stationary hypothesis
                 // for a sudden stop, especially after an occlusion.
-                val iou = maxOf(
-                    predicted.iou(detection.box),
-                    0.8f * motion.track.box.iou(detection.box),
-                )
-                if (iou >= minimumIou) matches.add(Match(id, index, iou))
+                val overlap = predicted.iou(detection.box)
+                val stationary = if (motion.carried == null) 0.8f * motion.track.box.iou(detection.box) else 0f
+                val iou = maxOf(overlap, stationary)
+                if (!stale && iou >= minimumIou) {
+                    matches.add(Match(id, index, iou))
+                } else if (detections === strong && predicted.similarSize(detection.box)) {
+                    val dx = abs(predicted.centerX - detection.box.centerX)
+                    val dy = abs(predicted.centerY - detection.box.centerY)
+                    val near = dx <= minOf(0.12f, predicted.width * 0.85f) && dy <= minOf(0.12f, predicted.height * 0.85f)
+                    if (near && (!stale || overlap >= minimumIou)) recovery.add(Match(id, index, 0f))
+                }
             }
         }
         // Reject ambiguous depth matches in either direction. A merge of two
         // physical leaves could otherwise combine unrelated classification votes.
-        if (spatial.isNotEmpty()) {
-            val choices = spatial.groupingBy { it.id }.eachCount()
-            val contenders = spatial.groupingBy { it.index }.eachCount()
-            spatial.filterTo(matches) { choices[it.id] == 1 && contenders[it.index] == 1 }
-        }
+        addUnique(spatial)
+        addUnique(recovery)
         matches.sortWith(ranked)
         for ((id, index) in matches) {
             val track = tracks.getValue(id)
@@ -177,8 +268,16 @@ class LeafTracker(
         }
     }
 
+    private fun addUnique(options: List<Match>) {
+        if (options.isEmpty()) return
+        val choices = options.groupingBy { it.id }.eachCount()
+        val contenders = options.groupingBy { it.index }.eachCount()
+        options.filterTo(matches) { choices[it.id] == 1 && contenders[it.index] == 1 }
+    }
+
     internal companion object {
         const val IMAGE_TTL_MS = 1_000L
+        private const val LOCK_TTL_MS = 1_800L
         private const val DEPTH_TTL_MS = 5_000L
         private const val MAX_DRIFT_METERS = 0.025f
     }

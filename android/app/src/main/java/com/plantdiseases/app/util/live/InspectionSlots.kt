@@ -6,6 +6,8 @@ internal data class InspectionOption(
     val region: SampleRegion? = null,
     val quality: Quality? = null,
     val attempted: Long? = null,
+    val locked: Boolean = false,
+    val needsCapture: Boolean = false,
 ) {
     // Until the first crop, the short side is the best available proxy for usable pixels.
     val merit = minOf(track.box.width, track.box.height) * (quality?.weight ?: 0.5f)
@@ -23,15 +25,16 @@ internal object InspectionSlots {
         sector: Int?,
     ): List<InspectionOption> {
         val chosen = ArrayList<InspectionOption>(LIMIT)
-        val pending = options.filterNot { it.verdict.finished }
+        val pending = options.filter { !it.verdict.finished || it.needsCapture }
         val room = spread?.available(now, sector) ?: LIMIT
         repeat(LIMIT) {
             val first = chosen.firstOrNull()
             val next = pending.asSequence()
                 .filter { it !== first }
-                .filter { it.verdict.flagged || (chosen.size < room && eligible(it, first, spread)) }
+                .filter { it.locked || it.verdict.flagged || (chosen.size < room && eligible(it, first, spread)) }
                 .maxWithOrNull(
-                    compareBy<InspectionOption> { it.verdict.flagged }
+                    compareBy<InspectionOption> { it.locked }
+                        .thenBy { it.verdict.flagged }
                         .thenBy { it.quality?.usable != false || now - (it.attempted ?: 0L) >= RETRY_MS }
                         .thenBy { priority(it, first, spread) }
                         .thenBy { it.verdict.independentViews }

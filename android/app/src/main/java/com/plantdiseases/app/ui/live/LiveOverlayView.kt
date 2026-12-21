@@ -10,7 +10,12 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.os.SystemClock
 import android.util.AttributeSet
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import android.widget.Toast
+import com.plantdiseases.app.R
 import com.plantdiseases.app.util.live.ArProgress
 import com.plantdiseases.app.util.live.LeafState
 import com.plantdiseases.app.util.live.LiveFrame
@@ -21,7 +26,8 @@ import com.plantdiseases.app.util.live.VisibleLeaf
 /** Keep the full detection list for camera metering. Limit only the outlines painted in sample mode. */
 internal fun sampleOutlines(leaves: List<VisibleLeaf>, callouts: List<LeafCallout> = emptyList()): List<VisibleLeaf> {
     val result = ArrayList<VisibleLeaf>(8)
-    for (callout in callouts) result.add(callout.leaf)
+    leaves.firstOrNull { it.locked }?.let { result.add(it) }
+    for (callout in callouts) if (callout.leaf !in result) result.add(callout.leaf)
     for (leaf in leaves) {
         if ((leaf.checking || leaf.flagged) && leaf !in result) result.add(leaf)
         if (result.size == 8) return result
@@ -52,6 +58,9 @@ class LiveOverlayView(context: Context, attrs: AttributeSet? = null) : View(cont
     private val badge = Paint(Paint.ANTI_ALIAS_FLAG)
     private val photo = Paint(Paint.FILTER_BITMAP_FLAG)
     private var leaves: List<VisibleLeaf> = emptyList()
+    private var targets: List<VisibleLeaf> = emptyList()
+    private var requested: Int? = null
+    private var sampling = false
     private var image: Bitmap? = null
     private var coverage: ArProgress? = null
     private var cells: List<SensitivityCell> = emptyList()
@@ -88,22 +97,79 @@ class LiveOverlayView(context: Context, attrs: AttributeSet? = null) : View(cont
         invalidate()
     }
 
+    /** The overlay and CameraX preview share bounds. AR draws a fitted bitmap in these bounds. */
+    internal fun onCameraTap(tap: (Int?, Float, Float) -> Unit) {
+        val slop = ViewConfiguration.get(context).scaledTouchSlop
+        var downX = 0f
+        var downY = 0f
+        var tapping = false
+        setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    tapping = event.y >= safeTop && event.y < safeBottom
+                }
+                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> tapping = false
+                MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
+                    val dx = event.x - downX
+                    val dy = event.y - downY
+                    if (dx * dx + dy * dy > slop * slop) tapping = false
+                    if (tapping && event.actionMasked == MotionEvent.ACTION_UP) {
+                        view.performClick()
+                        tap(toggleTarget(event.x, event.y), event.x, event.y)
+                    }
+                }
+            }
+            true
+        }
+    }
+
+    /** Hit-test all detections, including those omitted by the eight-outline drawing cap. */
+    internal fun toggleTarget(x: Float, y: Float): Int? {
+        updateViewport(image)
+        val hits = targets.filter {
+            mapLeaf(it)
+            outline.contains(x, y)
+        }
+        val hit = hits.firstOrNull { it.id == requested } ?: hits.minByOrNull { it.box.width * it.box.height }
+        requested = hit?.id?.takeUnless { it == requested }
+        // Give immediate feedback even if a tiled frame is still running on the camera worker.
+        val selected = targets.map { it.copy(locked = it.id == requested) }
+        updateOutlines(selected)
+        postInvalidateOnAnimation()
+        return requested
+    }
+
     internal fun showLive(frame: LiveFrame?, bitmap: Bitmap? = null, progress: ArProgress? = null) {
-        val active = selector ?: LiveCallouts().also { selector = it }
+        if (selector == null) selector = LiveCallouts()
         if (pills == null) pills = CameraPills(resources)
         val visible = frame?.leaves.orEmpty().filter { it.box.valid }
-        val dense = frame?.scanType == ScanType.SAMPLE
+        targets = visible
+        if (frame?.justCaptured == true) {
+            performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+            Toast.makeText(context, R.string.live_scan_captured, Toast.LENGTH_SHORT).show()
+        }
+        sampling = frame?.scanType == ScanType.SAMPLE
         updateViewport(bitmap)
+        updateOutlines(visible)
+        edge = edgeLabel(frame?.hint, progress)
+        display(leaves, bitmap, progress)
+    }
+
+    private fun updateOutlines(visible: List<VisibleLeaf>) {
+        val active = selector ?: return
         val inView = visible.filter {
             mapLeaf(it)
             outline.bottom > safeTop && outline.top < safeBottom
         }
-        callouts = active.select(inView, dense, SystemClock.elapsedRealtime())
-        edge = edgeLabel(frame?.hint, progress)
-        display(if (dense) sampleOutlines(visible, callouts) else visible, bitmap, progress)
+        callouts = active.select(inView, sampling, SystemClock.elapsedRealtime())
+        leaves = if (sampling) sampleOutlines(visible, callouts) else visible
     }
 
     internal fun show(next: List<VisibleLeaf>, frame: Bitmap? = null, progress: ArProgress? = null) {
+        targets = emptyList()
+        requested = null
         selector = null
         callouts = emptyList()
         edge = null
@@ -232,6 +298,8 @@ class LiveOverlayView(context: Context, attrs: AttributeSet? = null) : View(cont
     private fun drawLeaf(canvas: Canvas, leaf: VisibleLeaf) {
         mapLeaf(leaf)
         if (selector != null) {
+            liveMarker.color = if (leaf.locked) Color.rgb(98, 220, 255) else Color.WHITE
+            liveMarker.strokeWidth = dp * if (leaf.locked) 3.5f else 1.25f
             canvas.drawRoundRect(outline, dp * 10, dp * 10, liveMarker)
             return
         }

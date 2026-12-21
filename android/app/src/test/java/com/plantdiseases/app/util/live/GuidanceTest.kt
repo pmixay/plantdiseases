@@ -40,6 +40,15 @@ class GuidanceTest {
     }
 
     @Test
+    fun aBriefHoldOnOneViewDoesNotReplaceFurtherAngleGuidance() {
+        val one = unsure.copy(probabilities = mapOf("healthy" to 0.6f, "leaf_spot" to 0.4f))
+        assertEquals(Hint.HOLD_LEAF, Guidance.hint(1, sharp, one))
+        assertEquals(Hint.KEEP_GOING, Guidance.hint(1, sharp, one, 1_200L))
+        assertEquals(Hint.KEEP_GOING, Guidance.hint(1, sharp, one.copy(independentViews = 2)))
+        assertEquals(Hint.CLOSER, Guidance.hint(1, sharp.copy(cropShortSidePx = 159), one))
+    }
+
+    @Test
     fun questionsDependOnTopTwoClassesAndUnfinishedUncertainty() {
         val scorch = mapOf("nutrient_deficiency" to 0.4f, "leaf_scorch_underwatering" to 0.5f, "pests" to 0.1f)
         val viral = mapOf("healthy" to 0.4f, "viral_disease" to 0.6f)

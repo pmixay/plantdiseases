@@ -17,6 +17,34 @@ class LeafTilesTest {
     private val square = Box(0f, 0f, 1f, 1f)
 
     @Test
+    fun fastFramesRunOnlyTheWholeFrameAndLeaveTheCpuCursorAlone() {
+        val cadence = TileCadence()
+        val visits = mutableListOf<LeafTile>()
+        repeat(6) { index ->
+            grid.merge(true, 0.5f, cadence.next(index * 100L, false)) {
+                visits.add(it)
+                emptyList()
+            }
+        }
+        assertEquals(6, visits.count { it == grid.frame })
+        assertEquals(grid.corners + grid.corners, visits.filter { it != grid.frame })
+        val cpu = TileCadence()
+        visits.clear()
+        repeat(8) { index ->
+            grid.merge(false, 0.5f, cpu.next(index * 150L, true)) {
+                visits.add(it)
+                emptyList()
+            }
+        }
+        assertEquals(grid.corners, visits.filter { it != grid.frame })
+        val slow = TileCadence()
+        assertTrue(slow.next(0L, false))
+        assertFalse(slow.next(400L, false))
+        assertFalse(slow.next(650L, false))
+        assertTrue(slow.next(800L, false))
+    }
+
+    @Test
     fun twentyPercentOverlapAndCornerProjectionSurviveOddSizes() {
         assertEquals(LeafTile(400, 200, 500, 250), grid.corners.last())
         val odd = LeafTiles(901, 451)
@@ -108,5 +136,6 @@ class LeafTilesTest {
         meter.tapped(9000)
         assertNull(meter.target(pair, 13999))
         assertEquals(small.box, meter.target(listOf(small), 14000))
+        assertEquals(small.box, LeafMetering().target(listOf(leaf, small.copy(locked = true)), 0))
     }
 }

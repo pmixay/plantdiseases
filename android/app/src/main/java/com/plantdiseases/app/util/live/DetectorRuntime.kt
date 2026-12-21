@@ -5,10 +5,10 @@ import android.content.SharedPreferences
 import android.os.Build
 import android.util.Log
 import com.google.ai.edge.litert.Accelerator
-import com.google.ai.edge.litert.BuiltinNpuAcceleratorProvider
 import com.google.ai.edge.litert.CompiledModel
 import com.google.ai.edge.litert.Environment
 import com.google.ai.edge.litert.TensorBuffer
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
@@ -69,22 +69,27 @@ internal class DetectorRuntime private constructor(
 
     companion object {
         fun open(context: Context, graph: DetectorGraph, target: Accelerator): DetectorRuntime {
-            val environment = if (target == Accelerator.NPU) {
-                val provider = BuiltinNpuAcceleratorProvider(context)
-                check(provider.isDeviceSupported() && provider.isLibraryReady()) { "NPU provider unavailable" }
-                Environment.create(context, provider)
-            } else {
-                Environment.create(context)
-            }
+            val environment = Environment.create(context)
             val model = try {
                 if (target != Accelerator.CPU) {
                     check(target in environment.getAvailableAccelerators()) { "Accelerator unavailable: $target" }
                 }
                 val options = CompiledModel.Options(target).apply {
                     if (target == Accelerator.CPU) {
-                        cpuOptions = CompiledModel.CpuOptions(minOf(4, Runtime.getRuntime().availableProcessors()))
+                        // LiteRT 2.5 CpuOptions exposes numThreads, xnnPackFlags
+                        // and the weight-cache path. Null flags select its
+                        // XNNPACK implementation without an extra native copy.
+                        cpuOptions = CompiledModel.CpuOptions(CpuThreadRule.choose(Runtime.getRuntime().availableProcessors()), null, null)
                     } else {
                         disableAutoFallbackToCpu()
+                        val cache = File(context.noBackupFilesDir, "litert-gpu").apply { mkdirs() }
+                        gpuOptions = CompiledModel.GpuOptions().copy(
+                            precision = CompiledModel.GpuOptions.Precision.FP16,
+                            serializationDir = cache.absolutePath,
+                            modelCacheKey = "${graph.bundle.modelSha256}-${graph.config.inputSize}",
+                            serializeProgramCache = true,
+                            priority = CompiledModel.GpuOptions.Priority.HIGH,
+                        )
                     }
                 }
                 CompiledModel.create(graph.bundle.modelFile.absolutePath, options, environment)
@@ -94,7 +99,8 @@ internal class DetectorRuntime private constructor(
             }
             val runtime = DetectorRuntime(environment, model, graph.outputFloats)
             try {
-                // In particular, a provider reporting a compatible SoC is not proof of dispatch.
+                // A successful graph creation is not proof that every operation
+                // stayed on the requested delegate.
                 if (target != Accelerator.CPU) check(model.isNonCpuFullyAccelerated())
                 runtime.allocate()
                 return runtime
@@ -113,14 +119,16 @@ internal class DetectorSelection(
     private val fast: DetectorGraph?,
     private val open: (DetectorGraph, Accelerator) -> DetectorRunner,
 ) {
-    private val order = listOf(Accelerator.NPU, Accelerator.GPU, Accelerator.CPU).iterator()
+    private val order = listOf(Accelerator.GPU, Accelerator.CPU).iterator()
     lateinit var target: Accelerator
         private set
     lateinit var graph: DetectorGraph
         private set
+    var fallbackReason: String? = null
+        private set
     private var current: DetectorRunner? = null
 
-    private val key get() = "${Build.FINGERPRINT}:${graph.bundle.modelSha256}:$target"
+    private val key get() = "${Build.FINGERPRINT}:${graph.bundle.modelSha256}:$target:$OPTIONS"
 
     fun advance(): Boolean {
         while (order.hasNext()) {
@@ -181,6 +189,7 @@ internal class DetectorSelection(
     }
 
     private fun reject(error: Throwable) {
+        fallbackReason = "${target.name.lowercase()}_${error::class.simpleName ?: "failed"}"
         Log.w("LeafDetector", "$target unavailable for ${graph.config.inputSize}", error)
         prefs.edit().putString(key, FAILED).apply()
         close()
@@ -193,6 +202,9 @@ internal class DetectorSelection(
 
     companion object {
         private const val FAILED = "failed"
+
+        /** Bump when the delegate options change, so cached probes run again. */
+        private const val OPTIONS = "fp16-1"
 
         // FP16 convolution accumulation and sigmoid rounding can move scores by several
         // half-precision ULPs. Allow one probability point, but no changed NMS decisions.

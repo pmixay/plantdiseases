@@ -1,0 +1,43 @@
+package com.plantdiseases.app.util.live
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class SpeedTest {
+    @Test fun threadRuleLeavesRoomAndUsesMoreThanOne() {
+        assertEquals(1, CpuThreadRule.choose(1))
+        assertEquals(2, CpuThreadRule.choose(3))
+        assertEquals(4, CpuThreadRule.choose(8))
+    }
+
+    @Test fun onlyAHotPhoneSlowsDown() {
+        assertEquals(66L, FramePace.intervalMs(null))
+        assertEquals(66L, FramePace.intervalMs(0.1f))
+        assertEquals(125L, FramePace.intervalMs(0.9f))
+        assertEquals(200L, FramePace.intervalMs(1.1f))
+        val cool = TileCadence()
+        val hot = TileCadence()
+        assertEquals(3, (0 until 11).count { cool.next(it * 66L, false, 0.3f) })
+        assertEquals(2, (0 until 11).count { hot.next(it * 66L, false, 1.0f) })
+    }
+
+    @Test fun thermalReadingsArePacedAndSurviveNan() {
+        val readings = ArrayDeque(listOf(0.4f, Float.NaN, 0.7f))
+        val sampler = ThermalSampler { readings.removeFirst() }
+        assertEquals(0.4f, sampler.at(0L)!!, 0f)
+        assertEquals(0.4f, sampler.at(9_999L)!!, 0f)
+        assertEquals(2, readings.size)
+        assertEquals(0.4f, sampler.at(10_000L)!!, 0f)
+        assertEquals(0.7f, sampler.at(20_000L)!!, 0f)
+        assertEquals(0.4f, sampler.first!!, 0f)
+    }
+
+    @Test fun aggregatesMeanAndP90() {
+        val samples = TimingSamples()
+        listOf(1L, 2L, 3L, 4L, 10L).forEach { samples.addNanos(it * 1_000_000) }
+        val aggregate = samples.aggregate()
+        assertEquals(4.0, aggregate.meanMs!!, 0.001)
+        assertEquals(10.0, aggregate.p90Ms!!, 0.001)
+        assertEquals(5, aggregate.count)
+    }
+}

@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.util.Log
 import androidx.exifinterface.media.ExifInterface
+import com.plantdiseases.app.util.live.CpuThreadRule
 import org.json.JSONObject
 import org.tensorflow.lite.DataType
 import org.tensorflow.lite.Interpreter
@@ -155,7 +156,12 @@ class AquaClassifier private constructor(
                         classNames = classes,
                     )
                 }
-                val opts = Interpreter.Options().apply { setNumThreads(2) }
+                // XNNPACK on the CPU. A 224 px graph this small gains nothing from a
+                // GPU round trip, and the live detector already owns the GPU.
+                val opts = Interpreter.Options().apply {
+                    setUseXNNPACK(true)
+                    setNumThreads(CpuThreadRule.choose(Runtime.getRuntime().availableProcessors()))
+                }
                 val interpreter = Interpreter(model, opts)
                 try {
                     validateTensorContract(interpreter, classes.size, size)

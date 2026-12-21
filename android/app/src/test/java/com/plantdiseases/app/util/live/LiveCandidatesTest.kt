@@ -79,6 +79,21 @@ class LiveCandidatesTest {
     }
 
     @Test
+    fun selectedSeenAndHealthyLeavesSurviveTrimmingAndWinSharedFrames() {
+        for (id in 1..10) selector.offer(id, unsure(1f, id.toLong()), id.toLong(), box, jpeg)
+        val seen = EvidenceLedger().apply { add(1L, 300, 0.01f, 0L) }
+        selector.offer(20, seen, 1L, box, jpeg, selected = true)
+        selector.offer(21, healthy(21L), 21L, box, jpeg, selected = true)
+        for (id in 22..30) selector.offer(id, unsure(1f, id.toLong()), id.toLong(), box, jpeg)
+        val frames = selector.select()
+        assertEquals(listOf(20, 21), frames.take(2).map { it.id })
+        assertEquals(8, frames.size)
+        assertEquals(8, frames.distinctBy { it.timestampMs }.size)
+        assertFalse(frames.first().audit)
+        assertTrue(frames[1].audit)
+    }
+
+    @Test
     fun spreadSamplesLeadWithinEachGroup() {
         for (id in 1..4) {
             selector.offer(id, unsure(1f - id * 0.05f, id.toLong()), id.toLong(), box, jpeg)

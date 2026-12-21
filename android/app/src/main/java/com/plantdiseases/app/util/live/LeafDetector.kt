@@ -2,6 +2,7 @@ package com.plantdiseases.app.util.live
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.util.Log
 import com.plantdiseases.app.util.PilResize
 import org.json.JSONObject
@@ -208,7 +209,7 @@ internal class DetectorInput(config: DetectorConfig) {
 }
 
 /** Resize plans depend on frame geometry and the selected graph, never on a particular leaf. */
-private class DetectorFrame(val width: Int, val height: Int, val config: DetectorConfig) {
+private class DetectorFrame(val width: Int, val height: Int, val config: DetectorConfig, val timing: DetectorTiming) {
     private val regions = LeafTiles(width, height)
     private val input = DetectorInput(config)
     private val nms = DetectorMath.RegionNms()
@@ -220,25 +221,45 @@ private class DetectorFrame(val width: Int, val height: Int, val config: Detecto
         val plan = PilResize.Plan(tile.width, tile.height, box.resizedWidth, box.resizedHeight)
     }
 
-    fun detect(pixels: IntArray, runner: DetectorRunner, accelerated: Boolean): List<LeafDetection> =
-        regions.merge(accelerated, config.nmsIouThreshold) { tile ->
+    fun detect(pixels: IntArray, runner: DetectorRunner, accelerated: Boolean, tiled: Boolean): List<LeafDetection> =
+        regions.merge(accelerated, config.nmsIouThreshold, tiled) { tile ->
             val region = if (tile === regions.frame) whole else corner
+            val start = SystemClock.elapsedRealtimeNanos()
             val resized = region.plan.resize(pixels, width, tile.y * width + tile.x)
-            val values = runner.run(input.write(resized, region.box))
-            nms.run(values, region.box, config)
+            val tensor = input.write(resized, region.box)
+            val prepared = SystemClock.elapsedRealtimeNanos()
+            val values = runner.run(tensor)
+            val inference = SystemClock.elapsedRealtimeNanos() - prepared
+            timing.runnerNs += inference
+            timing.inferenceSamples.addNanos(inference)
+            timing.prepareNs += prepared - start
+            val decoded = SystemClock.elapsedRealtimeNanos()
+            val result = nms.run(values, region.box, config)
+            timing.decodeSamples.addNanos(SystemClock.elapsedRealtimeNanos() - decoded)
+            result
         }
+}
+
+internal class DetectorTiming {
+    var prepareNs = 0L
+    var runnerNs = 0L
+    val inferenceSamples = TimingSamples()
+    val decodeSamples = TimingSamples()
+    val frameSamples = TimingSamples()
 }
 
 /** Optional LiteRT detector. Any graph/sidecar mismatch returns no detector. */
 class LeafDetector private constructor(private val selection: DetectorSelection) {
+    internal val timing = DetectorTiming()
     val inputSize get() = selection.graph.config.inputSize
     val modelVersion get() = selection.graph.bundle.version
     val delegate get() = selection.target.name.lowercase()
+    val fallbackReason get() = selection.fallbackReason
     private var frame: DetectorFrame? = null
     private var scratch = IntArray(0)
 
     @Synchronized
-    fun detect(bitmap: Bitmap, uprightPixels: IntArray? = null): List<LeafDetection> {
+    fun detect(bitmap: Bitmap, uprightPixels: IntArray? = null, tiled: Boolean = false): List<LeafDetection> {
         val width = bitmap.width
         val height = bitmap.height
         if (width <= 0 || height <= 0) return emptyList()
@@ -250,11 +271,16 @@ class LeafDetector private constructor(private val selection: DetectorSelection)
         return selection.detect { graph, runner ->
             val previous = frame
             val current = if (previous == null || previous.width != width || previous.height != height || previous.config !== graph.config) {
-                DetectorFrame(width, height, graph.config).also { frame = it }
+                DetectorFrame(width, height, graph.config, timing).also { frame = it }
             } else {
                 previous
             }
-            current.detect(pixels, runner, selection.target != Accelerator.CPU)
+            val start = SystemClock.elapsedRealtimeNanos()
+            try {
+                current.detect(pixels, runner, selection.target != Accelerator.CPU, tiled)
+            } finally {
+                timing.frameSamples.addNanos(SystemClock.elapsedRealtimeNanos() - start)
+            }
         }
     }
 

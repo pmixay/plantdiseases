@@ -41,6 +41,7 @@ class LiveCandidates(private val random: Random = Random.Default) {
     private val frames = mutableMapOf<Int, Frame>()
     private var seed = random.nextLong()
     private val samples = mutableMapOf<Int, SampleRegion>()
+    private val chosen = mutableSetOf<Int>()
 
     // The best photo may predate the final vote. Keep sample membership independent of its timestamp.
     @Synchronized
@@ -49,7 +50,7 @@ class LiveCandidates(private val random: Random = Random.Default) {
     }
 
     @Synchronized
-    fun offer(trackId: Int, ledger: EvidenceLedger, timestampMs: Long, box: Box, jpeg: ByteArray) {
+    fun offer(trackId: Int, ledger: EvidenceLedger, timestampMs: Long, box: Box, jpeg: ByteArray, selected: Boolean = false) {
         val verdict = ledger.verdict
         if (verdict.serverConfirmed || verdict.bestTimestampMs != timestampMs) return
         if (!box.valid || jpeg.size !in 1..MAX_FRAME_BYTES) return
@@ -59,14 +60,15 @@ class LiveCandidates(private val random: Random = Random.Default) {
         // A random rank per ID gives every healthy leaf one chance, even if its
         // best frame improves many times or an evicted leaf appears again.
         val rank = Random(seed xor trackId.toLong()).nextLong()
+        if (selected) chosen.add(trackId)
         frames[trackId] = Frame(trackId, ledger, timestampMs, box, jpeg.copyOf(), rank)
         trim()
     }
 
-    /** Concerning leaves take precedence. Audits use only spare upload slots. */
+    /** A chosen frame can be SEEN with just one vote. It still needs normal confirmation. */
     @Synchronized
     fun select(): List<LiveCandidate> = trim()
-        .filter { it.priority || it.audit }
+        .filter { it.id in chosen || it.priority || it.audit }
         // Two leaves may use one upright image. A whole-frame verdict has one target.
         .distinctBy { it.timestampMs }
         .take(MAX_FRAMES)
@@ -85,6 +87,7 @@ class LiveCandidates(private val random: Random = Random.Default) {
     fun clear() {
         frames.clear()
         samples.clear()
+        chosen.clear()
         seed = random.nextLong()
     }
 
@@ -102,12 +105,16 @@ class LiveCandidates(private val random: Random = Random.Default) {
                 .thenBy { it.id },
         )
         val (flags, waiting) = ranked.partition { it.priority }
-        val checks = (preferSpread(flags) + waiting).take(MAX_FRAMES)
-        val audits = preferSpread(healthy.sortedBy { it.auditRank }).distinctBy { it.timestampMs }
-        val keep = checks + audits.take(MAX_AUDITS)
+        val checks = preferred(preferSpread(flags) + waiting).take(MAX_FRAMES)
+        val audits = preferred(preferSpread(healthy.sortedBy { it.auditRank })).distinctBy { it.timestampMs }
+        val keep = preferred(checks + audits.take(MAX_AUDITS))
         frames.keys.retainAll(keep.map { it.id }.toSet())
+        chosen.retainAll(frames.keys)
         return keep
     }
+
+    private fun preferred(ranked: List<Frame>): List<Frame> =
+        if (chosen.isEmpty()) ranked else ranked.sortedByDescending { it.id in chosen }
 
     /** First representative of each sampled region, then other samples, then the original ranking. */
     private fun preferSpread(ranked: List<Frame>): List<Frame> {

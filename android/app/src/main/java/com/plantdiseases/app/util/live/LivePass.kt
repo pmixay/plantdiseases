@@ -22,6 +22,8 @@ internal data class VisibleLeaf(
     val finished: Boolean = sampled || state == LeafState.HEALTHY,
     val hint: Hint? = null,
     val primary: Boolean = false,
+    val locked: Boolean = false,
+    val captured: Boolean = false,
 ) {
     val flagged get() = !finished && (state == LeafState.UNSURE || state == LeafState.DISEASED)
 }
@@ -33,6 +35,8 @@ internal data class LiveFrame(
     val finishedLeaves: Int,
     val flagged: Int = 0,
     val scanType: ScanType = ScanType.LEAF_BY_LEAF,
+    val lockedId: Int? = null,
+    val justCaptured: Boolean = false,
 ) {
     val ready get() = Guidance.shouldStop(finishedLeaves, target, flagged, leaves.isNotEmpty())
     val pending get() = maxOf(target - finishedLeaves, flagged)
@@ -48,6 +52,8 @@ internal class LivePass {
         var attempted: Long? = null
         var quality: Quality? = null
         var hint = Hint.KEEP_GOING
+        var captured = false
+        var firstVoteAt = 0L
     }
 
     private val tracker = LeafTracker()
@@ -59,6 +65,15 @@ internal class LivePass {
     private var overview: ByteArray? = null
     private var overviewRank = 0f
     private var finished = false
+    private var lockedId: Int? = null
+    private val histogram = IntArray(EvidenceLedger.MAX_VIEWS + 1)
+    val trackerTiming = TimingSamples()
+
+    fun lock(id: Int?) {
+        lockedId = id?.takeIf { it in active }
+    }
+
+    fun snapshot(metrics: LiveSessionReport) = metrics.copy(totalTracks = reports.size, viewsPerTrack = histogram.toList())
 
     /** Inspect two observed leaves per frame. Lazily encode the whole frame at most once. */
     fun observe(
@@ -77,60 +92,41 @@ internal class LivePass {
         encode: () -> ByteArray?,
     ): LiveFrame {
         check(!finished)
-        val tracks = tracker.update(detections, timestampMs, depth)
+        val trackerStart = android.os.SystemClock.elapsedRealtimeNanos()
+        val tracks = tracker.update(detections, timestampMs, depth, lockedId)
+        trackerTiming.addNanos(android.os.SystemClock.elapsedRealtimeNanos() - trackerStart)
         active.keys.retainAll(tracker.activeIds)
-        plan.update(timestampMs, tracks.size, spread.size)
+        lockedId = lockedId?.takeIf { it in active }
+        plan.update(timestampMs, tracks.size, if (plan.type == ScanType.SAMPLE) spread.size else 0)
         val sampling = spread.takeIf { plan.type == ScanType.SAMPLE }
-        val regions = sampling?.regions(tracks, sector)
+        val regions = if (sampling != null || lockedId != null) spread.regions(tracks, sector) else emptyMap()
         val options = tracks.map { track ->
             val leaf = active.getOrPut(track.id) {
                 reports[track.id] = LiveTrackReport(track.id, 0, emptyMap(), LeafState.SCANNING)
+                histogram[0]++
                 ActiveLeaf()
             }
             leaf.lastSeen = timestampMs
-            InspectionOption(track, leaf.ledger.verdict, regions?.get(track.id), leaf.quality, leaf.attempted)
+            val locked = lockedId == track.id
+            val region = regions[track.id]?.takeIf { sampling != null }
+            val awaitingCredit = locked && region != null && !spread.contains(track.id) &&
+                spread.remaining(region) > 0 && spread.available(timestampMs, sector) > 0
+            InspectionOption(
+                track, leaf.ledger.verdict, region, leaf.quality, leaf.attempted,
+                locked = locked,
+                needsCapture = locked && (!leaf.captured || awaitingCredit),
+            )
         }
         val slots = InspectionSlots.choose(options, timestampMs, sampling, sector)
-        val jpeg by lazy(LazyThreadSafetyMode.NONE) { encode() }
+        val jpeg = lazy(LazyThreadSafetyMode.NONE) { encode()?.takeIf { it.size in 1..1_048_576 } }
         var hint = Guidance.hint(tracks.size)
+        var justCaptured = false
         for (slot in slots) {
-            val track = slot.track
-            val observation = inspect(track)
-            val leaf = active.getValue(track.id)
-            leaf.attempted = timestampMs
-            leaf.quality = observation.quality
-            val ledger = leaf.ledger
-            val vote = ledger.observe(
-                timestampMs,
-                observation.probabilities,
-                observation.quality,
-                observation.abstained,
-                observation.appearance,
-                observation.pose,
-                isolated = detections.size == 1,
-            )
-            val region = slot.region
-            if (vote.finished && region != null && spread.credit(track.id, region, timestampMs)) {
-                candidates.markSample(track.id, region)
-            }
-            if (vote.bestTimestampMs == timestampMs) {
-                jpeg?.let { bytes ->
-                    candidates.offer(track.id, ledger, timestampMs, track.box, bytes)
-                    // Reuse a quality-approved frame. Prefer wide views with several complete leaves.
-                    val whole = tracks.count {
-                        val box = it.box
-                        box.left > 0.02f && box.right < 0.98f && box.top > 0.02f && box.bottom < 0.98f
-                    }
-                    val rank = whole + observation.quality.weight * 0.5f
-                    if (rank > overviewRank && bytes.size in 1..1_048_576) {
-                        overviewRank = rank
-                        overview = bytes.copyOf()
-                    }
-                }
-            }
-            reports[track.id] = LiveTrackReport(track.id, vote.independentViews, vote.probabilities, vote.state)
-            leaf.hint = Guidance.hint(tracks.size, observation.quality, vote)
-            if (hint == Hint.KEEP_GOING) hint = leaf.hint
+            val id = slot.track.id
+            val region = if (slot.locked) regions[id] else slot.region
+            val captured = record(slot, inspect(slot.track), timestampMs, tracks, region, detections.size == 1, jpeg)
+            if (captured) justCaptured = true
+            if (slot.locked || (hint == Hint.KEEP_GOING && !slots.first().locked)) hint = active.getValue(id).hint
         }
         val visible = tracks.map { track ->
             val leaf = active.getValue(track.id)
@@ -141,10 +137,12 @@ internal class LivePass {
                 track.box,
                 vote.state,
                 checking = checking,
-                sampled = spread.contains(track.id),
+                sampled = sampling?.contains(track.id) == true,
                 finished = vote.finished,
                 hint = if (checking) leaf.hint else null,
                 primary = slots.firstOrNull()?.track?.id == track.id,
+                locked = track.id == lockedId,
+                captured = leaf.captured,
             )
         }
         // A single missed tile must not trigger an upload. Depth can keep an ID alive
@@ -161,15 +159,82 @@ internal class LivePass {
                 else -> hint
             }
         }
-        return LiveFrame(visible, hint, plan.target, checked, flagged, plan.type)
+        return LiveFrame(visible, hint, plan.target, checked, flagged, plan.type, lockedId, justCaptured)
+    }
+
+    /** A capture can earn sample credit before the independent views settle the verdict. */
+    private fun record(
+        slot: InspectionOption,
+        observation: LeafObservation,
+        timestampMs: Long,
+        tracks: List<LeafTrack>,
+        region: SampleRegion?,
+        isolated: Boolean,
+        jpeg: Lazy<ByteArray?>,
+    ): Boolean {
+        val track = slot.track
+        val leaf = active.getValue(track.id)
+        leaf.attempted = timestampMs
+        leaf.quality = observation.quality
+        val ledger = leaf.ledger
+        val box = track.box
+        val complete = box.left > 0f && box.right < 1f && box.top > 0f && box.bottom < 1f
+        val capture = slot.needsCapture && complete
+        val previousViews = ledger.verdict.independentViews
+        val vote = ledger.observe(
+            timestampMs,
+            observation.probabilities,
+            observation.quality,
+            observation.abstained,
+            observation.appearance,
+            observation.pose,
+            isolated = isolated,
+            capture = capture,
+            photoOnly = slot.verdict.finished,
+            canStorePhoto = { (complete || (!slot.locked && !leaf.captured)) && jpeg.value != null },
+        )
+        histogram[previousViews]--
+        histogram[vote.independentViews]++
+        if (previousViews == 0 && vote.independentViews == 1) leaf.firstVoteAt = timestampMs
+        val stored = vote.bestTimestampMs == timestampMs
+        val capturedView = capture && stored
+        val justCaptured = capturedView && !leaf.captured
+        if (capturedView) leaf.captured = true
+        val credit = if (slot.locked) capturedView else vote.finished
+        if (credit && region != null && spread.credit(track.id, region, timestampMs)) {
+            candidates.markSample(track.id, region)
+        }
+        if (stored) {
+            val bytes = checkNotNull(jpeg.value)
+            candidates.offer(track.id, ledger, timestampMs, box, bytes, selected = leaf.captured)
+            considerOverview(tracks, observation.quality, bytes)
+        }
+        reports[track.id] = LiveTrackReport(track.id, vote.independentViews, vote.probabilities, vote.state)
+        leaf.hint = when {
+            slot.needsCapture && !complete -> Hint.FIT_LEAF
+            slot.locked && leaf.captured && slot.region != null && !spread.contains(track.id) -> spread.hint(slot.region.sector)
+            else -> Guidance.hint(tracks.size, observation.quality, vote, timestampMs - leaf.firstVoteAt)
+        }
+        return justCaptured
+    }
+
+    private fun considerOverview(tracks: List<LeafTrack>, quality: Quality, bytes: ByteArray) {
+        val whole = tracks.count {
+            val box = it.box
+            box.left > 0.02f && box.right < 0.98f && box.top > 0.02f && box.bottom < 0.98f
+        }
+        val rank = whole + quality.weight * 0.5f
+        if (rank > overviewRank) {
+            overviewRank = rank
+            overview = bytes.copyOf()
+        }
     }
 
     /** Freeze the phone decisions before any asynchronous server result can arrive. */
     fun finish(metrics: LiveSessionReport): LiveReview {
         check(!finished)
         finished = true
-        val report = metrics.copy(
-            totalTracks = reports.size,
+        val report = snapshot(metrics).copy(
             tracks = reports.values.toList(),
             completed = true,
             scanType = plan.type,

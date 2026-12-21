@@ -4,9 +4,10 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.os.Debug
 import android.os.PowerManager
+import android.os.PerformanceHintManager
+import android.os.Process
 import android.os.SystemClock
 import android.util.Size
-import android.view.MotionEvent
 import androidx.camera.core.Camera
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.CameraSelector
@@ -34,6 +35,10 @@ import com.plantdiseases.app.util.live.LiveFrame
 import com.plantdiseases.app.util.live.LiveFrameAnalyzer
 import com.plantdiseases.app.util.live.LiveReview
 import com.plantdiseases.app.util.live.LiveSessionReport
+import com.plantdiseases.app.util.live.FramePace
+import com.plantdiseases.app.util.live.ThermalSampler
+import com.plantdiseases.app.util.live.TimingSamples
+import com.plantdiseases.app.util.live.CpuThreadRule
 import com.plantdiseases.app.util.live.LeafMetering
 import com.plantdiseases.app.util.live.UprightRgba
 import java.util.concurrent.Executors
@@ -140,13 +145,14 @@ internal class LiveScanController(
         // CameraX continuous-picture AF is the repeating mode. Do not pin a Camera2 override:
         // it would also override the temporary AUTO mode needed by startFocusAndMetering.
         boundCamera?.cameraControl?.cancelFocusAndMetering()
-        previewView.setOnTouchListener { view, event ->
-            if (event.actionMasked == MotionEvent.ACTION_UP) {
-                view.performClick()
-                metering.tapped(SystemClock.elapsedRealtime())
-                focus(event.x, event.y)
-            }
-            true
+    }
+
+    fun tap(id: Int?, x: Float, y: Float) {
+        val pass = analyzer ?: return
+        worker.execute { pass.lock(id) }
+        if (boundCamera != null) {
+            metering.tapped(SystemClock.elapsedRealtime())
+            focus(x, y)
         }
     }
 
@@ -161,8 +167,10 @@ internal class LiveScanController(
     }
 
     private fun showFrame(frame: LiveFrame) {
-        metering.target(frame.leaves, SystemClock.elapsedRealtime())?.let {
-            focus((it.left + it.right) * previewView.width / 2f, (it.top + it.bottom) * previewView.height / 2f)
+        if (frame.lockedId == null || frame.leaves.any { it.locked }) {
+            metering.target(frame.leaves, SystemClock.elapsedRealtime())?.let {
+                focus(it.centerX * previewView.width, it.centerY * previewView.height)
+            }
         }
         onFrame(frame)
     }
@@ -215,7 +223,6 @@ internal class LiveScanController(
             it.close()
         }
         arCamera = null
-        previewView.setOnTouchListener(null)
         boundCamera = null
         analysis?.clearAnalyzer()
         preview?.let { provider?.unbind(it) }
@@ -264,8 +271,24 @@ internal class LiveScanController(
         private var sectors: Int? = null
         private var peakPssMb: Int? = null
         private var lastMemoryCheck = 0L
+        private val convertTiming = TimingSamples()
+        private var hintSession: PerformanceHintManager.Session? = null
+        private val thermal = ThermalSampler {
+            if (Build.VERSION.SDK_INT >= 30) runCatching { power?.getThermalHeadroom(10) }.getOrNull() else null
+        }
 
+        fun lock(id: Int?) {
+            if (session == generation) processor?.lock(id)
+        }
+
+        /** Runs on the analysis worker, so the hint session tracks the thread doing the work. */
         private fun loadModels() {
+            if (Build.VERSION.SDK_INT >= 31) {
+                hintSession = runCatching {
+                    activity.getSystemService(PerformanceHintManager::class.java)
+                        ?.createHintSession(intArrayOf(Process.myTid()), 100_000_000L)
+                }.getOrNull()
+            }
             val size = inputSize ?: return
             val leaf = LeafDetector.create(activity.applicationContext, size, verifiedLarge) ?: return
             detector = leaf
@@ -282,7 +305,8 @@ internal class LiveScanController(
             try {
                 if (session != generation || image.cropRect.isEmpty) return
                 val now = SystemClock.elapsedRealtime()
-                if (count > 0 && now - last < 100) return
+                val headroom = thermal.at(now)
+                if (count > 0 && now - last < FramePace.intervalMs(headroom)) return
                 if (count == 0) {
                     loadModels()
                     started = now
@@ -290,6 +314,7 @@ internal class LiveScanController(
                 val begin = SystemClock.elapsedRealtimeNanos()
                 val luma = meanLuma(image)
                 val frame = processor?.let { analyzer ->
+                    val conversionStart = SystemClock.elapsedRealtimeNanos()
                     val crop = image.cropRect
                     val plane = image.planes.first()
                     val rotation = image.imageInfo.rotationDegrees
@@ -306,7 +331,8 @@ internal class LiveScanController(
                         old
                     }
                     bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
-                    analyzer.analyze(bitmap, now, pixels = pixels)
+                    convertTiming.addNanos(SystemClock.elapsedRealtimeNanos() - conversionStart)
+                    analyzer.analyze(bitmap, now, pixels = pixels, thermalHeadroom = headroom)
                 }
                 record(now, begin, luma, frame)
                 if (frame != null) main.execute { if (session == generation) showFrame(frame) }
@@ -332,7 +358,7 @@ internal class LiveScanController(
                 val begin = SystemClock.elapsedRealtimeNanos()
                 val ar = checkNotNull(guide)
                 val pose = ar.pose(source.anchor, source.cameraPosition)
-                val frame = pose?.let { processor?.analyze(bitmap, now, it, source.depth, source.pixels) }
+                val frame = pose?.let { processor?.analyze(bitmap, now, it, source.depth, source.pixels, thermal.at(now)) }
                 val progress = ar.observe(source.anchor, source.cameraPosition, attempted, !frame?.leaves.isNullOrEmpty())
                 sectors = progress.covered.size
                 record(now, begin, meanLuma(bitmap, source.pixels), frame)
@@ -346,7 +372,9 @@ internal class LiveScanController(
         }
 
         private fun record(now: Long, begin: Long, luma: Int, frame: LiveFrame?) {
-            totalNs += SystemClock.elapsedRealtimeNanos() - begin
+            val spent = SystemClock.elapsedRealtimeNanos() - begin
+            totalNs += spent
+            if (Build.VERSION.SDK_INT >= 31) hintSession?.reportActualWorkDuration(spent)
             count++
             last = now
             if (count == 1 || now - lastMemoryCheck >= 5_000) {
@@ -372,6 +400,11 @@ internal class LiveScanController(
             modelVersion = detector?.modelVersion,
             arSectors = sectors,
             peakMemoryMb = peakPssMb,
+            convertMeanMs = convertTiming.aggregate().meanMs,
+            convertP90Ms = convertTiming.aggregate().p90Ms,
+            thermalStart = thermal.first,
+            thermalEnd = thermal.latest,
+            xnnpackThreads = CpuThreadRule.choose(Runtime.getRuntime().availableProcessors()),
         )
 
         fun finish(): LiveReview? {
@@ -381,6 +414,7 @@ internal class LiveScanController(
         }
 
         fun close() {
+            if (Build.VERSION.SDK_INT >= 31) hintSession?.close()
             upright?.recycle()
             detector?.close()
             aqua?.close()

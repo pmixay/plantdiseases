@@ -46,10 +46,16 @@ internal class LeafTiles(width: Int, height: Int) {
     private val accepted = ArrayList<LeafDetection>()
 
     /** Invoke [detect] once per region. Its results have already passed the per-run NMS and cap. */
-    fun merge(accelerated: Boolean, iou: Float, detect: (LeafTile) -> List<LeafDetection>): List<LeafDetection> {
+    fun merge(
+        accelerated: Boolean,
+        iou: Float,
+        tiled: Boolean = true,
+        detect: (LeafTile) -> List<LeafDetection>,
+    ): List<LeafDetection> {
         projected.clear()
         accepted.clear()
         accepted.addAll(detect(frame))
+        if (!tiled) return accepted.take(MAX_MERGED)
         for (index in next(accelerated)) {
             val tile = corners[index]
             for (leaf in detect(tile)) {

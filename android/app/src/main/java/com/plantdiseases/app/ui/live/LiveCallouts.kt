@@ -11,6 +11,9 @@ internal enum class Edge { TOP, BOTTOM, LEFT, RIGHT }
 internal enum class CameraLabel(val text: Int, val edge: Edge? = null) {
     CLOSER(R.string.live_pill_closer),
     STILL(R.string.live_pill_still),
+    FIT(R.string.live_pill_fit),
+    LOCKED(R.string.live_pill_locked),
+    CAPTURED(R.string.live_pill_captured),
     DARK(R.string.live_pill_dark),
     GLARE(R.string.live_pill_glare),
     TURN(R.string.live_pill_turn),
@@ -32,9 +35,12 @@ internal enum class CameraLabel(val text: Int, val edge: Edge? = null) {
 }
 
 internal fun leafLabel(leaf: VisibleLeaf): CameraLabel = when {
+    leaf.locked && leaf.captured -> CameraLabel.CAPTURED
+    leaf.hint == Hint.FIT_LEAF -> CameraLabel.FIT
+    leaf.locked && (leaf.hint == null || leaf.hint == Hint.KEEP_GOING) -> CameraLabel.LOCKED
     leaf.finished -> CameraLabel.CHECKED
     leaf.hint == Hint.CLOSER -> CameraLabel.CLOSER
-    leaf.hint == Hint.HOLD_STILL -> CameraLabel.STILL
+    leaf.hint == Hint.HOLD_STILL || leaf.hint == Hint.HOLD_LEAF -> CameraLabel.STILL
     leaf.hint == Hint.MORE_LIGHT -> CameraLabel.DARK
     leaf.hint == Hint.REDUCE_GLARE -> CameraLabel.GLARE
     leaf.hint == Hint.SHOW_UNDERSIDE -> CameraLabel.TURN
@@ -70,8 +76,12 @@ internal class LiveCallouts {
 
     fun select(leaves: List<VisibleLeaf>, sampling: Boolean, now: Long): List<LeafCallout> {
         val selected = ArrayList<LeafCallout>(LIMIT)
+        leaves.firstOrNull { it.locked }?.let { selected.add(LeafCallout(it, leafLabel(it), now)) }
         for (held in previous) {
+            if (selected.size == LIMIT) break
+            if (held.leaf.locked) continue
             val current = leaves.firstOrNull { it.id == held.leaf.id } ?: continue
+            if (current.locked) continue
             if (sampling && current.finished && !current.sampled) continue
             if (now - held.since < HOLD_MS && current.finished == held.leaf.finished) {
                 selected.add(held.copy(leaf = current))

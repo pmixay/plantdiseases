@@ -12,6 +12,7 @@ import com.plantdiseases.app.util.live.Box
 import com.plantdiseases.app.util.live.Hint
 import com.plantdiseases.app.util.live.LeafState
 import com.plantdiseases.app.util.live.LiveFrame
+import com.plantdiseases.app.util.live.ScanType
 import com.plantdiseases.app.util.live.VisibleLeaf
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,6 +32,26 @@ class LiveOverlayViewTest {
         assertThat(visible).hasSize(5)
         assertThat(visible.map { it.id }).contains(15)
         assertThat(visible.map { it.id }).containsExactly(15, 1, 2, 3, 4).inOrder()
+    }
+
+    @Test
+    fun tapUsesFullDetectionListAndTheSameFittedRectangleAsArDrawing() {
+        val view = LiveOverlayView(ApplicationProvider.getApplicationContext())
+        view.layout(0, 0, 400, 400)
+        val wide = Bitmap.createBitmap(400, 200, Bitmap.Config.ARGB_8888)
+        val large = VisibleLeaf(1, Box(0f, 0f, 1f, 1f), LeafState.SCANNING)
+        val small = large.copy(id = 2, box = Box(0.2f, 0f, 0.4f, 0.2f))
+        val frame = LiveFrame(listOf(large, small), Hint.KEEP_GOING, 12, 0, scanType = ScanType.SAMPLE)
+        view.showLive(frame)
+        assertThat(view.toggleTarget(100f, 40f)).isEqualTo(2)
+        assertThat(view.toggleTarget(100f, 40f)).isNull()
+        view.showLive(frame, wide)
+        assertThat(view.toggleTarget(100f, 120f)).isEqualTo(2)
+        assertThat(view.toggleTarget(100f, 40f)).isNull()
+        assertThat(view.toggleTarget(200f, 200f)).isEqualTo(1)
+        view.show(emptyList())
+        assertThat(view.toggleTarget(200f, 200f)).isNull()
+        wide.recycle()
     }
 
     @Test

@@ -32,6 +32,21 @@ class LiveCalloutsTest {
     private val sample = VisibleLeaf(4, box, LeafState.HEALTHY, sampled = true)
 
     @Test
+    fun lockImmediatelyReplacesAHeldCalloutAndSurvivesTheOutlineCap() {
+        selector.select(listOf(primary, flag), true, 0)
+        val crowd = (10..28).map { flag.copy(id = it) }
+        val chosen = second.copy(locked = true, captured = true)
+        val leaves = listOf(primary, flag) + crowd + chosen
+        val labels = selector.select(leaves, true, 100)
+        assertEquals(2, labels.size)
+        assertEquals(chosen, labels.first().leaf)
+        assertEquals(CameraLabel.CAPTURED, labels.first().label)
+        assertEquals(chosen, sampleOutlines(leaves, labels).first())
+        assertEquals(8, sampleOutlines(leaves, labels).size)
+        assertEquals(CameraLabel.FIT, leafLabel(primary.copy(locked = true, hint = Hint.FIT_LEAF)))
+    }
+
+    @Test
     fun primaryAndFlagWinEvenInACrowdAndHaveOutlines() {
         val others = (5..60).map { flag.copy(id = it) }
         val leaves = listOf(sample, second, flag) + others + primary

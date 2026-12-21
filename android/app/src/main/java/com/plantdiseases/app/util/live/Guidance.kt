@@ -6,9 +6,10 @@ import kotlin.math.sqrt
 
 /** Crop dimensions before resizing, Laplacian variance at the BlurGate scale and mean luma in [0, 1]. */
 data class Quality(val cropShortSidePx: Int, val blurVariance: Double, val exposure: Float) {
+    internal val tooSmall get() = cropShortSidePx < 160
     internal val problem: Hint?
         get() = Guidance.lightingHint(exposure) ?: when {
-            cropShortSidePx < 160 -> Hint.CLOSER
+            tooSmall -> Hint.CLOSER
             !blurVariance.isFinite() || blurVariance < BlurGate.VARIANCE_LAPLACIAN_FLOOR -> Hint.HOLD_STILL
             else -> null
         }
@@ -30,6 +31,8 @@ enum class Hint {
     FIND_LEAVES,
     CLOSER,
     HOLD_STILL,
+    HOLD_LEAF,
+    FIT_LEAF,
     MORE_LIGHT,
     REDUCE_GLARE,
     KEEP_GOING,
@@ -55,7 +58,7 @@ object Guidance {
         else -> null
     }
 
-    fun hint(leafCount: Int, quality: Quality? = null, verdict: LeafVerdict? = null): Hint {
+    fun hint(leafCount: Int, quality: Quality? = null, verdict: LeafVerdict? = null, sinceFirstViewMs: Long = 0L): Hint {
         val problem = quality?.problem
         if (problem == Hint.MORE_LIGHT || problem == Hint.REDUCE_GLARE) return problem
         if (leafCount <= 0) return Hint.FIND_LEAVES
@@ -67,6 +70,7 @@ object Guidance {
             "pests" in top -> Hint.SHOW_UNDERSIDE
             "leaf_scorch_underwatering" in top && "nutrient_deficiency" in top -> Hint.SHOW_OLDER_LEAVES
             "viral_disease" in top -> Hint.SHOW_NEWEST_LEAVES
+            verdict.independentViews == 1 && sinceFirstViewMs < 1_200L -> Hint.HOLD_LEAF
             else -> Hint.KEEP_GOING
         }
     }

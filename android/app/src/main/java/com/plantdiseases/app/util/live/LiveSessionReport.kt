@@ -44,11 +44,51 @@ data class LiveSessionReport(
     @SerialName("frontier_status") val frontierStatus: String? = null,
     @SerialName("scan_type") val scanType: ScanType = ScanType.LEAF_BY_LEAF,
     @SerialName("sample_target") val sampleTarget: Int? = null,
+    @SerialName("detector_frames") val detectorFrames: Int = 0,
+    @SerialName("tiled_frames") val tiledFrames: Int = 0,
+    @SerialName("tiled_ms") val tiledMs: Double? = null,
+    @SerialName("full_only_ms") val fullOnlyMs: Double? = null,
+    @SerialName("prepare_ms") val prepareMs: Double? = null,
+    @SerialName("runner_ms") val runnerMs: Double? = null,
+    @SerialName("crop_checks") val cropChecks: Int = 0,
+    @SerialName("small_crops") val smallCrops: Int = 0,
+    @SerialName("aqua_calls") val aquaCalls: Int = 0,
+    @SerialName("views_per_track") val viewsPerTrack: List<Int> = List(EvidenceLedger.MAX_VIEWS + 1) { 0 },
+    @SerialName("convert_mean_ms") val convertMeanMs: Double? = null,
+    @SerialName("convert_p90_ms") val convertP90Ms: Double? = null,
+    @SerialName("detect_inference_mean_ms") val detectInferenceMeanMs: Double? = null,
+    @SerialName("detect_inference_p90_ms") val detectInferenceP90Ms: Double? = null,
+    @SerialName("detect_frame_mean_ms") val detectFrameMeanMs: Double? = null,
+    @SerialName("detect_frame_p90_ms") val detectFrameP90Ms: Double? = null,
+    @SerialName("decode_nms_mean_ms") val decodeNmsMeanMs: Double? = null,
+    @SerialName("decode_nms_p90_ms") val decodeNmsP90Ms: Double? = null,
+    @SerialName("tracker_mean_ms") val trackerMeanMs: Double? = null,
+    @SerialName("tracker_p90_ms") val trackerP90Ms: Double? = null,
+    @SerialName("aqua_crop_mean_ms") val aquaCropMeanMs: Double? = null,
+    @SerialName("aqua_crop_p90_ms") val aquaCropP90Ms: Double? = null,
+    @SerialName("aqua_inference_mean_ms") val aquaInferenceMeanMs: Double? = null,
+    @SerialName("aqua_inference_p90_ms") val aquaInferenceP90Ms: Double? = null,
+    @SerialName("aqua_frame_mean_ms") val aquaFrameMeanMs: Double? = null,
+    @SerialName("aqua_frame_p90_ms") val aquaFrameP90Ms: Double? = null,
+    @SerialName("jpeg_mean_ms") val jpegMeanMs: Double? = null,
+    @SerialName("jpeg_p90_ms") val jpegP90Ms: Double? = null,
+    @SerialName("detector_accelerator") val detectorAccelerator: String? = null,
+    @SerialName("aqua_accelerator") val aquaAccelerator: String? = null,
+    @SerialName("fallback_reason") val fallbackReason: String? = null,
+    @SerialName("xnnpack_threads") val xnnpackThreads: Int? = null,
+    @SerialName("thermal_start") val thermalStart: Float? = null,
+    @SerialName("thermal_end") val thermalEnd: Float? = null,
 ) {
     val inference: Boolean = inputSize != null
 
     // Elapsed time spans the first and last analysed frames, i.e. n - 1 intervals.
     val fps: Double = if (elapsedMs > 0) (frames - 1).coerceAtLeast(0) * 1000.0 / elapsedMs else 0.0
+
+    @SerialName("achieved_fps")
+    val achievedFps: Double = fps
+
+    @SerialName("new_ids_per_frame")
+    val newIdsPerFrame: Double = if (detectorFrames > 0) totalTracks.toDouble() / detectorFrames else 0.0
 
     fun toJson(): String = reportJson.encodeToString(this)
 }

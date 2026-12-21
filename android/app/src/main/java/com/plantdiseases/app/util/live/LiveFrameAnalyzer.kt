@@ -11,6 +11,29 @@ import java.io.ByteArrayOutputStream
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
+/** Keep tile-only leaves inside the association window, with at least two quick GPU updates per sweep. */
+internal class TileCadence {
+    private var lastSweep: Long? = null
+    private var quickFrames = 0
+
+    fun next(now: Long, cpu: Boolean, thermalHeadroom: Float? = null): Boolean {
+        val last = lastSweep
+        val base = when {
+            cpu -> 1
+            last != null && now - last >= 700L -> 2
+            else -> 4
+        }
+        val interval = if (thermalHeadroom != null && thermalHeadroom >= FramePace.HOT) base * 2 else base
+        if (last == null || quickFrames >= interval) {
+            lastSweep = now
+            quickFrames = 0
+            return true
+        }
+        quickFrames++
+        return false
+    }
+}
+
 /** Coordinates, votes and confirmation JPEGs always refer to the same upright camera image. */
 internal class LiveFrameAnalyzer(private val detector: LeafDetector, private val aqua: AquaClassifier?) {
     private val pass = LivePass()
@@ -28,10 +51,21 @@ internal class LiveFrameAnalyzer(private val detector: LeafDetector, private val
     private var scratch: Bitmap? = null
     private var detectorNs = 0L
     private var detectorCalls = 0
+    private val cadence = TileCadence()
+    private var tiledNs = 0L
+    private var tiledCalls = 0
+    private var cropChecks = 0
+    private var smallCrops = 0
     private var aquaNs = 0L
     private var aquaCalls = 0
+    private val cropTiming = TimingSamples()
+    private val aquaTiming = TimingSamples()
+    private val aquaFrameTiming = TimingSamples()
+    private val jpegTiming = TimingSamples()
 
     val hasAqua get() = aqua != null
+
+    fun lock(id: Int?) = pass.lock(id)
 
     fun analyze(
         image: Bitmap,
@@ -39,29 +73,68 @@ internal class LiveFrameAnalyzer(private val detector: LeafDetector, private val
         pose: LeafPose? = null,
         depth: ArDepthSnapshot? = null,
         pixels: IntArray? = null,
+        thermalHeadroom: Float? = null,
     ): LiveFrame {
+        val tiled = cadence.next(timestampMs, detector.delegate == "cpu", thermalHeadroom)
         val begin = SystemClock.elapsedRealtimeNanos()
-        val detections = detector.detect(image, pixels)
-        detectorNs += SystemClock.elapsedRealtimeNanos() - begin
+        val detections = detector.detect(image, pixels, tiled)
+        val elapsed = SystemClock.elapsedRealtimeNanos() - begin
+        if (tiled) {
+            tiledNs += elapsed
+            tiledCalls++
+        }
+        detectorNs += elapsed
         detectorCalls++
-        return pass.observe(detections, timestampMs, depth, pose?.cameraSector, { track ->
+        val aquaBefore = aquaNs
+        val frame = pass.observe(detections, timestampMs, depth, pose?.cameraSector, { track ->
             val relative = track.world?.let { depth?.relativePose(it) } ?: pose
             inspect(image, track.box).copy(pose = relative)
         }, { encodeFrame(image) })
+        if (aquaNs != aquaBefore) aquaFrameTiming.addNanos(aquaNs - aquaBefore)
+        return frame
     }
 
     fun finish(metrics: LiveSessionReport): LiveReview = pass.finish(snapshot(metrics))
 
     fun snapshot(metrics: LiveSessionReport): LiveSessionReport =
-        metrics.copy(
+        pass.snapshot(metrics).copy(
             modelVersion = detector.modelVersion,
             inputSize = detector.inputSize,
             delegate = detector.delegate,
             detectorMs = if (detectorCalls > 0) detectorNs / 1e6 / detectorCalls else null,
+            detectorFrames = detectorCalls,
+            tiledFrames = tiledCalls,
+            tiledMs = if (tiledCalls > 0) tiledNs / 1e6 / tiledCalls else null,
+            fullOnlyMs = if (detectorCalls > tiledCalls) (detectorNs - tiledNs) / 1e6 / (detectorCalls - tiledCalls) else null,
+            prepareMs = if (detectorCalls > 0) detector.timing.prepareNs / 1e6 / detectorCalls else null,
+            runnerMs = if (detectorCalls > 0) detector.timing.runnerNs / 1e6 / detectorCalls else null,
+            cropChecks = cropChecks,
+            smallCrops = smallCrops,
+            aquaCalls = aquaCalls,
             aquaMs = if (aquaCalls > 0) aquaNs / 1e6 / aquaCalls else null,
+            detectInferenceMeanMs = detector.timing.inferenceSamples.aggregate().meanMs,
+            detectInferenceP90Ms = detector.timing.inferenceSamples.aggregate().p90Ms,
+            detectFrameMeanMs = detector.timing.frameSamples.aggregate().meanMs,
+            detectFrameP90Ms = detector.timing.frameSamples.aggregate().p90Ms,
+            decodeNmsMeanMs = detector.timing.decodeSamples.aggregate().meanMs,
+            decodeNmsP90Ms = detector.timing.decodeSamples.aggregate().p90Ms,
+            trackerMeanMs = pass.trackerTiming.aggregate().meanMs,
+            trackerP90Ms = pass.trackerTiming.aggregate().p90Ms,
+            aquaCropMeanMs = cropTiming.aggregate().meanMs,
+            aquaCropP90Ms = cropTiming.aggregate().p90Ms,
+            aquaInferenceMeanMs = aquaTiming.aggregate().meanMs,
+            aquaInferenceP90Ms = aquaTiming.aggregate().p90Ms,
+            aquaFrameMeanMs = aquaFrameTiming.aggregate().meanMs,
+            aquaFrameP90Ms = aquaFrameTiming.aggregate().p90Ms,
+            jpegMeanMs = jpegTiming.aggregate().meanMs,
+            jpegP90Ms = jpegTiming.aggregate().p90Ms,
+            detectorAccelerator = detector.delegate,
+            aquaAccelerator = if (aqua != null) "cpu-xnnpack" else null,
+            fallbackReason = detector.fallbackReason,
         )
 
     private fun inspect(frame: Bitmap, box: Box): LeafObservation {
+        val cropStart = SystemClock.elapsedRealtimeNanos()
         val left = (box.left * frame.width).toInt().coerceIn(0, frame.width - 1)
         val top = (box.top * frame.height).toInt().coerceIn(0, frame.height - 1)
         val width = ceil(box.right * frame.width).toInt().coerceIn(left + 1, frame.width) - left
@@ -78,14 +151,23 @@ internal class LiveFrameAnalyzer(private val detector: LeafDetector, private val
             variance(pixels, w, h, gray),
             exposure / (255f * (w * h)),
         )
-        if (!quality.usable || aqua == null) return LeafObservation(quality)
+        cropChecks++
+        if (quality.tooSmall) smallCrops++
+        if (!quality.usable || aqua == null) {
+            cropTiming.addNanos(SystemClock.elapsedRealtimeNanos() - cropStart)
+            return LeafObservation(quality)
+        }
 
-        // Only materialize a native-size crop after passing quality. Aqua consumes it synchronously.
+        // Only materialize a native-size crop after passing quality. Aqua consumes it synchronously,
+        // so the vote, the box and the stored photo always describe the same camera frame.
         val crop = if (w == width && h == height) small else render(frame, maxOf(width, height))
+        cropTiming.addNanos(SystemClock.elapsedRealtimeNanos() - cropStart)
         val begin = SystemClock.elapsedRealtimeNanos()
         val prediction = aqua.classify(crop)
-        aquaNs += SystemClock.elapsedRealtimeNanos() - begin
+        val inference = SystemClock.elapsedRealtimeNanos() - begin
+        aquaNs += inference
         aquaCalls++
+        aquaTiming.addNanos(inference)
         return LeafObservation(
             quality,
             prediction.probabilities,
@@ -95,14 +177,17 @@ internal class LiveFrameAnalyzer(private val detector: LeafDetector, private val
     }
 
     private fun encodeFrame(image: Bitmap): ByteArray? {
+        val start = SystemClock.elapsedRealtimeNanos()
         source.set(0, 0, image.width, image.height)
         val scaled = render(image, 1024)
         for (quality in qualities) {
             buffer.reset()
             if (scaled.compress(Bitmap.CompressFormat.JPEG, quality, buffer) && buffer.size() in 1..1_048_576) {
+                jpegTiming.addNanos(SystemClock.elapsedRealtimeNanos() - start)
                 return buffer.toByteArray()
             }
         }
+        jpegTiming.addNanos(SystemClock.elapsedRealtimeNanos() - start)
         return null
     }
 
