@@ -147,14 +147,22 @@ class CommunityRolesClient:
             cached = self._cache.get(actor)
             if cached and cached[0] > now:
                 return list(cached[1])
-        payload = self._post("/v1/internal/community/roles/lookup", {"actor_id": actor})
         roles = []
         try:
+            payload = self._post("/v1/internal/community/roles/lookup", {"actor_id": actor})
+            if not isinstance(payload["roles"], list):
+                raise RolesUnavailable
             for item in payload["roles"]:
-                role, scope = str(item["role"]), str(item["scope"])
-                if role in _ROLES and 1 <= len(scope) <= 32:
+                role, scope = item["role"], item["scope"]
+                if not isinstance(role, str) or not isinstance(scope, str) or not 1 <= len(scope) <= 32:
+                    raise RolesUnavailable
+                # The account service only issues global admin grants.
+                if role == "admin" and scope != "*":
+                    raise RolesUnavailable
+                if role in _ROLES:
                     roles.append(Role(role, scope))
-        except (KeyError, TypeError):
+        except (KeyError, TypeError, RoleChangeRefused):
+            # A refused lookup leaves the caller without authoritative roles.
             raise RolesUnavailable from None
         with self._lock:
             if len(self._cache) > 5_000:

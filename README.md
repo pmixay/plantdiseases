@@ -224,8 +224,8 @@ authoritative list.
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/api/live/manifest` · `/api/live/model` | Admin-only, fail-closed detector manifest and verified 320/640 TFLite downloads. An unprovisioned server returns `{"available":false}`. |
-| `POST` | `/api/live/confirm` | Admin-only confirmation of 1–8 JPEG frames through Gamma. It returns `{"available":false}` without processing or charging when the bundle or pipeline is unavailable. |
+| `GET` | `/api/live/manifest` · `/api/live/model` | Admin-only detector manifest and TFLite downloads. Use `?size=320` for 2D (default) or `?size=640` for ARCore. A valid bundle without the live group returns `{"available":false}`. |
+| `POST` | `/api/live/confirm` | Admin-only confirmation of 1 to 8 ordered JPEG frames for one Gamma analysis. If the detector or real Gamma pipeline is unavailable, the handler returns `{"available":false}` without parsing frames or charging. |
 
 **Content & media**
 

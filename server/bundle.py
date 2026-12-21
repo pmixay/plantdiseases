@@ -415,6 +415,111 @@ def _validate_serving_contract_schema(contract: object) -> dict:
     return contract
 
 
+LIVE_MODEL_FILES = {320: "detector_320.tflite", 640: "detector_640.tflite"}
+_MAX_LIVE_MODEL_BYTES = 64 * 1024 * 1024
+
+
+def _validate_live_classes(meta: dict) -> None:
+    if {"_model_sha256", "_classes_sha256", "_bundle_sha256", "_model_version"} & meta.keys():
+        raise BundleLoadError("live/classes.json contains reserved Android bindings")
+    names = meta.get("class_names")
+    if (
+        not isinstance(names, list) or not names
+        or any(not isinstance(n, str) or not n or n != n.strip() for n in names)
+        or len(set(names)) != len(names)
+    ):
+        raise BundleLoadError("live/classes.json class_names must be unique trimmed strings")
+    if meta.get("model_family") != "live_detector":
+        raise BundleLoadError("live/classes.json model_family must equal live_detector")
+    version = meta.get("model_version")
+    if not isinstance(version, str) or not version.strip():
+        raise BundleLoadError("live/classes.json model_version must be non-empty")
+    training = meta.get("training")
+    size = training.get("img_size") if isinstance(training, dict) else None
+    if type(size) is not int or size not in LIVE_MODEL_FILES:
+        raise BundleLoadError("live/classes.json training.img_size must be 320 or 640")
+    inference = meta.get("inference")
+    if not isinstance(inference, dict) or inference.get("layout") != "NHWC":
+        raise BundleLoadError("live/classes.json inference.layout must equal NHWC")
+    if inference.get("output_semantics") != "boxes_cxcywh_score_pixels":
+        raise BundleLoadError("live/classes.json inference.output_semantics is invalid")
+    for key in ("normalize_mean", "normalize_std"):
+        values = inference.get(key)
+        if not isinstance(values, list) or len(values) != 3 or any(
+            type(value) not in (int, float) or not math.isfinite(value)
+            or (key == "normalize_std" and value <= 0)
+            for value in values
+        ):
+            raise BundleLoadError(f"live/classes.json inference.{key} is invalid")
+    detector = meta.get("detector", {})
+    if not isinstance(detector, dict):
+        raise BundleLoadError("live/classes.json detector must be an object")
+    for key in ("score_threshold", "nms_iou_threshold"):
+        if key in detector and (type(detector[key]) not in (int, float) or not 0 <= detector[key] <= 1):
+            raise BundleLoadError(f"live/classes.json detector.{key} is invalid")
+    limit = detector.get("max_detections", 32)
+    if type(limit) is not int or not 1 <= limit <= 256:
+        raise BundleLoadError("live/classes.json detector.max_detections is invalid")
+
+
+def verify_live_profile(directory: Path, *, bound: dict | None = None) -> dict:
+    """Check the same four files at preflight and on each live request."""
+    classes_path = directory / "classes.json"
+    manifest_path = directory / "live_manifest.json"
+    if bound is not None:
+        # Keep the HTTP profile pinned to the bundle verified at startup, even
+        # if a new, internally consistent directory appears during a rollout.
+        for role, path in (("live_classes", classes_path), ("live_manifest", manifest_path)):
+            record = bound["artifacts"].get(role)
+            if not record or record["sha256"] != _sha256_file(path):
+                raise BundleLoadError(f"Unbound or changed live artifact: {path.name}")
+    meta = _strict_json(classes_path)
+    manifest = _strict_json(manifest_path)
+    _validate_live_classes(meta)
+    if bound is not None and meta["model_version"] != bound["model_version"]:
+        raise BundleLoadError("live/classes.json model_version does not match bundle")
+    graphs = meta.get("graph_sha256")
+    if not isinstance(graphs, dict) or set(graphs) != {"320", "640"}:
+        raise BundleLoadError("live/classes.json graph_sha256 must bind both graphs")
+
+    models = {}
+    for size, name in LIVE_MODEL_FILES.items():
+        path = directory / name
+        length = path.stat().st_size
+        if not path.is_file() or not 0 < length <= _MAX_LIVE_MODEL_BYTES:
+            raise BundleLoadError(f"Invalid live detector file: {name}")
+        digest = _sha256_file(path)
+        declared = graphs[str(size)]
+        if not isinstance(declared, str) or declared.lower() != digest:
+            raise BundleLoadError(f"live/classes.json graph_sha256.{size} does not match artifact")
+        # Android hashes the size-specific copy and checks it against its tensor.
+        classes = {**meta, "training": {**meta["training"], "img_size": size}}
+        classes_sha = hashlib.sha256(_canonical_json(classes)).digest()
+        models[str(size)] = {
+            "filename": name,
+            "size_bytes": length,
+            "sha256": digest,
+            "classes": classes,
+            "classes_sha256": classes_sha.hex(),
+            "bundle_sha256": hashlib.sha256(
+                b"plantvision-live-detector-v1\0" + bytes.fromhex(digest) + classes_sha
+            ).hexdigest(),
+        }
+    expected = {
+        "available": True,
+        "version": meta["model_version"],
+        "bundle_schema_version": 1,
+        "default_input_size": 320,
+        "models": models,
+        **{key: models["320"][key] for key in ("classes", "classes_sha256", "bundle_sha256")},
+    }
+    # Compare canonical bytes because ordinary equality treats True and 1 as equal.
+    for key, value in expected.items():
+        if _canonical_json(manifest.get(key)) != _canonical_json(value):
+            raise BundleLoadError(f"live/live_manifest.json {key} disagrees with the schema 1 profile")
+    return expected
+
+
 def verify_bundle(model_dir: Path) -> VerifiedBundle:
     """Verify one notebook-produced serving bundle and resolve exact graphs.
 
@@ -650,67 +755,10 @@ def verify_bundle(model_dir: Path) -> VerifiedBundle:
             if not isinstance(record, dict) or record.get("path") != expected_path:
                 raise BundleLoadError(f"Manifest artifact {role!r} must be {expected_path}")
     if present_live:
-        live_classes_path = cast(Path, resolved["live_classes"])
-        live_manifest_path = cast(Path, resolved["live_manifest"])
-        live_classes = _strict_json(live_classes_path)
-        if live_classes.get("model_family") != "live_detector":
-            raise BundleLoadError("live/classes.json model_family must equal live_detector")
-        if live_classes.get("model_version") != version:
-            raise BundleLoadError("live/classes.json model_version does not match bundle")
-        live_training = live_classes.get("training")
-        if not isinstance(live_training, dict):
-            raise BundleLoadError("live/classes.json training must be an object")
-        graph_sha = live_classes.get("graph_sha256")
-        if (
-            not isinstance(graph_sha, dict)
-            or set(graph_sha) != {"320", "640"}
-            or any(
-                not isinstance(value, str) or not _SHA256_RE.fullmatch(value.lower())
-                for value in graph_sha.values()
-            )
-        ):
-            raise BundleLoadError("live/classes.json graph_sha256 must bind both graphs")
-        for size, role in (("320", "live_detector_320"), ("640", "live_detector_640")):
-            actual = _sha256_file(cast(Path, resolved[role]))
-            if graph_sha[size].lower() != actual:
-                raise BundleLoadError(f"live/classes.json graph_sha256.{size} does not match artifact")
-        live_manifest = _strict_json(live_manifest_path)
-        if live_manifest.get("available") is not True:
-            raise BundleLoadError("live/live_manifest.json must declare available=true")
-        if live_manifest.get("version") != live_classes.get("model_version"):
-            raise BundleLoadError("live/live_manifest.json version does not match live/classes.json")
-        models = live_manifest.get("models")
-        if not isinstance(models, dict) or set(models) != {"320", "640"}:
-            raise BundleLoadError("live/live_manifest.json must describe both graph sizes")
-        for size, _role, filename in (
-            ("320", "live_detector_320", "detector_320.tflite"),
-            ("640", "live_detector_640", "detector_640.tflite"),
-        ):
-            entry = models[size]
-            if not isinstance(entry, dict) or entry.get("filename") != filename:
-                raise BundleLoadError(f"live/live_manifest.json has an invalid {size} model entry")
-            artifact_path = cast(Path, resolved[_role])
-            if entry.get("size_bytes") != artifact_path.stat().st_size:
-                raise BundleLoadError(f"live/live_manifest.json {size} size disagrees with artifact")
-            if entry.get("sha256") != graph_sha[size].lower():
-                raise BundleLoadError(f"live/live_manifest.json {size} digest disagrees with classes.json")
-            expected_classes = {
-                **live_classes,
-                "training": {**live_training, "img_size": int(size)},
-            }
-            expected_classes_sha = hashlib.sha256(_canonical_json(expected_classes)).hexdigest()
-            if entry.get("classes") != expected_classes or entry.get("classes_sha256") != expected_classes_sha:
-                raise BundleLoadError(f"live/live_manifest.json {size} sidecar disagrees with live/classes.json")
-            try:
-                expected_bundle_sha = hashlib.sha256(
-                    b"plantvision-live-detector-v1\0"
-                    + bytes.fromhex(graph_sha[size])
-                    + bytes.fromhex(expected_classes_sha)
-                ).hexdigest()
-            except ValueError as exc:
-                raise BundleLoadError("live graph or sidecar digest is invalid") from exc
-            if entry.get("bundle_sha256") != expected_bundle_sha:
-                raise BundleLoadError(f"live/live_manifest.json {size} bundle digest is invalid")
+        try:
+            verify_live_profile(root / "live", bound=manifest)
+        except (ValueError, OverflowError, RecursionError) as exc:
+            raise BundleLoadError("Invalid live detector metadata") from exc
 
     # A recognised optional file cannot influence the filename-based runtime
     # unless it is the exact file declared above.

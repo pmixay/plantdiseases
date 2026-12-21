@@ -3,7 +3,10 @@
 The admin-only Android leaf finder uses two fixed-size FLOAT32 graphs from
 one YOLOv8n checkpoint. Only a complete training notebook run can publish
 them in a release bundle. Run all export and validation work on the GPU
-worker or Colab. The first real live export and device checks are pending.
+worker or Colab. The `combined-336-live3-colab` run reported both expected
+tensor shapes, maximum absolute error 0.0014 at each size and zero score
+threshold crossings. Complete bundle verification and Android device
+checks are separate steps.
 
 ## Enable the profile
 
@@ -22,6 +25,10 @@ worker or Colab. The first real live export and device checks are pending.
    To override the live interpreter, set the variable before §1 to a Python
    executable with the pinned `AQUA_EXPORT_TOOLCHAIN`. The override applies
    to both conversion and parity. Combined mode still runs its own Aqua preflight.
+
+The converter uses a seeded local sample for onnx2tf's internal comparison.
+Keep the matching exporter with the notebook. The three parity probes per
+size below are a separate check against the original ONNX sources.
 
 The disabled profile adds no provisioning, preflight, validation or live
 artefacts. The usual §1 staging cleanup still removes stale outputs.
@@ -96,8 +103,12 @@ The exporter publishes the directory by rename only after both sizes pass.
 
 Extract the tar into a fresh directory and run
 `python server/tools/verify_bundle.py /path/to/extracted-bundle` from the
-repository root. The server rejects partial or unbound live files. Never
-copy a standalone profile into an existing bundle.
+repository root. Check that the four live roles are present as well as a
+valid result. A bundle without any live group can also pass. Partial or
+unbound live files can prevent startup. Never copy a standalone profile
+into an existing bundle. After deployment, check the admin manifest and
+both downloads. The runtime rebuilds the response from `classes.json` and
+the graph bytes, with `training.img_size` set separately for each graph.
 
 ## Standalone diagnostics on the worker
 

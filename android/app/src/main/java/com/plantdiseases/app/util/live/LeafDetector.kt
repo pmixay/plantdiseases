@@ -35,10 +35,14 @@ data class DetectorLetterbox(
 ) {
     fun restore(box: FloatArray): Box {
         require(box.size >= 4)
-        val x1 = ((box[0] * inputSize - padLeft) / resizedWidth).coerceIn(0f, 1f)
-        val y1 = ((box[1] * inputSize - padTop) / resizedHeight).coerceIn(0f, 1f)
-        val x2 = ((box[2] * inputSize - padLeft) / resizedWidth).coerceIn(0f, 1f)
-        val y2 = ((box[3] * inputSize - padTop) / resizedHeight).coerceIn(0f, 1f)
+        return restore(box[0], box[1], box[2], box[3])
+    }
+
+    internal fun restore(left: Float, top: Float, right: Float, bottom: Float): Box {
+        val x1 = ((left * inputSize - padLeft) / resizedWidth).coerceIn(0f, 1f)
+        val y1 = ((top * inputSize - padTop) / resizedHeight).coerceIn(0f, 1f)
+        val x2 = ((right * inputSize - padLeft) / resizedWidth).coerceIn(0f, 1f)
+        val y2 = ((bottom * inputSize - padTop) / resizedHeight).coerceIn(0f, 1f)
         return Box(min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
     }
 }
@@ -63,16 +67,24 @@ object DetectorMath {
     /** Convert the notebook's YOLO cx/cy/width/height pixel row to source space. */
     internal fun restoreCxcywhPixels(letterbox: DetectorLetterbox, values: FloatArray): Box {
         require(values.size >= 4 && values.take(4).all { it.isFinite() })
+        return restoreCxcywhPixels(letterbox, values[0], values[1], values[2], values[3])
+    }
+
+    private fun restoreCxcywhPixels(
+        letterbox: DetectorLetterbox,
+        centerX: Float,
+        centerY: Float,
+        width: Float,
+        height: Float,
+    ): Box {
         val size = letterbox.inputSize.toFloat()
-        val halfWidth = values[2] / (2f * size)
-        val halfHeight = values[3] / (2f * size)
+        val halfWidth = width / (2f * size)
+        val halfHeight = height / (2f * size)
         return letterbox.restore(
-            floatArrayOf(
-                values[0] / size - halfWidth,
-                values[1] / size - halfHeight,
-                values[0] / size + halfWidth,
-                values[1] / size + halfHeight,
-            ),
+            centerX / size - halfWidth,
+            centerY / size - halfHeight,
+            centerX / size + halfWidth,
+            centerY / size + halfHeight,
         )
     }
 
@@ -100,6 +112,30 @@ object DetectorMath {
             }
         }
         return keep
+    }
+
+    /** Decode contiguous [cx, cy, width, height, score] rows from the graph. */
+    internal fun decode(
+        values: FloatArray,
+        letterbox: DetectorLetterbox,
+        scoreThreshold: Float,
+    ): List<LeafDetection> {
+        require(values.size % 5 == 0)
+        val accepted = ArrayList<LeafDetection>()
+        for (offset in values.indices step 5) {
+            val score = values[offset + 4]
+            val cx = values[offset]
+            val cy = values[offset + 1]
+            val width = values[offset + 2]
+            val height = values[offset + 3]
+            if (score !in scoreThreshold..1f ||
+                !cx.isFinite() || !cy.isFinite() || !width.isFinite() || !height.isFinite()
+            ) continue
+            if (width <= 0f || height <= 0f) continue
+            val restored = restoreCxcywhPixels(letterbox, cx, cy, width, height)
+            if (restored.valid) accepted += LeafDetection(restored, score)
+        }
+        return accepted
     }
 }
 
@@ -159,17 +195,9 @@ class LeafDetector private constructor(
         interpreter.run(input.write(resized, box), output)
         output.rewind()
 
-        // Both accepted shapes have contiguous (cx, cy, width, height, score) rows.
-        val accepted = ArrayList<LeafDetection>()
-        val values = FloatArray(5)
-        while (output.hasRemaining()) {
-            for (i in values.indices) values[i] = output.float
-            val score = values[4]
-            if (score !in config.scoreThreshold..1f || values.any { !it.isFinite() }) continue
-            if (values[2] <= 0f || values[3] <= 0f) continue
-            val restored = DetectorMath.restoreCxcywhPixels(box, values)
-            if (restored.valid) accepted += LeafDetection(restored, score)
-        }
+        // The verified graph contract is a contiguous [1,N,5] row tensor.
+        val values = FloatArray(output.remaining() / Float.SIZE_BYTES) { output.float }
+        val accepted = DetectorMath.decode(values, box, config.scoreThreshold)
         return DetectorMath.nms(accepted, config.nmsIouThreshold, config.maxDetections)
     }
 
@@ -239,13 +267,19 @@ class LeafDetector private constructor(
             val output = interpreter.getOutputTensor(0)
             require(output.dataType() == DataType.FLOAT32)
             val shape = output.shape()
-            require(
-                (shape.size == 3 && shape[0] == 1 && shape[1] in 1..16_384 && shape[2] == 5) ||
-                    (shape.size == 2 && shape[0] in 1..16_384 && shape[1] == 5)
-            )
+            require(outputShapeMatches(shape, inputSize))
         }
 
         private fun loadModel(file: java.io.File): MappedByteBuffer =
             RandomAccessFile(file, "r").use { it.channel.map(FileChannel.MapMode.READ_ONLY, 0, it.length()) }
+
+        internal fun outputShapeMatches(shape: IntArray, inputSize: Int): Boolean {
+            val expectedRows = when (inputSize) {
+                320 -> 2100
+                640 -> 8400
+                else -> return false
+            }
+            return shape.contentEquals(intArrayOf(1, expectedRows, 5))
+        }
     }
 }

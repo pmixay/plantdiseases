@@ -208,7 +208,7 @@
     <string name="live_scan_explaining">Checking which parts affected Aqua on this phone…</string>
     <string name="live_scan_hide_map">Hide highlights</string>
     <string name="live_scan_no_map">Aqua could not isolate a reliable area.</string>
-    <string name="live_scan_map_note">Gold shows where covering the leaf changed the Aqua score. Highlights are approximate and cannot locate disease spots.</string>
+    <string name="live_scan_map_note">Gold shows where covering the leaf changed the Aqua score. Highlights are approximate and cannot establish disease location, size or severity.</string>
     <string name="live_scan_debug_models">%1$d px, %2$s, %3$d MB\nDetector %4$.1f ms, Aqua %5$.1f ms</string>
     <string name="live_scan_summary">%1$d tracks. Of the sent photos, %2$d confirmed and %3$d unresolved</string>
     <string name="live_scan_ar_install">AR mode needs Google Play Services for AR</string>

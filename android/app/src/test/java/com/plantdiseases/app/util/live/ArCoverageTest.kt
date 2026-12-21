@@ -26,6 +26,8 @@ class ArCoverageTest {
         assertNotNull(grid.observe(anchor, ArWorldPoint(0f, 0f, -1f)))
         assertEquals(0.125f, grid.coverageFraction, 0.0001f)
         assertNull(grid.observe(anchor, ArWorldPoint(0f, 0f, -0.01f)))
+        assertNull(grid.observe(anchor, ArWorldPoint(0f, 2f, -1f)))
+        assertNull(grid.observe(anchor, ArWorldPoint(0f, -2f, -1f)))
         assertNull(grid.observe(anchor, ArWorldPoint(Float.NaN, 0f, 0f)))
         assertFalse(grid.coveredSectors.isEmpty())
         assertEquals(8, grid.totalSectors)
