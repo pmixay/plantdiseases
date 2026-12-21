@@ -133,7 +133,7 @@ real photos yet (the holdout has 0 and 3 of them).
 | | Work left, by priority |
 |---|---|
 | 🔴 **Critical path** | Wide whole-plant shots: label a wide-shot slice before changing the vote |
-| 🟠 **Production** | The "why not just ask a chatbot" text for the RuStore listing · watch 2.7.6 for a week |
+| 🟠 **Production** | The "why not just ask a chatbot" text for the RuStore listing |
 | 🟡 **Model checks** | Compiled training on frontier and the overlap speed switches, on the GPU machine |
 | 🔵 **Product** | Check push on a real phone · check the plant health thresholds against real scan histories |
 
