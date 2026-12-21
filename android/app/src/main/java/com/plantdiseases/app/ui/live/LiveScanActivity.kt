@@ -159,9 +159,12 @@ class LiveScanActivity : AppCompatActivity() {
                 }
             }
         }
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() = requestClose()
-        })
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() = requestClose()
+            },
+        )
         lifecycleScope.launch {
             auth.state.collect {
                 if (owner == null || owner != currentSession()) {
@@ -832,5 +835,4 @@ class LiveScanActivity : AppCompatActivity() {
         camera.release()
         super.onDestroy()
     }
-
 }
