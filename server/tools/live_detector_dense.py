@@ -168,7 +168,10 @@ def sources(det, train, splits, box_index, images, read, phash, seed, indoor=Non
 
 
 def _read_boxes(path):
+    """An empty or missing label is a background photo, as Ultralytics reads it."""
     label = path.parents[2] / "labels" / path.parent.name / (path.stem + ".txt")
+    if not label.is_file() or not label.read_text().strip():
+        return np.zeros((0, 4))
     return np.loadtxt(label, ndmin=2)[:, 1:]
 
 
@@ -344,7 +347,7 @@ def match(boxes, predictions, shape, size):
     edge = np.sqrt(np.prod(wh, axis=1)) * size / max(w, h)
     bins = (edge >= 16).astype(int) + (edge >= 32) + (edge > 64)
     hits = np.zeros(len(truth), dtype=bool)
-    for pred in predictions:
+    for pred in predictions if len(truth) else ():
         ious = _iou(pred, truth)
         ious[hits] = -1
         best = ious.argmax()
@@ -417,20 +420,49 @@ def compare(root, models, seed, report, log):
                   else f"Live {split} {size}px (PlantDoc boxes)", row)
 
 
+def compare_original(det, models, seed, report, log):
+    """Score the original detector val at the phone's settings, the same instrument as zoom.
+
+    Ultralytics' .val() reports recall at each model's own best-F1 confidence,
+    so two checkpoints would be compared at different thresholds. The phone
+    keeps boxes at SCORE, so the recall tolerance is judged here instead.
+    Background photos (empty labels) add predictions but no boxes.
+    """
+    report["original_val_phone"] = {}
+    for size in (320, 640):
+        row = report["original_val_phone"][str(size)] = {}
+        rows = []
+        for name in ("stage1", "dense"):
+            row[name], counts = evaluate(models[name], det, "val", size)
+            rows.append(counts)
+        row["paired_delta_95"] = paired_interval(*rows, seed)
+        log(dict(phase="live_dense_eval", split="original_val_phone", imgsz=size, **row))
+        print(f"Live original val {size}px (phone settings)", row)
+
+
 def gate(report):
-    """The original .val recall is at Ultralytics' operating point. Zoom uses live defaults."""
-    val = report["original_val"]
+    """Both recall checks use the phone's settings (SCORE, NMS, MAX_DET), matched at IoU .50.
+
+    report["original_val"] (Ultralytics' operating point) stays for the model card only.
+    """
+    original = report["original_val"]
+    val = report.get("original_val_phone") or {}
     zoom = report["zoom_val"]["640"]
     for name in ("stage1", "dense"):
         for size in ("320", "640"):
-            recall = val[name][size].get("recall")
+            recall = original[name][size].get("recall")
             if recall is None or not 0 <= recall <= 1:
                 return "missing original validation"
+            recall = (val.get(size, {}).get(name) or {}).get("recall")
+            if recall is None or not 0 <= recall <= 1:
+                return "missing original validation at phone settings"
         small = zoom[name]["under32"]
         if not small["boxes"] or not 0 <= small["recall"] <= 1:
             return "missing small-box validation"
-    if val["dense"]["640"]["recall"] < val["stage1"]["640"]["recall"] - TOLERANCE:
-        return "original 640 recall loss exceeds 0.01"
+    if val["640"]["dense"]["boxes"] != val["640"]["stage1"]["boxes"]:
+        return "different original denominators"
+    if val["640"]["dense"]["recall"] < val["640"]["stage1"]["recall"] - TOLERANCE:
+        return "original 640 recall loss at phone settings exceeds 0.01"
     if zoom["dense"]["under32"]["boxes"] != zoom["stage1"]["under32"]["boxes"]:
         return "different zoom denominators"
     if zoom["dense"]["under32"]["tp"] <= zoom["stage1"]["under32"]["tp"]:

@@ -152,9 +152,15 @@ def test_notebook_gate_routes_only_live_export_and_persists(tmp_path, monkeypatc
         report["zoom_val"] = {"640": {name: {"under32": dense._recall(tp, 10)}
                                      for name, tp in (("stage1", 1), ("dense", 1 if reason == "tie" else 2))}}
         report["zoom_val"]["640"]["paired_delta_95"] = {"under32": [0.0, 0.0] if reason == "tie" else [0.05, 0.15]}
+
+    def compare_original(det, models, seed, report, log):
+        assert det == tmp_path and set(models) == {"stage1", "dense"}
+        tp = {"stage1": 720, "dense": 700 if reason == "loss" else 715}
+        report["original_val_phone"] = {size: {name: dense._recall(tp[name], 1000) for name in tp}
+                                        for size in ("320", "640")}
     monkeypatch.setattr(runpy, "run_path", lambda p: dict(prepare=lambda *args: "dense.yaml",
-                        plantdoc_license=lambda revision: "cc-by-4.0", compare=compare, gate=dense.gate,
-                        TOLERANCE=0.01))
+                        plantdoc_license=lambda revision: "cc-by-4.0", compare=compare,
+                        compare_original=compare_original, gate=dense.gate, TOLERANCE=0.01))
     ns = dict(LIVE_DETECTOR_EXPORT=True, LIVE_DETECTOR_DENSE=True, DETECTOR_ARCH="yolov8n",
               _MODEL_STAGE=tmp_path, ROOT=tmp_path, RUN_ID="run", _live_export_tool=lambda: Path("export.py"),
               sha256_file=lambda p: "digest", SUPPLEMENT_BOXES_INDEX=tmp_path / "unused",
@@ -255,28 +261,81 @@ def test_archive_rights_are_scoped_to_the_verified_source():
     assert dense._archive_rights(p, {**sc, "source": "kaggle_houseplant"}, None) is None
 
 
-def _gate_report(stage1_tp, dense_tp, interval, dense_recall=0.72):
-    def side(recall, tp):
-        return {"320": {"recall": 0.64}, "640": {"recall": recall}}, {"under32": {"boxes": 400, "tp": tp, "recall": tp / 400}}
+def _gate_report(stage1_tp, dense_tp, interval, dense_recall=0.72, ultralytics_recall=0.72):
+    def zoom(tp):
+        return {"under32": {"boxes": 400, "tp": tp, "recall": tp / 400}}
 
-    val_s, zoom_s = side(0.72, stage1_tp)
-    val_d, zoom_d = side(dense_recall, dense_tp)
+    def phone(recall, boxes=1000):
+        return {"tp": round(recall * boxes), "boxes": boxes, "recall": recall}
+
     return {
-        "original_val": {"stage1": val_s, "dense": val_d},
-        "zoom_val": {"640": {"stage1": zoom_s, "dense": zoom_d, "paired_delta_95": {"under32": interval}}},
+        # Ultralytics' best-F1 operating point: reported, never the recall check.
+        "original_val": {"stage1": {"320": {"recall": 0.64}, "640": {"recall": 0.72}},
+                         "dense": {"320": {"recall": 0.64}, "640": {"recall": ultralytics_recall}}},
+        "original_val_phone": {"320": {"stage1": phone(0.64), "dense": phone(0.64)},
+                               "640": {"stage1": phone(0.72), "dense": phone(dense_recall)}},
+        "zoom_val": {"640": {"stage1": zoom(stage1_tp), "dense": zoom(dense_tp), "paired_delta_95": {"under32": interval}}},
     }
 
 
 @pytest.mark.parametrize(
-    ("stage1_tp", "dense_tp", "interval", "dense_recall", "selected"),
+    ("stage1_tp", "dense_tp", "interval", "dense_recall", "ultralytics_recall", "selected"),
     [
-        (120, 180, [0.08, 0.22], 0.72, True),
-        (120, 123, [-0.01, 0.025], 0.72, False),  # a few boxes: the interval reaches zero
-        (120, 123, None, 0.72, False),
-        (120, 180, [0.08, 0.22], 0.70, False),  # loses more than 0.01 original recall
-        (120, 120, [0.0, 0.0], 0.72, False),
+        (120, 180, [0.08, 0.22], 0.72, 0.72, True),
+        (120, 123, [-0.01, 0.025], 0.72, 0.72, False),  # a few boxes: the interval reaches zero
+        (120, 123, None, 0.72, 0.72, False),
+        (120, 180, [0.08, 0.22], 0.70, 0.72, False),  # loses more than 0.01 recall at the phone's settings
+        (120, 120, [0.0, 0.0], 0.72, 0.72, False),
+        (120, 180, [0.08, 0.22], 0.715, 0.705, True),  # live4: Ultralytics' -0.015 alone no longer rejects
+        (120, 180, [0.08, 0.22], 0.70, 0.73, False),  # nor does its gain admit a phone-settings loss
     ],
 )
-def test_gate_selects_dense_only_for_a_significant_small_leaf_gain(stage1_tp, dense_tp, interval, dense_recall, selected):
-    reason = dense.gate(_gate_report(stage1_tp, dense_tp, interval, dense_recall))
+def test_gate_selects_dense_only_for_a_significant_small_leaf_gain(
+        stage1_tp, dense_tp, interval, dense_recall, ultralytics_recall, selected):
+    reason = dense.gate(_gate_report(stage1_tp, dense_tp, interval, dense_recall, ultralytics_recall))
     assert (reason is None) is selected
+
+
+def test_gate_needs_phone_settings_and_equal_denominators():
+    report = _gate_report(120, 180, [0.08, 0.22])
+    del report["original_val_phone"]
+    assert dense.gate(report) == "missing original validation at phone settings"
+    report = _gate_report(120, 180, [0.08, 0.22])
+    report["original_val_phone"]["640"]["dense"]["boxes"] = 999
+    assert dense.gate(report) == "different original denominators"
+    report = _gate_report(120, 180, [0.08, 0.22])
+    report["original_val"]["dense"]["640"] = {"skipped": True}
+    assert dense.gate(report) == "missing original validation"
+
+
+def test_original_val_at_phone_settings_counts_background_predictions(tmp_path):
+    leaf = photo(tmp_path, "val", "plantdoc_test_1")  # one leaf at pixels (80, 30, 120, 70)
+    background = tmp_path / "images/val/bg_1.jpg"
+    Image.new("RGB", (200, 100), "black").save(background)
+    (tmp_path / "labels/val/bg_1.txt").write_text("")
+
+    class Predictions:
+        def __init__(self, value):
+            self.value = np.array(value, dtype=float).reshape(-1, 4)
+            self.xyxy = NS(cpu=lambda: NS(numpy=lambda: self.value))
+
+    class Detector:
+        def __init__(self, on_leaf, on_background):
+            self.boxes = {leaf.name: on_leaf, background.name: on_background}
+
+        def predict(self, paths, **kw):
+            assert (kw["conf"], kw["iou"], kw["max_det"]) == (
+                exporter.DEFAULT_SCORE_THRESHOLD, exporter.DEFAULT_NMS_IOU, exporter.DEFAULT_MAX_DETECTIONS)
+            return [NS(path=p, boxes=Predictions(self.boxes[Path(p).name]), orig_shape=(100, 200)) for p in paths]
+
+    report, logs = {}, []
+    models = {"stage1": Detector([], []), "dense": Detector([[80, 30, 120, 70]], [[10, 10, 50, 50]])}
+    dense.compare_original(tmp_path, models, 0, report, logs.append)
+    assert [log["split"] for log in logs] == ["original_val_phone"] * 2
+    for size in ("320", "640"):
+        row = report["original_val_phone"][size]
+        assert (row["stage1"]["images"], row["stage1"]["boxes"], row["stage1"]["recall"]) == (2, 1, 0.0)
+        assert row["stage1"]["precision"] is None and row["stage1"]["zero_match_frames"] == 2
+        assert (row["dense"]["recall"], row["dense"]["predictions"], row["dense"]["precision"]) == (1.0, 2, 0.5)
+        assert row["paired_delta_95"]["all"] == [1.0, 1.0]
+    json.dumps(report, allow_nan=False)
