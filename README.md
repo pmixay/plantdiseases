@@ -225,7 +225,8 @@ authoritative list.
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/api/live/manifest` · `/api/live/model` | Admin-only detector manifest and TFLite downloads. Use `?size=320` for 2D (default) or `?size=640` for ARCore. A valid bundle without the live group returns `{"available":false}`. |
-| `POST` | `/api/live/confirm` | Admin-only confirmation of 1 to 8 ordered JPEG frames for one Gamma analysis. If the detector or real Gamma pipeline is unavailable, the handler returns `{"available":false}` without parsing frames or charging. |
+| `POST` | `/api/live/confirm` | Admin-only confirmation of 1 to 8 ordered JPEG frames of one live pass: Gamma on every frame, then Frontier on at most the two it was least sure of. One `live_scan` unit per pass id (`X-Idempotency-Key`), shared with `/api/live/identify`. If the detector or real Gamma pipeline is unavailable, the handler returns `{"available":false}` without parsing frames or charging. |
+| `POST` | `/api/live/identify` | Admin-only PlantNet identification of the pass's wide frame, the `/api/identify` path charged to the same `live_scan` unit. One lookup per pass id, 409 for a repeat. |
 
 **Content & media**
 

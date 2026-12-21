@@ -20,7 +20,8 @@ device" below for the one path still unchecked.
 
 The live plant-recognition closed test is Android-only. This iPhone app does not
 show the admin live-scan shortcut, download a live detector, or send live-scan
-confirmation requests.
+confirmation or identification requests, and its plans screen leaves the live-scan
+allowance out.
 
 ## Layout
 

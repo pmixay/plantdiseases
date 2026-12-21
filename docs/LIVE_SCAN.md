@@ -29,17 +29,22 @@ a community admin (§4.1) and allow camera access.
    visited sector and amber the next suggested sector. The count advances
    only with a tracked anchor, a valid camera position and visible leaves.
    AR startup failure returns to the 2D camera. Both modes have a 45 s limit.
-4. Tap **Finish test** and use **Next** to review any selected photos.
-   **Send all to Gamma** sends the entire selection, including photos you
-   have not opened. Only a matching accepted answer can turn a leaf red.
-   Tap its photo or **Open guide** for the article.
-   **Identify this plant** previews one frame and asks separately before
-   sending it to the PlantNet proxy. Check the framing first. Treat the best
-   species match as a suggestion.
-5. On a confirmed diseased leaf, **Show approximate highlights** runs Aqua
+4. Keep going until the plant is fully covered (§3.5). The pass then ends
+   and sends itself: the selected leaf photos for checking and one wide
+   photo for the plant's name. There is no send button and no separate
+   question. This costs one live scan (§3.4).
+   If the 45 s run out first, the screen says what is missing. **Continue**
+   gives the same pass another 45 s and **Start again** drops it. With no
+   answer in 20 s, or after **Finish test**, the pass ends, sends nothing
+   and costs nothing.
+5. Use **Next** to review the checked photos. Only a matching accepted
+   answer can turn a leaf red. Tap its photo or **Open guide** for the
+   article. The header shows the suggested species. Tap it for the species
+   card and treat the match as a suggestion.
+6. On a confirmed diseased leaf, **Show approximate highlights** runs Aqua
    locally. Gold indicates where masking an area changed the class score.
    The highlights cannot establish the location, size or severity of damage.
-   Share the image-free report after any Gamma request finishes, before
+   Share the image-free report after the requests finish, before
    starting again or closing the screen.
 
 ### Boundaries
@@ -107,7 +112,7 @@ server only checks a few chosen frames.
 | Tracking | each analysed detector frame | phone | Box matching, with optional ARCore pose and depth |
 | Finding | up to 10 per second | phone | Leaf detector, track IDs, sampled crop quality |
 | Judging | up to two unfinished tracks per analysed frame | phone | Aqua on usable crops, a per-track verdict built from distinct views |
-| Confirming | up to eight frames per scan | server | The served Gamma pipeline on selected full frames after consent |
+| Confirming | up to eight frames per scan | server | The served Gamma pipeline on selected full frames once the plant is covered, then Frontier on at most two of them |
 
 ### 3.1 Finding: the leaf detector on the phone
 
@@ -177,15 +182,41 @@ server only checks a few chosen frames.
   two healthy audits. Prefer good frames with a single detection. A frame
   shared by two tracks has one upload slot and one target. At most eight
   full frames are sent per scan, in review order.
-- **Species.** Up to one overview per pass through the existing identification
-  path (`POST /api/identify`, PlantNet, the `plant_identification` quota). The species
-  appears on the review screen through `SpeciesInfoCardView`. A separate prompt
-  shows the exact photo and the allowance it can use. The app prefers a
-  frame with several complete leaves. The same image can also be selected
-  for Gamma. A PlantNet cache hit spends no identification unit.
-- **Cost.** Allow roughly 0.6 s per frame on the four-core reference host,
-  for up to eight analyses. The closed test charges one `gamma_analysis`
-  unit per authorized batch. Public pricing is open.
+- **Second opinion.** After Gamma the server picks the hardest frames of
+  the batch and runs Frontier on at most two of them (`live_confirm.hardest`).
+  A frame is hard when Gamma looked at a plant and could not settle: its
+  conformal set holds more than one class, or its calibrated top-1 is under
+  the pipeline's confidence floors (the `low_confidence`,
+  `very_low_confidence` and `uncertain_healthy` warnings), or it abstained
+  without a rejection reason. Larger sets go first, then lower confidence.
+  A blurred frame (`image_quality`), a `not_a_plant` answer and the
+  out-of-distribution gate are rejections, not doubt, and are never sent on:
+  a larger model cannot repair the photo. These are the same signals that
+  already stop the phone from confirming a Gamma answer (§4.3), so Frontier
+  is spent exactly where Gamma could not have turned a leaf red or green.
+  With nothing uncertain Frontier is not called. With no Frontier pipeline
+  (`FRONTIER_ENABLED` off or not loaded), or when it fails or times out,
+  the Gamma answers stand and the response says so. The pass never fails
+  for it.
+- **Whose answer counts.** Where Frontier ran on a frame, its answer is that
+  frame's verdict and replaces Gamma's in `results`. It passes through the
+  same abstention rules and the same phone-side checks (§4.3), so the safety
+  rule is unchanged: a leaf turns red only on a confident accepted server
+  answer. A Frontier abstention leaves the leaf unresolved even when Gamma
+  had named a class.
+- **Species.** One overview per pass through the identification path
+  (`POST /api/live/identify`, PlantNet), sent automatically after the
+  confirmation batch. The species appears on the review screen through
+  `SpeciesInfoCardView`. The app prefers a frame with several complete
+  leaves. The same image can also be selected for Gamma. A PlantNet cache
+  hit claims nothing.
+- **Cost and metering.** Allow roughly 0.6 s per Gamma frame on the
+  four-core reference host, for up to eight analyses, plus up to two
+  Frontier analyses. One pass is one `live_scan` unit, counted per plant
+  fully covered: guests 1, Free 3, Plus 7, Pro 15 a day. The unit covers
+  the Gamma batch, the Frontier frames and the identification, and a pass
+  spends none of `gamma_analysis`, `frontier_analysis` or
+  `plant_identification`. Public pricing is open.
 
 ### 3.5 Guidance
 
@@ -200,16 +231,24 @@ server only checks a few chosen frames.
 - **Coverage (phase 3).** With AR, the space around the plant's anchor is split into
   sectors (12 around, 2 heights). The direction favours the nearest sector
   that has yet to contain an observation. No unseen leaves are inferred.
-- **Stop rule.** Early finish requires a visible track and all active tracks
-  green or at four views. AR also requires at least 70% coverage (17 of 24
-  sectors). Expired tracks remain in the report. Either mode ends after
-  45 s or when the tester finishes it.
+- **Fully covered.** This is the one condition that sends a pass
+  (`util/live/LiveCoverage`). In 2D: a leaf is in view and every leaf in
+  view is finished, meaning a firm local healthy verdict from two consistent
+  independent views or four independent views (§3.3). In AR: the same, and
+  the camera has visited at least 70% of the ring sectors around the plant
+  anchor (17 of 24). Expired tracks remain in the report.
+- **Not covered.** At 45 s without full coverage the screen names what is
+  missing (leaves that need another angle, or sectors seen of those needed)
+  and offers to continue the same pass for another 45 s or to start again.
+  A pass that ends without full coverage (no answer to that offer, the
+  finish button, leaving the screen, a restart) uploads nothing, is not
+  charged and keeps only its image-free report.
 
 ### 3.6 Result and help
 
 - The review shows one full frame per candidate, its original leaf box and
   the confirmed or unresolved state. The summary distinguishes all tracks
-  from the subset submitted to Gamma.
+  from the subset submitted to the server.
 - A confirmed disease links to the existing guide. A separate species card
   can open the species page. Grouped findings and care actions are future work.
 - In the closed test a live scan is **not** saved into the garden history, so it
@@ -264,7 +303,7 @@ and expert roles. Neither grants live access.
 - Someone who unpacks the APK could at most open an empty screen: without the role
   there is no model to download and no confirmation.
 
-A valid bundle can omit the entire live group. In that case all three
+A valid bundle can omit the entire live group. In that case all four
 routes answer an admin with HTTP 200, `{"available":false}` and
 `Cache-Control: no-store`. A partial or unbound group can prevent the
 main pipeline from starting. At request time the server rebuilds the
@@ -276,22 +315,50 @@ multipart parsing, inference and account quota consumption.
 |---|---|---|
 | `GET /api/live/manifest` | 1 | Schema 1 lists both sizes under `models`. Each has its own `classes` sidecar, `sha256`, `classes_sha256`, `bundle_sha256`, `filename` and `size_bytes`. The detector rows are `cx, cy, width, height, score` in input pixels. The default is 320 px. |
 | `GET /api/live/model?size=320` | 1 | The selected TFLite graph as `application/octet-stream`. Sizes 320 and 640 are supported. |
-| `POST /api/live/confirm` | 2 | `{"available":true,"results":[…]}` with one Gamma analysis per submitted frame in upload order. |
+| `POST /api/live/confirm` | 2 | `{"available":true,"results":[…],"frontier":{…}}` with one analysis per submitted frame in upload order: Gamma's, or Frontier's for the frames listed in `frontier.frames`. |
+| `POST /api/live/identify` | 2 | The `/api/identify` answer for the pass's wide frame: `available`, `results`, `source`, `organ`. |
 
 Send one to eight JPEG files as repeated multipart fields named `frames`.
 Each file must be at most 1 MiB and 1024 px on its longest side. Both
 dimensions must meet the existing photo minimum (48 px by default). The server
-checks the per-IP daily analysis limit before parsing and validates the
-whole batch before reserving one `gamma_analysis` unit.
-The app sends a fresh UUID as `X-Idempotency-Key` for each batch and keeps
-that UUID across a single 401 token refresh. A consumed UUID returns 409
-without running inference again. A failed batch has no partial results.
-Failure during inference can still cost the unit.
-Confirmation skips PlantNet, the photo response cache, scan history,
-publication and feedback tokens, and training capture.
+checks the per-IP daily live limit (`LIVE_DAILY_QUOTA`, 60 requests across
+both POST routes, in place of the analysis and identification limits) before
+parsing and validates the whole batch before charging.
+A failed batch has no partial results. Failure during inference can still
+cost the unit. Confirmation skips PlantNet, the photo response cache, scan
+history, publication and feedback tokens, and training capture.
+
+`frontier` reports the second opinion: `status` is `ran`, `partial` (it
+failed part way), `failed`, `not_needed` (nothing was uncertain) or
+`unavailable` (no Frontier pipeline); `requested` is how many frames were
+picked, at most two; `frames` lists each replaced result by `index` with
+Gamma's `gamma_class`, `gamma_confidence` and `gamma_verdict_status`.
+
+`POST /api/live/identify` takes one image as the multipart field `image`
+with `organ` and `locale` query parameters. It is the PlantNet path of
+`/api/identify` (`analysis.identify_admitted`): the not-a-plant gate, the
+PlantNet cache and the per-IP PlantNet allowance all apply.
+
+**One pass, one unit.** The app creates one UUID per pass and sends it as
+`X-Idempotency-Key` on both requests, keeping it across a 401 token
+refresh. The first request that needs paid work consumes one `live_scan`
+unit under that id; for the other the consume is a free replay. So that a
+reused id cannot buy unlimited work, the server records each pass id
+(`main._live_passes`) and gives it one confirmation batch and one PlantNet
+lookup. A repeat of either answers 409 `operation_already_consumed` without
+inference. The record is per process and bounded (20000 passes, oldest
+dropped): production runs one worker, and after a restart or an eviction a
+replayed id finds no record and is refused, never served again. A pass
+whose only request was an identification that never reached PlantNet is
+refunded and its id closed. A pass that confirmed frames keeps its charge.
+A released 2.0 build still sends a fresh UUID per confirmation and calls
+`/api/identify` for the species: its batch costs one `live_scan` unit, and
+a frame answered by Frontier stays unresolved there because that build
+confirms Gamma answers only.
 
 Android only confirms a track if the submitted timestamp still identifies
-its best frame. Gamma must accept the diagnosis with a consistent probability
+its best frame. The server model (Gamma, or Frontier where it replaced Gamma)
+must accept the diagnosis with a consistent probability
 vector, no warnings and at least 0.75 confidence. A viral verdict always
 carries a warning, so it remains unresolved. If a prediction set is
 present, it must contain only the winning class. Gamma combines votes from
@@ -326,13 +393,16 @@ checks. Track-level calibration still requires labelled scans.
 
 - Unsent frames, poses, coverage directions and Aqua probes stay on the phone.
   The app checks authorization and downloads models before recognition.
-- Gamma receives up to eight metadata-free JPEGs after the user chooses
-  **Send all to Gamma**. Live confirmation does not write scan history, publish
+- Nothing is uploaded until the plant is fully covered (§3.5). Then the
+  server receives up to eight metadata-free JPEGs without a further
+  question. Live confirmation does not write scan history, publish
   a post, issue a feedback token or add any training examples.
-- Optionally the user may send one separately previewed photo through the
-  existing PlantNet proxy. Its identification quota and caching policy apply.
-  Neither the confirmation batch nor the session report contains this request.
-  Choosing one upload never authorizes the other.
+- The same moment one wide photo goes through the PlantNet proxy, also
+  without a separate question. The screen says so while scanning
+  (`live_scan_local`). PlantNet receives only the metadata-free JPEG, the
+  organ hint and the language, as the privacy policy already states for
+  species identification. Its caching policy applies. The session report
+  does not contain this request.
 - **Before any public release** the data disclosure is reviewed and, if it changes,
   `android/app/src/main/assets/privacy_policy.html` and the hosted `privacy.html` are
   updated together.
@@ -375,7 +445,7 @@ unsupported combinations explicitly. Keep manual ground truth separate.
 | Set centre, lose tracking, revisit the same angle | Wait for a valid hit. Coverage pauses without tracking and repeated sectors count once. |
 | Move a leaf out of view for two seconds | Depth recovery requires a fresh, unique match. No ghost leaf is displayed. Record ID switches by hand. |
 | Overlap two leaves, then isolate one | Multiple Gamma regions stay unresolved. Review shows the exact submitted target. |
-| Stop, review, switch accounts or restart mid-request | No upload before the corresponding consent and no stale result on the new pass. |
+| Stop, review, switch accounts or restart mid-request | No upload before full coverage and no stale result on the new pass. |
 | Optional highlights and species card | Cancelling either action preserves the verdict. Highlights stay inside the photo and never change the guide. |
 | Repeat 45 s passes in each mode | Inspect stage times, sampled PSS, FPS, heat, coverage and memory after leaving. Check the report for the absence of images and coordinates. |
 
@@ -424,8 +494,10 @@ A spot model still needs independent location annotations and evaluation.
 **Server.** Production configures one inference worker. The roughly 5 s
 estimate for eight frames uses the four-core timings in §2. Measure on the
 test host. Admission covers upload parsing, decoding, quota authorization
-and sequential Gamma analysis. The default 30 s inference timeout covers
-the whole analysis loop. Public capacity and accelerator needs remain open.
+and sequential Gamma analysis, then at most two Frontier analyses. The
+default 30 s inference timeout covers the whole Gamma loop, and the Frontier
+frames have the same budget again. Frontier time per frame is not measured
+on the reference host. Public capacity and accelerator needs remain open.
 
 **Phone** (the phone timings are estimates; the closed test measures them):
 
@@ -455,7 +527,7 @@ interpreter integration still need device tests.
 | `ui/live/ArCameraController.kt`, `util/live/ArCoreSessionController.kt` | Optional camera ownership and plant anchor |
 | `util/live/ArCoverage.kt`, `ArScanGuide.kt` | Pose, sector counts and movement hints |
 | `util/live/ArDepthSnapshot.kt` | Depth, leaf centres and reprojection for short rescans |
-| `util/live/LiveFrameAnalyzer.kt`, `LivePass.kt`, `LiveCandidates.kt` | Frame quality, bounded evidence, review and consent |
+| `util/live/LiveFrameAnalyzer.kt`, `LivePass.kt`, `LiveCandidates.kt`, `LiveCoverage.kt` | Frame quality, bounded evidence, the full-coverage rule, review and the pass id |
 | `util/live/LiveConfirmationPolicy.kt`, `LiveSessionReport.kt` | Acceptance checks and image-free report |
 | `util/live/LeafSensitivity.kt` | On-demand approximate highlights |
 | `util/live/LeafDetector.kt` | LiteRT detector, letterbox through `PilResize` |
@@ -463,7 +535,7 @@ interpreter integration still need device tests.
 | `util/live/LiveModelManager.kt` | Installation, SHA-256 checks and storage |
 | `data/repository/LiveModelRepository.kt`, `LiveScanRepository.kt` | Manifest, model, confirmation and optional identification |
 | `res/values/strings.xml`, `values-ru/strings.xml` | EN and RU strings |
-| Tests | `LiveScanGateTest` (Robolectric, `@Config(sdk = [33])`: gone for a guest, an error, `available: false` and non-admins, shown for an admin), `LeafTrackerTest`, `EvidenceLedgerTest`, `GuidanceTest`, a letterbox parity test against Pillow digests |
+| Tests | `LiveScanGateTest` (Robolectric, `@Config(sdk = [33])`: gone for a guest, an error, `available: false` and non-admins, shown for an admin), `LeafTrackerTest`, `EvidenceLedgerTest`, `GuidanceTest`, `LiveCoverageTest` (the full-coverage rule that sends a pass), `LivePassTest` (one pass id for both uploads), a letterbox parity test against Pillow digests |
 
 **Server**
 
