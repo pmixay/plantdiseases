@@ -72,7 +72,7 @@ final class CommunityFeedModel: ObservableObject {
   }
 
   /// The newest moderator decision about the member's own content, once, and only while
-  /// it is recent; after that it lives in the moderation notices.
+  /// it is recent; after that it lives in the notification centre.
   func checkDecision() async {
     guard let reply: ModNotices = try? await API.fetch(CommunityAPI.notices()) else { return }
     let defaults = UserDefaults.standard
@@ -270,8 +270,9 @@ struct Community: View {
     ) {
       Button(s.r("forum_close"), role: .cancel) { model.decision = nil }
       Button(s.r("forum_decision_details")) {
+        let id = model.decision?.action_id
         model.decision = nil
-        route = .notices
+        if let id { route = .decision(id) }
       }
     } message: {
       Text(decisionMessage)
@@ -307,7 +308,7 @@ struct Community: View {
   }
 
   /// `ForumMenu` of the overflow button: achievements, the staff tools for a member with
-  /// a role and the map as on Android, then screens Android reaches from its notifications.
+  /// a role and the map as on Android, then the blocked authors.
   private var moreMenu: some View {
     Menu {
       Button {
@@ -332,11 +333,6 @@ struct Community: View {
         MenuLabel(s.r("community_map_title"), icon: "ic_world_map")
       }
       if session.signedIn {
-        Button {
-          route = .notices
-        } label: {
-          MenuLabel(s.r("forum_moderation_notices"), icon: "ic_shield_check")
-        }
         Button {
           route = .blocks
         } label: {

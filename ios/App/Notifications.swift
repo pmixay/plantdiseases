@@ -7,6 +7,11 @@ final class NotificationsCenter: ObservableObject {
   static let shared = NotificationsCenter()
 
   @Published private(set) var log = NotificationsLog()
+  /// Moderators' decisions as last fetched, kept in memory for the rows that open in place.
+  @Published private(set) var decisions: ModNotices?
+  /// False until a sync ended, so an open decision says "loading" rather than "could not
+  /// load".
+  @Published private(set) var decisionsLoaded = false
   private let demo: Bool
   private let file = URL.applicationSupportDirectory.appendingPathComponent("notifications.json")
 
@@ -35,6 +40,7 @@ final class NotificationsCenter: ObservableObject {
     if !demo && signedIn {
       let activity: ForumActivity? = try? await API.fetch(CommunityAPI.activity(since: 0))
       let notices: ModNotices? = try? await API.fetch(CommunityAPI.notices())
+      if let notices { decisions = notices }
       if activity != nil || notices != nil {
         let watermark = log.forumWatermark
         let events = NotificationsPlan.forumEvents(
@@ -47,6 +53,7 @@ final class NotificationsCenter: ObservableObject {
         if let newest = events.map(\.createdAt).max() { log.forumWatermark = max(watermark, newest) }
       }
     }
+    decisionsLoaded = true
     save()
   }
 
@@ -90,7 +97,9 @@ final class NotificationsCenter: ObservableObject {
 
 /// The notification centre (`activity_notifications.xml`): unread rows under "New", the
 /// rest under "Earlier", swipe to dismiss one, the menu marks all read or clears the list.
-/// A tap marks a row read and opens its post, the moderators' decisions or the plant.
+/// A tap marks a row read and opens its post or the plant. A moderator's decision opens in
+/// place instead, with its post, the member's mute or ban and the Appeal button; it stays
+/// under "New" while the screen is open. `decision` opens the screen on that decision.
 struct NotificationsView: View {
   @EnvironmentObject var s: Store
   @EnvironmentObject var session: Session
@@ -98,21 +107,31 @@ struct NotificationsView: View {
   @ObservedObject private var center = NotificationsCenter.shared
   @State private var clearing = false
   @State private var target: NotificationsPlan.Target?
+  @State private var expanded: String?
+  @State private var kept = Set<String>()
+  @State private var pending: String?
+  @State private var appealing: ModNotice?
+  @State private var note: String?
 
-  init() {}
+  init(decision: String? = nil) {
+    _pending = State(initialValue: decision)
+  }
 
   var body: some View {
-    let sections = center.log.sections
+    let sections = center.log.sections(keepingNew: kept)
     Group {
       if sections.unread.isEmpty && sections.read.isEmpty {
         empty
       } else {
-        List {
-          section(s.r("notifications_section_new"), sections.unread)
-          section(s.r("notifications_section_earlier"), sections.read)
+        ScrollViewReader { proxy in
+          List {
+            section(s.r("notifications_section_new"), sections.unread)
+            section(s.r("notifications_section_earlier"), sections.read)
+          }
+          .listStyle(.plain)
+          .environment(\.defaultMinListRowHeight, 0)
+          .task(id: center.log.entries.count) { openPending(proxy) }
         }
-        .listStyle(.plain)
-        .environment(\.defaultMinListRowHeight, 0)
       }
     }
     .pageTitle(s.r("notifications_title"))
@@ -141,6 +160,14 @@ struct NotificationsView: View {
     .forumDestinations()
     .task { await center.sync(s, signedIn: session.signedIn) }
     .refreshable { await center.sync(s, signedIn: session.signedIn) }
+    .sheet(item: $appealing) { notice in
+      ModerationAppealSheet(notice: notice) { outcome in
+        appealing = nil
+        if let outcome { note = outcome }
+        Task { await center.sync(s, signedIn: session.signedIn) }
+      }
+    }
+    .snackbar($note)
   }
 
   private var empty: some View {
@@ -159,24 +186,29 @@ struct NotificationsView: View {
     if !rows.isEmpty {
       Section {
         ForEach(rows) { entry in
-          NotificationsRow(entry: entry) { open(entry) }
-            .listRowInsets(EdgeInsets())
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.clear)
-            .swipeActions(edge: .trailing) {
-              Button(role: .destructive) {
-                center.delete(entry.id)
-              } label: {
-                Text(s.r("delete"))
-              }
+          let isOpen = expanded == entry.id && entry.type == NotificationsPlan.typeDecision
+          VStack(spacing: 0) {
+            NotificationsRow(entry: entry, expanded: isOpen) { open(entry) }
+            if isOpen { details(entry) }
+          }
+          .id(entry.id)
+          .listRowInsets(EdgeInsets())
+          .listRowSeparator(.hidden)
+          .listRowBackground(Color.clear)
+          .swipeActions(edge: .trailing) {
+            Button(role: .destructive) {
+              center.delete(entry.id)
+            } label: {
+              Text(s.r("delete"))
             }
-            .swipeActions(edge: .leading) {
-              Button(role: .destructive) {
-                center.delete(entry.id)
-              } label: {
-                Text(s.r("delete"))
-              }
+          }
+          .swipeActions(edge: .leading) {
+            Button(role: .destructive) {
+              center.delete(entry.id)
+            } label: {
+              Text(s.r("delete"))
             }
+          }
         }
       } header: {
         Text(title.uppercased()).tracking(0.72)
@@ -189,7 +221,37 @@ struct NotificationsView: View {
     }
   }
 
+  private func details(_ entry: NotificationEntry) -> some View {
+    let id = NotificationsPlan.decisionID(entry.deeplink)
+    let decisions = center.decisions?.items ?? []
+    let notice = decisions.first { $0.action_id == id }
+    let holder = NotificationsPlan.sanctionHolder(decisions)
+    return DecisionDetails(
+      notice: notice, loaded: center.decisionsLoaded,
+      sanction: notice != nil && notice?.action_id == holder ? center.decisions?.active_sanction : nil,
+      appeal: { appealing = $0 },
+      openPost: { target = .post($0, answer: nil) })
+  }
+
+  /// Opens the decision the screen was asked for once its row is in the list.
+  private func openPending(_ proxy: ScrollViewProxy) {
+    guard let pending,
+      let entry = center.log.entries.first(where: { NotificationsPlan.decisionID($0.deeplink) == pending })
+    else { return }
+    self.pending = nil
+    if entry.unread { kept.insert(entry.id) }
+    expanded = entry.id
+    center.markRead(entry.id)
+    proxy.scrollTo(entry.id, anchor: .top)
+  }
+
   private func open(_ entry: NotificationEntry) {
+    if entry.type == NotificationsPlan.typeDecision {
+      if entry.unread { kept.insert(entry.id) }
+      withAnimation { expanded = expanded == entry.id ? nil : entry.id }
+      center.markRead(entry.id)
+      return
+    }
     center.markRead(entry.id)
     if let found = NotificationsPlan.target(entry.deeplink) {
       if case .plant(let id) = found, s.garden.plant(id) == nil {
@@ -206,10 +268,12 @@ struct NotificationsView: View {
 }
 
 /// One row (`item_notification.xml`): the type icon on its tinted disc, the title and the
-/// relative time, the body, and a red dot while unread.
+/// relative time, the body, and a red dot while unread. An open decision shows its whole
+/// body, with `DecisionDetails` under it.
 struct NotificationsRow: View {
   @EnvironmentObject var s: Store
   let entry: NotificationEntry
+  var expanded = false
   let action: () -> Void
 
   var body: some View {
@@ -226,7 +290,7 @@ struct NotificationsRow: View {
             Text(age).appFont(.caption).foregroundStyle(ink)
           }
           if !entry.body.isEmpty {
-            Text(entry.body).appFont(.bodySmall).foregroundStyle(ink).lineLimit(2)
+            Text(entry.body).appFont(.bodySmall).foregroundStyle(ink).lineLimit(expanded ? nil : 2)
           }
         }
         if entry.unread {
@@ -235,7 +299,8 @@ struct NotificationsRow: View {
             .accessibilityHidden(true)
         }
       }
-      .padding(.horizontal, Space.lg).padding(.vertical, Space.md)
+      .padding(.horizontal, Space.lg).padding(.top, Space.md)
+      .padding(.bottom, expanded ? Space.xs : Space.md)
       .frame(maxWidth: .infinity, alignment: .leading)
       .contentShape(Rectangle())
     }
@@ -265,7 +330,7 @@ struct NotificationsRow: View {
   }
 }
 
-/// Where a notification leads (`NotificationRouter`).
+/// Where a notification leads (`NotificationRouter`). A decision opens in place, never here.
 struct NotificationsDestination: View {
   let target: NotificationsPlan.Target?
 
@@ -273,12 +338,89 @@ struct NotificationsDestination: View {
     switch target {
     case .post(let id, _):
       ForumRouteView(route: .post(id))
-    case .decisions:
-      ForumRouteView(route: .notices)
     case .plant(let id):
       PlantDetail(plantID: id)
-    case nil:
+    case .decision, nil:
       EmptyView()
     }
+  }
+}
+
+/// A moderator's decision opened in its row (`item_notification.xml`, `decision_details`):
+/// the post it is about, the member's mute or ban (on the newest mute or ban), whether it
+/// was automatic and the appeal state, then the tonal Appeal button and Open. A decision
+/// the last sync did not bring says it is loading or could not be loaded.
+struct DecisionDetails: View {
+  @EnvironmentObject var s: Store
+  let notice: ModNotice?
+  let loaded: Bool
+  let sanction: ActiveSanction?
+  let appeal: (ModNotice) -> Void
+  let openPost: (String) -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: Space.xs) {
+      if let notice {
+        let title = (notice.post_title ?? "").trimmingCharacters(in: .whitespaces)
+        if !title.isEmpty {
+          Text(s.r("forum_quoted", title)).appFont(.bodySmall).foregroundStyle(ink).lineLimit(4)
+        }
+        if let sanction {
+          HStack(spacing: Space.sm) {
+            Icon("ic_ban", size: 20).foregroundStyle(tone("disease_red"))
+            Text(sanctionText(sanction)).appFont(.bodySmall).foregroundStyle(ink)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          }
+          .padding(Space.sm)
+          .background(tone("disease_red_bg"))
+          .accessibilityElement(children: .combine)
+        }
+        let line = meta(notice)
+        if !line.isEmpty {
+          Text(line).appFont(.caption).foregroundStyle(ink).lineLimit(1)
+        }
+        let post = notice.action == "remove" ? nil : notice.post_id
+        if notice.can_appeal == true || post != nil {
+          HStack(spacing: Space.xs) {
+            if notice.can_appeal == true {
+              Button(s.r("mod_appeal")) { appeal(notice) }.appButton(.tonal)
+                .accessibilityIdentifier("decisionAppeal")
+            }
+            if let post {
+              Button(s.r("mod_open")) { openPost(post) }.appButton(.text)
+            }
+          }
+        }
+      } else {
+        Text(s.r(loaded ? "mod_notice_unavailable" : "mod_notice_loading"))
+          .appFont(.bodySmall).foregroundStyle(ink)
+      }
+    }
+    .padding(.leading, Space.lg + 40 + Space.md)
+    .padding(.trailing, Space.lg)
+    .padding(.bottom, Space.md)
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func sanctionText(_ sanction: ActiveSanction) -> String {
+    let until = s.moment(sanction.until)
+    if sanction.kind == "ban" {
+      guard let until else { return s.r("mod_notice_banned") }
+      return s.r("mod_notice_banned_until", until)
+    }
+    return s.r("mod_notice_muted_until", until ?? "")
+  }
+
+  private func meta(_ notice: ModNotice) -> String {
+    var parts = [String]()
+    if notice.automatic == true { parts.append(s.r("mod_notice_automatic")) }
+    if let state = notice.appeal_state {
+      switch state {
+      case "overturned": parts.append(s.r("mod_appeal_state_overturned"))
+      case "upheld": parts.append(s.r("mod_appeal_state_upheld"))
+      default: parts.append(s.r("mod_appeal_state_pending"))
+      }
+    }
+    return parts.joined(separator: ", ")
   }
 }

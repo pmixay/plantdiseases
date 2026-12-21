@@ -235,11 +235,6 @@
             android:screenOrientation="portrait" />
 
         <activity
-            android:name=".ui.community.forum.ModerationNoticesActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
-
-        <activity
             android:name=".ui.gallery.MyScansActivity"
             android:exported="false"
             android:screenOrientation="portrait" />

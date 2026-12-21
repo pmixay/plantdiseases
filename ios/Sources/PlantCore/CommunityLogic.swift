@@ -394,8 +394,8 @@ struct ForumRefusal: Equatable {
     "You are muted for now, so you can't post or answer. You can still like and report.",
     "Пока вы не можете публиковать и отвечать. Ставить отметки и жаловаться можно.")
   static let banned = Phrase(
-    "Your account can't take part in the community. You can appeal from Moderation notices.",
-    "Ваш аккаунт не может участвовать в сообществе. Обжаловать можно в разделе «Решения модераторов».")
+    "Your account can't take part in the community. You can appeal from Notifications (the bell on Home).",
+    "Ваш аккаунт не может участвовать в сообществе. Подать апелляцию можно в уведомлениях (колокольчик на главной).")
   static let invalid = Phrase(
     "Check the highlighted fields and try again.", "Проверьте отмеченные поля и повторите.")
 

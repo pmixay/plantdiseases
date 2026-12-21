@@ -39,7 +39,6 @@
     <string name="forum_activity_reply">%1$s ответил(а) вам в «%2$s»</string>
     <string name="forum_activity_accepted">Ваш ответ приняли в «%1$s»</string>
     <string name="forum_my_achievements">Мои достижения</string>
-    <string name="forum_moderation_notices">Решения модераторов</string>
     <string name="forum_moderation_tools">Модерация</string>
     <string name="forum_close">Закрыть</string>
     <string name="forum_cancel">Отмена</string>
@@ -199,7 +198,7 @@
     <string name="forum_error_generic">Что-то пошло не так. Попробуйте ещё раз.</string>
     <string name="forum_error_offline">Нет связи с сервером. Проверьте подключение.</string>
     <string name="forum_error_muted">Пока вы не можете публиковать и отвечать. Ставить отметки и жаловаться можно.</string>
-    <string name="forum_error_banned">Ваш аккаунт не может участвовать в сообществе. Подать апелляцию можно из уведомлений сообщества (колокольчик).</string>
+    <string name="forum_error_banned">Ваш аккаунт не может участвовать в сообществе. Подать апелляцию можно в уведомлениях (колокольчик на главной).</string>
     <string name="forum_error_level_required">Отмечать ответы как «Не помогло» можно со 2-го уровня («Росток»).</string>
     <string name="forum_error_links">Ссылки можно добавлять после первой недели в сообществе.</string>
     <string name="forum_error_blocked_terms">В тексте есть недопустимые слова.</string>
@@ -292,7 +291,8 @@
     <string name="mod_action_other">решение</string>
 
     <!-- Решения и апелляции -->
-    <string name="mod_notices_empty">Модераторы не принимали решений о вас.</string>
+    <string name="mod_notice_unavailable">Не удалось загрузить подробности. Проверьте подключение и вход в аккаунт.</string>
+    <string name="mod_notice_loading">Загружаем подробности…</string>
     <string name="mod_notice_heading">%1$s: %2$s</string>
     <string name="mod_notice_post_removed">Ваша публикация удалена</string>
     <string name="mod_notice_answer_removed">Ваш ответ удалён</string>

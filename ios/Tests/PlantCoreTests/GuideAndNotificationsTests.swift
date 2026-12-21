@@ -280,6 +280,9 @@ final class NotificationsLogTests: XCTestCase {
     log.markRead("forum.b", at: base)
     XCTAssertEqual(log.sections.unread.map(\.id), ["reminder.c", "reminder.a"])
     XCTAssertEqual(log.sections.read.map(\.id), ["forum.b"])
+    // A decision opened in place stays under "New" while the screen is open.
+    XCTAssertEqual(log.sections(keepingNew: ["forum.b"]).unread.map(\.id), ["reminder.c", "forum.b", "reminder.a"])
+    XCTAssertTrue(log.sections(keepingNew: ["forum.b"]).read.isEmpty)
     log.delete("reminder.a")
     XCTAssertFalse(log.insert(entry("reminder.a", 0)))
     log.markAllRead(at: base)
@@ -293,11 +296,24 @@ final class NotificationsLogTests: XCTestCase {
     XCTAssertEqual(data.flatMap { try? JSONDecoder().decode(NotificationsLog.self, from: $0) }, log)
   }
 
+  func testSanctionShowsOnTheNewestMuteOrBan() {
+    let decisions = [
+      ModNotice(action_id: "m1", action: "mute", created_at: 10),
+      ModNotice(action_id: "m2", action: "ban", created_at: 30),
+      ModNotice(action_id: "m3", action: "remove", created_at: 40),
+    ]
+    XCTAssertEqual(NotificationsPlan.sanctionHolder(decisions), "m2")
+    XCTAssertNil(NotificationsPlan.sanctionHolder([decisions[2]]))
+  }
+
   func testTargets() {
     let id = UUID()
     XCTAssertEqual(NotificationsPlan.target("forum_post:p1"), .post("p1", answer: nil))
     XCTAssertEqual(NotificationsPlan.target("forum_post:p1:a2"), .post("p1", answer: "a2"))
-    XCTAssertEqual(NotificationsPlan.target("forum_decision:m1"), .decisions)
+    XCTAssertEqual(NotificationsPlan.target("forum_decision:m1"), .decision("m1"))
+    XCTAssertNil(NotificationsPlan.target("forum_decision:"))
+    XCTAssertEqual(NotificationsPlan.decisionID("forum_decision:m1"), "m1")
+    XCTAssertNil(NotificationsPlan.decisionID("forum_post:p1"))
     XCTAssertEqual(NotificationsPlan.target("plant:" + id.uuidString), .plant(id))
     XCTAssertNil(NotificationsPlan.target("plant:12"))
     XCTAssertNil(NotificationsPlan.target("future:1"))

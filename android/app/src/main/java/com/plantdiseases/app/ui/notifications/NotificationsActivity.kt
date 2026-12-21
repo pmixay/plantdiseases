@@ -4,7 +4,10 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
 import android.os.Bundle
+import android.text.InputFilter
 import android.view.View
+import android.widget.EditText
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -20,9 +23,13 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.plantdiseases.app.R
 import com.plantdiseases.app.data.local.AppDatabase
 import com.plantdiseases.app.data.local.changes
+import com.plantdiseases.app.data.model.ModNotice
 import com.plantdiseases.app.data.repository.ForumNotificationSync
+import com.plantdiseases.app.data.repository.ForumRepository
 import com.plantdiseases.app.data.repository.NotificationRepository
 import com.plantdiseases.app.databinding.ActivityNotificationsBinding
+import com.plantdiseases.app.ui.community.forum.ForumUi
+import com.plantdiseases.app.ui.community.forum.PostDetailActivity
 import com.plantdiseases.app.util.LocaleHelper
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.collectLatest
@@ -35,8 +42,12 @@ import javax.inject.Inject
  * allowed to post — see [com.plantdiseases.app.util.NotificationCenter] —
  * plus Community answers and moderators' decisions ([ForumNotificationSync]).
  * Unread rows sit under "New", the rest under "Earlier".
- * Tap marks a row read and routes via [NotificationRouter]; swipe dismisses
- * one row; the overflow menu marks everything read or clears the list.
+ * Tap marks a row read and routes via [NotificationRouter], except a
+ * moderator's decision, which opens in place with its post, the member's
+ * mute or ban and the Appeal button (a different moderator reviews the
+ * appeal; it works once per decision). [intent] with a decision opens on it.
+ * Swipe dismisses one row; the overflow menu marks everything read or clears
+ * the list.
  */
 @AndroidEntryPoint
 class NotificationsActivity : AppCompatActivity() {
@@ -51,7 +62,13 @@ class NotificationsActivity : AppCompatActivity() {
     lateinit var forumSync: ForumNotificationSync
 
     @Inject
+    lateinit var forum: ForumRepository
+
+    @Inject
     lateinit var database: AppDatabase
+
+    /** The decision [intent] asked for, until its row is in the list. */
+    private var openDecision: String? = null
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(LocaleHelper.applyLocale(newBase))
@@ -62,6 +79,7 @@ class NotificationsActivity : AppCompatActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         binding = ActivityNotificationsBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        if (savedInstanceState == null) openDecision = intent.getStringExtra(EXTRA_DECISION)
 
         val listBottomBase = binding.rvNotifications.paddingBottom
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
@@ -88,11 +106,20 @@ class NotificationsActivity : AppCompatActivity() {
 
         adapter = NotificationsAdapter(
             onClick = { item ->
-                lifecycleScope.launch { notificationRepository.markRead(item.id) }
-                val target = NotificationRouter.intentFor(this, item.deeplink)
-                startActivity(target ?: Intent(this, com.plantdiseases.app.MainActivity::class.java))
+                if (item.type == ForumNotificationSync.TYPE_DECISION) {
+                    adapter.toggle(item)
+                    lifecycleScope.launch { notificationRepository.markRead(item.id) }
+                } else {
+                    lifecycleScope.launch { notificationRepository.markRead(item.id) }
+                    val target = NotificationRouter.intentFor(this, item.deeplink)
+                    startActivity(target ?: Intent(this, com.plantdiseases.app.MainActivity::class.java))
+                }
             },
+            onAppeal = ::appeal,
+            onOpenPost = { postId -> startActivity(PostDetailActivity.intent(this, postId)) },
         )
+        // Decisions an earlier sync fetched show at once; onResume refreshes them.
+        adapter.setDecisions(forumSync.notices, forumSync.sanction, loaded = forumSync.notices.isNotEmpty())
         binding.rvNotifications.layoutManager = LinearLayoutManager(this)
         binding.rvNotifications.adapter = adapter
         attachSwipeToDismiss()
@@ -112,7 +139,12 @@ class NotificationsActivity : AppCompatActivity() {
         super.onResume()
         // Community events land in the table as they arrive from the server;
         // the collector above shows them.
-        lifecycleScope.launch { forumSync.sync() }
+        lifecycleScope.launch { syncDecisions() }
+    }
+
+    private suspend fun syncDecisions() {
+        forumSync.sync()
+        adapter.setDecisions(forumSync.notices, forumSync.sanction, loaded = true)
     }
 
     private suspend fun load() {
@@ -120,6 +152,43 @@ class NotificationsActivity : AppCompatActivity() {
         adapter.submit(items)
         binding.rvNotifications.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
         binding.stateLayout.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
+        openDecision?.let { actionId ->
+            val position = adapter.expand(actionId)
+            val item = adapter.itemAt(position) ?: return@let
+            openDecision = null
+            binding.rvNotifications.scrollToPosition(position)
+            notificationRepository.markRead(item.id)
+        }
+    }
+
+    private fun appeal(notice: ModNotice) {
+        val input = EditText(this)
+        input.hint = getString(R.string.mod_appeal_hint)
+        input.filters = arrayOf(InputFilter.LengthFilter(APPEAL_MAX))
+        val padding = resources.getDimensionPixelSize(R.dimen.space_lg)
+        input.setPadding(padding, padding, padding, padding)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.mod_appeal)
+            .setMessage(R.string.mod_appeal_message)
+            .setView(input)
+            .setPositiveButton(R.string.mod_appeal_send) { _, _ ->
+                lifecycleScope.launch {
+                    forum.appeal(notice.actionId, input.text.toString().trim())
+                        .onSuccess {
+                            Toast.makeText(this@NotificationsActivity, R.string.mod_appeal_sent, Toast.LENGTH_SHORT).show()
+                            syncDecisions()
+                        }
+                        .onFailure {
+                            Toast.makeText(
+                                this@NotificationsActivity,
+                                ForumUi.errorMessage(this@NotificationsActivity, it),
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                }
+            }
+            .setNegativeButton(R.string.forum_cancel, null)
+            .show()
     }
 
     private fun confirmClearAll() {
@@ -172,5 +241,14 @@ class NotificationsActivity : AppCompatActivity() {
             }
         }
         ItemTouchHelper(callback).attachToRecyclerView(binding.rvNotifications)
+    }
+
+    companion object {
+        private const val EXTRA_DECISION = "decision"
+        private const val APPEAL_MAX = 500
+
+        /** The notification centre; with [decisionId], open on that decision. */
+        fun intent(context: Context, decisionId: String? = null): Intent =
+            Intent(context, NotificationsActivity::class.java).putExtra(EXTRA_DECISION, decisionId)
     }
 }

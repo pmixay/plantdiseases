@@ -26,6 +26,7 @@ import com.plantdiseases.app.databinding.SheetForumFiltersBinding
 import com.plantdiseases.app.ui.account.QuickSignIn
 import com.plantdiseases.app.ui.community.CommunityMapActivity
 import com.plantdiseases.app.ui.legal.PrivacyPolicyActivity
+import com.plantdiseases.app.ui.notifications.NotificationsActivity
 import com.plantdiseases.app.util.applyStatusBarTopInset
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
@@ -413,7 +414,7 @@ class CommunityFragment : Fragment() {
             .setMessage(message)
             .setNegativeButton(R.string.forum_close, null)
             .setPositiveButton(R.string.forum_decision_details) { _, _ ->
-                startActivity(ModerationNoticesActivity.intent(context))
+                startActivity(NotificationsActivity.intent(context, newest.actionId))
             }
             .show()
     }

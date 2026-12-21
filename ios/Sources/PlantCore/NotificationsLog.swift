@@ -47,9 +47,14 @@ struct NotificationsLog: Codable, Equatable {
   }
 
   /// Unread rows ("New") and read rows ("Earlier"), each newest first.
-  var sections: (unread: [NotificationEntry], read: [NotificationEntry]) {
+  var sections: (unread: [NotificationEntry], read: [NotificationEntry]) { sections(keepingNew: []) }
+
+  /// The sections with the rows in `kept` under "New" even once read: a decision opened in
+  /// place stays where it was while the screen is open (`NotificationsAdapter.keptNew`).
+  func sections(keepingNew kept: Set<String>) -> (unread: [NotificationEntry], read: [NotificationEntry]) {
     let sorted = entries.sorted { $0.createdAt > $1.createdAt }
-    return (sorted.filter(\.unread), sorted.filter { !$0.unread })
+    let isNew = { (entry: NotificationEntry) in entry.unread || kept.contains(entry.id) }
+    return (sorted.filter(isNew), sorted.filter { !isNew($0) })
   }
 
   var unreadCount: Int { entries.filter(\.unread).count }
@@ -193,6 +198,18 @@ enum NotificationsPlan {
     return Text(name: "mod_notice_heading", arguments: [.resource(action), .resource(reason)])
   }
 
+  /// The action id of a `forum_decision:<action>` deeplink (`ForumNotificationSync.decisionId`).
+  static func decisionID(_ deeplink: String?) -> String? {
+    guard case .decision(let id) = target(deeplink) else { return nil }
+    return id
+  }
+
+  /// The decision an active mute or ban shows on: the newest mute or ban.
+  static func sanctionHolder(_ decisions: [ModNotice]) -> String? {
+    decisions.filter { $0.action == "mute" || $0.action == "ban" }
+      .max { ($0.created_at ?? 0) < ($1.created_at ?? 0) }?.action_id
+  }
+
   /// Whether an event recorded now arrives already read: only on the first import, for
   /// history older than a week.
   static func arrivesRead(createdAt: Int, watermark: Int, now: Int) -> Bool {
@@ -245,10 +262,11 @@ enum NotificationsPlan {
     return events.sorted { $0.createdAt < $1.createdAt }
   }
 
-  /// Where a row leads (`NotificationRouter`). Nil: Home.
+  /// Where a row leads (`NotificationRouter`). Nil: Home. A decision has no page of its
+  /// own: its row opens in place in the notification centre.
   enum Target: Equatable {
     case post(String, answer: String?)
-    case decisions
+    case decision(String)
     case plant(UUID)
   }
 
@@ -262,7 +280,7 @@ enum NotificationsPlan {
       guard let post = parts.first, !post.isEmpty else { return nil }
       return .post(post, answer: parts.count > 1 ? parts[1] : nil)
     case linkDecision:
-      return .decisions
+      return rest.isEmpty ? nil : .decision(rest)
     case "plant":
       return UUID(uuidString: rest).map(Target.plant)
     default:

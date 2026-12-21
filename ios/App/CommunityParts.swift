@@ -169,7 +169,8 @@ enum ForumRoute: Hashable {
   case helper(String)
   case achievements
   case activity
-  case notices
+  /// A moderator's decision, opened in place in the notification centre.
+  case decision(String)
   case blocks
   case map
   case moderation
@@ -196,7 +197,7 @@ struct ForumRouteView: View {
     case .helper(let token): HelperProfileView(token: token)
     case .achievements: HelperProfileView(token: nil)
     case .activity: ForumActivityView()
-    case .notices: ModerationNoticesView()
+    case .decision(let id): NotificationsView(decision: id)
     case .blocks: BlockedAuthorsView()
     case .map: CommunityMapView()
     case .moderation: ModerationQueueView()

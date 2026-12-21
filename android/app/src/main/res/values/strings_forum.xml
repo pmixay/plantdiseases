@@ -39,7 +39,6 @@
     <string name="forum_activity_reply">%1$s replied to you on “%2$s”</string>
     <string name="forum_activity_accepted">Your answer was accepted on “%1$s”</string>
     <string name="forum_my_achievements">My achievements</string>
-    <string name="forum_moderation_notices">Moderation notices</string>
     <string name="forum_moderation_tools">Moderation tools</string>
     <string name="forum_close">Close</string>
     <string name="forum_cancel">Cancel</string>
@@ -197,7 +196,7 @@
     <string name="forum_error_generic">Something went wrong. Try again.</string>
     <string name="forum_error_offline">Can\'t reach the server. Check your connection.</string>
     <string name="forum_error_muted">You are muted for now, so you can\'t post or answer. You can still like and report.</string>
-    <string name="forum_error_banned">Your account can\'t take part in the community. You can appeal from Community notifications (the bell).</string>
+    <string name="forum_error_banned">Your account can\'t take part in the community. You can appeal from Notifications (the bell on Home).</string>
     <string name="forum_error_level_required">Marking answers as not helpful unlocks at level 2 (Sprout).</string>
     <string name="forum_error_links">Links are allowed after your first week in the community.</string>
     <string name="forum_error_blocked_terms">This text contains words that aren\'t allowed here.</string>
@@ -290,7 +289,8 @@
     <string name="mod_action_other">decision</string>
 
     <!-- Member notices and appeals -->
-    <string name="mod_notices_empty">No moderation decisions about you.</string>
+    <string name="mod_notice_unavailable">Could not load the details. Check the connection and that you are signed in.</string>
+    <string name="mod_notice_loading">Loading the details…</string>
     <string name="mod_notice_heading">%1$s: %2$s</string>
     <string name="mod_notice_post_removed">Your post was removed</string>
     <string name="mod_notice_answer_removed">Your answer was removed</string>

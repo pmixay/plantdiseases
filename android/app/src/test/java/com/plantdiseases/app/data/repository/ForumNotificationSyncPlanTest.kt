@@ -70,6 +70,14 @@ class ForumNotificationSyncPlanTest {
     }
 
     @Test
+    fun decisionId_readsOnlyDecisionLinks() {
+        assertThat(ForumNotificationSync.decisionId("forum_decision:m4")).isEqualTo("m4")
+        assertThat(ForumNotificationSync.decisionId("forum_decision:")).isNull()
+        assertThat(ForumNotificationSync.decisionId("forum_post:p1")).isNull()
+        assertThat(ForumNotificationSync.decisionId(null)).isNull()
+    }
+
+    @Test
     fun nothingNew_nothingStored() {
         val events = ForumNotificationSync.Plan.events(listOf(answer("answer_on_post", 5)), emptyList(), watermark = 5)
 
