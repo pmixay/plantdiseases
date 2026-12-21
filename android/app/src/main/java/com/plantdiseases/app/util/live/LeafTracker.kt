@@ -45,7 +45,7 @@ private class PanEstimate {
     private val dx = FloatArray(votes.size)
     private val dy = FloatArray(votes.size)
 
-    fun estimate(previous: List<LeafTrack>, current: List<LeafDetection>): Pair<Float, Float>? {
+    fun estimate(previous: List<LeafTrack>, current: List<LeafDetection>, hadConsensus: Boolean): Pair<Float, Float>? {
         val count = minOf(previous.size, current.size)
         if (count < 2) return null
         votes.fill(0)
@@ -78,8 +78,9 @@ private class PanEstimate {
         val best = votes.indices.maxBy { votes[it] }
         val support = votes[best]
         if (support < 2 || support * 5 < count) return null
-        // A stationary pair could also be two leaves crossing at opposite velocities.
-        if (support == 2 && best == votes.size / 2) return null
+        // Preserve opposing velocities at a crossing. After a common pan,
+        // two stationary votes instead tell us that the camera stopped.
+        if (support == 2 && best == votes.size / 2 && !hadConsensus) return null
         if (votes.indices.any { it != best && votes[it] == support }) return null
         return dx[best] / support to dy[best] / support
     }
@@ -129,6 +130,9 @@ class LeafTracker(
             val dy = ((b.top + b.bottom) - (old.top + old.bottom)) / 2f
             val stable = track.world != null && point != null && point.distanceTo(track.world) <= MAX_DRIFT_METERS
             val next = LeafTrack(track.id, b, detection.score, now, point)
+            // A rescan may be from a different camera pose. The jump across
+            // the expired image window is not a velocity for the next frame.
+            if (now - track.lastSeenMs >= IMAGE_TTL_MS) return Motion(next, stableDepth = stable)
             return Motion(next, dx / dt, dy / dt, stable)
         }
     }
@@ -143,6 +147,7 @@ class LeafTracker(
     private val spatial = ArrayList<Match>()
     private val recovery = ArrayList<Match>()
     private val pan = PanEstimate()
+    private var hadConsensus = false
     private var previous = emptyList<LeafTrack>()
     private val ranked = compareByDescending<Match> { it.iou }
     private var positions = arrayOfNulls<ArWorldPoint>(LeafTiles.MAX_MERGED)
@@ -156,6 +161,7 @@ class LeafTracker(
     /** Clear session state before a new camera pass. */
     fun reset() {
         tracks.clear()
+        hadConsensus = false
         previous = emptyList()
         nextId = 1
         lastTimestamp = -1L
@@ -188,11 +194,11 @@ class LeafTracker(
             positions = arrayOfNulls(detections.size)
             used = BooleanArray(positions.size)
         }
-        if (timestampMs - lastTimestamp < IMAGE_TTL_MS) {
-            pan.estimate(previous, strong)?.let { (dx, dy) ->
-                for (motion in tracks.values) {
-                    motion.carried = (motion.carried ?: motion.track.box).shifted(dx, dy)
-                }
+        val shift = if (timestampMs - lastTimestamp < IMAGE_TTL_MS) pan.estimate(previous, strong, hadConsensus) else null
+        hadConsensus = shift != null
+        shift?.let { (dx, dy) ->
+            for (motion in tracks.values) {
+                motion.carried = (motion.carried ?: motion.track.box).shifted(dx, dy)
             }
         }
         associate(strong, timestampMs, depth)
@@ -253,13 +259,21 @@ class LeafTracker(
         // Reject ambiguous depth matches in either direction. A merge of two
         // physical leaves could otherwise combine unrelated classification votes.
         addUnique(spatial)
-        addUnique(recovery)
         matches.sortWith(ranked)
-        for ((id, index) in matches) {
+        fun assign(match: Match) {
+            val (id, index) = match
             val track = tracks.getValue(id)
-            if (used[index] || track.track.lastSeenMs == now) continue
+            if (used[index] || track.track.lastSeenMs == now) return
             tracks[id] = track.matched(detections[index], now, positions[index])
             used[index] = true
+        }
+        matches.forEach(::assign)
+        // Only unmatched endpoints can compete for a low-overlap recovery.
+        if (recovery.isNotEmpty()) {
+            recovery.removeAll { used[it.index] || tracks.getValue(it.id).track.lastSeenMs == now }
+            matches.clear()
+            addUnique(recovery)
+            matches.forEach(::assign)
         }
         if (detections === strong) {
             for ((index, detection) in detections.withIndex()) {

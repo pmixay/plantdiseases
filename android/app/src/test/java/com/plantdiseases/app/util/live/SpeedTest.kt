@@ -40,4 +40,14 @@ class SpeedTest {
         assertEquals(10.0, aggregate.p90Ms!!, 0.001)
         assertEquals(5, aggregate.count)
     }
+
+    @Test
+    fun aLongPassKeepsTheWholeMeanAndRefreshesTheCachedSummary() {
+        val samples = TimingSamples()
+        repeat(5_000) { samples.addNanos(1_000_000L) }
+        assertEquals(StageAggregate(1.0, 1.0, 5_000), samples.aggregate())
+        samples.addNanos(5_002_000_000L)
+        samples.addNanos(-1L)
+        assertEquals(StageAggregate(2.0, 1.0, 5_001), samples.aggregate())
+    }
 }

@@ -101,7 +101,7 @@ class LiveScanActivity : AppCompatActivity() {
             onSample = ::render,
             onError = { if (arMode) fallback() else endPass(R.string.camera_error) },
         )
-        binding.liveOverlay.onCameraTap(camera::tap)
+        binding.liveOverlay.onCameraTap({ camera.running }, camera::tap)
         binding.liveCameraSpace.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
             binding.liveOverlay.setCameraSpace(view.top, view.bottom)
         }

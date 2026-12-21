@@ -8,7 +8,10 @@ internal data class InspectionOption(
     val attempted: Long? = null,
     val locked: Boolean = false,
     val needsCapture: Boolean = false,
+    val needsCredit: Boolean = false,
 ) {
+    val flagged = verdict.flagged && !verdict.finished
+
     // Until the first crop, the short side is the best available proxy for usable pixels.
     val merit = minOf(track.box.width, track.box.height) * (quality?.weight ?: 0.5f)
 }
@@ -25,18 +28,27 @@ internal object InspectionSlots {
         sector: Int?,
     ): List<InspectionOption> {
         val chosen = ArrayList<InspectionOption>(LIMIT)
-        val pending = options.filter { !it.verdict.finished || it.needsCapture }
+        // A leaf may have finished before sample mode began, or while a
+        // spacing limit was full. Recheck it without reopening the verdict.
+        val pending = options.filter {
+            val sampled = spread?.contains(it.track.id) == true
+            it.needsCapture || it.needsCredit || (!it.verdict.finished && (it.locked || it.flagged || !sampled))
+        }
         val room = spread?.available(now, sector) ?: LIMIT
         repeat(LIMIT) {
             val first = chosen.firstOrNull()
+            val reserved = first?.takeIf {
+                spread != null && !spread.contains(it.track.id) && eligible(it, null, spread)
+            }
+            val free = if (reserved == null) room else room - 1
             val next = pending.asSequence()
                 .filter { it !== first }
-                .filter { it.locked || it.verdict.flagged || (chosen.size < room && eligible(it, first, spread)) }
+                .filter { it.locked || it.flagged || (free > 0 && eligible(it, reserved, spread)) }
                 .maxWithOrNull(
                     compareBy<InspectionOption> { it.locked }
-                        .thenBy { it.verdict.flagged }
+                        .thenBy { it.flagged }
                         .thenBy { it.quality?.usable != false || now - (it.attempted ?: 0L) >= RETRY_MS }
-                        .thenBy { priority(it, first, spread) }
+                        .thenBy { priority(it, reserved, spread) }
                         .thenBy { it.verdict.independentViews }
                         .thenBy { it.merit }
                         .thenBy { it.track.score }

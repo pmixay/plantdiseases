@@ -1,5 +1,25 @@
 package com.plantdiseases.app.util.live
 
+/** The worker may finish another frame before the main thread handles coverage. */
+internal class LiveFrameGate(private val ar: Boolean) {
+    @Volatile
+    private var nextAt = 0L
+
+    fun ready(now: Long) = now >= nextAt
+
+    fun stop() {
+        nextAt = Long.MAX_VALUE
+    }
+
+    fun recorded(now: Long, headroom: Float?, frame: LiveFrame?, progress: ArProgress?) {
+        if (LiveCoverage.complete(frame, progress, ar)) {
+            stop()
+        } else {
+            nextAt = now + FramePace.intervalMs(headroom)
+        }
+    }
+}
+
 /** What a pass still lacks before the plant counts as fully covered. */
 internal sealed interface CoverageGap {
     /** No leaf is in view, so there is nothing to judge. */

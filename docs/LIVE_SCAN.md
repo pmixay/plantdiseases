@@ -20,17 +20,18 @@ a community admin (§4.1) and allow camera access.
    tracking leaves. A failed update can leave the last verified Aqua active.
    Without usable Aqua votes there are no photos for Gamma or PlantNet.
 2. Keep one leaf in focus in good light. Change both angle and distance
-   slowly in 2D. The app inspects up to two unfinished tracks per analysed
-   frame. A repeated view can improve the selected photo without adding a vote.
+   slowly in 2D. Tap a leaf to prioritise it. The app inspects up to two
+   leaves per analysed frame. A repeated view can improve the selected photo
+   without adding a vote.
 3. On a compatible phone, **Restart in AR** discards the current pass and
    requests the 640 px graph. Aim the dot at the centre of one plant and tap
    **Set plant centre**. If the dot remains, move slowly and retry. The two rings
    represent 12 angles at two heights. White marks the camera sector, mint a
    visited sector and amber the next suggested sector. The count advances
    only with a tracked anchor, a valid camera position and visible leaves.
-   AR startup failure returns to the 2D camera. Both modes show leaf progress and
-   AR ring coverage instead of a countdown.
-4. Keep going until the leaf bar reaches all found leaves. In AR, the bar also
+   AR startup failure returns to the 2D camera.
+4. Keep going until the leaf bar reaches the current goal. Large plants
+   use a sample of 12 leaves (§3.8). In AR, the bar also
    includes the ring coverage and cannot reach full until the minimum ring
    coverage is visited. The pass then ends and sends itself: selected leaf
    photos for checking and one wide photo for the plant's name. There is no
@@ -38,11 +39,10 @@ a community admin (§4.1) and allow camera access.
    **Stop scan** is always available. It ends an
    incomplete pass without sending or charging it. When no leaf is visible,
    the hint asks the user to move closer or point at one leaf.
-5. The results screen shows the plant summary, server checking progress and a
-   queue of every capture. Tap a queue item to open its full image with the
-   original leaf highlight. Each item moves through queued, checking and done,
-   or failed if the confirmation request fails. Only an accepted answer can
-   turn a leaf red. The header contains **New scan** as a secondary action.
+5. The results screen shows batch progress, then the plant summary and
+   the selected targets under **Checked leaves**. Tap a row to see its
+   submitted image and original leaf box. Only an accepted answer can
+   turn a leaf red. The header includes **New scan**.
 6. On a confirmed diseased leaf, **Show approximate highlights** runs Aqua
    locally. Gold indicates where masking an area changed the class score.
    The highlights cannot establish the location, size or severity of damage.
@@ -53,10 +53,11 @@ a community admin (§4.1) and allow camera access.
 
 AR uses a plant anchor for coverage. On depth-capable frames, the tracker
 also estimates each leaf centre in 3D. A stable centre can help recover the
-same ID within five seconds. With image-space tracking alone the limit is
-one second. Track counts can therefore exceed the number of real leaves.
-Cross-session rescans, a trained spot detector, AI Doctor and care-plan
-integration, iPhone support and public release remain open. The thresholds below are provisional until measured.
+same ID within five seconds. Image tracks expire after one second, or
+1.8 seconds for a locked leaf. Track counts can exceed the number of real
+leaves. The result includes a basic local care plan. Cross-session rescans,
+a trained spot detector, AI Doctor, iPhone support and public release
+remain open. The thresholds below are provisional until measured.
 
 ---
 
@@ -75,16 +76,10 @@ plant shows at least one false red box 46% of the time (1 - 0.97^20). The rule f
 turning a reviewed box red requires server confirmation for that track
 (section 3.4). Evaluate false reds per **plant** in the [audit](LIVE_SCAN_AUDIT.md).
 
-Outlines show the following states. Hysteresis reduces colour changes on an
-existing track. A missed detection can still make its box disappear.
-
-| State | Look | When |
-|---|---|---|
-| Scanning | grey outline | found, not judged yet |
-| Seen | white | judged, nothing worrying |
-| Not sure | amber | uncertain, pending review or unconfirmed |
-| Healthy | green | firm local healthy verdict or a healthy confirmation in review |
-| Diseased | red | confirmed by the server during review |
+The live overlay uses white outlines and blue for the selected leaf. A
+missed detection hides the box. In review, overview boxes are white.
+Leaf targets are amber when unresolved, green for a confirmed healthy
+leaf and red for confirmed disease.
 
 The phone alone never shows red.
 
@@ -94,13 +89,11 @@ The phone alone never shows red.
 
 ### Speed triage and sustained path
 
-The original live path converted one 1920x1440 RGBA frame, copied its pixels,
-then synchronously ran five 640 detector regions. The reported `detector_ms`
-is the complete tiled frame, so 341 ms includes resize and float packing,
-five LiteRT transfers/inferences/readbacks, Kotlin decode and NMS, and no
-camera wait. Tracker matching and up to two Aqua crops ran on the same worker.
-JPEG encoding was lazy and only happened for a selected capture. Overlay and
-PSS sampling ran on the UI thread only after the worker returned.
+The earlier GPU path ran the full frame and four corners on each update.
+Detector time includes resize, packing, transfer, inference, readback,
+decode and NMS. The same worker also tracks leaves, checks crops, runs
+Aqua, encodes candidate JPEGs on demand and samples PSS. The main thread
+draws the overlay.
 
 | Stage before the speed change | A56 estimate | Reason |
 |---|---:|---|
@@ -112,18 +105,17 @@ PSS sampling ran on the UI thread only after the worker returned.
 | Aqua | 2–12 ms | up to two synchronous crops |
 | JPEG, overlay, PSS and bookkeeping | 2–12 ms | JPEG only on a candidate, PSS every five seconds |
 
-The new path keeps the camera stream and drops frames while the worker is busy. The
-640 graph runs on the whole frame every update, and the four corner tiles run once
-every few updates. LiteRT GPU uses FP16, high priority and a serialized program
-cache in the app no-backup directory. CPU fallback uses two to four XNNPACK threads
-and leaves one core free. Updates are capped at 15 a second. The cap drops to 8 and
-then 5 only when Android's thermal headroom reaches 0.85 and 0.95 (1.0 is severe
-throttling), and tiles then run half as often.
+The worker skips frames when busy. Every detector update includes the
+whole image. The GPU uses the verified 640 px graph, FP16, high priority
+and a serialized program cache in the app no-backup directory. XNNPACK
+uses 320 px in 2D and 640 px in AR, with one to four threads. The thread
+rule reserves a core when at least three are available.
 
-From the report, one region costs about 68 ms, so an update without tiles should take
-roughly 100 ms and one with tiles about as long as before. **Plan for around 4 to 6
-analysed frames/s on an A56-class phone.** This is an estimate, not a measurement. The
-session report records the mean and p90 of each stage to replace it.
+CameraX starts updates at least 66 ms apart. AR polls at a nominal 100 ms
+interval. Both modes use a minimum spacing of 125 ms at thermal headroom
+0.85 and 200 ms at 0.95. At 0.95 the number of full-frame-only updates
+between tile runs doubles. These are scheduling rules. Measure sustained
+rates on the test phone using the session report.
 
 Timed on 4 CPU cores with ONNX Runtime and the 2.7.6 bundle (ledger #32), 2026-12-18:
 
@@ -146,7 +138,7 @@ server only checks a few chosen frames.
 |---|---|---|---|
 | Tracking | each analysed detector frame | phone | Box matching, with optional ARCore pose and depth |
 | Finding | up to 15 per second | phone | Leaf detector, track IDs, sampled crop quality |
-| Judging | up to two unfinished tracks per analysed frame | phone | Aqua on usable crops, a per-track verdict built from distinct views |
+| Judging | up to two tracks per analysed frame | phone | Aqua on usable crops, a per-track verdict built from distinct views |
 | Confirming | up to eight frames per scan | server | The served Gamma pipeline on selected full frames once the plant is covered, then Frontier on at most two of them |
 
 ### 3.1 Finding: the leaf detector on the phone
@@ -242,10 +234,10 @@ server only checks a few chosen frames.
 
 ### 3.3 Judging: one verdict per leaf from independent views
 
-- Aqua runs on at most two track crops per frame, round robin, with the same
-  preprocessing as today (`AquaClassifier`, now Pillow-exact). Aqua runs
-  in step with the detector, so the vote, the box and the stored photo always
-  come from the same camera frame.
+- Aqua runs on at most two crops per frame in inspection priority order
+  (§3.8), with the same preprocessing as the photo path. Each observation
+  uses the box and pixels from that frame. A retained photo can predate
+  the final vote. Its box, timestamp and JPEG stay together.
 - **Evidence ledger.** Each track records the best frame timestamp and up
   to four votes. Each vote after the first must differ from every previous
   view. AR poses with the same reference type (leaf or plant) need at least
@@ -257,7 +249,8 @@ server only checks a few chosen frames.
   (at least 160 px on the short side), exposure. A view below the floors is ignored.
 - **Fusion and calibration.** The phone uses a quality-weighted mean of
   accepted probability vectors. Local green needs at least two consistent
-  views and stops further sampling of that track. Fitting a track-level
+  views. Capturing a finished leaf or rechecking it for sample credit
+  leaves the verdict unchanged. Fitting a track-level
   temperature still requires labelled scans.
 
 ### 3.4 Confirming: the server checks the best frames
@@ -265,13 +258,15 @@ server only checks a few chosen frames.
 - **What is sent.** The best retained upright full frame for each selected
   track. A single detection takes priority over higher crop quality in a
   crowded frame. `LiveFrameAnalyzer` re-encodes the image as a JPEG with a
-  long side of at most 1024 px. Review the background before sending.
+  long side of at most 1024 px. Consider the background while framing
+  because a covered pass sends automatically.
 - **What runs.** The server calls `pipeline.analyze` on each frame using
   the vote measured in notebook §6. On `val_realworld` (#32) crops alone
   scored 0.758 disease macro-F1 against 0.876 for the served vote.
-- **Which leaves.** Rank uncertain tracks first and use spare slots for up to
-  two healthy audits. Prefer good frames with a single detection. A frame
-  shared by two tracks has one upload slot and one target. At most eight
+- **Which leaves.** Prefer chosen leaves, including a one-view SEEN
+  leaf. Otherwise rank uncertain tracks first and use spare slots for
+  healthy audits. The two-audit limit includes chosen healthy leaves.
+  A shared frame has one upload slot and one target. At most eight
   full frames are sent per scan, in review order.
 - **Second opinion.** After Gamma the server picks the hardest frames of
   the batch and runs Frontier on at most two of them (`live_confirm.hardest`).
@@ -346,8 +341,9 @@ server only checks a few chosen frames.
 - **Not covered.** The screen names what is missing, such as leaves that need
   another angle or ring sectors that have not been visited. The user can tap
   **Stop scan** at any point. A pass that ends without full
-  coverage (the finish button, leaving the screen or a restart) uploads
-  nothing, is not charged and keeps only its image-free report.
+  coverage uploads nothing and incurs no charge. An explicit stop after
+  analysis starts leaves an image-free report available to share. Leaving
+  the screen or changing mode discards the pass.
 
 ### 3.6 Result and help
 
@@ -539,7 +535,8 @@ checks. Track-level calibration still requires labelled scans.
   server receives up to eight metadata-free JPEGs without a further
   question. Live confirmation does not write scan history, publish
   a post, issue a feedback token or add any training examples.
-- The same moment one wide photo goes through the PlantNet proxy, also
+- After the batch, unless access was denied, the app sends the available
+  wide photo through the PlantNet proxy, also
   without a separate question. The screen says so while scanning
   (`live_scan_local`). PlantNet receives only the metadata-free JPEG, the
   organ hint and the language, as the privacy policy already states for
@@ -552,8 +549,10 @@ checks. Track-level calibration still requires labelled scans.
   timings, delegate and thermal status. The optional JSON report contains the
   device model, final detector backend and size, timings, track counts,
   verdicts, visited AR sector count and
-  sampled peak process PSS in MB. Detector time averages complete tiled
-  frames across any backend changes. The report excludes images, world positions,
+  sampled peak process PSS in MB. Detector time averages complete updates
+  with and without tiles, including any backend retry. Stage means use
+  every observation. After 4,096 observations per stage, p90 uses a uniform
+  reservoir of 4,096 values. The report excludes images, world positions,
   account IDs and locations. PSS is sampled every five seconds and can miss
   shorter peaks. The live screen shares the report from memory (§3.6).
   The image-free report fields also include `convert_*`, `detect_inference_*`,
@@ -569,7 +568,7 @@ Fix the target numbers before the test starts, not after.
 | Question | Measured by |
 |---|---|
 | Does it run? | Per device: detector ms at 320 and 640 px, sustained fps until coverage, thermal status, memory |
-| Does tracking hold? | Manually map on-screen IDs to real leaves and log switches. Reports list tracks without physical leaf identities. |
+| Does tracking hold? | Record visible switches by hand. The overlay omits track IDs, so matching report IDs to real leaves requires separate instrumentation. |
 | Is the phone honest? | Agreement of phone verdicts with server confirmation; the miss rate on the audit leaves |
 | Are red boxes safe? | Use at least 50 independently labelled audit plants. Report the false red rate and Wilson 95% interval for plants with an accepted confirmation, alongside the full plant count. |
 | Is it usable? | Log starts, interruptions and finishes separately. Compute median completion time and share finished. JSON elapsed time spans the first and last analysed frames. |
@@ -654,7 +653,7 @@ on the reference host. Public capacity and accelerator needs remain open.
 
 | Tier | Phones | Runs |
 |---|---|---|
-| 2D live (phases 0 to 2) | Android 12+. Include 4 GB devices in testing. | Full 640 updates without tiles with authorized 640 dense sweeps. Prefer FP16 GPU cache, then 2–4-thread XNNPACK CPU. Measure sustained rate and thermal headroom. |
+| 2D live (phases 0 to 2) | Android 12+. Include 4 GB devices in testing. | Prefer the authorized 640 px GPU graph and fall back to 320 px on XNNPACK. Measure sustained rate and thermal headroom. |
 | AR (phase 3), Android | ARCore-supported Android 12+ phone with Google Play Services for AR installed or installable. Test 6 GB devices with and without depth. | The same GPU/CPU selection and cache. Compare sustained analysis rate, tracking, focus and depth with the negotiated CPU stream. |
 
 Check the 300 to 500 MB process memory estimate and watch thermal status
@@ -674,6 +673,7 @@ interpreter integration still need device tests.
 |---|---|
 | `ui/camera/CameraFragment.kt`, `ui/live/LiveScanGate.kt`, `res/layout/fragment_camera.xml` | The hidden button and the admin check |
 | `ui/live/LiveScanActivity.kt`, `LiveScanController.kt`, `res/layout/activity_live_scan.xml` | The live screen |
+| `ui/live/LiveResultActivity.kt`, `util/live/LiveSessionHolder.kt`, `LiveResultModel.kt` | Covered pass handoff, uploads and plant summary |
 | `ui/live/LiveOverlayView.kt` | Upright preview, review, coverage rings and highlights |
 | `ui/live/ArCameraController.kt`, `util/live/ArCoreSessionController.kt` | Optional camera ownership and plant anchor |
 | `util/live/ArCoverage.kt`, `ArScanGuide.kt` | Pose, sector counts and movement hints |
@@ -713,17 +713,20 @@ that disappears for a second and returns under another tracker ID does not incre
 the estimate. The estimate is used only for the small-plant target and is never
 shown as a cumulative track count.
 
-A plant with an estimate of 12 or more switches to sample mode. The switch is
-sticky after the first credited sample, so a close-up cannot make the UI change
-back and forth. Sample mode checks 12 leaves. It credits at most two leaves from a
-2D view in any three-second interval, or two leaves from one AR ring sector. 2D
-leaves are spread across upper, middle and lower thirds of the detected extent.
-AR samples use the existing 12 sectors and two height bands when world points are
-available. No coordinates or sector labels are sent in the report.
+An estimate of 12 or more switches to sample mode. Two dense views
+within the window or the first credited sample make the switch permanent.
+Otherwise the mode can revert when the estimate drops to eight or fewer.
+Sample mode credits at most two leaves per rolling three seconds in 2D
+or two per AR azimuth across both rings. For 2D, the app uses thirds of
+the detected extent, switching to horizontal thirds for a flat row.
+AR uses height thirds when depth provides enough vertical range.
+Each third can contribute up to six leaves. No coordinates or sector
+labels are sent in the report.
 
-An eligible tap capture earns one of the 12 places, including when its
-verdict is still uncertain. The same ID never earns a second place. The
-three-second spacing, AR angle limits and six-per-third cap still apply.
+An eligible tap in sample mode earns one of the 12 places, even when
+the verdict is still uncertain. A leaf finished before the switch or
+while a limit was full needs a fresh accepted observation to earn credit.
+The same ID cannot earn a second place.
 If a limit blocks credit, the photo can still be selected for checking.
 Keep the lock and show a fresh usable view when the region has room.
 The photo queue prefers chosen leaves, including a one-view SEEN leaf,
@@ -751,5 +754,5 @@ For a five-leaf plant, keep the whole plant in view, then change angle slowly
 until the bar reaches five. Suspicious leaves may ask for another side or the
 underside. For a 60-leaf plant, the title changes to Large plant, follow the
 region hint, move around the plant, and collect 12 representative leaves. The
-scan is designed to finish in roughly a minute at the existing two inspections
+time to completion needs device testing with up to two inspections
 per analyzed frame.

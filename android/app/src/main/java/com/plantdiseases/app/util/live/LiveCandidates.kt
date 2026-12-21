@@ -50,6 +50,11 @@ class LiveCandidates(private val random: Random = Random.Default) {
     }
 
     @Synchronized
+    internal fun markChosen(id: Int) {
+        if (id in frames) chosen.add(id)
+    }
+
+    @Synchronized
     fun offer(trackId: Int, ledger: EvidenceLedger, timestampMs: Long, box: Box, jpeg: ByteArray, selected: Boolean = false) {
         val verdict = ledger.verdict
         if (verdict.serverConfirmed || verdict.bestTimestampMs != timestampMs) return
@@ -105,10 +110,24 @@ class LiveCandidates(private val random: Random = Random.Default) {
                 .thenBy { it.id },
         )
         val (flags, waiting) = ranked.partition { it.priority }
-        val checks = preferred(preferSpread(flags) + waiting).take(MAX_FRAMES)
-        val audits = preferred(preferSpread(healthy.sortedBy { it.auditRank })).distinctBy { it.timestampMs }
-        val keep = preferred(checks + audits.take(MAX_AUDITS))
-        frames.keys.retainAll(keep.map { it.id }.toSet())
+        val audits = preferSpread(healthy.sortedBy { it.auditRank })
+        // Shared photos need one upload slot. Keep alternate targets only in
+        // spare space, in case the first target gets a better photo later.
+        // Unchosen SEEN frames cannot claim a timestamp ahead of an audit.
+        val (tapped, pending) = waiting.partition { it.id in chosen }
+        val rankedPhotos = preferred(preferSpread(flags) + tapped + audits) + pending
+        val timestamps = mutableSetOf<Long>()
+        val (unique, duplicates) = rankedPhotos.partition { timestamps.add(it.timestampMs) }
+        val ordered = unique + duplicates
+        val keepChecks = ordered.filterNot { it.audit }.take(MAX_FRAMES)
+        val keepAudits = ordered.filter { it.audit }.take(MAX_AUDITS)
+        val keep = preferred(keepChecks + keepAudits)
+        val retained = keep.map { it.id }.toSet()
+        frames.values.removeAll {
+            val evicted = it.id !in retained
+            if (evicted) it.ledger.evicted(it.timestampMs)
+            evicted
+        }
         chosen.retainAll(frames.keys)
         return keep
     }

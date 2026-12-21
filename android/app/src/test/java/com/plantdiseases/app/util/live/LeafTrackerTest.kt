@@ -88,6 +88,39 @@ class LeafTrackerTest {
     }
 
     @Test
+    fun anExtendedLockNeedsStrongUniqueOverlapAndReleaseRestoresNormalExpiry() {
+        val first = tracker.update(listOf(leaf(0.3f)), 0).single()
+        assertTrue(tracker.update(listOf(leaf(0.3f, 0.4f)), 1_000, locked = first.id).isEmpty())
+        val pair = tracker.update(listOf(leaf(0.2f), leaf(0.4f)), 1_200, locked = first.id)
+        assertTrue(pair.none { it.id == first.id })
+        assertTrue(first.id in tracker.activeIds)
+        tracker.update(emptyList(), 1_201)
+        assertTrue(first.id !in tracker.activeIds)
+    }
+
+    @Test
+    fun aStoppedPanCannotMoveTheLockOntoTheNextLeaf() {
+        fun scene(offset: Float) = listOf(0.125f, 0.25f).map {
+            LeafDetection(Box(it + offset, 0.2f, it + offset + 0.1f, 0.4f), 1f)
+        }
+        tracker.update(scene(0f), 0)
+        val panned = tracker.update(scene(0.125f), 100, locked = 1)
+        val still = tracker.update(scene(0.125f).reversed(), 200, locked = 1)
+        assertEquals(listOf(1, 2), still.map { it.id })
+        assertEquals(panned.map { it.box }, still.map { it.box })
+    }
+
+    @Test
+    fun anAlreadyMatchedNeighbourCannotBlockUniqueRecovery() {
+        fun small(left: Float) = LeafDetection(Box(left, 0.1f, left + 0.1f, 0.2f), 0.9f)
+        val first = tracker.update(listOf(small(0.1f), small(0.25f)), 0)
+        tracker.update(emptyList(), 200)
+        val next = tracker.update(listOf(small(0.25f), small(0.175f)), 400)
+        assertEquals(first.map { it.id }, next.map { it.id })
+        assertEquals(small(0.175f).box, next.first().box)
+    }
+
+    @Test
     fun invalidBoxesScoresAndLateCallbacksCannotStartTracks() {
         val bad = listOf(
             leaf(-0.1f),

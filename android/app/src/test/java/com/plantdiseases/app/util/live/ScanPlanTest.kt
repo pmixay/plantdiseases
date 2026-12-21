@@ -111,6 +111,19 @@ class ScanPlanTest {
     }
 
     @Test
+    fun creditedLeavesDoNotReserveTheLastPlaceOrStarveUncheckedLeaves() {
+        val region = SampleRegion(0, null)
+        spread.credit(1, region, 0)
+        val seen = InspectionOption(track(1, 0f, 0f), LeafVerdict(LeafState.SEEN, 1), region)
+        val fresh = InspectionOption(track(2, 0.3f, 0f), LeafVerdict(), region)
+        fun choose(first: InspectionOption) =
+            InspectionSlots.choose(listOf(first, fresh), 100L, spread, null).map { it.track.id }
+        assertEquals(listOf(2), choose(seen))
+        assertEquals(listOf(1, 2), choose(seen.copy(locked = true)))
+        assertEquals(listOf(1, 2), choose(seen.copy(verdict = LeafVerdict(LeafState.UNSURE, 1))))
+    }
+
+    @Test
     fun slotsFavorFlagsThenMissingRegionsThenSizeAndSharpness() {
         val upper = SampleRegion(0, null)
         val lower = SampleRegion(2, null)

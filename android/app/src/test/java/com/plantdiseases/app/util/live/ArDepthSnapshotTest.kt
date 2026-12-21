@@ -59,6 +59,16 @@ class ArDepthSnapshotTest {
     }
 
     @Test
+    fun aRescanDoesNotPredictAnotherJumpWhenDepthDropsOut() {
+        val tracker = stableTrack()
+        val seen = LeafDetection(Box(0.14f, 0.4f, 0.26f, 0.6f), 0.9f)
+        tracker.update(listOf(seen), 1_600L, depth(0.3f))
+        val neighbour = seen.copy(box = seen.box.shifted(-0.05f, 0f))
+        val pair = tracker.update(listOf(neighbour, seen), 1_850L)
+        assertEquals(seen.box, pair.single { it.id == 1 }.box)
+    }
+
+    @Test
     fun lostDepthExpiredOrAmbiguousTracksCannotBeReused() {
         assertEquals(2, stableTrack().update(listOf(initial), 2_000L, null).single().id)
         assertEquals(2, stableTrack().update(listOf(initial), 5_100L, depth()).single().id)

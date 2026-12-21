@@ -3,6 +3,7 @@ package com.plantdiseases.app.util.live
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.random.Random
 
 /** Leaves one core for CameraX, UI and ARCore while using the big/mid CPU pool. */
 internal object CpuThreadRule {
@@ -55,16 +56,28 @@ internal class ThermalSampler(private val read: () -> Float?) {
 internal data class StageAggregate(val meanMs: Double? = null, val p90Ms: Double? = null, val count: Int = 0)
 
 internal class TimingSamples {
-    private val values = ArrayList<Double>(64)
+    // Keep an exact mean and a uniform reservoir for p90 on long, untimed passes.
+    private val values = DoubleArray(4096)
+    private var count = 0
+    private var total = 0.0
+    private var cached: StageAggregate? = null
 
     fun addNanos(nanos: Long) {
-        if (nanos >= 0) values += nanos / 1e6
+        if (nanos < 0) return
+        val ms = nanos / 1e6
+        total += ms
+        count++
+        val index = if (count <= values.size) count - 1 else Random.nextInt(count)
+        if (index < values.size) values[index] = ms
+        cached = null
     }
 
     fun aggregate(): StageAggregate {
-        if (values.isEmpty()) return StageAggregate()
-        val sorted = values.sorted()
-        val p90 = sorted[(ceil(sorted.size * .90).toInt() - 1).coerceIn(0, sorted.lastIndex)]
-        return StageAggregate(sorted.average(), p90, sorted.size)
+        cached?.let { return it }
+        if (count == 0) return StageAggregate()
+        val sorted = values.copyOf(minOf(count, values.size))
+        sorted.sort()
+        val p90 = sorted[ceil(sorted.size * 0.90).toInt() - 1]
+        return StageAggregate(total / count, p90, count).also { cached = it }
     }
 }

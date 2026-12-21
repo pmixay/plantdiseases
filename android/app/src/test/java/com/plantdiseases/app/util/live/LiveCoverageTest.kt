@@ -23,6 +23,25 @@ class LiveCoverageTest {
         ArProgress(ArDirection.LEFT, (0 until covered).toSet(), 24, null, null)
 
     @Test
+    fun theWorkerStopsAtTheCoveredFrameEvenBeforeTheUiReceivesIt() {
+        val camera = LiveFrameGate(ar = false)
+        camera.recorded(100L, null, unfinished, null)
+        assertTrue(camera.ready(200L))
+        camera.recorded(200L, null, ready, null)
+        assertFalse(camera.ready(5_000L))
+        val ar = LiveFrameGate(ar = true)
+        ar.recorded(100L, 1f, ready, progress(16))
+        assertFalse(ar.ready(299L))
+        assertTrue(ar.ready(300L))
+        ar.recorded(300L, 1f, ready, progress(17))
+        assertFalse(ar.ready(5_000L))
+        val restarted = LiveFrameGate(ar = true)
+        assertTrue(restarted.ready(301L))
+        restarted.stop()
+        assertFalse(restarted.ready(5_000L))
+    }
+
+    @Test
     fun twoDimensionalPassIsCoveredWhenEveryLeafInViewIsFinished() {
         assertTrue(LiveCoverage.complete(ready, null, ar = false))
         assertNull(LiveCoverage.gap(ready, null, ar = false))

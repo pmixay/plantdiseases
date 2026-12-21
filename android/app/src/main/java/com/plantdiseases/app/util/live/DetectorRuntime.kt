@@ -97,7 +97,13 @@ internal class DetectorRuntime private constructor(
                 environment.close()
                 throw error
             }
-            val runtime = DetectorRuntime(environment, model, graph.outputFloats)
+            val runtime = try {
+                DetectorRuntime(environment, model, graph.outputFloats)
+            } catch (error: Throwable) {
+                runCatching { model.close() }
+                runCatching { environment.close() }
+                throw error
+            }
             try {
                 // A successful graph creation is not proof that every operation
                 // stayed on the requested delegate.
@@ -135,7 +141,10 @@ internal class DetectorSelection(
             target = order.next()
             graph = if (target == Accelerator.CPU) cpu else fast ?: continue
             val previous = prefs.getString(key, null)
-            if (previous == FAILED) continue
+            if (previous == FAILED) {
+                fallbackReason = "${target.name.lowercase()}_cached_failure"
+                continue
+            }
             try {
                 val runner = open(graph, target)
                 current = runner

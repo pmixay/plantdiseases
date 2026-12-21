@@ -163,6 +163,88 @@ class LivePassTest {
     }
 
     @Test
+    fun tappingAPreviouslyIsolatedLeafKeepsTheBetterFrameAndItsOriginalBox() {
+        val first = dense.take(1)
+        val seen = suspected.copy(probabilities = healthy)
+        pass.observe(first, 0L, { seen }) { byteArrayOf(1) }
+        pass.lock(1)
+        val moved = first.single().copy(box = first.single().box.shifted(0.01f, 0f))
+        val frame = pass.observe(listOf(moved, dense[1]), 100L, { seen }) { byteArrayOf(2) }
+        assertTrue(frame.justCaptured)
+        assertFalse(frame.ready)
+        val selected = pass.finish(metrics).frames.single()
+        assertEquals(1, selected.id)
+        assertEquals(0L, selected.timestampMs)
+        assertEquals(first.single().box, selected.box)
+        assertArrayEquals(byteArrayOf(1), selected.jpeg)
+    }
+
+    @Test
+    fun aFailedCaptureKeepsTheOldJpegAndACompleteRetryCanReplaceAClippedOne() {
+        val whole = dense.first()
+        val edge = whole.copy(box = whole.box.copy(left = 0f))
+        val first = suspected.copy(quality = quality.copy(cropShortSidePx = 320))
+        fun attempt(scan: LivePass): LiveFrame {
+            scan.observe(listOf(edge), 0L, { first }) { byteArrayOf(1) }
+            scan.lock(1)
+            return scan.observe(listOf(whole), 100L, { suspected }) { null }
+        }
+        assertFalse(attempt(pass).justCaptured)
+        val previous = pass.finish(metrics).frames.single()
+        assertEquals(0L, previous.timestampMs)
+        assertEquals(edge.box, previous.box)
+        assertArrayEquals(byteArrayOf(1), previous.jpeg)
+        val retry = LivePass()
+        attempt(retry)
+        val frame = retry.observe(listOf(whole), 200L, { suspected }) { byteArrayOf(3) }
+        assertTrue(frame.justCaptured)
+        val selected = retry.finish(metrics).frames.single()
+        assertEquals(200L, selected.timestampMs)
+        assertEquals(whole.box, selected.box)
+        assertArrayEquals(byteArrayOf(3), selected.jpeg)
+    }
+
+    @Test
+    fun sampleCreditRetryCannotDowngradeTheSelectedPhoto() {
+        val empty = LeafObservation(quality)
+        pass.observe(dense, 0L, { empty }) { null }
+        fun tap(id: Int, time: Long, view: LeafObservation): LiveFrame {
+            pass.lock(id)
+            return pass.observe(dense, time, { if (it.id == id) view else empty }) { byteArrayOf(id.toByte()) }
+        }
+        tap(1, 100L, suspected)
+        tap(2, 200L, suspected)
+        assertEquals(2, tap(3, 300L, suspected).finishedLeaves)
+        for (time in 900L..2_700L step 600L) tap(3, time, empty)
+        assertEquals(2, tap(3, 3_100L, empty).finishedLeaves)
+        val worse = suspected.copy(quality = quality.copy(cropShortSidePx = 180))
+        assertEquals(3, tap(3, 3_200L, worse).finishedLeaves)
+        assertEquals(300L, pass.finish(metrics).frames.single { it.id == 3 }.timestampMs)
+    }
+
+    @Test
+    fun switchingToSampleModeRequiresFreshEvidenceEvenForPreviouslyFinishedLeaves() {
+        val few = dense.take(3)
+        val seen = suspected.copy(probabilities = healthy, pose = LeafPose(0f, 1f))
+        pass.observe(few, 0L, { seen }) { byteArrayOf(1) }
+        pass.lock(1)
+        val second = pass.observe(few, 100L, { seen.copy(pose = LeafPose(20f, 1f)) }) { byteArrayOf(2) }
+        assertTrue(second.justCaptured)
+        assertFalse(second.ready)
+        pass.lock(null)
+        var frame = pass.observe(dense, 200L, { LeafObservation(quality) }) { error("abstained") }
+        assertEquals(ScanType.SAMPLE, frame.scanType)
+        assertEquals(0, frame.finishedLeaves)
+        for (i in 3..200) {
+            frame = pass.observe(dense, i * 100L, { seen.copy(pose = LeafPose(i * 20f, 1f)) }) { byteArrayOf(3) }
+            if (frame.ready) break
+        }
+        assertTrue(LiveCoverage.complete(frame, null, ar = false))
+        assertEquals(12, frame.finishedLeaves)
+        assertEquals(listOf(0, 0, 12, 0, 0), pass.finish(metrics).report.viewsPerTrack)
+    }
+
+    @Test
     fun frameEncodesOnceAndOnlyTheOverlappingLeafIsConfirmedAfterExplicitRequest() {
         var encoded = 0
         val frame = pass.observe(tracks, 1L, { suspected }) { byteArrayOf((++encoded).toByte()) }

@@ -32,10 +32,10 @@ import com.plantdiseases.app.util.live.Hint
 import com.plantdiseases.app.util.live.LeafDetector
 import com.plantdiseases.app.util.live.LiveCandidates
 import com.plantdiseases.app.util.live.LiveFrame
+import com.plantdiseases.app.util.live.LiveFrameGate
 import com.plantdiseases.app.util.live.LiveFrameAnalyzer
 import com.plantdiseases.app.util.live.LiveReview
 import com.plantdiseases.app.util.live.LiveSessionReport
-import com.plantdiseases.app.util.live.FramePace
 import com.plantdiseases.app.util.live.ThermalSampler
 import com.plantdiseases.app.util.live.TimingSamples
 import com.plantdiseases.app.util.live.CpuThreadRule
@@ -72,6 +72,7 @@ internal class LiveScanController(
     private var preview: Preview? = null
     private var analysis: ImageAnalysis? = null
     private var analyzer: PassAnalyzer? = null
+    val running get() = analyzer != null
 
     @Volatile
     private var generation = 0
@@ -202,7 +203,9 @@ internal class LiveScanController(
                     }
                 }
             }
-        }, { main.execute { if (session == generation) onError() } }, { session == generation && !busy.get() })
+        }, { main.execute { if (session == generation) onError() } }, {
+            session == generation && !busy.get() && pass.gate.ready(SystemClock.elapsedRealtime())
+        })
         arCamera = source
         if (!source.start(width, height, rotation) && session == generation) onError()
     }
@@ -257,6 +260,7 @@ internal class LiveScanController(
         private val guide: ArScanGuide? = null,
         private val verifiedLarge: Boolean = false,
     ) : ImageAnalysis.Analyzer {
+        val gate = LiveFrameGate(ar = guide != null)
         private val power = activity.getSystemService(PowerManager::class.java)
         private val rgba = UprightRgba()
         private var upright: Bitmap? = null
@@ -305,8 +309,8 @@ internal class LiveScanController(
             try {
                 if (session != generation || image.cropRect.isEmpty) return
                 val now = SystemClock.elapsedRealtime()
+                if (!gate.ready(now)) return
                 val headroom = thermal.at(now)
-                if (count > 0 && now - last < FramePace.intervalMs(headroom)) return
                 if (count == 0) {
                     loadModels()
                     started = now
@@ -334,9 +338,13 @@ internal class LiveScanController(
                     convertTiming.addNanos(SystemClock.elapsedRealtimeNanos() - conversionStart)
                     analyzer.analyze(bitmap, now, pixels = pixels, thermalHeadroom = headroom)
                 }
+                gate.recorded(now, headroom, frame, null)
                 record(now, begin, luma, frame)
                 if (frame != null) main.execute { if (session == generation) showFrame(frame) }
             } catch (_: Exception) {
+                // A failed first frame still has count == 0. Do not reopen
+                // its models while the main thread is handling the error.
+                gate.stop()
                 main.execute { if (session == generation) onError() }
             } finally {
                 image.close()
@@ -358,14 +366,17 @@ internal class LiveScanController(
                 val begin = SystemClock.elapsedRealtimeNanos()
                 val ar = checkNotNull(guide)
                 val pose = ar.pose(source.anchor, source.cameraPosition)
-                val frame = pose?.let { processor?.analyze(bitmap, now, it, source.depth, source.pixels, thermal.at(now)) }
+                val headroom = thermal.at(now)
+                val frame = pose?.let { processor?.analyze(bitmap, now, it, source.depth, source.pixels, headroom) }
                 val progress = ar.observe(source.anchor, source.cameraPosition, attempted, !frame?.leaves.isNullOrEmpty())
+                gate.recorded(now, headroom, frame, progress)
                 sectors = progress.covered.size
                 record(now, begin, meanLuma(bitmap, source.pixels), frame)
                 main.execute {
                     if (session == generation) onArFrame(frame, bitmap, progress) else bitmap.recycle()
                 }
             } catch (_: Exception) {
+                gate.stop()
                 bitmap.recycle()
                 main.execute { if (session == generation) onError() }
             }
@@ -374,7 +385,7 @@ internal class LiveScanController(
         private fun record(now: Long, begin: Long, luma: Int, frame: LiveFrame?) {
             val spent = SystemClock.elapsedRealtimeNanos() - begin
             totalNs += spent
-            if (Build.VERSION.SDK_INT >= 31) hintSession?.reportActualWorkDuration(spent)
+            if (Build.VERSION.SDK_INT >= 31 && spent > 0L) runCatching { hintSession?.reportActualWorkDuration(spent) }
             count++
             last = now
             if (count == 1 || now - lastMemoryCheck >= 5_000) {
@@ -414,7 +425,7 @@ internal class LiveScanController(
         }
 
         fun close() {
-            if (Build.VERSION.SDK_INT >= 31) hintSession?.close()
+            if (Build.VERSION.SDK_INT >= 31) runCatching { hintSession?.close() }
             upright?.recycle()
             detector?.close()
             aqua?.close()

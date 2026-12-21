@@ -249,7 +249,7 @@ internal class DetectorTiming {
 }
 
 /** Optional LiteRT detector. Any graph/sidecar mismatch returns no detector. */
-class LeafDetector private constructor(private val selection: DetectorSelection) {
+class LeafDetector internal constructor(private val selection: DetectorSelection) {
     internal val timing = DetectorTiming()
     val inputSize get() = selection.graph.config.inputSize
     val modelVersion get() = selection.graph.bundle.version
@@ -268,20 +268,19 @@ class LeafDetector private constructor(private val selection: DetectorSelection)
             bitmap.getPixels(scratch, 0, width, 0, 0, width, height)
             scratch
         }
-        return selection.detect { graph, runner ->
+        val start = SystemClock.elapsedRealtimeNanos()
+        val detections = selection.detect { graph, runner ->
             val previous = frame
             val current = if (previous == null || previous.width != width || previous.height != height || previous.config !== graph.config) {
                 DetectorFrame(width, height, graph.config, timing).also { frame = it }
             } else {
                 previous
             }
-            val start = SystemClock.elapsedRealtimeNanos()
-            try {
-                current.detect(pixels, runner, selection.target != Accelerator.CPU, tiled)
-            } finally {
-                timing.frameSamples.addNanos(SystemClock.elapsedRealtimeNanos() - start)
-            }
+            current.detect(pixels, runner, selection.target != Accelerator.CPU, tiled)
         }
+        // A failed GPU attempt and the whole-frame CPU retry are one update.
+        timing.frameSamples.addNanos(SystemClock.elapsedRealtimeNanos() - start)
+        return detections
     }
 
     @Synchronized

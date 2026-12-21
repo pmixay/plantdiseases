@@ -10,6 +10,7 @@ import kotlin.random.Random
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -91,6 +92,34 @@ class LiveCandidatesTest {
         assertEquals(8, frames.distinctBy { it.timestampMs }.size)
         assertFalse(frames.first().audit)
         assertTrue(frames[1].audit)
+    }
+
+    @Test
+    fun sharedFramesCannotCrowdOutDistinctFlagsOrSpareAudits() {
+        for (id in 1..8) {
+            val time = (id + 1L) / 2
+            selector.offer(id, unsure(1f, time), time, box, jpeg, selected = id % 2 == 1)
+        }
+        selector.offer(9, unsure(0.6f, 5L), 5L, box, jpeg)
+        selector.offer(10, healthy(1L), 1L, box, jpeg, selected = true)
+        selector.offer(11, healthy(6L), 6L, box, jpeg)
+        selector.offer(12, healthy(7L), 7L, box, jpeg)
+        val frames = selector.select()
+        assertEquals(7, frames.size)
+        assertEquals(setOf(1L, 2L, 3L, 4L, 5L, 6L, 7L), frames.map { it.timestampMs }.toSet())
+        assertEquals(2, frames.count { it.audit })
+    }
+
+    @Test
+    fun anEvictedPhotoCannotBlockAUsableReplacement() {
+        val ledger = unsure(0.6f, 0L)
+        selector.offer(1, ledger, 0L, box, jpeg)
+        for (id in 2..9) selector.offer(id, unsure(1f, id.toLong()), id.toLong(), box, jpeg)
+        assertNull(ledger.verdict.bestTimestampMs)
+        ledger.add(11L, 180, 0.6f, 0L)
+        selector.offer(1, ledger, 11L, box, byteArrayOf(7), selected = true)
+        assertEquals(11L, selector.select().first().timestampMs)
+        assertArrayEquals(byteArrayOf(7), selector.select().first().jpeg)
     }
 
     @Test

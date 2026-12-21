@@ -3,6 +3,7 @@ package com.plantdiseases.app.ui.live
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.view.MotionEvent
 import android.view.View
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
@@ -52,6 +53,36 @@ class LiveOverlayViewTest {
         view.show(emptyList())
         assertThat(view.toggleTarget(200f, 200f)).isNull()
         wide.recycle()
+    }
+
+    @Test
+    fun aTapCannotSpanPassesOrEndOutsideTheCameraSpace() {
+        val view = LiveOverlayView(ApplicationProvider.getApplicationContext())
+        view.layout(0, 0, 400, 400)
+        view.setCameraSpace(10, 300)
+        val leaf = VisibleLeaf(1, Box(0f, 0f, 1f, 1f), LeafState.SCANNING)
+        val frame = LiveFrame(listOf(leaf), Hint.KEEP_GOING, 1, 0)
+        var running = false
+        val taps = mutableListOf<Int?>()
+        view.onCameraTap({ running }) { id, _, _ -> taps.add(id) }
+        fun touch(action: Int, y: Float = 100f) {
+            val event = MotionEvent.obtain(0L, 1L, action, 100f, y, 0)
+            view.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        touch(MotionEvent.ACTION_DOWN)
+        running = true
+        view.showLive(frame)
+        touch(MotionEvent.ACTION_UP)
+        touch(MotionEvent.ACTION_DOWN)
+        view.show(emptyList())
+        view.showLive(frame)
+        touch(MotionEvent.ACTION_UP)
+        touch(MotionEvent.ACTION_DOWN, 299f)
+        touch(MotionEvent.ACTION_UP, 300f)
+        touch(MotionEvent.ACTION_DOWN)
+        touch(MotionEvent.ACTION_UP)
+        assertThat(taps).containsExactly(1)
     }
 
     @Test

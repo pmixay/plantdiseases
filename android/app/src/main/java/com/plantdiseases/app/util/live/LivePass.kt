@@ -97,9 +97,9 @@ internal class LivePass {
         trackerTiming.addNanos(android.os.SystemClock.elapsedRealtimeNanos() - trackerStart)
         active.keys.retainAll(tracker.activeIds)
         lockedId = lockedId?.takeIf { it in active }
-        plan.update(timestampMs, tracks.size, if (plan.type == ScanType.SAMPLE) spread.size else 0)
+        plan.update(timestampMs, tracks.size, spread.size)
         val sampling = spread.takeIf { plan.type == ScanType.SAMPLE }
-        val regions = if (sampling != null || lockedId != null) spread.regions(tracks, sector) else emptyMap()
+        val regions = sampling?.regions(tracks, sector).orEmpty()
         val options = tracks.map { track ->
             val leaf = active.getOrPut(track.id) {
                 reports[track.id] = LiveTrackReport(track.id, 0, emptyMap(), LeafState.SCANNING)
@@ -108,9 +108,8 @@ internal class LivePass {
             }
             leaf.lastSeen = timestampMs
             val locked = lockedId == track.id
-            val region = regions[track.id]?.takeIf { sampling != null }
-            val awaitingCredit = locked &&
-                region != null &&
+            val region = regions[track.id]
+            val awaitingCredit = region != null &&
                 !spread.contains(track.id) &&
                 spread.remaining(region) > 0 &&
                 spread.available(timestampMs, sector) > 0
@@ -122,6 +121,7 @@ internal class LivePass {
                 leaf.attempted,
                 locked = locked,
                 needsCapture = locked && (!leaf.captured || awaitingCredit),
+                needsCredit = awaitingCredit,
             )
         }
         val slots = InspectionSlots.choose(options, timestampMs, sampling, sector)
@@ -130,8 +130,7 @@ internal class LivePass {
         var justCaptured = false
         for (slot in slots) {
             val id = slot.track.id
-            val region = if (slot.locked) regions[id] else slot.region
-            val captured = record(slot, inspect(slot.track), timestampMs, tracks, region, detections.size == 1, jpeg)
+            val captured = record(slot, inspect(slot.track), timestampMs, tracks, detections.size == 1, jpeg)
             if (captured) justCaptured = true
             if (slot.locked || (hint == Hint.KEEP_GOING && !slots.first().locked)) hint = active.getValue(id).hint
         }
@@ -175,11 +174,11 @@ internal class LivePass {
         observation: LeafObservation,
         timestampMs: Long,
         tracks: List<LeafTrack>,
-        region: SampleRegion?,
         isolated: Boolean,
         jpeg: Lazy<ByteArray?>,
     ): Boolean {
         val track = slot.track
+        val region = slot.region
         val leaf = active.getValue(track.id)
         leaf.attempted = timestampMs
         leaf.quality = observation.quality
@@ -196,18 +195,24 @@ internal class LivePass {
             observation.appearance,
             observation.pose,
             isolated = isolated,
-            capture = capture,
+            capture = capture && !leaf.captured,
             photoOnly = slot.verdict.finished,
+            complete = complete,
             canStorePhoto = { (complete || (!slot.locked && !leaf.captured)) && jpeg.value != null },
         )
         histogram[previousViews]--
         histogram[vote.independentViews]++
         if (previousViews == 0 && vote.independentViews == 1) leaf.firstVoteAt = timestampMs
         val stored = vote.bestTimestampMs == timestampMs
-        val capturedView = capture && stored
+        // A fresh usable view can earn credit without replacing a better JPEG.
+        val accepted = ledger.lastAcceptedMs == timestampMs
+        val capturedView = capture && accepted && jpeg.value != null
         val justCaptured = capturedView && !leaf.captured
-        if (capturedView) leaf.captured = true
-        val credit = if (slot.locked) capturedView else vote.finished
+        if (capturedView) {
+            leaf.captured = true
+            if (!stored) candidates.markChosen(track.id)
+        }
+        val credit = if (slot.locked) capturedView else vote.finished && accepted
         if (credit && region != null && spread.credit(track.id, region, timestampMs)) {
             candidates.markSample(track.id, region)
         }

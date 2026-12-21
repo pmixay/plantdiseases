@@ -60,6 +60,7 @@ class LiveOverlayView(context: Context, attrs: AttributeSet? = null) : View(cont
     private var leaves: List<VisibleLeaf> = emptyList()
     private var targets: List<VisibleLeaf> = emptyList()
     private var requested: Int? = null
+    private var tapping = false
     private var sampling = false
     private var image: Bitmap? = null
     private var coverage: ArProgress? = null
@@ -98,24 +99,28 @@ class LiveOverlayView(context: Context, attrs: AttributeSet? = null) : View(cont
     }
 
     /** The overlay and CameraX preview share bounds. AR draws a fitted bitmap in these bounds. */
-    internal fun onCameraTap(tap: (Int?, Float, Float) -> Unit) {
+    internal fun onCameraTap(running: () -> Boolean, tap: (Int?, Float, Float) -> Unit) {
         val slop = ViewConfiguration.get(context).scaledTouchSlop
         var downX = 0f
         var downY = 0f
-        var tapping = false
         setOnTouchListener { view, event ->
+            if (!running()) {
+                tapping = false
+                return@setOnTouchListener false
+            }
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = event.x
                     downY = event.y
-                    tapping = event.y >= safeTop && event.y < safeBottom
+                    tapping = insideCamera(event)
                 }
                 MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> tapping = false
                 MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
                     val dx = event.x - downX
                     val dy = event.y - downY
-                    if (dx * dx + dy * dy > slop * slop) tapping = false
+                    if (!insideCamera(event) || dx * dx + dy * dy > slop * slop) tapping = false
                     if (tapping && event.actionMasked == MotionEvent.ACTION_UP) {
+                        tapping = false
                         view.performClick()
                         tap(toggleTarget(event.x, event.y), event.x, event.y)
                     }
@@ -124,6 +129,9 @@ class LiveOverlayView(context: Context, attrs: AttributeSet? = null) : View(cont
             true
         }
     }
+
+    private fun insideCamera(event: MotionEvent) =
+        event.x >= 0f && event.x < width && event.y >= safeTop && event.y < minOf(safeBottom, height)
 
     /** Hit-test all detections, including those omitted by the eight-outline drawing cap. */
     internal fun toggleTarget(x: Float, y: Float): Int? {
@@ -168,6 +176,7 @@ class LiveOverlayView(context: Context, attrs: AttributeSet? = null) : View(cont
     }
 
     internal fun show(next: List<VisibleLeaf>, frame: Bitmap? = null, progress: ArProgress? = null) {
+        tapping = false
         targets = emptyList()
         requested = null
         selector = null

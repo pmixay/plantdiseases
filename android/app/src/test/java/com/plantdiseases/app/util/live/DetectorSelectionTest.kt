@@ -2,6 +2,7 @@ package com.plantdiseases.app.util.live
 
 import android.app.Application
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.test.core.app.ApplicationProvider
 import com.google.ai.edge.litert.Accelerator
 import java.io.File
@@ -64,13 +65,14 @@ class DetectorSelectionTest {
         assertFalse(small.matches(large.copy(bundle = large.bundle.copy(version = "new"))))
     }
 
-    private class Fake(private val output: FloatArray) : DetectorRunner {
+    private class Fake(private val output: FloatArray, private val failAfterProbe: Boolean = false) : DetectorRunner {
         var calls = 0
         var closed = false
 
         override fun run(input: ByteBuffer): FloatArray {
             check(!closed)
             calls++
+            check(!failAfterProbe || calls == 1)
             return output
         }
 
@@ -113,10 +115,54 @@ class DetectorSelectionTest {
         opened.clear()
         val third = choose("large")
         assertEquals(listOf(Accelerator.CPU), opened)
+        assertEquals("gpu_cached_failure", third.fallbackReason)
         third.close()
         val changed = choose("different")
         assertEquals(Accelerator.GPU, changed.target)
         changed.close()
+    }
+
+    @Test
+    fun aChangedSidecarRepeatsTheGpuProbeForTheSameGraph() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = context.getSharedPreferences("sidecar", Context.MODE_PRIVATE)
+        val large = graph("large")
+        val runners = mutableListOf<Fake>()
+        fun runWith(sidecar: String) {
+            val fast = large.copy(bundle = large.bundle.copy(classesSha256 = sidecar))
+            val selection = DetectorSelection(prefs, graph("small"), fast) { _, _ -> Fake(row).also { runners.add(it) } }
+            assertTrue(selection.advance())
+            selection.close()
+        }
+        runWith("a")
+        runWith("a")
+        runWith("b")
+        assertEquals(listOf(1, 1, 0, 1, 1), runners.map { it.calls })
+        assertTrue(runners.all { it.closed })
+    }
+
+    @Test
+    fun aRetryOnCpuCountsAsOneFrameAndReleasesBothRunners() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = context.getSharedPreferences("retry", Context.MODE_PRIVATE)
+        val runners = mutableListOf<Fake>()
+        val selection = DetectorSelection(prefs, graph("small"), graph("large")) { _, target ->
+            Fake(row, failAfterProbe = target == Accelerator.GPU).also { runners.add(it) }
+        }
+        assertTrue(selection.advance())
+        val detector = LeafDetector(selection)
+        val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        try {
+            assertEquals(1, detector.detect(bitmap).size)
+            assertEquals("cpu", detector.delegate)
+            assertEquals(1, detector.timing.frameSamples.aggregate().count)
+            assertEquals(3, runners.size)
+            assertTrue(runners.first().closed)
+        } finally {
+            detector.close()
+            bitmap.recycle()
+        }
+        assertTrue(runners.all { it.closed })
     }
 
     @Test

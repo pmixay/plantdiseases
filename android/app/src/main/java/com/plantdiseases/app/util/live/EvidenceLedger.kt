@@ -63,9 +63,20 @@ class EvidenceLedger {
 
     private val views = mutableListOf<View>()
     private var bestWeight = 0f
+    private var bestComplete = false
     private var lastTimestamp = -1L
+    internal var lastAcceptedMs = -1L
+        private set
     var verdict: LeafVerdict = LeafVerdict()
         private set
+
+    /** A later usable frame can compete again once the bounded queue evicts this photo. */
+    internal fun evicted(timestampMs: Long) {
+        if (verdict.serverConfirmed || verdict.bestTimestampMs != timestampMs) return
+        bestWeight = 0f
+        bestComplete = false
+        verdict = verdict.copy(bestTimestampMs = null)
+    }
 
     /**
      * Only for an accepted server verdict on this track's selected frame. Never call
@@ -98,6 +109,7 @@ class EvidenceLedger {
         isolated: Boolean = false,
         capture: Boolean = false,
         photoOnly: Boolean = false,
+        complete: Boolean = true,
         canStorePhoto: () -> Boolean = { true },
     ): LeafVerdict {
         if (verdict.serverConfirmed || timestampMs <= lastTimestamp) return verdict
@@ -106,12 +118,15 @@ class EvidenceLedger {
         if (pose != null && (!pose.azimuthDegrees.isFinite() || !pose.distanceMeters.isFinite() || pose.distanceMeters <= 0f)) {
             return verdict
         }
+        lastAcceptedMs = timestampMs
         // Gamma can only confirm a single detected region. Prefer an isolated
         // quality-approved leaf for the photo, without changing its vote weight.
         val photoRank = quality.weight + if (isolated) 1f else 0f
         // Do not invalidate an earlier candidate when encoding the replacement fails.
-        if ((capture || photoRank > bestWeight) && canStorePhoto()) {
+        val preferCapture = capture && complete && (!bestComplete || photoRank == bestWeight)
+        if ((preferCapture || photoRank > bestWeight) && canStorePhoto()) {
             bestWeight = photoRank
+            bestComplete = complete
             verdict = verdict.copy(bestTimestampMs = timestampMs)
         }
         if (photoOnly || views.size == MAX_VIEWS) return verdict
