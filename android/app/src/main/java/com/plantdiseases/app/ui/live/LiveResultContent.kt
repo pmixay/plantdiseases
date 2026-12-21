@@ -20,6 +20,7 @@ import com.plantdiseases.app.util.OfflineScanContent
 import com.plantdiseases.app.util.live.CombinedLiveVerdict
 import com.plantdiseases.app.util.live.LiveFinding
 import com.plantdiseases.app.util.live.LiveLeafRow
+import com.plantdiseases.app.util.live.LiveResultData
 import com.plantdiseases.app.util.live.LiveSpecies
 import com.plantdiseases.app.util.live.UnresolvedReason
 import com.plantdiseases.app.util.localizedSpeciesName
@@ -161,7 +162,9 @@ internal class LiveResultContent(private val context: Context) {
     }
 
     /** The same text a photo scan shares, for the combined verdict. Null without one. */
-    fun shareText(result: CombinedLiveVerdict, species: LiveSpecies?): String? {
+    /** Diseases carry the same names as on the page. */
+    fun shareText(data: LiveResultData, species: LiveSpecies?): String? {
+        val result = data.combined
         val main = result.main ?: return null
         val treatment = treatment(main)
         return buildString {
@@ -171,9 +174,9 @@ internal class LiveResultContent(private val context: Context) {
                 append(name(main)).append(", ").append(leafShare(context, result.healthy, result.checked))
             } else {
                 append(
-                    result.diseases.joinToString("\n") {
-                        val label = DiseaseLabels.displayName(it.classKey, russian) ?: it.classKey
-                        "$label, ${leafShare(context, it.count, result.checked)}"
+                    result.diseases.joinToString("\n") { disease ->
+                        val answer = data.rows.first { it.id == disease.bestLeafId }.answer
+                        "${name(answer)}, ${leafShare(context, disease.count, result.checked)}"
                     },
                 )
             }

@@ -104,7 +104,7 @@ class LiveResultContentTest {
             .isEqualTo(context.getString(R.string.live_scan_count_of, 1, 2))
         content.leaf(leaf, saved.rows[1])
         assertThat(leaf.description.text.toString()).isEqualTo(context.getString(R.string.warning_blurry_image))
-        val text = content.shareText(saved.combined, LiveSpecies("Ficus lyrata", null))
+        val text = content.shareText(saved, LiveSpecies("Ficus lyrata", null))
         assertThat(text).contains("Leaf spot, 1 of 2 leaves")
         assertThat(text).contains("1. Treatment step")
     }

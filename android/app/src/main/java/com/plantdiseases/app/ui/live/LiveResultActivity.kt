@@ -519,7 +519,7 @@ class LiveResultActivity : AppCompatActivity() {
 
     private fun share() {
         if (!canInteract()) return
-        val text = data?.let { content.shareText(it.combined, species) }
+        val text = data?.let { content.shareText(it, species) }
         val live = session
         if (live != null) {
             shareLiveReport(live.review.report, text) { canInteract() && !checkRunning() }
