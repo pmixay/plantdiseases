@@ -39,6 +39,7 @@ ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/live/manifest"): "LiveManifest",
     ("GET", "/api/live/model"): "LiveAvailability",
     ("POST", "/api/live/confirm"): "LiveConfirmation",
+    ("POST", "/api/live/identify"): "IdentifyResponse",
     ("POST", "/api/analyze"): "AnalysisResponse",
     ("POST", "/api/identify"): "IdentifyResponse",
     ("POST", "/api/care-plan"): "CarePlanResponse",

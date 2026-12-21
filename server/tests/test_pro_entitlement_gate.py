@@ -211,7 +211,7 @@ def test_valid_legacy_api_key_uses_its_own_daily_quota_and_replay_guard(
     assert not server_main._guest_feature_counts
 
 
-def test_guest_gets_one_frontier_analysis_when_the_operator_serves_it(client, png_bytes):
+def test_guest_gets_two_frontier_analyses_when_the_operator_serves_it(client, png_bytes):
     frontier = FakePipeline()
     frontier.classifier.model_family = "frontier"
     original = server_main.pipeline_frontier
@@ -220,14 +220,16 @@ def test_guest_gets_one_frontier_analysis_when_the_operator_serves_it(client, pn
         first = _post_analyze(client, png_bytes, family="frontier")
         repeat = _post_analyze(client, png_bytes, family="frontier")
         second = _post_analyze(client, _other_png(5), family="frontier")
+        third = _post_analyze(client, _other_png(6), family="frontier")
     finally:
         server_main.pipeline_frontier = original
 
     assert first.status_code == 200
     assert repeat.status_code == 200
-    assert second.status_code == 429
-    assert second.json() == {"detail": "quota_exhausted"}
-    assert second.headers["x-quota-limit"] == "1"
+    assert second.status_code == 200
+    assert third.status_code == 429
+    assert third.json() == {"detail": "quota_exhausted"}
+    assert third.headers["x-quota-limit"] == "2"
 
 
 def test_unconfigured_plantnet_does_not_spend_identification_allowance(client, png_bytes):

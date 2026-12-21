@@ -1485,7 +1485,7 @@
 <string name="plan_free_benefit_doctor">15 вопросов ИИ-врачу растений в день</string>
 <string name="plan_free_benefit_identify">30 определений вида в день</string>
 <string name="plan_free_benefit_frontier">5 самых точных проверок в день</string>
-<string name="plan_free_guest_note">Без аккаунта: 5 облачных проверок, 1 самая точная проверка, 5 вопросов врачу и 10 определений вида в день.</string>
+<string name="plan_free_guest_note">Без аккаунта: 7 облачных проверок, 2 самые точные проверки, 10 вопросов врачу и 10 определений вида в день.</string>
 <string name="plan_free_sign_in">Войти бесплатно</string>
 <string name="metered_quota_plus_body">Лимит Plus на сегодня исчерпан. Попробуйте после обновления дневного лимита или перейдите на Pro с повышенными лимитами.</string>
 <string name="metered_pro_required_title">Для этой облачной функции нужен PRO</string>

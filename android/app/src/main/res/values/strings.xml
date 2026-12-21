@@ -1487,7 +1487,7 @@
 <string name="plan_free_benefit_doctor">15 AI Plant Doctor questions a day</string>
 <string name="plan_free_benefit_identify">30 species identifications a day</string>
 <string name="plan_free_benefit_frontier">5 most accurate scans a day</string>
-<string name="plan_free_guest_note">Without an account: 5 cloud scans, 1 most accurate scan, 5 Plant Doctor questions and 10 identifications a day.</string>
+<string name="plan_free_guest_note">Without an account: 7 cloud scans, 2 most accurate scans, 10 Plant Doctor questions and 10 identifications a day.</string>
 <string name="plan_free_sign_in">Sign in for free</string>
 <string name="metered_quota_plus_body">You have used today\'s Plus allowance. Try again after the daily reset or upgrade to Pro for higher limits.</string>
 <string name="metered_pro_required_title">This cloud feature needs PRO</string>

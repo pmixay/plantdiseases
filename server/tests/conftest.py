@@ -455,6 +455,7 @@ def client():
         with server_main._guest_feature_lock:
             server_main._guest_feature_counts.clear()
             server_main._guest_feature_receipts.clear()
+        server_main._live_passes.clear()
         with server_main._quota_lock:
             server_main._in_memory_quotas.clear()
             server_main._api_key_feature_receipts.clear()
@@ -490,6 +491,7 @@ def rate_limited_client():
         with server_main._guest_feature_lock:
             server_main._guest_feature_counts.clear()
             server_main._guest_feature_receipts.clear()
+        server_main._live_passes.clear()
         with server_main._quota_lock:
             server_main._in_memory_quotas.clear()
             server_main._api_key_feature_receipts.clear()

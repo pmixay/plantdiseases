@@ -501,34 +501,13 @@
     "/api/live/confirm": {
       "post": {
         "summary": "Live Confirm",
-        "description": "Confirm 1–8 ordered JPEG frames for a single Gamma analysis unit.",
+        "description": "Confirm 1–8 ordered JPEG frames of one live pass.\n\nGamma analyses every frame. The frames it was least sure of, at most\ntwo, are analysed again by Frontier and its answer replaces Gamma's\nin ``results``; ``frontier`` reports which and why. The pass costs\none ``live_scan`` unit, shared with ``/live/identify`` through the\npass id in ``X-Idempotency-Key``. A second batch for a pass is 409.",
         "operationId": "live_confirm_api_live_confirm_post",
-        "requestBody": {
-          "content": {
-            "multipart/form-data": {
-              "schema": {
-                "properties": {
-                  "frames": {
-                    "items": {
-                      "type": "string",
-                      "format": "binary"
-                    },
-                    "type": "array",
-                    "maxItems": 8,
-                    "minItems": 1,
-                    "description": "JPEG frames, each at most 1 MiB and 1024 px on its longest side."
-                  }
-                },
-                "additionalProperties": false,
-                "type": "object",
-                "required": [
-                  "frames"
-                ]
-              }
-            }
-          },
-          "required": true
-        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -539,14 +518,35 @@
             }
           },
           "409": {
-            "description": "Operation already consumed."
+            "description": "This pass was already confirmed."
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "frames"
+                ],
+                "properties": {
+                  "frames": {
+                    "description": "JPEG frames, each at most 1 MiB and 1024 px on its longest side.",
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 8,
+                    "items": {
+                      "type": "string",
+                      "format": "binary"
+                    }
+                  }
+                }
+              }
+            }
           }
-        ],
+        },
         "parameters": [
           {
             "name": "X-Idempotency-Key",
@@ -556,9 +556,86 @@
               "type": "string",
               "format": "uuid"
             },
-            "description": "Use one UUID per batch and reuse it across a 401 token refresh."
+            "description": "The pass id: one UUID per live pass, reused across a 401 token refresh."
           }
         ]
+      }
+    },
+    "/api/live/identify": {
+      "post": {
+        "summary": "Live Identify",
+        "description": "Name the plant of one live pass from its wide frame.\n\nThe PlantNet path of ``/api/identify`` (not-a-plant gate, cache,\nper-IP PlantNet allowance), charged to the pass's ``live_scan`` unit\ninstead of ``plant_identification``. A cache hit claims nothing; one\nPlantNet lookup per pass id, 409 for a second.",
+        "operationId": "live_identify_api_live_identify_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "organ",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "auto",
+              "title": "Organ"
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "en",
+              "title": "Locale"
+            }
+          },
+          {
+            "name": "X-Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The pass id, the same one sent to /live/confirm."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_live_identify_api_live_identify_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This pass was already identified."
+          }
+        }
       }
     },
     "/api/chat": {
@@ -5356,6 +5433,21 @@
           "image"
         ],
         "title": "Body_identify_endpoint_api_identify_post"
+      },
+      "Body_live_identify_api_live_identify_post": {
+        "properties": {
+          "image": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "Image"
+          }
+        },
+        "type": "object",
+        "required": [
+          "image"
+        ],
+        "title": "Body_live_identify_api_live_identify_post"
       },
       "CarePlanRequest": {
         "properties": {

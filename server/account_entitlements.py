@@ -33,6 +33,7 @@ ALLOWED_METERED_FEATURES = frozenset(
         "plant_identification",
         "ai_doctor",
         "care_plan",
+        "live_scan",
     }
 )
 _ENVIRONMENTS = frozenset({"test", "development", "staging", "production"})

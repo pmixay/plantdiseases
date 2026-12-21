@@ -16,6 +16,7 @@ import io
 import logging
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from fastapi import BackgroundTasks, HTTPException, Request, UploadFile
@@ -1030,8 +1031,15 @@ async def identify_admitted(
     organ: str,
     locale: str,
     usage: UsageObservation | None = None,
+    authorize: Callable[[], Awaitable[Any]] | None = None,
+    release: Callable[[bool | None], Awaitable[Any]] | None = None,
 ) -> JSONResponse:
-    """The body of ``/api/identify``, run while holding an inference slot."""
+    """The body of ``/api/identify``, run while holding an inference slot.
+
+    ``authorize`` and ``release`` replace the ``plant_identification`` charge
+    and its refund: ``/api/live/identify`` meters the same lookup as part of
+    its pass. Both are called exactly where the defaults would be.
+    """
     if m.pipeline is None:
         raise HTTPException(status_code=503, detail="Server starting up, try again shortly")
     if not image.content_type or image.content_type not in m.ALLOWED_CONTENT_TYPES:
@@ -1137,7 +1145,10 @@ async def identify_admitted(
                 "organ": organ,
             })
         if plantnet.plantnet_configured():
-            await m._authorize_metered_feature(request, feature="plant_identification")
+            if authorize is None:
+                await m._authorize_metered_feature(request, feature="plant_identification")
+            else:
+                await authorize()
             identification_authorized = True
     result = cached_result
     if result is None:
@@ -1155,7 +1166,9 @@ async def identify_admitted(
         and type(result.get("_upstream_attempted")) is bool
         else None
     )
-    if identification_authorized:
+    if identification_authorized and release is not None:
+        await release(upstream_attempted)
+    elif identification_authorized:
         await m._release_metered_feature_if_no_upstream_attempt(
             request,
             feature="plant_identification",

@@ -1,4 +1,4 @@
-"""One authorized, bounded, ordered Gamma operation, without scan persistence."""
+"""One authorized, bounded, ordered confirmation batch, without scan persistence."""
 
 from dataclasses import replace
 from io import BytesIO
@@ -55,7 +55,7 @@ def test_confirm_preserves_order_and_spends_one_allowance(client, ready, monkeyp
     )
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
-    assert ready.calls == [(_test_actor_id("admin"), "gamma_analysis", request_id)]
+    assert ready.calls == [(_test_actor_id("admin"), "live_scan", request_id)]
     body = response.json()
     assert body["available"] is True
     results = body["results"]
@@ -206,7 +206,7 @@ def test_invalid_operation_identity_does_not_spend_quota(client, ready):
 
 
 def test_admission_quota_counts_one_whole_batch(client, ready, monkeypatch):
-    monkeypatch.setattr(main._analyze_quota, "limit", 1)
+    monkeypatch.setattr(main._live_quota, "limit", 1)
     first = client.post(PATH, files=[_frame()] * 8, headers=_auth("admin"))
     second = client.post(PATH, files=[_frame()], headers=_auth("admin"))
     assert first.status_code == 200

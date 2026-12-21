@@ -288,8 +288,14 @@ Run-to-run noise is ~2 pp at `SEED=0`; read any single-knob delta inside it as n
   app lists Free, Plus and Pro again and the lunar calendar sits behind a glass
   overlay whose button opens the plans; payment stays off
   (`ProUi.PAYMENTS_OPEN = false`) until checkout is live. Daily limits (analyses, larger-model analyses,
-  identifications, Plant Doctor messages, care plans): guests 5, 1, 10, 5, 10;
+  identifications, Plant Doctor messages, care plans): guests 7, 2, 10, 10, 10
+  (owner's decision, 2026-12-21);
   Free 15, 5, 30, 15, 30; Plus 30, 10, 60, 30, 60; Pro 60, 20, 120, 60, 120.
+  Live scans have their own limit, counted per plant fully covered by a pass:
+  guests 1, Free 3, Plus 7, Pro 15 a day (owner's decision, 2026-12-21). One
+  live scan includes the pass's Gamma analyses, up to two Frontier analyses of
+  its hardest frames and the plant's identification, and spends none of the
+  photo limits.
   Plus and Pro questions rank higher in Community (`forum_posts.priority`).
   Only uncached work counts against the limits.
 - **Account data stays on the German VDS** (owner's decision, 2026-11-13).

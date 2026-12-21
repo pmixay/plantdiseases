@@ -14,8 +14,26 @@ pytestmark = pytest.mark.parametrize(
         ("GET", "/api/live/manifest"),
         ("GET", "/api/live/model"),
         ("POST", "/api/live/confirm"),
+        ("POST", "/api/live/identify"),
     ],
 )
+
+
+class _Client:
+    """Send the upload a route's form requires, so 422 never hides the guard."""
+
+    def __init__(self, client):
+        self._client = client
+
+    def request(self, method, path, **kwargs):
+        if path == "/api/live/identify":
+            kwargs["files"] = {"image": ("plant.jpg", b"\xff\xd8\xff", "image/jpeg")}
+        return self._client.request(method, path, **kwargs)
+
+
+@pytest.fixture
+def client(client):
+    return _Client(client)
 
 
 @pytest.fixture

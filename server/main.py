@@ -691,11 +691,15 @@ async def _optional_account(request: Request) -> account_auth.AccountPrincipal |
 # below; these process-local counters are only a budget guard for callers that
 # deliberately use the app without an account. They are never persisted.
 _GUEST_FEATURE_LIMITS = {
-    "gamma_analysis": max(0, config.get_int("GUEST_GAMMA_ANALYSIS_DAILY_QUOTA", 5)),
-    "frontier_analysis": max(0, config.get_int("GUEST_FRONTIER_ANALYSIS_DAILY_QUOTA", 1)),
+    "gamma_analysis": max(0, config.get_int("GUEST_GAMMA_ANALYSIS_DAILY_QUOTA", 7)),
+    "frontier_analysis": max(0, config.get_int("GUEST_FRONTIER_ANALYSIS_DAILY_QUOTA", 2)),
     "plant_identification": max(0, config.get_int("GUEST_IDENTIFY_DAILY_QUOTA", 10)),
-    "ai_doctor": max(0, config.get_int("GUEST_AI_DOCTOR_DAILY_QUOTA", 5)),
+    "ai_doctor": max(0, config.get_int("GUEST_AI_DOCTOR_DAILY_QUOTA", 10)),
     "care_plan": max(0, config.get_int("GUEST_CARE_PLAN_DAILY_QUOTA", 10)),
+    # One unit is one plant fully covered by a live pass, with its server
+    # analyses and identification. Live scan is admin-only for now, so this
+    # entry only applies once the routes open to guests.
+    "live_scan": max(0, config.get_int("GUEST_LIVE_SCAN_DAILY_QUOTA", 1)),
 }
 _guest_feature_lock = threading.Lock()
 _guest_feature_counts: dict[tuple[int, str, str], int] = {}
@@ -917,7 +921,13 @@ async def _authorize_metered_feature(
     request: Request,
     *,
     feature: str,
+    allow_replay: bool = False,
 ) -> account_entitlements.EntitlementDecision:
+    """Consume one unit of ``feature`` for this request, or raise 402/409/429.
+
+    ``allow_replay`` returns a replayed allowed decision instead of 409. Only
+    ``_authorize_live_pass`` uses it, and it bounds the work one id can buy.
+    """
     request_id = _quota_request_id(request)
     reservation_day = int(time.time()) // 86_400
     legacy_principal = getattr(
@@ -992,7 +1002,7 @@ async def _authorize_metered_feature(
     # unlimited-cost bypass by replaying one UUID while re-running inference.
     # The Android client preserves the UUID only across its pre-consumption
     # 401 refresh retry; a post-consumption replay starts no expensive work.
-    if decision.allowed and decision.replayed:
+    if decision.allowed and decision.replayed and not (allow_replay and not decision.released):
         raise HTTPException(
             status_code=409,
             detail="operation_already_consumed",
@@ -1017,6 +1027,85 @@ async def _authorize_metered_feature(
         )
     _remember_metered_reservation(request, reservation)
     return decision
+
+
+# One live pass (one plant covered) is one ``live_scan`` unit shared by its
+# requests: both carry the pass id as their idempotency key, so the second
+# consume is a free replay. A replayed id must not buy unlimited work, so each
+# pass id gets each part once. Process-local like ``_DailyQuota``: after a
+# restart or an eviction a replayed id finds no record and is refused.
+_LIVE_PASS_PARTS = frozenset({"confirm", "identify"})
+_MAX_LIVE_PASSES = 20_000
+_live_passes: OrderedDict[tuple[str, str], set[str]] = OrderedDict()
+_live_pass_locks = tuple(asyncio.Lock() for _ in range(64))
+
+
+def _live_pass_conflict(decision: account_entitlements.EntitlementDecision) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail="operation_already_consumed",
+        headers={
+            "X-PlantDiseases-Plan": decision.plan,
+            "X-Quota-Limit": str(decision.limit),
+            "X-Quota-Remaining": str(decision.remaining),
+            "X-Quota-Reset-At": decision.reset_at,
+        },
+    )
+
+
+async def _authorize_live_pass(
+    request: Request,
+    *,
+    part: str,
+) -> account_entitlements.EntitlementDecision:
+    """Charge the pass's one ``live_scan`` unit and claim ``part`` of it."""
+    if part not in _LIVE_PASS_PARTS:
+        raise ValueError(part)
+    pass_id = _quota_request_id(request)
+    # Serialize one pass id: its two requests may arrive together, and the
+    # first to be charged must record the pass before the replay is judged.
+    async with _live_pass_locks[hash(pass_id) % len(_live_pass_locks)]:
+        decision = await _authorize_metered_feature(
+            request, feature="live_scan", allow_replay=True,
+        )
+        reservation = request.state.metered_reservations["live_scan"]
+        key = (f"{reservation.source}:{reservation.identity}", reservation.request_id)
+        parts = _live_passes.get(key)
+        if parts is None:
+            if decision.replayed:
+                raise _live_pass_conflict(decision)
+            while len(_live_passes) >= _MAX_LIVE_PASSES:
+                _live_passes.popitem(last=False)
+            _live_passes[key] = {part}
+        elif part in parts or "released" in parts:
+            raise _live_pass_conflict(decision)
+        else:
+            parts.add(part)
+    return decision
+
+
+async def _release_live_pass_if_no_upstream_attempt(
+    request: Request,
+    *,
+    upstream_attempted: bool | None,
+) -> bool:
+    """Refund a pass whose only work was an identification that never ran.
+
+    A pass that also confirmed frames keeps its charge. A refunded pass id is
+    closed: it cannot be charged or used again.
+    """
+    reservations = getattr(request.state, "metered_reservations", None)
+    reservation = reservations.get("live_scan") if isinstance(reservations, dict) else None
+    if upstream_attempted is not False or not isinstance(reservation, _MeteredReservation):
+        return False
+    key = (f"{reservation.source}:{reservation.identity}", reservation.request_id)
+    parts = _live_passes.get(key)
+    if parts != {"identify"}:
+        return False
+    parts.add("released")
+    return await _release_metered_feature_if_no_upstream_attempt(
+        request, feature="live_scan", upstream_attempted=upstream_attempted,
+    )
 
 
 async def _authorize_optional_species_lookup(request: Request) -> dict | None:
@@ -1101,6 +1190,8 @@ def _consume_daily_write(operation: str, address: str, limit: int) -> bool:
 # Sized far above any real user's day; ``0`` disables one.
 ANALYZE_DAILY_QUOTA = config.get_int("ANALYZE_DAILY_QUOTA", 300)
 IDENTIFY_DAILY_QUOTA = config.get_int("IDENTIFY_DAILY_QUOTA", 150)
+# Live-scan requests (confirmation batches and identifications together).
+LIVE_DAILY_QUOTA = config.get_int("LIVE_DAILY_QUOTA", 60)
 # PlantNet calls per IP, shared by the /api/analyze fan-out and /api/identify.
 # Past it a scan still gets its diagnosis, without the species block.
 PLANTNET_DAILY_QUOTA_PER_IP = config.get_int("PLANTNET_DAILY_QUOTA_PER_IP", 100)
@@ -1183,12 +1274,13 @@ class _DailyQuota:
 
 _analyze_quota = _DailyQuota("analyze", ANALYZE_DAILY_QUOTA)
 _identify_quota = _DailyQuota("identify", IDENTIFY_DAILY_QUOTA)
+_live_quota = _DailyQuota("live", LIVE_DAILY_QUOTA)
 _plantnet_quota = _DailyQuota("plantnet", PLANTNET_DAILY_QUOTA_PER_IP)
 _chat_quota = _DailyQuota("chat", CHAT_DAILY_QUOTA)
 _care_plan_quota = _DailyQuota("care_plan", CARE_PLAN_DAILY_QUOTA)
 _species_ai_quota = _DailyQuota("species_ai", SPECIES_AI_DAILY_QUOTA)
 _DAILY_QUOTAS = (
-    _analyze_quota, _identify_quota, _plantnet_quota,
+    _analyze_quota, _identify_quota, _live_quota, _plantnet_quota,
     _chat_quota, _care_plan_quota, _species_ai_quota,
 )
 
