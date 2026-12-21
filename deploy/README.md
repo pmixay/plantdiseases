@@ -587,12 +587,6 @@ keep its SHA-256 with the release record. Every branch in the workflow's
 trigger list builds with the key, so keep that list to branches the owner
 controls.
 
-CI does not build the recovery APK. `recoveryProduction` (built outside CI) is
-the same package and certificate one versionCode above the release, with the
-account UI off, bound to the production endpoints, for an account-service
-outage. After a recovery build is published the next normal release must use
-a higher versionCode than it.
-
 Email sign-in is compiled in by default; `-PEMAIL_PASSWORD_AUTH_ENABLED=false`
 builds without it. Paid plans are shown but checkout is closed in the app, and
 no RuStore Console app or product ids are supplied.

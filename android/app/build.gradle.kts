@@ -72,14 +72,12 @@ val yandexOAuthConfigured = yandexClientId.isNotBlank()
 val vkOAuthConfigured = vkClientId.isNotBlank() && vkClientSecret.isNotBlank()
 // Every build talks to the production server. Override both URLs together
 // only for a local mock stack (-PAPP_API_BASE_URL=… -PACCOUNT_API_BASE_URL=…).
-// The recovery variant ignores the override: it always targets production.
 val productionAppApiBaseUrl = "https://pdis.arbuz.lol/"
 val productionAccountApiBaseUrl = "https://pdis.arbuz.lol/id/"
 val appApiBaseUrl = configuredValue("APP_API_BASE_URL")
     .ifBlank { productionAppApiBaseUrl }
 val accountApiBaseUrl = configuredValue("ACCOUNT_API_BASE_URL")
     .ifBlank { productionAccountApiBaseUrl }
-val recoveryVersionCode = 21
 val realOAuthEnabled = when (
     val raw = configuredValue("ACCOUNT_REAL_OAUTH").lowercase()
 ) {
@@ -95,11 +93,8 @@ val unsignedDistributionBuild = when (
     else -> throw GradleException("ANDROID_UNSIGNED_DISTRIBUTION must be true or false")
 }
 val distributionChannel = configuredValue("ANDROID_DISTRIBUTION_CHANNEL").lowercase()
-val distributionChannels = setOf("production", "recovery-production")
-if (distributionChannel.isNotBlank() && distributionChannel !in distributionChannels) {
-    throw GradleException(
-        "ANDROID_DISTRIBUTION_CHANNEL must be production or recovery-production",
-    )
+if (distributionChannel.isNotBlank() && distributionChannel != "production") {
+    throw GradleException("ANDROID_DISTRIBUTION_CHANNEL must be production")
 }
 if (unsignedDistributionBuild && distributionChannel.isBlank()) {
     throw GradleException("ANDROID_DISTRIBUTION_CHANNEL is required for an unsigned distribution build")
@@ -136,13 +131,9 @@ val emailPasswordAuthOverride = when (
     else -> throw GradleException("EMAIL_PASSWORD_AUTH_ENABLED must be true or false")
 }
 // Email/password sign-in is live on the production account service and enabled
-// by default for production and ordinary builds. Pass
-// EMAIL_PASSWORD_AUTH_ENABLED=false to turn it off. Recovery builds keep all
-// account flows off.
-val emailPasswordAuthEnabled = when (distributionChannel) {
-    "recovery-production" -> false
-    else -> emailPasswordAuthOverride ?: true
-}
+// by default for every build. Pass EMAIL_PASSWORD_AUTH_ENABLED=false to turn it
+// off.
+val emailPasswordAuthEnabled = emailPasswordAuthOverride ?: true
 
 fun validateHttpsEndpoint(name: String, raw: String): URI {
     val uri = runCatching { URI(raw) }.getOrNull()
@@ -230,7 +221,6 @@ android {
         }
         buildConfigField("String", "APP_API_BASE_URL", quotedUrl(configuredAppApiBaseUrl))
         buildConfigField("String", "ACCOUNT_API_BASE_URL", quotedUrl(configuredAccountApiBaseUrl))
-        buildConfigField("boolean", "ACCOUNT_UI_ENABLED", "true")
         buildConfigField("boolean", "SYNTHETIC_AUTH_ENABLED", (!realOAuthEnabled).toString())
         buildConfigField(
             "boolean",
@@ -390,30 +380,7 @@ android {
                 releaseConfig?.storeFile != null -> releaseConfig
                 else -> signingConfigs.getByName("debug")
             }
-            buildConfigField("boolean", "ACCOUNT_UI_ENABLED", "true")
             buildConfigField("boolean", "SYNTHETIC_AUTH_ENABLED", "false")
-        }
-
-        // Same-package, same-certificate emergency rollback target: versionCode
-        // 21 with the account UI disabled, always bound to the production
-        // endpoints so its encrypted vault and queued remote revocations stay
-        // with the service that issued them.
-        create("recoveryProduction") {
-            initWith(getByName("release"))
-            matchingFallbacks += listOf("release")
-            versionNameSuffix = "-recovery-production"
-            buildConfigField("String", "APP_API_BASE_URL", "\"$productionAppApiBaseUrl\"")
-            buildConfigField("String", "ACCOUNT_API_BASE_URL", "\"$productionAccountApiBaseUrl\"")
-            buildConfigField("boolean", "ACCOUNT_UI_ENABLED", "false")
-            buildConfigField("boolean", "SYNTHETIC_AUTH_ENABLED", "false")
-            buildConfigField("boolean", "EMAIL_PASSWORD_AUTH_ENABLED", "false")
-            buildConfigField("boolean", "YANDEX_OAUTH_CONFIGURED", "false")
-            buildConfigField("boolean", "VK_OAUTH_CONFIGURED", "false")
-            buildConfigField("boolean", "RUSTORE_PAY_CONFIGURED", "false")
-            manifestPlaceholders["YANDEX_OAUTH_ENABLED"] = "false"
-            manifestPlaceholders["VKID_OAUTH_ENABLED"] = "false"
-            manifestPlaceholders["RUSTORE_PAY_ENABLED"] = "false"
-            buildConfigField("int", "RECOVERY_APK_VERSION_CODE", recoveryVersionCode.toString())
         }
     }
 
@@ -504,18 +471,12 @@ android {
 androidComponents {
     // AGP 9 creates only the debug unit-test component by default for this
     // legacy-DSL project. Release signing depends on identity assertions for
-    // release and the recovery variant, so keep those components
-    // explicit instead of allowing the workflow tasks to disappear silently.
+    // the release variant, so keep that component explicit instead of
+    // allowing the workflow task to disappear silently.
     beforeVariants(selector().all()) { variantBuilder ->
         (variantBuilder as com.android.build.api.variant.ApplicationVariantBuilder)
             .hostTests[com.android.build.api.variant.HostTestBuilder.UNIT_TEST_TYPE]
             ?.enable = true
-    }
-
-    onVariants(selector().withBuildType("recoveryProduction")) { variant ->
-        variant.outputs.forEach { output ->
-            output.versionCode.set(recoveryVersionCode)
-        }
     }
 }
 

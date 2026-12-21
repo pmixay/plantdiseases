@@ -176,18 +176,11 @@ class PlantDiseasesApp : Application() {
         purgeLegacyCommunityIdentity()
         setupTelemetry()
         trackAppStarts()
-        if (BuildConfig.ACCOUNT_UI_ENABLED) {
-            appScope.launch {
-                authRepository.restore()
-                if (authRepository.state.value is com.plantdiseases.app.auth.AuthState.Authenticated) {
-                    com.plantdiseases.app.push.PushManager.syncRegistration(this@PlantDiseasesApp)
-                }
+        appScope.launch {
+            authRepository.restore()
+            if (authRepository.state.value is com.plantdiseases.app.auth.AuthState.Authenticated) {
+                com.plantdiseases.app.push.PushManager.syncRegistration(this@PlantDiseasesApp)
             }
-        } else {
-            // Recovery builds actively destroy/queue the current credential,
-            // revoke it remotely when reachable, drain every approved issuer
-            // queue, and expose Guest semantics to public/community flows.
-            appScope.launch { runCatching { authRepository.enterAccountDisabledMode() } }
         }
         purgeStaleRejectedScans()
         pruneOldNotifications()
@@ -297,9 +290,7 @@ class PlantDiseasesApp : Application() {
     fun scheduleForumAnswerChecks() {
         val work = androidx.work.WorkManager.getInstance(this)
         val name = com.plantdiseases.app.worker.ForumAnswerCheckWorker.PERIODIC
-        if (!BuildConfig.ACCOUNT_UI_ENABLED ||
-            !com.plantdiseases.app.util.ForumNotificationPrefs.answersEnabled(this)
-        ) {
+        if (!com.plantdiseases.app.util.ForumNotificationPrefs.answersEnabled(this)) {
             work.cancelUniqueWork(name)
             work.cancelUniqueWork(com.plantdiseases.app.worker.ForumAnswerCheckWorker.PUSHED)
             return

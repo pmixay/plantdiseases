@@ -95,11 +95,6 @@ class QuickSignIn private constructor(
     }
 
     fun show() {
-        if (!BuildConfig.ACCOUNT_UI_ENABLED) {
-            // A build without accounts: nothing to sign in to.
-            Toast.makeText(context, R.string.quick_sign_in_title, Toast.LENGTH_SHORT).show()
-            return
-        }
         val v = openSheet()
         if (auth.state.value is AuthState.ProfileRequired) showNicknameStep(v)
     }

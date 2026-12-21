@@ -147,13 +147,6 @@ class AccountActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!BuildConfig.ACCOUNT_UI_ENABLED) {
-            if (intent.getBooleanExtra(EXTRA_ONBOARDING_ENTRY, false)) {
-                startActivity(Intent(this, MainActivity::class.java))
-            }
-            finish()
-            return
-        }
         val restoredAction = savedInstanceState?.getString(STATE_OAUTH_ACTION)
             ?.let { stored -> OAuthAction.entries.firstOrNull { it.name == stored } }
             ?: OAuthAction.SIGN_IN

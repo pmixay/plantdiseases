@@ -2,7 +2,6 @@ package com.plantdiseases.app.push
 
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
-import com.plantdiseases.app.BuildConfig
 import com.plantdiseases.app.PlantDiseasesApp
 import com.plantdiseases.app.auth.AuthRepository
 import com.plantdiseases.app.auth.AuthState
@@ -37,7 +36,7 @@ class PlantMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         val ctx = applicationContext
         val actorId = PushManager.forumActivityTarget(message.data) ?: return
-        if (!BuildConfig.ACCOUNT_UI_ENABLED || !ForumNotificationPrefs.answersEnabled(ctx)) return
+        if (!ForumNotificationPrefs.answersEnabled(ctx)) return
         // The time allowed here is short and the process may still be restoring
         // its sign-in, so the worker does the rest, including the check that
         // the message is for the account signed in now.

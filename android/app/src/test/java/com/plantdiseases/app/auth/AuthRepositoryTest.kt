@@ -1584,96 +1584,12 @@ class AuthRepositoryTest {
     }
 
     @Test
-    fun accountDisabledModeAlsoTeardownsPreviousIssuerVault() = runTest {
-        val stagingVault = FakeVault("active-staging-refresh")
-        val stagingQueue = FakeLogoutRevocations()
-        val stagingApi = FakeAccountApi()
-        val repository = AuthRepository(
-            FakeAccountApi(),
-            FakeVault(),
-            FakeInstallationId,
-            additionalLogoutTargets = listOf(
-                LogoutRevocationTarget(
-                    stagingApi,
-                    stagingQueue,
-                    previousIssuerVault = stagingVault,
-                ),
-            ),
-        )
-
-        repository.enterAccountDisabledMode()
-
-        assertThat(stagingVault.value).isNull()
-        assertThat(stagingApi.logoutRefreshTokens).containsExactly("active-staging-refresh")
-        assertThat(stagingQueue.tokens).isEmpty()
-        assertThat(stagingApi.refreshCalls).isEqualTo(0)
-        assertThat(repository.state.value).isEqualTo(AuthState.Guest)
-    }
-
-    @Test
-    fun accountDisabledModeCancelsPendingAndInFlightPrimarySignups() = runTest {
-        for (nickname in listOf(null, "In Flight Fern")) {
-            val api = FakeAccountApi()
-            val signupStore = FakeSignupStore(pendingSignupOperation(nickname))
-            val vault = FakeVault(if (nickname == null) null else "provisional-refresh")
-            val installation = RecordingInstallationId()
-            val repository = AuthRepository(
-                api,
-                vault,
-                installation,
-                signupCompletions = signupStore,
-            )
-
-            repository.enterAccountDisabledMode()
-
-            assertThat(api.cancelCalls).isEqualTo(1)
-            assertThat(signupStore.value).isNull()
-            assertThat(vault.value).isNull()
-            assertThat(installation.rotations).isEqualTo(1)
-            assertThat(repository.state.value).isEqualTo(AuthState.Guest)
-        }
-    }
-
-    @Test
-    fun accountDisabledOfflineSignupCancelIsRetriedByRecoveryWorker() = runTest {
-        val scheduler = RecordingLogoutRetryScheduler()
-        val signupStore = FakeSignupStore(pendingSignupOperation())
-        val installation = RecordingInstallationId()
-        val api = FakeAccountApi().apply {
-            onCancel = { throw IOException("offline") }
-        }
-        val repository = AuthRepository(
-            api,
-            FakeVault(),
-            installation,
-            logoutRetryScheduler = scheduler,
-            signupCompletions = signupStore,
-            accountUiEnabled = false,
-        )
-
-        val failure = runCatching { repository.enterAccountDisabledMode() }.exceptionOrNull()
-
-        assertThat(failure).isInstanceOf(LogoutNotDurableException::class.java)
-        assertThat(signupStore.value).isNotNull()
-        assertThat(scheduler.calls).isAtLeast(1)
-
-        api.onCancel = {}
-        val drained = repository.retryPendingLogoutRevocationsFromWorker()
-
-        assertThat(drained).isTrue()
-        assertThat(api.cancelCalls).isEqualTo(2)
-        assertThat(signupStore.value).isNull()
-        assertThat(installation.rotations).isEqualTo(1)
-    }
-
-    @Test
     fun normalWorkerNeverCancelsInteractiveSignup() = runTest {
         val signupStore = FakeSignupStore(pendingSignupOperation())
         val api = FakeAccountApi()
         val repository = repository(
             api,
             signupCompletions = signupStore,
-            accountUiEnabled = true,
         )
 
         val drained = repository.retryPendingLogoutRevocationsFromWorker()
@@ -1681,189 +1597,6 @@ class AuthRepositoryTest {
         assertThat(drained).isTrue()
         assertThat(api.cancelCalls).isEqualTo(0)
         assertThat(signupStore.value).isNotNull()
-    }
-
-    @Test
-    fun recoveryWorkerRetriesLostConfirmedLogoutUsingDurableVaultFirst() = runTest {
-        val signupStore = FakeSignupStore(pendingSignupOperation("Confirmed Fern"))
-        val vault = FakeVault("durable-confirmed-refresh")
-        val installation = RecordingInstallationId()
-        var loseFirstResponse = true
-        val api = FakeAccountApi().apply {
-            onCancel = { throw AccountApiException(409, "signup_already_confirmed") }
-            onLogout = {
-                if (loseFirstResponse) {
-                    loseFirstResponse = false
-                    throw IOException("logout response lost")
-                }
-            }
-        }
-        val repository = repository(
-            api,
-            vault,
-            installationId = installation,
-            signupCompletions = signupStore,
-            accountUiEnabled = false,
-        )
-
-        assertThat(repository.retryPendingLogoutRevocationsFromWorker()).isFalse()
-        assertThat(signupStore.value).isNotNull()
-        assertThat(vault.value).isEqualTo("durable-confirmed-refresh")
-
-        assertThat(repository.retryPendingLogoutRevocationsFromWorker()).isTrue()
-
-        assertThat(api.completeCalls).isEqualTo(0)
-        assertThat(api.logoutRefreshTokens).containsExactly(
-            "durable-confirmed-refresh",
-            "durable-confirmed-refresh",
-        ).inOrder()
-        assertThat(signupStore.value).isNull()
-        assertThat(vault.value).isNull()
-        assertThat(installation.rotations).isEqualTo(1)
-    }
-
-    @Test
-    fun recoveryWorkerConvergesAfterPostRevokeVaultClearFailure() = runTest {
-        val signupStore = FakeSignupStore(pendingSignupOperation("Confirmed Fern"))
-        val vault = FakeVault("durable-confirmed-refresh").apply {
-            clearFailure = IOException("keystore busy")
-        }
-        val installation = RecordingInstallationId()
-        val api = FakeAccountApi().apply {
-            onCancel = { throw AccountApiException(409, "signup_already_confirmed") }
-        }
-        val repository = repository(
-            api,
-            vault,
-            installationId = installation,
-            signupCompletions = signupStore,
-            accountUiEnabled = false,
-        )
-
-        assertThat(repository.retryPendingLogoutRevocationsFromWorker()).isFalse()
-        assertThat(signupStore.value).isNotNull()
-        assertThat(vault.value).isEqualTo("durable-confirmed-refresh")
-
-        vault.clearFailure = null
-        assertThat(repository.retryPendingLogoutRevocationsFromWorker()).isTrue()
-
-        assertThat(api.completeCalls).isEqualTo(0)
-        // The durable remoteTerminationConfirmed marker prevents a second
-        // network revocation after only local vault erasure failed.
-        assertThat(api.logoutRefreshTokens).containsExactly("durable-confirmed-refresh")
-        assertThat(signupStore.value).isNull()
-        assertThat(vault.value).isNull()
-        assertThat(installation.rotations).isEqualTo(2)
-    }
-
-    @Test
-    fun recoveryWorkerFinishesLocalCleanupAfterFinalMarkerClearFailure() = runTest {
-        val signupStore = FakeSignupStore(pendingSignupOperation("Confirmed Fern")).apply {
-            clearFailure = IOException("marker storage busy")
-        }
-        val vault = FakeVault("durable-confirmed-refresh")
-        val installation = RecordingInstallationId()
-        val api = FakeAccountApi().apply {
-            onCancel = { throw AccountApiException(409, "signup_already_confirmed") }
-        }
-        val repository = repository(
-            api,
-            vault,
-            installationId = installation,
-            signupCompletions = signupStore,
-            accountUiEnabled = false,
-        )
-
-        assertThat(repository.retryPendingLogoutRevocationsFromWorker()).isFalse()
-        assertThat(signupStore.value?.remoteTerminationConfirmed).isTrue()
-        assertThat(vault.value).isNull()
-
-        signupStore.clearFailure = null
-        assertThat(repository.retryPendingLogoutRevocationsFromWorker()).isTrue()
-
-        assertThat(api.cancelCalls).isEqualTo(1)
-        assertThat(api.logoutRefreshTokens).containsExactly("durable-confirmed-refresh")
-        assertThat(signupStore.value).isNull()
-        assertThat(installation.rotations).isEqualTo(2)
-    }
-
-    @Test
-    fun recoveryWorkerDoesNotTreatPrunedConfirmedMarkerWithoutVaultAsTerminated() = runTest {
-        val signupStore = FakeSignupStore(
-            pendingSignupOperation("Confirmed Fern").copy(
-                confirmationAttempted = true,
-            ),
-        )
-        val installation = RecordingInstallationId()
-        val api = FakeAccountApi().apply {
-            onCancel = { throw AccountApiException(401, "pending_signup_expired") }
-        }
-        val repository = repository(
-            api,
-            FakeVault(),
-            installationId = installation,
-            signupCompletions = signupStore,
-            accountUiEnabled = false,
-        )
-
-        val drained = repository.retryPendingLogoutRevocationsFromWorker()
-
-        assertThat(drained).isFalse()
-        assertThat(signupStore.value).isNotNull()
-        assertThat(signupStore.value?.remoteTerminationConfirmed).isFalse()
-        assertThat(installation.rotations).isEqualTo(0)
-        assertThat(api.logoutCalls).isEqualTo(0)
-    }
-
-    @Test
-    fun accountDisabledModeRevokesDurableVaultForAlreadyConfirmedPrimarySignup() = runTest {
-        val api = FakeAccountApi().apply {
-            completeResult = FakeAccountApi.authenticated(refreshToken = "confirmed-refresh")
-            onCancel = { throw AccountApiException(409, "signup_already_confirmed") }
-        }
-        val signupStore = FakeSignupStore(pendingSignupOperation("Confirmed Fern"))
-        val vault = FakeVault("provisional-refresh")
-        val installation = RecordingInstallationId()
-        val repository = AuthRepository(
-            api,
-            vault,
-            installation,
-            signupCompletions = signupStore,
-        )
-
-        repository.enterAccountDisabledMode()
-
-        assertThat(api.completeCalls).isEqualTo(0)
-        assertThat(api.logoutRefreshTokens).containsExactly("provisional-refresh")
-        assertThat(signupStore.value).isNull()
-        assertThat(vault.value).isNull()
-        assertThat(installation.rotations).isEqualTo(1)
-        assertThat(repository.state.value).isEqualTo(AuthState.Guest)
-    }
-
-    @Test
-    fun accountDisabledModeDrainsLogoutQueueWithoutRestoringCredential() = runTest {
-        val api = FakeAccountApi()
-        val vault = FakeVault("must-stay-unread")
-        val revocations = FakeLogoutRevocations("old-refresh")
-        val repository = AuthRepository(
-            api,
-            vault,
-            FakeInstallationId,
-            logoutRevocations = revocations,
-        )
-
-        repository.enterAccountDisabledMode()
-
-        assertThat(api.logoutCalls).isEqualTo(2)
-        assertThat(api.logoutRefreshTokens).containsExactly(
-            "must-stay-unread",
-            "old-refresh",
-        ).inOrder()
-        assertThat(api.refreshCalls).isEqualTo(0)
-        assertThat(vault.value).isNull()
-        assertThat(revocations.tokens).isEmpty()
-        assertThat(repository.state.value).isEqualTo(AuthState.Guest)
     }
 
     @Test
@@ -1883,27 +1616,6 @@ class AuthRepositoryTest {
         assertThat(failure).isInstanceOf(CancellationException::class.java)
         assertThat(api.refreshCalls).isEqualTo(0)
         assertThat(repository.state.value).isEqualTo(AuthState.Unavailable())
-    }
-
-    @Test
-    fun accountDisabledModeBecomesGuestEvenWhenLogoutRetryIsCancelled() = runTest {
-        val api = FakeAccountApi().apply {
-            onLogout = { throw CancellationException("application stopping") }
-        }
-        val vault = FakeVault("must-stay-unread")
-        val repository = AuthRepository(
-            api,
-            vault,
-            FakeInstallationId,
-            logoutRevocations = FakeLogoutRevocations("old-refresh"),
-        )
-
-        val failure = runCatching { repository.enterAccountDisabledMode() }.exceptionOrNull()
-
-        assertThat(failure).isInstanceOf(CancellationException::class.java)
-        assertThat(api.refreshCalls).isEqualTo(0)
-        assertThat(vault.value).isNull()
-        assertThat(repository.state.value).isEqualTo(AuthState.Guest)
     }
 
     @Test
@@ -2118,7 +1830,6 @@ class AuthRepositoryTest {
         installationId: InstallationIdProvider = FakeInstallationId,
         additionalLogoutTargets: List<LogoutRevocationTarget> = emptyList(),
         signupCompletions: SignupCompletionStore = InMemorySignupCompletionStore(),
-        accountUiEnabled: Boolean = true,
     ) = AuthRepository(
         api,
         vault,
@@ -2126,7 +1837,6 @@ class AuthRepositoryTest {
         logoutRevocations = revocations,
         additionalLogoutTargets = additionalLogoutTargets,
         signupCompletions = signupCompletions,
-        accountUiEnabled = accountUiEnabled,
     )
 
     private class FakeSignupStore(

@@ -175,7 +175,6 @@ object AppModule {
         logoutRetryScheduler,
         additionalLogoutTargets.values,
         signupCompletionStore,
-        accountUiEnabled = BuildConfig.ACCOUNT_UI_ENABLED,
     )
 
     @Provides

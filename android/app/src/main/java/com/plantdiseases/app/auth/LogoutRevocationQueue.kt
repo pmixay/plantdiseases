@@ -35,7 +35,7 @@ internal class LogoutRevocationQueue(
 ) {
     private val targets = listOf(primary) + additional
 
-    // Startup, recovery, and foreground retry triggers may overlap. One queue
+    // Startup, worker and foreground retry triggers may overlap. One queue
     // consumer avoids duplicate network attempts while preserving FIFO order.
     private val mutex = Mutex()
 

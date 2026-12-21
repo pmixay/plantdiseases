@@ -11,7 +11,6 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
-import com.plantdiseases.app.BuildConfig
 import com.plantdiseases.app.MainActivity
 import com.plantdiseases.app.databinding.ActivityOnboardingBinding
 import com.plantdiseases.app.ui.account.AccountActivity
@@ -131,7 +130,7 @@ class OnboardingActivity : AppCompatActivity() {
         // from an upgrade whose versioned guidance store does not exist yet.
         // An already-onboarded install only re-accepts the new terms.
         if (!wasOnboarded) onboardingState.startForNewInstall()
-        val next = if (!wasOnboarded && BuildConfig.ACCOUNT_UI_ENABLED) {
+        val next = if (!wasOnboarded) {
             AccountActivity.onboardingIntent(this)
         } else {
             Intent(this, MainActivity::class.java)

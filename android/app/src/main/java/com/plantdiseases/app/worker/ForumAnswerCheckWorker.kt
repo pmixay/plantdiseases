@@ -10,7 +10,6 @@ import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import com.plantdiseases.app.BuildConfig
 import com.plantdiseases.app.auth.AuthState
 import com.plantdiseases.app.di.appEntryPoint
 import com.plantdiseases.app.push.ForumAnswerNotifier
@@ -39,7 +38,7 @@ class ForumAnswerCheckWorker(
 ) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val ctx = applicationContext
-        if (!BuildConfig.ACCOUNT_UI_ENABLED || !ForumNotificationPrefs.answersEnabled(ctx)) {
+        if (!ForumNotificationPrefs.answersEnabled(ctx)) {
             return Result.success()
         }
         val entryPoint = appEntryPoint(ctx)

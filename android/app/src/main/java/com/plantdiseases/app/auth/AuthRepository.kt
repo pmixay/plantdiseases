@@ -62,7 +62,6 @@ class AuthRepository(
     private val logoutRetryScheduler: LogoutRetryScheduler = LogoutRetryScheduler {},
     additionalLogoutTargets: List<LogoutRevocationTarget> = emptyList(),
     private val signupCompletions: SignupCompletionStore = InMemorySignupCompletionStore(),
-    private val accountUiEnabled: Boolean = true,
 ) {
     private val mutableState = MutableStateFlow<AuthState>(AuthState.Restoring)
     val state: StateFlow<AuthState> = mutableState.asStateFlow()
@@ -246,78 +245,8 @@ class AuthRepository(
     suspend fun retryPendingLogoutRevocations(): Boolean = logoutQueue.drain()
 
     /** WorkManager already owns retry/backoff; avoid enqueueing successors on each attempt. */
-    internal suspend fun retryPendingLogoutRevocationsFromWorker(): Boolean {
-        val currentSignupTerminated = if (accountUiEnabled) {
-            true
-        } else {
-            // Only an account-disabled recovery build may let background work
-            // consume the active issuer's profile flow. In normal builds the
-            // same worker must never silently cancel an interactive signup.
-            sessionMutex.withLock {
-                terminateSignup(
-                    api = api,
-                    store = signupCompletions,
-                    refreshVault = vault,
-                    scopedInstallationId = installationId,
-                )
-            }
-        }
-        val providerSessionCleared = if (!accountUiEnabled && currentSignupTerminated) {
-            runCatching { providerSessionCleaner.clear() }.isSuccess
-        } else {
-            currentSignupTerminated
-        }
-        val queuesDrained = logoutQueue.drain(scheduleOnFailure = false)
-        return currentSignupTerminated && providerSessionCleared && queuesDrained
-    }
-
-    /**
-     * Account-disabled recovery is a real logout, not merely hidden UI. It
-     * destroys/queues the active endpoint-scoped credential and drains every
-     * approved issuer queue before exposing ordinary Guest semantics.
-     */
-    suspend fun enterAccountDisabledMode() {
-        var firstFailure: Exception? = null
-        withContext(NonCancellable) {
-            val signupTerminated = sessionMutex.withLock {
-                terminateSignup(
-                    api = api,
-                    store = signupCompletions,
-                    refreshVault = vault,
-                    scopedInstallationId = installationId,
-                )
-            }
-            if (!signupTerminated) {
-                val notDurable = LogoutNotDurableException()
-                firstFailure = notDurable
-                try {
-                    logoutQueue.scheduleRetry()
-                } catch (failure: Exception) {
-                    notDurable.addSuppressed(failure)
-                }
-            }
-            if (signupTerminated) {
-                try {
-                    logout()
-                } catch (failure: Exception) {
-                    firstFailure?.addSuppressed(failure) ?: run { firstFailure = failure }
-                }
-            }
-            try {
-                logoutQueue.drain()
-            } catch (failure: Exception) {
-                firstFailure?.addSuppressed(failure) ?: run { firstFailure = failure }
-            } finally {
-                // Even cancellation of an application-owned retry must not strand
-                // public/community UI in the startup-only Restoring state.
-                sessionMutex.withLock {
-                    accessToken = null
-                    mutableState.value = AuthState.Guest
-                }
-            }
-        }
-        firstFailure?.let { throw it }
-    }
+    internal suspend fun retryPendingLogoutRevocationsFromWorker(): Boolean =
+        logoutQueue.drain(scheduleOnFailure = false)
 
     suspend fun signIn(provider: AuthProvider, providerAccessToken: String) =
         beginAuthentication { currentInstallationId ->

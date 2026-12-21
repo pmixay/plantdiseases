@@ -46,7 +46,7 @@ class EmailAuthActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!BuildConfig.ACCOUNT_UI_ENABLED || !BuildConfig.EMAIL_PASSWORD_AUTH_ENABLED) {
+        if (!BuildConfig.EMAIL_PASSWORD_AUTH_ENABLED) {
             finish()
             return
         }

@@ -8,7 +8,6 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.core.view.isVisible
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.plantdiseases.app.BuildConfig
 import com.plantdiseases.app.R
 import com.plantdiseases.app.billing.ProUi
 import com.plantdiseases.app.data.repository.MeteredFeature
@@ -75,7 +74,7 @@ object MeteredAccessUi {
             builder.setPositiveButton(android.R.string.ok, null)
         }
         // A guest is offered sign-in beside the plans, not instead of them.
-        if (policy.offerSignIn && BuildConfig.ACCOUNT_UI_ENABLED) {
+        if (policy.offerSignIn) {
             builder.setNeutralButton(R.string.metered_sign_in) { _, _ ->
                 context.startActivity(AccountActivity.intent(context))
             }

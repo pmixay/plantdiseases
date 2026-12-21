@@ -152,31 +152,28 @@ class ProfileFragment : Fragment() {
 
         binding.root.applyStatusBarTopInset()
         binding.tvAppVersion.text = "v${BuildConfig.VERSION_NAME}"
-        binding.proCard.visibility =
-            if (ProUi.ENABLED && BuildConfig.ACCOUNT_UI_ENABLED) View.VISIBLE else View.GONE
+        binding.proCard.visibility = if (ProUi.ENABLED) View.VISIBLE else View.GONE
         binding.proCard.setOnClickListener { startActivity(ProActivity.intent(requireContext())) }
-        if (BuildConfig.ACCOUNT_UI_ENABLED) {
-            val openAccount = View.OnClickListener {
-                startActivity(com.plantdiseases.app.ui.account.AccountActivity.intent(requireContext()))
+        val openAccount = View.OnClickListener {
+            startActivity(com.plantdiseases.app.ui.account.AccountActivity.intent(requireContext()))
+        }
+        binding.btnManageAccount.setOnClickListener(openAccount)
+        binding.btnEditProfile.setOnClickListener(openAccount)
+        binding.profileAvatarPicker.setOnClickListener {
+            if (activeAvatarAccountId != null) {
+                avatarPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
             }
-            binding.btnManageAccount.setOnClickListener(openAccount)
-            binding.btnEditProfile.setOnClickListener(openAccount)
-            binding.profileAvatarPicker.setOnClickListener {
-                if (activeAvatarAccountId != null) {
-                    avatarPicker.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                    )
-                }
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                authRepository.state.collect { state -> renderAccountState(authRepository, state) }
             }
-            viewLifecycleOwner.lifecycleScope.launch {
-                viewLifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-                    authRepository.state.collect { state -> renderAccountState(authRepository, state) }
-                }
-            }
-            viewLifecycleOwner.lifecycleScope.launch {
-                viewLifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-                    entitlementRepository.state.collect(::renderProState)
-                }
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                entitlementRepository.state.collect(::renderProState)
             }
         }
 
@@ -770,7 +767,7 @@ class ProfileFragment : Fragment() {
 
     /** "Show my photo in Community": off keeps the photo on the device and withdraws it. */
     private fun bindCommunityPhotoToggle() {
-        val signedIn = BuildConfig.ACCOUNT_UI_ENABLED && communityAvatarSync.accountId() != null
+        val signedIn = communityAvatarSync.accountId() != null
         binding.communityPhotoRow.visibility = if (signedIn) View.VISIBLE else View.GONE
         val toggle = binding.switchCommunityPhoto
         toggle.setOnCheckedChangeListener(null)

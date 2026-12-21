@@ -372,7 +372,6 @@ class EmailAuthControllerTest {
         installationId = FixedInstallationId,
         logoutRevocations = NoOpLogoutRevocationStore,
         signupCompletions = InMemorySignupCompletionStore(),
-        accountUiEnabled = true,
     )
 
     private class InMemoryVault : RefreshTokenVault {
