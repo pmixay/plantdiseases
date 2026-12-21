@@ -51,7 +51,9 @@ class LiveModelManagerTest {
             """{"_model_sha256":"${bundle.modelSha256}","_classes_sha256":"${bundle.classesSha256}","_bundle_sha256":"${bundle.bundleSha256}","_model_version":"2.7.6"}""",
         ).jsonObject
         assertTrue(LiveModelManager.bindingsMatch(sidecar, bundle))
-        val changed = JsonObject(sidecar + ("_bundle_sha256" to JsonPrimitive("d".repeat(64))))
+        val changed = JsonObject(
+            sidecar.toMutableMap().apply { put("_bundle_sha256", JsonPrimitive("d".repeat(64))) },
+        )
         assertFalse(LiveModelManager.bindingsMatch(changed, bundle))
         assertTrue(LiveModelManager.hasReservedBindings(sidecar))
         assertFalse(LiveModelManager.hasReservedBindings(JsonObject(emptyMap())))
