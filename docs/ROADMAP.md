@@ -111,8 +111,11 @@ before proposing a lever.
       complete bundle from the [detector export](LIVE_DETECTOR_EXPORT.md)
       and both admin downloads. A valid bundle without the live group leaves
       only framing and lighting guidance. Exercise 2D (320 px) and ARCore (640 px),
-      per-leaf Aqua votes, explicit Gamma and species review, local highlights
-      and image-free reports on real phones. Measure FPS, memory, thermal load,
+      per-leaf Aqua votes, the automatic send at full coverage (Gamma, up to two
+      Frontier frames, species), the continue-or-restart offer at the time
+      limit, the `live_scan` allowance, local highlights
+      and image-free reports on real phones. Measure how often Frontier is
+      picked and how its answers differ from Gamma's on the same frames. Measure FPS, memory, thermal load,
       tracking loss and model parity. ★ Set exit criteria in §4.7 before testing.
       Collect 300 to 500 labelled passes for calibration and reserve at least 50
       separately labelled plants for the [audit](LIVE_SCAN_AUDIT.md). Validate the
