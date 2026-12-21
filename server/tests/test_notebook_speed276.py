@@ -432,3 +432,8 @@ def test_execution_defaults_and_provenance(cells, photos):
     card, manifest = s6[s6.index("model_card = {"):].split("_run_manifest_payload = {")
     for section in (card, manifest):
         assert "'training_execution': TRAINING_EXECUTION," in section
+
+
+def test_frontier_training_defaults_to_eager_compile_path(cells):
+    setup = cells[0]
+    assert "S4_COMPILE_BLOCKS = TRAIN_MODE != 'frontier'" in setup
