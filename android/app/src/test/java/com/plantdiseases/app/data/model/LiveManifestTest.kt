@@ -64,10 +64,16 @@ class LiveManifestTest {
         assertEquals(1, realManifest.bundleSchemaVersion)
         assertEquals(setOf("320", "640"), realManifest.models.keys)
         assertEquals(realClasses, realManifest.models.getValue("640").classes)
-        assertEquals(320, realManifest.modelFor(320)?.classes?.getValue("training")
-            ?.jsonObject?.getValue("img_size")?.jsonPrimitive?.int)
-        assertEquals(640, realManifest.modelFor(640)?.classes?.getValue("training")
-            ?.jsonObject?.getValue("img_size")?.jsonPrimitive?.int)
+        assertEquals(
+            320,
+            realManifest.modelFor(320)?.classes?.getValue("training")
+                ?.jsonObject?.getValue("img_size")?.jsonPrimitive?.int,
+        )
+        assertEquals(
+            640,
+            realManifest.modelFor(640)?.classes?.getValue("training")
+                ?.jsonObject?.getValue("img_size")?.jsonPrimitive?.int,
+        )
     }
 
     private companion object {
@@ -276,5 +282,4 @@ class LiveManifestTest {
 }
 """
     }
-
 }
