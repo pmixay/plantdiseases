@@ -128,9 +128,15 @@ object DetectorMath {
             val cy = values[offset + 1]
             val width = values[offset + 2]
             val height = values[offset + 3]
-            if (score !in scoreThreshold..1f ||
-                !cx.isFinite() || !cy.isFinite() || !width.isFinite() || !height.isFinite()
-            ) continue
+            if (
+                score !in scoreThreshold..1f ||
+                !cx.isFinite() ||
+                !cy.isFinite() ||
+                !width.isFinite() ||
+                !height.isFinite()
+            ) {
+                continue
+            }
             if (width <= 0f || height <= 0f) continue
             val restored = restoreCxcywhPixels(letterbox, cx, cy, width, height)
             if (restored.valid) accepted += LeafDetection(restored, score)
