@@ -36,11 +36,12 @@ None of the fifteen pre-2.7.5 archives carries `bundle_manifest.json`,
 strict server**. They remain valid as `tools/paired_eval.py --argmax
 --allow-legacy-unbound` diagnostic inputs. **2.7.5 (row 16, added 2026-10-05)
 is the first manifest-bound archive**: it passes `tools/verify_bundle.py` and
-boots the current server unmodified. **Rows 17 to 29 (added 2026-12-16) are the
-2.7.6 experiment batch on dataset v9**: thirteen manifest-bound experiment arms
-(none deployed; 2.7.5 stays deployed). Row 21 (`default-r`) is the batch
-baseline; `aug-off-r` seals `serve_parity_v2_geometry_only` and is not the
-release recipe.
+boots the current server unmodified. **Rows 17 to 35 (added 2026-12-16 to
+2026-12-18) are the 2.7.6 experiment batch on dataset v9**. Rows 17 to 34 are
+manifest-bound experiment arms and row 35 is the deployed frontier. Row 21
+(`default-r`) is the batch baseline; `aug-off-r` seals
+`serve_parity_v2_geometry_only` and is not the release recipe. Row 36 is the
+combined gamma and Aqua bundle deployed on 2026-12-21.
 
 ## Ledger
 
@@ -77,10 +78,11 @@ release recipe.
 | 29 | 2026-12-16 07:14 | 2.7.6 gamma-336-area (arm: gamma 336 + `SERVE_VOTE=area_weighted_mean`; `serve_parity_v2_unablated`) | exp. arm (not deployed) | 14154 | 2088 | 0.870 | 0.859 (11) | 0.909 | INT8 | 0.64 | 1.48 | — |
 | 30 | 2026-12-16 16:31 | 2.7.6 frontier-336 (arm: `TRAIN_MODE='frontier'` at 336 px + area vote; `serve_parity_v2_unablated`) | exp. arm (not deployed) | 14125 | 2079 | 0.901 | 0.903 (8) | 0.907 | FP32 | 0.60 | 1.52 | — |
 | 31 | 2026-12-16 17:51 | 2.7.6 frontier-224 (arm: matched 224 px control of #30; `serve_parity_v2_unablated`) | exp. arm (not deployed) | 14125 | 2079 | 0.889 | 0.901 (9) | 0.901 | FP32 | 0.66 | 1.51 | — |
-| 32 | 2026-12-17 16:59 | 2.7.6 combined-336 (default recipe: gamma 336 + area vote, Aqua distilled from it; `serve_parity_v2_unablated`) | `plantvision_2.7.6-combined-s0-20261217T145308Z-7f401845.tar` (deployed 2026-12-18: gamma and Aqua) | 14056 | 2132 | 0.867 | 0.892 (9) | 0.895 | INT8 | 0.64 | 1.53 | 0.777 |
+| 32 | 2026-12-17 16:59 | 2.7.6 combined-336 (default recipe: gamma 336 + area vote, Aqua distilled from it; `serve_parity_v2_unablated`) | `plantvision_2.7.6-combined-s0-20261217T145308Z-7f401845.tar` (deployed 2026-12-18: gamma and Aqua; superseded by #36 on 2026-12-21) | 14056 | 2132 | 0.867 | 0.892 (9) | 0.895 | INT8 | 0.64 | 1.53 | 0.777 |
 | 33 | 2026-12-17 18:47 | 2.7.6 gamma-336-seed1 (arm: default gamma recipe, `SEED=1`; `serve_parity_v2_unablated`) | exp. arm (not deployed) | 14081 | 2142 | 0.833 | 0.892 (5) | 0.877 | INT8 | 0.71 | 1.45 | — |
 | 34 | 2026-12-18 16:14 | 2.7.6 combined-336-fast (speed check: #32's recipe, seed and corpus with compiled training, merged compiled KD teacher, resized-photo cache and §3 reuse; `serve_parity_v2_unablated`) | exp. arm (not deployed) | 14056 | 2132 | 0.865 | 0.891 (9) | 0.899 | INT8 | 0.64 | 1.53 | 0.785 |
 | 35 | 2026-12-18 18:54 | 2.7.6 frontier-336-int8b (arm: #30's frontier 336 recipe with `INT8_RECIPE='smooth-mixed'`, the §6 memory fix and §3 reuse; `serve_parity_v2_unablated`) | `plantvision_2.7.6-frontier-s0-20261218T162551Z-920e988d.tar` (deployed 2026-12-18: frontier) | 14056 | 2132 | 0.878 | 0.894 (10) | 0.952 | INT8 (smooth-mixed) | 0.68 | 1.44 | — |
+| 36 | 2026-12-21 13:34 | 2.7.6 combined-336-live3 (first `live/` bundle; #32's gamma 336 + area vote recipe, Aqua distilled from it, `LIVE_DETECTOR_EXPORT=True`; `serve_parity_v2_unablated`) | `plantvision_2.7.6-combined-s0-20261221T115118Z-c65fb008.tar` (deployed 2026-12-21 14:01: gamma and Aqua; replaces #32) | 14102 | 2128 | 0.875 | 0.881 (21) | 0.923 | INT8 | 0.67 | 1.46 | 0.763 |
 
 ## Per-class recall on `val_realworld` (classifier-only argmax, hflip TTA)
 
@@ -119,6 +121,7 @@ release recipe.
 | 2.7.6 frontier-224 [unablated] (12-16) | 0.81 | 0.91 | 0.87 | 0.94 | 0.98 | 0.91 | 0.95 | 0.98 | 0.90 |
 | 2.7.6 combined-336 [unablated] (12-17) | 0.80 | 0.92 | 0.82 | 0.91 | 0.99 | 0.85 | 0.91 | 0.94 | 0.91 |
 | 2.7.6 gamma-336-seed1 [unablated] (12-17) | 0.80 | 0.88 | 0.74 | 0.85 | 0.98 | 0.91 | 0.92 | 0.94 | 0.90 |
+| 2.7.6 combined-336-live3 [unablated] (12-21) | 0.83 | 0.90 | 0.81 | 0.91 | 0.97 | 0.86 | 0.94 | 0.95 | 0.92 |
 
 ## Per-class precision on `val_realworld`
 
@@ -157,6 +160,7 @@ release recipe.
 | 2.7.6 frontier-224 [unablated] (12-16) | 0.91 | 0.96 | 0.82 | 0.91 | 0.99 | 0.72 | 0.95 | 0.96 | 0.85 |
 | 2.7.6 combined-336 [unablated] (12-17) | 0.83 | 0.94 | 0.87 | 0.86 | 0.98 | 0.73 | 0.96 | 0.91 | 0.85 |
 | 2.7.6 gamma-336-seed1 [unablated] (12-17) | 0.82 | 0.94 | 0.72 | 0.89 | 0.98 | 0.60 | 0.94 | 0.96 | 0.75 |
+| 2.7.6 combined-336-live3 [unablated] (12-21) | 0.86 | 0.94 | 0.77 | 0.86 | 0.98 | 0.75 | 0.97 | 0.93 | 0.90 |
 
 ## Eval-slice support on `val_realworld` (rows per class)
 
@@ -195,6 +199,7 @@ release recipe.
 | 2.7.6 frontier-224 [unablated] (12-16) | 86 | 588 | 117 | 245 | 481 | 65 | 265 | 98 | 134 |
 | 2.7.6 combined-336 [unablated] (12-17) | 86 | 621 | 117 | 245 | 479 | 65 | 265 | 102 | 152 |
 | 2.7.6 gamma-336-seed1 [unablated] (12-17) | 86 | 633 | 117 | 254 | 482 | 65 | 265 | 98 | 142 |
+| 2.7.6 combined-336-live3 [unablated] (12-21) | 86 | 621 | 117 | 245 | 476 | 65 | 264 | 102 | 152 |
 
 ## Training rows per class
 
@@ -233,6 +238,7 @@ release recipe.
 | 2.7.6 frontier-224 [unablated] (12-16) | 386 | 3731 | 1508 | 2218 | 1838 | 739 | 1032 | 1390 | 1283 |
 | 2.7.6 combined-336 [unablated] (12-17) | 386 | 3705 | 1509 | 2218 | 1857 | 739 | 1032 | 1368 | 1242 |
 | 2.7.6 gamma-336-seed1 [unablated] (12-17) | 386 | 3656 | 1509 | 2218 | 1868 | 740 | 1032 | 1388 | 1284 |
+| 2.7.6 combined-336-live3 [unablated] (12-21) | 386 | 3705 | 1510 | 2218 | 1859 | 739 | 1032 | 1378 | 1275 |
 
 ## Calibration / quantisation / OOD sidecars
 
@@ -271,6 +277,7 @@ release recipe.
 | 2.7.6 frontier-224 [unablated] (12-16) | -0.840 | True | 0.66 | 0.6 | 0.986 (out-of-sample, n=216) | 1.51 | 0.660 | 2.107 | 0.05 |
 | 2.7.6 combined-336 [unablated] (12-17) | -0.009 | False | 0.64 | 0.6 | 0.968 (out-of-sample, n=216) | 1.53 | 0.609 | 2.216 | 0.05 |
 | 2.7.6 gamma-336-seed1 [unablated] (12-17) | -0.003 | False | 0.71 | 0.6 | 0.953 (out-of-sample, n=213) | 1.45 | 0.605 | 2.141 | 0.05 |
+| 2.7.6 combined-336-live3 [unablated] (12-21) | -0.006 | False | 0.67 | 0.6 | 0.981 (out-of-sample, n=215) | 1.46 | 0.626 | 2.094 | 0.05 |
 
 ## Release notes — what changed, and why the numbers moved
 
@@ -621,6 +628,7 @@ the diff of `train_counts` / `source_inventory`.
   |---|---|---|---|---|
   | production 2.7.5 (#16) | 76.7 | 82.7 | 81.4 | 48.8 |
   | combined-336 (#32) | 90.0 | 90.6 | 89.8 | 82.6 |
+  | combined-336-live3 (#36) | 91.6 | 91.7 | 93.1 | 89.1 |
   | gamma-336-area (#29) | 92.2 | 91.4 | 88.7 | 90.0 |
 
   #32 minus production, paired photo bootstrap (2,000 draws): accuracy +13.3 pp
@@ -631,19 +639,24 @@ the diff of `train_counts` / `source_inventory`.
   read the 336 px gain as about 3 pp.
 - **How much gamma 336 varies between runs (12-17):** #33 is the default recipe with
   `SEED=1` on a third corpus fetch. Its INT8 graph passed the drift gate and the bundle
-  passed the ship gate.
+  passed the ship gate. #36 (12-21) is the same recipe with seed 0 on a fourth fetch
+  (corpus s3).
 
   | gamma 336 run | accuracy (%) | core F1 (%) | disease F1 (%) | scorch recall (%) |
   |---|---|---|---|---|
   | #29, seed 0 | 92.2 | 91.4 | 88.7 | 90.0 |
   | #32, seed 0 | 90.0 | 90.6 | 89.8 | 82.6 |
   | #33, seed 1 | 90.7 | 90.8 | 89.9 | 82.1 |
-  | mean | 91.0 | 90.9 | 89.5 | 84.9 |
+  | #36, seed 0 (corpus s3) | 91.6 | 91.7 | 93.1 | 89.1 |
+  | mean | 91.1 | 91.1 | 90.4 | 86.0 |
 
-  Accuracy spans 2.2 pp and disease F1 1.2 pp, so a single-run difference smaller than
-  that says nothing about a recipe. Scorch recall varies most (82 to 90%). #33 minus
+  Over the four runs accuracy spans 2.2 pp and disease F1 4.4 pp, so a single-run
+  difference smaller than that says nothing about a recipe. Scorch recall varies most
+  (82 to 90%). #33 minus
   production: accuracy +13.9 pp [+10.7, +17.0]. #33 minus #32: +0.6 pp [-1.4, +2.8].
-  #33's lower `val_realworld` F1 (0.833) comes from its own split and is not comparable.
+  #33's lower `val_realworld` F1 (0.833) comes from its own split and is not
+  comparable; the same holds for #36's `val_realworld` and `indomain` (corpus s3)
+  against #32 and #34. The holdout figures use the identical 653 photos.
 - **Training speed (12-18):** #34 repeats #32 on the same corpus snapshot and seed with the
   speed changes of commits c109730b and 897767e7 switched on. It took 97.2 minutes on the
   Colab L4 instead of 137.7, and matched #32 everywhere it was measured.
@@ -678,6 +691,7 @@ the diff of `train_counts` / `source_inventory`.
   |---|---|---|---|---|
   | production 2.7.5 | 0.767 | 0.814 | 0.827 | 0.49 |
   | #32 combined-336 (gamma) | 0.900 | 0.898 | 0.906 | 0.83 |
+  | #36 combined-336-live3 (gamma) | 0.916 | 0.931 | 0.917 | 0.89 |
   | #30 frontier-336, FP32 | 0.933 | 0.906 | 0.937 | 0.91 |
   | #35 frontier-336, INT8 | 0.937 | 0.954 | 0.944 | 0.91 |
 
@@ -685,8 +699,9 @@ the diff of `train_counts` / `source_inventory`.
   significant. #35 minus #30: +0.5 pp [−1.1, +2.0], inconclusive (#30 trained on another
   corpus fetch), so INT8 loses nothing measurable. #35 minus production: +17.0 pp
   [+13.9, +20.1].
-- **Aqua from #32:** whole image, 653 photos, with the app's MaxLogit floor (production's
-  sidecar has none): accuracy 80.7% against 74.7% for production 2.7.5 (+6.0 pp [+2.9,
+- **Aqua from #32:** whole image, 653 photos, with the app's MaxLogit floor
+  (the then-production bundle's sidecar has none): accuracy 80.7% against
+  74.7% for production 2.7.5 (+6.0 pp [+2.9,
   +9.2]), core F1 0.839 against 0.795 (+4.3 pp [+1.3, +7.6]); it abstains on 23 photos.
   Against `default-r`'s Aqua (224 px teacher): +2.4 pp [-0.3, +5.1], inconclusive.
 - **INT8 for frontier (CPU sweep, 12-17):** plain dynamic INT8 fails because a few
@@ -707,6 +722,36 @@ the diff of `train_counts` / `source_inventory`.
   This is a diagnostic, not a gate result: #30's own validation fetch is lost, some of
   the 2,132 photos may have been its training photos, and `smooth-mixed` was designed
   after `smooth-trunk` failed on them. A new frontier run must pass section 6 itself.
+- **Combined gamma live3 (#36, 12-21):** This repeats #32's default gamma
+  336 + area vote recipe, with Aqua distilled from it, and adds
+  `LIVE_DETECTOR_EXPORT=True`. It is the first bundle with the `live/` group
+  and the first run gated by OOD benchmark v3 (`17a3bbc9`). The corpus snapshot
+  is s3 (`5d7b1fef...`), written by the 12-20 live2 run, so this fresh §2 fetch
+  makes `val_realworld` and `val_indomain` incomparable with #32 and #34, which
+  used corpus s1. It trained 14,102 rows from scratch on a Colab L4 in 116.7
+  minutes with no §3 cache. The gamma graph is dynamic INT8 with drift -0.0062
+  (not significant); T=0.6748, RAPS mean set size 1.4605.
+
+  The live detector's 320/640 exports had parity max_abs 0.0014 with 0
+  crossings. On 817 validation images, 320 px scored P/R/mAP50/mAP50-95 =
+  0.6941 / 0.6423 / 0.7006 / 0.4625 and 640 px = 0.7261 / 0.7202 / 0.7704 /
+  0.5192. The classifier-head OOD v3 gate passed. Its point rates were scorch
+  recall 0.842, non-plant accepted 0.179, difficult false reject 0.038,
+  difficult false fire 0.220 and all-healthy false fire 0.162.
+
+  Served holdout on 653 photos was 0.916 accuracy, 0.931 disease F1 and 0.917
+  core F1, with 4 abstentions and scorch recall 0.891 (#32: 0.826). Against #32
+  this was +0.015 [-0.003, +0.035], +0.032 [-0.009, +0.099] and +0.010 [-0.015,
+  +0.038], respectively, all inconclusive. Its Aqua, scored the app's way (whole
+  image, MaxLogit floor, 653 photos), ties #32's Aqua: accuracy 80.1% against
+  80.7% (-0.6 pp [-3.1, +1.7]), disease F1 -1.4 pp [-4.7, +1.5], core F1
+  -0.6 pp [-3.2, +2.1]; it abstains on 16 photos (#32's Aqua: 23).
+
+  The bundle has served gamma and Aqua since 2026-12-21 14:01 UTC, with frontier
+  #35 kept. It went in on the then-current server; a server update attempted
+  first failed the account grants check (its schema head lagged the migrations,
+  fixed in `c2f4b0a7`) and was rolled back. The server moved to `b73618e2` at
+  14:44 with the same bundle.
 - **Recipe code changes (`73f129d5`, `80fd72e7`):** The notebook can now seal
   the serving vote rule into `classes.json` (`server/bundle.py` and
   `server/pipeline.py` read it and keep equal mean for bundles without it).
@@ -726,8 +771,10 @@ one family. The 302 healthy families include all 186 difficult plants.
 |---|---|---|---|---|---|
 | gamma #32 | 0.762 [0.683, 0.842] | 0.179 [0.134, 0.228] | 0.043 [0.016, 0.075] | 0.237 [0.177, 0.296] | 0.162 [0.119, 0.205] |
 | frontier #35 | 0.822 [0.743, 0.891] | 0.183 [0.138, 0.232] | 0.027 [0.005, 0.054] | 0.269 [0.204, 0.333] | 0.212 [0.166, 0.258] |
+| gamma #36 live3 | 0.842 | 0.179 | 0.038 | 0.220 | 0.162 |
 
-§6 now gates each family using rule A, rounding its lower recall bound down
+The #36 row is the point rates from its own §6 gate; the capture-family intervals were
+not computed for it. §6 now gates each family using rule A, rounding its lower recall bound down
 and its upper error bounds up to 0.01.
 
 The **served path** on the same photos (`score_ood_v3.py --served`: blur gate,
@@ -739,6 +786,8 @@ other abstention.
 |---|---|---|---|---|---|---|
 | gamma #32 | 0.752 [0.663, 0.832] | 0.142 [0.102, 0.187] | 0.086 [0.048, 0.129] | 0.194 [0.140, 0.253] | 0.139 [0.099, 0.179] | 0.052 [0.017, 0.095] |
 | frontier #35 | 0.851 [0.782, 0.921] | 0.142 [0.102, 0.187] | 0.043 [0.016, 0.075] | 0.258 [0.194, 0.323] | 0.209 [0.162, 0.255] | 0.129 [0.069, 0.198] |
+
+The served v3 path was not measured for #36 live3, so its served row is omitted.
 
 Paired, frontier minus gamma: scorch recall +9.9 pp [+4.0, +16.8], all-healthy
 false fire +7.0 pp [+2.6, +11.3], same-species healthy false fire +7.8 pp
