@@ -451,6 +451,7 @@ def build_classes(
     score_threshold: float = DEFAULT_SCORE_THRESHOLD,
     nms_iou: float = DEFAULT_NMS_IOU,
     max_detections: int = DEFAULT_MAX_DETECTIONS,
+    checkpoint: str = "stage1",
 ) -> dict[str, Any]:
     """Build the sidecar consumed by Android and ``routes_live.py``."""
     normalized_graph_digests = {
@@ -460,6 +461,8 @@ def build_classes(
     names = [str(name).strip() for name in raw_names]
     if not version.strip():
         raise ExportError("model version must not be blank")
+    if checkpoint not in {"stage1", "dense"}:
+        raise ExportError("unknown live checkpoint")
     if names != raw_names or not names or len(set(names)) != len(names):
         raise ExportError("class names must be non-empty, trimmed and unique")
     if not (math.isfinite(score_threshold) and 0.0 <= score_threshold <= 1.0):
@@ -481,7 +484,7 @@ def build_classes(
         "model_version": version.strip(),
         "class_names": names,
         "detector_classes": ["plant_leaf"],
-        "training": {"img_size": 640, "input_sizes": list(SUPPORTED_SIZES)},
+        "training": {"img_size": 640, "input_sizes": list(SUPPORTED_SIZES), "checkpoint": checkpoint},
         "inference": {
             "layout": "NHWC",
             "output_semantics": OUTPUT_SEMANTICS,
@@ -547,6 +550,7 @@ def export_bundle(
     probes: int = 3,
     seed: int = 0,
     class_names: Iterable[str] = DEFAULT_CLASS_NAMES,
+    checkpoint: str = "stage1",
 ) -> dict[str, Any]:
     """Convert and verify both graphs, publishing one atomic static directory."""
     if output_dir.exists():
@@ -575,7 +579,7 @@ def export_bundle(
             shutil.copyfile(tflite, final)
             verify_tflite_parity(final, spec, probes=probes, seed=seed + size)
             graph_digests[str(size)] = _sha256(final)
-        classes = build_classes(version, graph_digests, class_names=class_names)
+        classes = build_classes(version, graph_digests, class_names=class_names, checkpoint=checkpoint)
         (temporary / "classes.json").write_text(
             json.dumps(classes, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
             encoding="utf-8",
@@ -605,6 +609,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--onnx-640", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--version", required=True)
+    parser.add_argument("--checkpoint", choices=("stage1", "dense"), default="stage1")
     parser.add_argument("--converter-python", type=Path)
     parser.add_argument("--probes", type=int, default=3)
     parser.add_argument("--seed", type=int, default=0)
@@ -619,6 +624,7 @@ def main(argv: list[str] | None = None) -> int:
             args.onnx_640,
             args.output_dir,
             version=args.version,
+            checkpoint=args.checkpoint,
             converter_python=args.converter_python,
             probes=args.probes,
             seed=args.seed,
