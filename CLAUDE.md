@@ -254,7 +254,8 @@ no in-app override.
 **Accounts.** Identity lives in `account-server/` (own PostgreSQL), not the app API. It owns
 provider identities, sessions/refresh tokens, deletion state and quotas. Plans
 are Free < Plus < Pro (`SubscriptionTier`; limits and the quota policy in
-`account-server/app/services/entitlements.py`, Plus = 2x Free, Pro = 2x Plus). `ProUi.ENABLED`
+`account-server/app/services/entitlements.py`, Plus = 2x Free, Pro = 2x Plus; live scans,
+counted per plant covered, have their own ladder). `ProUi.ENABLED`
 decides whether they are on screen at all (the profile's plans card, the plans screen, the
 lunar calendar's glass overlay with a "See plans" button, plan wording in limit dialogs);
 off, nothing is locked behind a plan and a limit dialog only says that signing in gives a

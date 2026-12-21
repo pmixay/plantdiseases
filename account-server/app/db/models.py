@@ -840,7 +840,7 @@ class FeatureUsage(TimestampMixin, Base):
         ),
         CheckConstraint(
             "feature IN ('gamma_analysis', 'frontier_analysis', "
-            "'plant_identification', 'ai_doctor', 'care_plan')",
+            "'plant_identification', 'ai_doctor', 'care_plan', 'live_scan')",
             name="feature_allowed",
         ),
         CheckConstraint("used >= 0", name="used_nonnegative"),
@@ -874,7 +874,7 @@ class FeatureUsageReceipt(Base):
         ),
         CheckConstraint(
             "feature IN ('gamma_analysis', 'frontier_analysis', "
-            "'plant_identification', 'ai_doctor', 'care_plan')",
+            "'plant_identification', 'ai_doctor', 'care_plan', 'live_scan')",
             name="feature_allowed",
         ),
         CheckConstraint("plan IN ('free', 'plus', 'pro')", name="plan_allowed"),

@@ -46,13 +46,14 @@ _ENTITLEMENT_FEATURES = (
     "plant_identification",
     "ai_doctor",
     "care_plan",
+    "live_scan",
 )
 # The production limits (deploy/compose.yml). Free stays
 # above the guest allowance in server/main.py so signing in never costs a user.
-_DEFAULT_FREE_DAILY_LIMITS = (15, 5, 30, 15, 30)
-_DEFAULT_PRO_DAILY_LIMITS = (60, 20, 120, 60, 120)
-_DEFAULT_PLUS_DAILY_LIMITS = (30, 10, 60, 30, 60)
-_DEFAULT_QUOTA_POLICY_VERSION = "launch-2026-11-v3"
+_DEFAULT_FREE_DAILY_LIMITS = (15, 5, 30, 15, 30, 3)
+_DEFAULT_PRO_DAILY_LIMITS = (60, 20, 120, 60, 120, 15)
+_DEFAULT_PLUS_DAILY_LIMITS = (30, 10, 60, 30, 60, 7)
+_DEFAULT_QUOTA_POLICY_VERSION = "launch-2026-12-v4"
 
 
 def _is_internal_service_host(hostname: str) -> bool:

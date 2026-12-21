@@ -147,7 +147,7 @@ def _load_billing_lifecycle_migration() -> ModuleType:
 def test_single_linear_migration_head():
     config = Config(str(ACCOUNT_SERVER_DIR / "alembic.ini"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["0018_reset_code_tokens"]
+    assert scripts.get_heads() == ["0019_live_scan_feature"]
 
 
 def test_long_signup_revision_widens_alembic_version_and_freezes_check_name():
@@ -857,3 +857,31 @@ def test_reset_token_migration_matches_models_and_downgrades_in_postgres_sql():
     assert "DROP INDEX ix_email_codes_request_token_hash" in downgrade
     assert "DROP CONSTRAINT ck_email_codes_request_token_hash_sha256" in downgrade
     assert "ALTER TABLE email_codes DROP COLUMN request_token_hash" in downgrade
+
+
+def test_live_scan_migration_admits_the_feature_and_downgrades_in_postgres_sql():
+    config = Config(str(ACCOUNT_SERVER_DIR / "alembic.ini"))
+
+    def render(direction, revisions: str) -> str:
+        output = io.StringIO()
+        config.output_buffer = output
+        direction(config, revisions, sql=True)
+        return " ".join(output.getvalue().split())
+
+    upgrade = render(command.upgrade, "0018_reset_code_tokens:0019_live_scan_feature")
+    for table in ("feature_usage", "feature_usage_receipts"):
+        check = next(
+            constraint
+            for constraint in Base.metadata.tables[table].constraints
+            if constraint.name == f"ck_{table}_feature_allowed"
+        )
+        assert "'live_scan'" in str(check.sqltext)
+        assert f"ALTER TABLE {table} DROP CONSTRAINT {check.name}" in upgrade
+        assert (
+            f"ALTER TABLE {table} ADD CONSTRAINT {check.name} CHECK ({check.sqltext})"
+        ) in upgrade
+
+    downgrade = render(command.downgrade, "0019_live_scan_feature:0018_reset_code_tokens")
+    assert "DELETE FROM feature_usage WHERE feature = 'live_scan'" in downgrade
+    assert "DELETE FROM feature_usage_receipts WHERE feature = 'live_scan'" in downgrade
+    assert "'care_plan')" in downgrade

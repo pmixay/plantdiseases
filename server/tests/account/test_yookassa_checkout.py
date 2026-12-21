@@ -439,9 +439,9 @@ def test_free_can_receive_each_of_the_four_sandbox_offers(sandbox, plan, period)
     _settle(client, provider, headers, plan, period)
     actual = client.get("/v1/entitlements", headers=headers).json()
     assert actual["plan"] == plan
-    assert actual["quota_policy_version"] == "launch-2026-11-v3"
+    assert actual["quota_policy_version"] == "launch-2026-12-v4"
     assert [row["daily_limit"] for row in actual["quotas"]] == (
-        [30, 10, 60, 30, 60] if plan == "plus" else [60, 20, 120, 60, 120]
+        [30, 10, 60, 30, 60, 7] if plan == "plus" else [60, 20, 120, 60, 120, 15]
     )
     actor = state.account_service.authenticate(headers["Authorization"].split()[1])
     assert state.entitlement_service.plan_for(actor.account_id) == plan

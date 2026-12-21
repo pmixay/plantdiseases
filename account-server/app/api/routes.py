@@ -245,6 +245,7 @@ class InternalEntitlementConsumeRequest(StrictRequest):
         "plant_identification",
         "ai_doctor",
         "care_plan",
+        "live_scan",
     ]
     request_id: uuid.UUID
 

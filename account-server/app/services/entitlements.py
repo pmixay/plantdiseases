@@ -47,6 +47,7 @@ FEATURE_ORDER = (
     "plant_identification",
     "ai_doctor",
     "care_plan",
+    "live_scan",
 )
 # Same values as production; Free stays above the guest allowance.
 DEFAULT_FREE_LIMITS: Mapping[str, int] = {
@@ -55,14 +56,18 @@ DEFAULT_FREE_LIMITS: Mapping[str, int] = {
     "plant_identification": 30,
     "ai_doctor": 15,
     "care_plan": 30,
+    "live_scan": 3,
 }
-# Plus is twice Free; Pro is twice Plus.
+# For the five photo and chat features Plus is twice Free and Pro is twice
+# Plus. A live scan (one plant fully covered by a live pass, with its server
+# analyses and identification) has its own ladder.
 DEFAULT_PLUS_LIMITS: Mapping[str, int] = {
     "gamma_analysis": 30,
     "frontier_analysis": 10,
     "plant_identification": 60,
     "ai_doctor": 30,
     "care_plan": 60,
+    "live_scan": 7,
 }
 DEFAULT_PRO_LIMITS: Mapping[str, int] = {
     "gamma_analysis": 60,
@@ -70,6 +75,7 @@ DEFAULT_PRO_LIMITS: Mapping[str, int] = {
     "plant_identification": 120,
     "ai_doctor": 60,
     "care_plan": 120,
+    "live_scan": 15,
 }
 PLANS = ("free", "plus", "pro")
 ACCESS_STATUSES = frozenset({"trial", "active", "grace"})
@@ -106,7 +112,7 @@ class QuotaPolicy:
     @classmethod
     def default(cls) -> QuotaPolicy:
         return cls(
-            version="launch-2026-11-v3",
+            version="launch-2026-12-v4",
             free=dict(DEFAULT_FREE_LIMITS),
             pro=dict(DEFAULT_PRO_LIMITS),
             plus=dict(DEFAULT_PLUS_LIMITS),

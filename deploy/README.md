@@ -360,6 +360,14 @@ API starts, and the app API starts only after the account API is healthy.
 Deploy both images from the same commit: the staff panel and the phone app
 expect the two services to match.
 
+**Changing quotas.** The daily limits and their `ENTITLEMENT_QUOTA_POLICY_VERSION`
+are in `deploy/compose.yml`; change the version with any limit. A new metered
+feature (such as `live_scan`) also needs its database migration and the account
+API that knows it before the app API asks for it. `up -d` keeps that order.
+When restarting by hand, bring up `prod-account-api` first, then `prod-app-api`:
+an app API ahead of the account API gets its consume calls refused, and the
+feature answers 503 until the account API is updated.
+
 **Going back.** Put the previous image names in the env file and `dc up -d`.
 The previous images stay on the host until `docker image prune`. A database
 migration is not undone by this: an older account image refuses a newer

@@ -425,7 +425,8 @@
               "frontier_analysis",
               "plant_identification",
               "ai_doctor",
-              "care_plan"
+              "care_plan",
+              "live_scan"
             ],
             "title": "Feature",
             "type": "string"

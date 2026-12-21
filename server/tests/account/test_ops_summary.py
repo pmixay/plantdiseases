@@ -244,9 +244,9 @@ def _seeded(engine: Engine):
         quota_policy=QuotaPolicy(
             version="ops-test-v1",
             free={"gamma_analysis": 2, "frontier_analysis": 0, "plant_identification": 4,
-                  "ai_doctor": 3, "care_plan": 5},
+                  "ai_doctor": 3, "care_plan": 5, "live_scan": 1},
             pro={"gamma_analysis": 9, "frontier_analysis": 3, "plant_identification": 3,
-                 "ai_doctor": 15, "care_plan": 20},
+                 "ai_doctor": 15, "care_plan": 20, "live_scan": 4},
         ),
         clock=lambda: NOW,
     )
@@ -368,7 +368,7 @@ def test_summary_counts_seeded_data_without_identifiers(db_engine: Engine):
     assert sum(item["attempts_used"] for item in budget["history"]) == 4
 
     limits = {(item["feature"], item["plan"]): item["daily_limit"] for item in body["feature_limits"]}
-    assert len(limits) == 10
+    assert len(limits) == 12
     assert limits[("gamma_analysis", "free")] == 2
     assert limits[("gamma_analysis", "pro")] == 9
     assert limits[("frontier_analysis", "free")] == 0
@@ -424,10 +424,11 @@ def test_default_wiring_reports_disabled_budget_and_empty_billing(db_engine: Eng
     }
     assert free == {
         "gamma_analysis": 15, "frontier_analysis": 5, "plant_identification": 30,
-        "ai_doctor": 15, "care_plan": 30,
+        "ai_doctor": 15, "care_plan": 30, "live_scan": 3,
     }
     assert [item["feature"] for item in body["feature_usage_today"]] == [
         "gamma_analysis", "frontier_analysis", "plant_identification", "ai_doctor", "care_plan",
+        "live_scan",
     ]
     assert body["push"] == {
         "state": "disabled",

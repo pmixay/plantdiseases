@@ -179,6 +179,7 @@ class EntitlementQuota(StrictResponse):
         "plant_identification",
         "ai_doctor",
         "care_plan",
+        "live_scan",
     ]
     daily_limit: int
     remaining: int
@@ -211,6 +212,7 @@ class InternalEntitlementDecision(StrictResponse):
         "plant_identification",
         "ai_doctor",
         "care_plan",
+        "live_scan",
     ]
     limit: int
     remaining: int

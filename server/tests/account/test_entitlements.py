@@ -165,7 +165,7 @@ def test_free_entitlements_create_only_an_opaque_billing_identity(db_engine):
     assert isinstance(result["billing_external_id"], uuid.UUID)
     limits = {item["feature"]: item["daily_limit"] for item in result["quotas"]}
     assert limits == dict(DEFAULT_FREE_LIMITS)
-    assert result["quota_policy_version"] == "launch-2026-11-v3"
+    assert result["quota_policy_version"] == "launch-2026-12-v4"
 
 
 def test_free_quota_is_atomic_in_shape_and_idempotent_for_retries(db_engine):
@@ -1335,6 +1335,7 @@ def test_a_zero_free_allowance_still_reports_pro_required(db_engine):
         "plant_identification",
         "ai_doctor",
         "care_plan",
+        "live_scan",
     )
     service.quota_policy = QuotaPolicy(
         version="zero-frontier-v1",
@@ -1363,6 +1364,7 @@ def test_quota_policy_replay_is_frozen_and_release_is_exactly_once(db_engine):
             "plant_identification",
             "ai_doctor",
             "care_plan",
+            "live_scan",
         )},
         pro={feature: 10 for feature in (
             "gamma_analysis",
@@ -1370,6 +1372,7 @@ def test_quota_policy_replay_is_frozen_and_release_is_exactly_once(db_engine):
             "plant_identification",
             "ai_doctor",
             "care_plan",
+            "live_scan",
         )},
     )
     repository, service = _service(
@@ -1635,3 +1638,41 @@ def test_plus_products_must_be_allowed():
             plus_products=(PLUS_MONTHLY,),
             allow_sandbox=False,
         )
+
+
+def test_live_scan_has_its_own_ladder_and_one_unit_per_pass(db_engine):
+    # The photo features double per plan; live scans deliberately do not.
+    assert DEFAULT_FREE_LIMITS["live_scan"] == 3
+    assert DEFAULT_PLUS_LIMITS["live_scan"] == 7
+    assert DEFAULT_PRO_LIMITS["live_scan"] == 15
+    for feature in ("gamma_analysis", "frontier_analysis", "plant_identification",
+                    "ai_doctor", "care_plan"):
+        assert DEFAULT_PLUS_LIMITS[feature] == 2 * DEFAULT_FREE_LIMITS[feature]
+        assert DEFAULT_PRO_LIMITS[feature] == 2 * DEFAULT_PLUS_LIMITS[feature]
+
+    now = datetime(2026, 12, 21, 12, tzinfo=UTC)
+    repository, service = _service(db_engine, now=now)
+    current = _account(repository, "LiveFern")
+    pass_id = uuid.uuid4()
+    first = service.consume(
+        actor_id=current.community_actor_id, feature="live_scan", request_id=pass_id,
+    )
+    # The pass's second request (identification) reuses the id and costs nothing.
+    again = service.consume(
+        actor_id=current.community_actor_id, feature="live_scan", request_id=pass_id,
+    )
+    assert first["allowed"] is True and first["replayed"] is False
+    assert first["limit"] == 3 and first["remaining"] == 2
+    assert again["replayed"] is True and again["remaining"] == 2
+    for _ in range(2):
+        assert service.consume(
+            actor_id=current.community_actor_id, feature="live_scan", request_id=uuid.uuid4(),
+        )["allowed"] is True
+    denied = service.consume(
+        actor_id=current.community_actor_id, feature="live_scan", request_id=uuid.uuid4(),
+    )
+    assert denied["allowed"] is False and denied["reason"] == "quota_exhausted"
+    # The photo allowances are untouched by live passes.
+    quotas = {item["feature"]: item for item in service.get_entitlements(current)["quotas"]}
+    assert quotas["live_scan"]["remaining"] == 0
+    assert quotas["gamma_analysis"]["remaining"] == DEFAULT_FREE_LIMITS["gamma_analysis"]

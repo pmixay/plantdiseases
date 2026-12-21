@@ -409,18 +409,18 @@ def test_entitlement_quota_policy_is_exact_versioned_and_operator_configurable()
             "ENTITLEMENT_QUOTA_POLICY_VERSION": "cohort-b-v2",
             "ENTITLEMENT_FREE_DAILY_LIMITS": (
                 "gamma_analysis=2,frontier_analysis=0,plant_identification=1,"
-                "ai_doctor=2,care_plan=4"
+                "ai_doctor=2,care_plan=4,live_scan=1"
             ),
             "ENTITLEMENT_PRO_DAILY_LIMITS": (
                 "gamma_analysis=20,frontier_analysis=2,plant_identification=4,"
-                "ai_doctor=12,care_plan=16"
+                "ai_doctor=12,care_plan=16,live_scan=9"
             ),
         }
     )
 
     assert settings.entitlement_quota_policy_version == "cohort-b-v2"
-    assert settings.entitlement_free_daily_limits == (2, 0, 1, 2, 4)
-    assert settings.entitlement_pro_daily_limits == (20, 2, 4, 12, 16)
+    assert settings.entitlement_free_daily_limits == (2, 0, 1, 2, 4, 1)
+    assert settings.entitlement_pro_daily_limits == (20, 2, 4, 12, 16, 9)
 
     with pytest.raises(SettingsError, match="each supported feature exactly once"):
         Settings.from_env(
