@@ -1,6 +1,7 @@
 package com.plantdiseases.app.data.model
 
 import com.plantdiseases.app.util.AppJson
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
