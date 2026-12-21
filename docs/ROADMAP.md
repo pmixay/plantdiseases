@@ -19,7 +19,7 @@ counts are approximate; re-measure before acting on one.
 | track | now |
 |---|---|
 | **App** | 2.0 / versionCode 20 on RuStore since 2026-12-20 (the recovery build is 21); the listing text is left (P0). Plus and Pro are hidden in 2.0 and come back in 2.1 (`ProUi.ENABLED = false`); payment stays off (`ProUi.PAYMENTS_OPEN = false`). |
-| **Server** | `main`'s app API and account service have the second-opinion system retired and scan likes, author profiles and scan report/block removed, and following spaces added. For 1.9, which still calls those routes, the reads answer empty (`routes_legacy_app.py`, outside the schema) so its opinion poll stops retrying; the retired writes and profiles answer 404, which 1.9 shows as a failed action. |
+| **Server** | `main`'s app API and account service have the second-opinion system retired and scan likes, author profiles and scan report/block removed, and following spaces added. Those routes are gone on the server, including the empty answers 1.9's reads got (removed 2026-12-21): 1.9 shows a failed action, and its signed-in installs re-poll the opinion route on backoff until they update. |
 | **Model** | 2.7.6 deployed 2026-12-18 (dataset v9; ledger and served holdout table in `MODEL_HISTORY.md`): gamma and Aqua from `combined-336` (ledger #32), 90.0% accuracy on the 653-photo v9 holdout against 76.7% for 2.7.5, and frontier switched on with ledger #35 (336 px, smooth-mixed INT8), 93.7% on that holdout. The default notebook recipe is gamma at 336 px with the area-weighted vote sealed in `classes.json`; frontier also trains at 336 px with that vote. |
 | **iPhone** | A SwiftUI app in `ios/` (iOS 18 and later, Liquid Glass on iOS 26 and later) whose screens are rebuilt after the Android app's, with its texts, icons and colours read from the Android sources at build time: scanner, result, species page, plant doctor, garden and care, guide, community with posting and the map, Yandex ID and email sign-in, the account screens. CI runs the PlantCore tests and builds an unsigned `.ipa`; the demo-mode UI tests run on a Mac with `ios/simulator.sh`. The owner has tested it on a physical iPhone; it is not on the App Store. Coverage and differences from Android: `../ios/README.md`. |
 | **Accounts backend** | Live on the production VDS under `/id/`; real Yandex flow and deletion verified; email sign-in live (owner, 2026-12-14); push wake-ups through FCM on; privacy policy served at `/privacy.html`; a Telegram alert watches for stuck deletions. No backup job (owner's decision). |
@@ -172,9 +172,6 @@ before proposing a lever.
   migration `0018`), and only 2.0's requests still use codes anyone can void with five
   wrong guesses. The account service must be redeployed before a build that sends the
   token ships: the running one refuses the unknown `with_token` field.
-- **Delete `routes_legacy_app.py`** (with `tests/test_legacy_app_routes.py` and
-  `tests/fixtures/app_1_9_models.kt`) once few installs still run 1.9 (2.0 is out
-  since 2026-12-20): it answers 1.9's retired-feature reads with empty shapes.
 - **OOD benchmark v4: add a real-photo arm from the app** (what was planned as the
   separate locked test set T_v1, folded in on 2026-12-18). Consented app scans with
   user feedback, labelled by two people blind to the model and the user, whole plants

@@ -104,7 +104,6 @@ try:
         routes_diagnosis,
         routes_forum,
         routes_internal,
-        routes_legacy_app,
         routes_live,
         routes_meta,
         routes_moderation,
@@ -162,7 +161,6 @@ except ImportError:
     import routes_diagnosis
     import routes_forum
     import routes_internal
-    import routes_legacy_app
     import routes_live
     import routes_meta
     import routes_moderation
@@ -2387,7 +2385,6 @@ for _routes in (
     routes_forum,
     routes_moderation,
     routes_content,
-    routes_legacy_app,
     routes_admin_ops,
     routes_admin_insights,
     routes_admin_subscriptions,
