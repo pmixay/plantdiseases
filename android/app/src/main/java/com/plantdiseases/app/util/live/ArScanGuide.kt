@@ -24,9 +24,10 @@ internal class ArScanGuide {
 
     /** Do not mix 2D evidence or stale poses into a pass while acquiring or recovering tracking. */
     fun pose(anchor: ArPlantAnchor?, camera: ArWorldPoint?): LeafPose? {
-        if (anchor == null || camera == null || grid.sectorFor(anchor, camera) == null) return null
+        if (anchor == null || camera == null) return null
+        val sector = grid.sectorFor(anchor, camera) ?: return null
         val relative = ArCoverageGrid.relativePose(anchor, camera) ?: return null
-        return LeafPose(relative.azimuthDegrees, relative.distanceMeters)
+        return LeafPose(relative.azimuthDegrees, relative.distanceMeters, cameraSector = sector.index)
     }
 
     fun observe(

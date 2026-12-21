@@ -1,5 +1,6 @@
 package com.plantdiseases.app.util.live
 
+import android.app.Application
 import com.plantdiseases.app.data.model.AnalysisResponse
 import com.plantdiseases.app.data.model.CANONICAL_ANALYSIS_CLASS_KEYS
 import com.plantdiseases.app.data.model.Detection
@@ -14,8 +15,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.util.UUID
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], application = Application::class)
 class LivePassTest {
     private val metrics = LiveSessionReport("test", 500L, 3, 5.0, 0, inputSize = 320, modelVersion = "fixture")
     private val pass = LivePass()
@@ -88,7 +94,7 @@ class LivePassTest {
     }
 
     @Test
-    fun roundRobinBoundsWorkAndOccludedLeavesAreAbsentButAuditable() {
+    fun flagsKeepBothSlotsAndOccludedLeavesAreAbsentButAuditable() {
         val detections = (0..5).map { LeafDetection(Box(it / 6f, 0f, (it + 1) / 6f, 1f), 1f) }
         val ids = mutableListOf<Int>()
         repeat(3) { time ->
@@ -97,11 +103,13 @@ class LivePassTest {
                 suspected
             }) { byteArrayOf(1) }
         }
-        assertEquals((1..6).toList(), ids)
+        assertEquals(6, ids.size)
+        assertEquals(2, ids.distinct().size)
+        assertTrue(ids.distinct().size <= 2)
         assertTrue(pass.observe(emptyList(), 1200L, { error("no leaves") }) { null }.leaves.isEmpty())
         val result = pass.finish(metrics)
         assertEquals(6, result.report.tracks.size)
-        assertEquals(3, result.frames.size)
+        assertTrue(result.frames.size <= 2)
     }
 
     @Test

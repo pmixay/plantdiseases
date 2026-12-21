@@ -1,11 +1,17 @@
 package com.plantdiseases.app.util.live
 
+import android.app.Application
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], application = Application::class)
 class GuidanceTest {
     private val sharp = Quality(160, 50.0, 0.5f)
     private val unsure = LeafVerdict(LeafState.UNSURE, 1, mapOf("healthy" to 0.6f, "pests" to 0.4f))
@@ -45,19 +51,24 @@ class GuidanceTest {
     }
 
     @Test
-    fun onlyFinishedLeavesWithSufficientCoverageEndAScan() {
-        val complete = listOf(unsure.copy(independentViews = 4), LeafVerdict(LeafState.HEALTHY, 2))
-        assertFalse(Guidance.shouldStop(emptyList()))
-        assertFalse(Guidance.shouldStop(complete + unsure))
-        assertTrue(Guidance.shouldStop(complete))
-        assertFalse(Guidance.shouldStop(complete, 0.69f))
-        assertTrue(Guidance.shouldStop(complete, 0.70f))
-        assertFalse(Guidance.shouldStop(emptyList(), 1f))
+    fun aVisibleGoalNeedsEveryCheckAndNoUnfinishedFlags() {
+        assertFalse(Guidance.shouldStop(0, 0, 0, true))
+        assertFalse(Guidance.shouldStop(4, 5, 0, true))
+        assertTrue(Guidance.shouldStop(5, 5, 0, true))
+        assertFalse(Guidance.shouldStop(12, 12, 1, true))
+        assertFalse(Guidance.shouldStop(12, 12, 0, false))
+        assertTrue(Guidance.shouldStop(12, 12, 0, true))
+        assertTrue(unsure.flagged)
+        assertTrue(LeafVerdict(LeafState.DISEASED, serverConfirmed = true).flagged)
+        assertFalse(unsure.copy(state = LeafState.SEEN).flagged)
+        assertFalse(unsure.copy(state = LeafState.HEALTHY).flagged)
     }
 
     @Test
     fun progressCountsFinishedLeavesAndCapsArAtMinimumCoverage() {
         assertEquals(0f, Guidance.progressFraction(0, 0), 0.001f)
+        assertEquals(7f / 12, Guidance.progressFraction(7, 12), 0.001f)
+        assertEquals(0.99f, Guidance.progressFraction(12, 12, ready = false), 0.001f)
         assertEquals(0.5f, Guidance.progressFraction(1, 2), 0.001f)
         assertEquals(0.5f, Guidance.progressFraction(2, 2, 0.35f), 0.001f)
         assertEquals(1f, Guidance.progressFraction(2, 2, 0.70f), 0.001f)

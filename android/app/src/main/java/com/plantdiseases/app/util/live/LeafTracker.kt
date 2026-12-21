@@ -177,9 +177,9 @@ class LeafTracker(
         }
     }
 
-    private companion object {
+    internal companion object {
         const val IMAGE_TTL_MS = 1_000L
-        const val DEPTH_TTL_MS = 5_000L
-        const val MAX_DRIFT_METERS = 0.025f
+        private const val DEPTH_TTL_MS = 5_000L
+        private const val MAX_DRIFT_METERS = 0.025f
     }
 }

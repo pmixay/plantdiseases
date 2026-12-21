@@ -6,6 +6,13 @@ import android.graphics.Canvas
 import android.view.View
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import com.plantdiseases.app.util.live.ArDirection
+import com.plantdiseases.app.util.live.ArProgress
+import com.plantdiseases.app.util.live.Box
+import com.plantdiseases.app.util.live.Hint
+import com.plantdiseases.app.util.live.LeafState
+import com.plantdiseases.app.util.live.LiveFrame
+import com.plantdiseases.app.util.live.VisibleLeaf
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -14,6 +21,18 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class)
 class LiveOverlayViewTest {
+    @Test
+    fun denseOverlayCapsOutlinesAndKeepsCheckingAndFlaggedLeaves() {
+        val box = Box(0f, 0f, 0.1f, 0.1f)
+        val leaves = (1..20).map { id ->
+            VisibleLeaf(id, box, if (id == 15) LeafState.UNSURE else LeafState.SCANNING, sampled = id <= 4)
+        }
+        val visible = sampleOutlines(leaves)
+        assertThat(visible).hasSize(5)
+        assertThat(visible.map { it.id }).contains(15)
+        assertThat(visible.map { it.id }).containsExactly(15, 1, 2, 3, 4).inOrder()
+    }
+
     @Test
     fun replacingAFrameRecyclesItAfterTheNextDraw() {
         val view = LiveOverlayView(ApplicationProvider.getApplicationContext())
@@ -27,7 +46,10 @@ class LiveOverlayViewTest {
         val firstCanvas = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888)
         val secondCanvas = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888)
         try {
-            view.show(emptyList(), first)
+            val leaf = VisibleLeaf(1, Box(0.1f, 0.1f, 0.4f, 0.4f), LeafState.SEEN, checking = true)
+            val progress = ArProgress(ArDirection.LEFT, setOf(0), 24, 0, 1)
+            view.setCameraSpace(10, 210)
+            view.showLive(LiveFrame(listOf(leaf), Hint.KEEP_GOING, 1, 0), first, progress)
             view.draw(Canvas(firstCanvas))
             view.show(emptyList(), second)
             assertThat(first.isRecycled).isFalse()

@@ -35,7 +35,7 @@ a community admin (§4.1) and allow camera access.
    coverage is visited. The pass then ends and sends itself: selected leaf
    photos for checking and one wide photo for the plant's name. There is no
    send button and no separate question. This costs one live scan (§3.4).
-   **Finish scan** is available after at least one leaf is finished. It ends an
+   **Stop scan** is always available. It ends an
    incomplete pass without sending or charging it. When no leaf is visible,
    the hint asks the user to move closer or point at one leaf.
 5. The results screen shows the plant summary, server checking progress and a
@@ -272,7 +272,7 @@ server only checks a few chosen frames.
   anchor (17 of 24). Expired tracks remain in the report.
 - **Not covered.** The screen names what is missing, such as leaves that need
   another angle or ring sectors that have not been visited. The user can tap
-  **Finish scan** once one leaf is finished. A pass that ends without full
+  **Stop scan** at any point. A pass that ends without full
   coverage (the finish button, leaving the screen or a restart) uploads
   nothing, is not charged and keeps only its image-free report.
 
@@ -592,3 +592,43 @@ interpreter integration still need device tests.
 
 **Notebook.** The detector TFLite export and its parity check, edited with `nbtool.py`
 and run on the GPU machine (never locally).
+
+## 3.8 Dense plants and honest sizing
+
+The live screen estimates size from the largest simultaneous detector result retained
+for three seconds. Track IDs are deliberately excluded from this estimate. A leaf
+that disappears for a second and returns under another tracker ID does not increase
+the estimate. The estimate is used only for the small-plant target and is never
+shown as a cumulative track count.
+
+A plant with an estimate of 12 or more switches to sample mode. The switch is
+sticky after the first credited sample, so a close-up cannot make the UI change
+back and forth. Sample mode checks 12 leaves. It credits at most two leaves from a
+2D view in any three-second interval, or two leaves from one AR ring sector. 2D
+leaves are spread across upper, middle and lower thirds of the detected extent.
+AR samples use the existing 12 sectors and two height bands when world points are
+available. No coordinates or sector labels are sent in the report.
+
+Inspection slots always choose unfinished suspicious leaves first. A suspicious
+leaf has an UNSURE or disease state. The remaining slots prefer a region with
+fewer samples, then a larger and sharper crop. A visible suspicious leaf keeps the
+pass incomplete until it is finished or has been absent for more than one second.
+The overlay draws checking, suspicious and sampled leaves, with a maximum of eight
+outlines in sample mode. It does not paint tracker IDs.
+
+The progress label says Checked 3 of 5 leaves for a small plant and Checked 7 of 12
+sample leaves for a dense plant. It adds the number of leaves that need a closer
+look and a region hint such as Show lower leaves or Move around the plant. A
+leaf-by-leaf pass completes when its visible estimate is reached and no visible
+suspicious leaf is pending. A sample pass completes after 12 spread samples, no
+visible suspicious leaf is pending, and AR has reached the existing 17 of 24
+ring-sector minimum. Completion still sends one pass with the existing idempotency
+and metering behavior. Stop scan remains available. Stopping early drops all
+uploads and sends no pass.
+
+For a five-leaf plant, keep the whole plant in view, then change angle slowly
+until the bar reaches five. Suspicious leaves may ask for another side or the
+underside. For a 60-leaf plant, the title changes to Large plant, follow the
+region hint, move around the plant, and collect 12 representative leaves. The
+scan is designed to finish in roughly a minute at the existing two inspections
+per analyzed frame.

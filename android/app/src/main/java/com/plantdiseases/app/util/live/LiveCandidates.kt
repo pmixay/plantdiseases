@@ -33,13 +33,20 @@ class LiveCandidates(private val random: Random = Random.Default) {
     ) {
         val verdict get() = ledger.verdict
         val audit get() = verdict.state == LeafState.HEALTHY
-        val priority get() = verdict.state == LeafState.UNSURE
+        val priority get() = verdict.flagged
         val risk: Float
             get() = verdict.probabilities.filterKeys { it !in NON_DISEASE }.values.maxOrNull() ?: 0f
     }
 
     private val frames = mutableMapOf<Int, Frame>()
     private var seed = random.nextLong()
+    private val samples = mutableMapOf<Int, SampleRegion>()
+
+    // The best photo may predate the final vote. Keep sample membership independent of its timestamp.
+    @Synchronized
+    internal fun markSample(id: Int, region: SampleRegion) {
+        samples[id] = region
+    }
 
     @Synchronized
     fun offer(trackId: Int, ledger: EvidenceLedger, timestampMs: Long, box: Box, jpeg: ByteArray) {
@@ -77,6 +84,7 @@ class LiveCandidates(private val random: Random = Random.Default) {
     @Synchronized
     fun clear() {
         frames.clear()
+        samples.clear()
         seed = random.nextLong()
     }
 
@@ -93,9 +101,21 @@ class LiveCandidates(private val random: Random = Random.Default) {
                 .thenByDescending { it.verdict.independentViews }
                 .thenBy { it.id },
         )
-        val keep = ranked.take(MAX_FRAMES) + healthy.sortedBy { it.auditRank }.take(MAX_AUDITS)
+        val (flags, waiting) = ranked.partition { it.priority }
+        val checks = (preferSpread(flags) + waiting).take(MAX_FRAMES)
+        val audits = preferSpread(healthy.sortedBy { it.auditRank }).distinctBy { it.timestampMs }
+        val keep = checks + audits.take(MAX_AUDITS)
         frames.keys.retainAll(keep.map { it.id }.toSet())
         return keep
+    }
+
+    /** First representative of each sampled region, then other samples, then the original ranking. */
+    private fun preferSpread(ranked: List<Frame>): List<Frame> {
+        if (samples.isEmpty()) return ranked
+        val (sampled, other) = ranked.partition { it.id in samples }
+        val seen = mutableSetOf<SampleRegion>()
+        val (first, rest) = sampled.partition { seen.add(samples.getValue(it.id)) }
+        return first + rest + other
     }
 
     private companion object {

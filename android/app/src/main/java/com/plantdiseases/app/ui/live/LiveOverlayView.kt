@@ -8,12 +8,30 @@ import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.View
 import com.plantdiseases.app.util.live.ArProgress
 import com.plantdiseases.app.util.live.LeafState
+import com.plantdiseases.app.util.live.LiveFrame
+import com.plantdiseases.app.util.live.ScanType
 import com.plantdiseases.app.util.live.SensitivityCell
 import com.plantdiseases.app.util.live.VisibleLeaf
+
+/** Keep the full detection list for camera metering. Limit only the outlines painted in sample mode. */
+internal fun sampleOutlines(leaves: List<VisibleLeaf>, callouts: List<LeafCallout> = emptyList()): List<VisibleLeaf> {
+    val result = ArrayList<VisibleLeaf>(8)
+    for (callout in callouts) result.add(callout.leaf)
+    for (leaf in leaves) {
+        if ((leaf.checking || leaf.flagged) && leaf !in result) result.add(leaf)
+        if (result.size == 8) return result
+    }
+    for (leaf in leaves) {
+        if (leaf.sampled && leaf !in result) result.add(leaf)
+        if (result.size == 8) break
+    }
+    return result
+}
 
 /** The preview fills the shared viewport. The review fits the exact submitted photo inside the panel. */
 class LiveOverlayView(context: Context, attrs: AttributeSet? = null) : View(context, attrs) {
@@ -25,13 +43,14 @@ class LiveOverlayView(context: Context, attrs: AttributeSet? = null) : View(cont
         strokeCap = Paint.Cap.ROUND
         setShadowLayer(strokeWidth, 0f, 0f, Color.BLACK)
     }
+    private val liveMarker = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = dp * 1.25f
+        setShadowLayer(dp, 0f, 0f, Color.BLACK)
+    }
     private val badge = Paint(Paint.ANTI_ALIAS_FLAG)
     private val photo = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(16, 33, 26)
-        textSize = resources.getDimension(com.plantdiseases.app.R.dimen.text_caption)
-        isFakeBoldText = true
-    }
     private var leaves: List<VisibleLeaf> = emptyList()
     private var image: Bitmap? = null
     private var coverage: ArProgress? = null
@@ -55,13 +74,49 @@ class LiveOverlayView(context: Context, attrs: AttributeSet? = null) : View(cont
     private val outline = RectF()
     private val retiredImages = mutableListOf<Bitmap>()
 
+    private val ring = RectF()
+    private var safeTop = 0
+    private var safeBottom = Int.MAX_VALUE
+    private var selector: LiveCallouts? = null
+    private var pills: CameraPills? = null
+    private var callouts: List<LeafCallout> = emptyList()
+    private var edge: CameraLabel? = null
+
+    internal fun setCameraSpace(top: Int, bottom: Int) {
+        safeTop = top
+        safeBottom = bottom
+        invalidate()
+    }
+
+    internal fun showLive(frame: LiveFrame?, bitmap: Bitmap? = null, progress: ArProgress? = null) {
+        val active = selector ?: LiveCallouts().also { selector = it }
+        if (pills == null) pills = CameraPills(resources)
+        val visible = frame?.leaves.orEmpty().filter { it.box.valid }
+        val dense = frame?.scanType == ScanType.SAMPLE
+        updateViewport(bitmap)
+        val inView = visible.filter {
+            mapLeaf(it)
+            outline.bottom > safeTop && outline.top < safeBottom
+        }
+        callouts = active.select(inView, dense, SystemClock.elapsedRealtime())
+        edge = edgeLabel(frame?.hint, progress)
+        display(if (dense) sampleOutlines(visible, callouts) else visible, bitmap, progress)
+    }
+
     internal fun show(next: List<VisibleLeaf>, frame: Bitmap? = null, progress: ArProgress? = null) {
+        selector = null
+        callouts = emptyList()
+        edge = null
+        display(next.filter { it.box.valid }, frame, progress)
+    }
+
+    private fun display(next: List<VisibleLeaf>, frame: Bitmap?, progress: ArProgress?) {
         // A hardware canvas can still be drawing the previous bitmap after an invalidate.
         image?.takeIf { it !== frame }?.let(retiredImages::add)
         image = frame
         coverage = progress
         cells = emptyList()
-        leaves = next.filter { it.box.valid }
+        leaves = next
         postInvalidateOnAnimation()
         if (frame == null) post { if (image == null) recycleRetiredImages() }
     }
@@ -85,28 +140,51 @@ class LiveOverlayView(context: Context, attrs: AttributeSet? = null) : View(cont
         // Recycle only at the start of a later draw. This gives the hardware
         // renderer time to finish the draw that used the previous bitmap.
         recycleRetiredImages()
-        viewport.set(0f, 0f, width.toFloat(), height.toFloat())
         val bitmap = image
+        updateViewport(bitmap)
         if (bitmap != null) {
-            val scale = minOf(viewport.width() / bitmap.width, viewport.height() / bitmap.height)
-            viewport.inset((width - scale * bitmap.width) / 2f, (height - scale * bitmap.height) / 2f)
             canvas.drawBitmap(bitmap, null, viewport, photo)
             if (cells.isNotEmpty()) drawSensitivity(canvas)
         }
         if (coverage?.needsAnchor == true || (leaves.isEmpty() && bitmap == null)) drawReticle(canvas)
-        leaves.forEach { drawLeaf(canvas, it) }
-        coverage?.takeIf { !it.needsAnchor }?.let { drawCoverage(canvas, it) }
+        for (i in leaves.indices) drawLeaf(canvas, leaves[i])
+        val progress = coverage?.takeUnless { it.needsAnchor }
+        if (progress != null) drawCoverage(canvas, progress)
+        if (selector != null) drawCallouts(canvas, if (progress != null) ring else null)
+    }
+
+    private fun updateViewport(bitmap: Bitmap?) {
+        viewport.set(0f, 0f, width.toFloat(), height.toFloat())
+        if (bitmap != null) {
+            val scale = minOf(viewport.width() / bitmap.width, viewport.height() / bitmap.height)
+            viewport.inset((width - scale * bitmap.width) / 2f, (height - scale * bitmap.height) / 2f)
+        }
+    }
+
+    private fun drawCallouts(canvas: Canvas, coverageRing: RectF?) {
+        val painter = pills ?: return
+        painter.begin(viewport, safeTop, safeBottom, coverageRing)
+        edge?.let { painter.placeEdge(it) }
+        for (i in callouts.indices) {
+            val callout = callouts[i]
+            mapLeaf(callout.leaf)
+            val pill = painter.placeLeaf(callout.label, outline) ?: continue
+            painter.connect(canvas, pill, outline)
+        }
+        painter.draw(canvas)
     }
 
     private fun recycleRetiredImages() {
-        retiredImages.forEach { bitmap ->
+        for (i in retiredImages.indices) {
+            val bitmap = retiredImages[i]
             if (!bitmap.isRecycled) bitmap.recycle()
         }
         retiredImages.clear()
     }
 
     private fun drawSensitivity(canvas: Canvas) {
-        for (cell in cells) {
+        for (i in cells.indices) {
+            val cell = cells[i]
             val box = cell.box
             canvas.save()
             canvas.translate(
@@ -124,6 +202,7 @@ class LiveOverlayView(context: Context, attrs: AttributeSet? = null) : View(cont
     private fun drawCoverage(canvas: Canvas, progress: ArProgress) {
         val x = width - 49 * dp
         val y = 116 * dp
+        ring.set(x - 34 * dp, y - 34 * dp, x + 34 * dp, y + 34 * dp)
         badge.color = Color.argb(215, 16, 33, 26)
         canvas.drawCircle(x, y, 34 * dp, badge)
         val count = progress.total / 2
@@ -140,7 +219,7 @@ class LiveOverlayView(context: Context, attrs: AttributeSet? = null) : View(cont
         }
     }
 
-    private fun drawLeaf(canvas: Canvas, leaf: VisibleLeaf) {
+    private fun mapLeaf(leaf: VisibleLeaf) {
         val box = leaf.box
         outline.set(
             viewport.left + box.left * viewport.width(),
@@ -148,6 +227,14 @@ class LiveOverlayView(context: Context, attrs: AttributeSet? = null) : View(cont
             viewport.left + box.right * viewport.width(),
             viewport.top + box.bottom * viewport.height(),
         )
+    }
+
+    private fun drawLeaf(canvas: Canvas, leaf: VisibleLeaf) {
+        mapLeaf(leaf)
+        if (selector != null) {
+            canvas.drawRoundRect(outline, dp * 10, dp * 10, liveMarker)
+            return
+        }
         marker.color = when (leaf.state) {
             LeafState.SCANNING -> Color.rgb(190, 203, 198)
             LeafState.SEEN -> Color.WHITE
@@ -156,14 +243,6 @@ class LiveOverlayView(context: Context, attrs: AttributeSet? = null) : View(cont
             LeafState.DISEASED -> Color.rgb(255, 116, 113)
         }
         canvas.drawRoundRect(outline, dp * 10, dp * 10, marker)
-        badge.color = marker.color
-        val id = leaf.id.toString()
-        val h = label.textSize + dp * 8
-        val w = label.measureText(id) + dp * 14
-        val x = minOf(outline.left, viewport.right - w)
-        val y = minOf(outline.top, viewport.bottom - h)
-        canvas.drawRoundRect(x, y, x + w, y + h, dp * 7, dp * 7, badge)
-        canvas.drawText(id, x + dp * 7, y + (h - label.descent() - label.ascent()) / 2, label)
     }
 
     private fun drawReticle(canvas: Canvas) {

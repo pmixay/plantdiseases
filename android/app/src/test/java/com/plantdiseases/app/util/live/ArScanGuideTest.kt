@@ -1,5 +1,6 @@
 package com.plantdiseases.app.util.live
 
+import android.app.Application
 import kotlin.math.cos
 import kotlin.math.sin
 import org.junit.Assert.assertEquals
@@ -7,7 +8,12 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], application = Application::class)
 class ArScanGuideTest {
     private val guide = ArScanGuide()
     private val anchor = ArPlantAnchor(ArWorldPoint(0f, 0f, 0f))
@@ -28,6 +34,9 @@ class ArScanGuideTest {
         assertTrue(guide.observe(anchor, null, false, true).covered.isEmpty())
         assertNull(guide.pose(anchor, anchor.point))
         assertEquals(10f, guide.pose(anchor, point)!!.azimuthDegrees, 0.001f)
+        val sector = guide.pose(anchor, point)?.cameraSector
+        assertEquals(ArCoverageGrid.DEFAULT_AZIMUTH_SECTORS, sector)
+        assertEquals(sector, guide.observe(anchor, point, false, true).current)
         repeat(30) {
             assertEquals(1, guide.observe(anchor, point, false, true).covered.size)
         }

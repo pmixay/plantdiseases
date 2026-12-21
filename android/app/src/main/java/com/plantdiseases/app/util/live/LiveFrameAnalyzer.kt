@@ -44,7 +44,7 @@ internal class LiveFrameAnalyzer(private val detector: LeafDetector, private val
         val detections = detector.detect(image, pixels)
         detectorNs += SystemClock.elapsedRealtimeNanos() - begin
         detectorCalls++
-        return pass.observe(detections, timestampMs, depth, { track ->
+        return pass.observe(detections, timestampMs, depth, pose?.cameraSector, { track ->
             val relative = track.world?.let { depth?.relativePose(it) } ?: pose
             inspect(image, track.box).copy(pose = relative)
         }, { encodeFrame(image) })

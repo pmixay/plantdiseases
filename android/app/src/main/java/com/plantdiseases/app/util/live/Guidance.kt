@@ -36,6 +36,13 @@ enum class Hint {
     SHOW_UNDERSIDE,
     SHOW_OLDER_LEAVES,
     SHOW_NEWEST_LEAVES,
+    SHOW_UPPER,
+    SHOW_MIDDLE,
+    SHOW_LOWER,
+    SHOW_LEFT,
+    SHOW_RIGHT,
+    MOVE_AROUND,
+    SHOW_MORE,
 }
 
 object Guidance {
@@ -64,16 +71,21 @@ object Guidance {
         }
     }
 
-    /** Null coverage means a 2D session. A pass never ends because time elapsed. */
+    /** Compatibility helper for the leaf ledger and pure callers. */
     fun shouldStop(leaves: Collection<LeafVerdict>, coverageFraction: Float? = null): Boolean {
         if (coverageFraction != null && coverageFraction !in MIN_COVERAGE..1f) return false
         return leaves.isNotEmpty() && leaves.all { it.finished }
     }
 
-    /** Progress for the scan bar. AR coverage is capped at [MIN_COVERAGE]. */
-    fun progressFraction(finishedLeaves: Int, foundLeaves: Int, coverageFraction: Float? = null): Float {
-        val leaves = if (foundLeaves <= 0) 0f else (finishedLeaves.toFloat() / foundLeaves).coerceIn(0f, 1f)
-        val coverage = coverageFraction?.let { (it / MIN_COVERAGE).coerceIn(0f, 1f) }
-        return minOf(leaves, coverage ?: 1f)
+    /** The caller counts only finished visible leaves or credited, spread samples. */
+    fun shouldStop(finishedLeaves: Int, target: Int, flagged: Int, visible: Boolean): Boolean =
+        visible && target > 0 && finishedLeaves >= target && flagged == 0
+
+    /** Ring progress limits AR. A full sample still waiting on a flag or a visible frame stays below full. */
+    fun progressFraction(finishedLeaves: Int, target: Int, coverageFraction: Float? = null, ready: Boolean = true): Float {
+        if (target <= 0) return 0f
+        val leaves = (finishedLeaves.toFloat() / target).coerceIn(0f, 1f)
+        val coverage = coverageFraction?.let { (it / MIN_COVERAGE).coerceIn(0f, 1f) } ?: 1f
+        return minOf(leaves, coverage, if (ready) 1f else 0.99f)
     }
 }

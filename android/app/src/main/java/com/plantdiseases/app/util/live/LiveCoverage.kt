@@ -5,7 +5,7 @@ internal sealed interface CoverageGap {
     /** No leaf is in view, so there is nothing to judge. */
     data object NoLeaves : CoverageGap
 
-    /** Leaves in view that have neither a firm local verdict nor four independent views. */
+    /** Remaining checks, including any unfinished flags. */
     data class Leaves(val pending: Int) : CoverageGap
 
     /** AR only: the ring sectors around the plant seen so far, and how many are needed. */
@@ -16,9 +16,8 @@ internal sealed interface CoverageGap {
  * The one definition of "fully covered". Only a fully covered pass is sent to
  * the server and charged; a pass that ends earlier sends nothing.
  *
- * 2D: a leaf is in view and every leaf in view is finished (a firm local
- * healthy verdict from two consistent views, or four independent views).
- * AR: the same, and the camera has also visited at least
+ * LiveFrame requires a visible leaf, the current goal and no outstanding
+ * flags. AR also requires the camera to have visited at least
  * [Guidance.MIN_COVERAGE] of the ring sectors around the plant anchor.
  */
 internal object LiveCoverage {

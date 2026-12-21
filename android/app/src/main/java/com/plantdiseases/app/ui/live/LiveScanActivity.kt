@@ -45,7 +45,7 @@ import com.plantdiseases.app.util.live.ArCoreSupport
 import com.plantdiseases.app.util.live.ArDirection
 import com.plantdiseases.app.util.live.ArProgress
 import com.plantdiseases.app.util.live.CoverageGap
-import com.plantdiseases.app.util.live.Guidance
+import com.plantdiseases.app.util.live.ScanType
 import com.plantdiseases.app.util.live.Hint
 import com.plantdiseases.app.util.live.LeafSensitivity
 import com.plantdiseases.app.util.live.LeafState
@@ -129,12 +129,16 @@ class LiveScanActivity : AppCompatActivity() {
             onArFrame = ::renderAr,
             onFrame = { frame ->
                 lastFrame = frame
-                binding.liveOverlay.show(frame.leaves)
+                binding.liveOverlay.showLive(frame)
+                updateProgress(frame, null)
                 if (LiveCoverage.complete(frame, null, ar = false)) endPass(covered = true)
             },
             onSample = ::render,
             onError = { if (arMode) fallback() else endPass(R.string.camera_error) },
         )
+        binding.liveCameraSpace.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+            binding.liveOverlay.setCameraSpace(view.top, view.bottom)
+        }
         binding.liveOverlay.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
             camera.resizeAr(view.width, view.height, view.display?.rotation ?: 0)
         }
@@ -221,6 +225,9 @@ class LiveScanActivity : AppCompatActivity() {
         binding.liveProgressLabel.isVisible = true
         binding.liveProgress.max = 100
         binding.liveProgress.progress = 0
+        binding.liveProgressLabel.text = null
+        binding.liveProgressLabel.contentDescription = null
+        binding.liveTitle.setText(R.string.live_scan_open)
         lastFrame = null
         lastProgress = null
         pass = lifecycleScope.launch {
@@ -235,6 +242,7 @@ class LiveScanActivity : AppCompatActivity() {
                 return@launch
             }
             binding.liveHint.setText(R.string.live_scan_ready)
+            binding.liveAction.isEnabled = true
             binding.liveOverlay.isVisible = true
             binding.livePreview.isVisible = !arMode
             if (arMode) {
@@ -247,7 +255,7 @@ class LiveScanActivity : AppCompatActivity() {
                 camera.start(if (verified) size else null)
             }
             // The camera job stays owned by the activity until coverage or the
-            // explicit Finish action ends it. There is no elapsed-time cutoff.
+            // explicit Stop action ends it. There is no elapsed-time cutoff.
             awaitCancellation()
         }
     }
@@ -259,16 +267,31 @@ class LiveScanActivity : AppCompatActivity() {
         null -> ""
     }
 
-    private fun updateProgress(frame: LiveFrame?, coverageFraction: Float?, ar: Boolean) {
-        val found = frame?.foundLeaves ?: 0
-        val finished = frame?.finishedLeaves ?: 0
-        val fraction = Guidance.progressFraction(finished, found, if (ar) coverageFraction else null)
+    private fun updateProgress(frame: LiveFrame, coverageFraction: Float?) {
+        val sampling = frame.scanType == ScanType.SAMPLE
+        val title = getString(if (sampling) R.string.live_scan_large else R.string.live_scan_by_leaf)
+        if (binding.liveTitle.text != title) binding.liveTitle.text = title
+        val fraction = frame.progressFraction(coverageFraction)
         binding.liveProgress.progress = (fraction * 100).toInt().coerceIn(0, 100)
-        binding.liveProgressLabel.text = getString(R.string.live_scan_leaf_progress, finished, found)
-        if (pass != null) {
-            // An unfinished pass is dropped unsent, so the action says Stop, never Finish.
-            binding.liveAction.isEnabled = true
-            binding.liveAction.setText(R.string.live_scan_stop)
+        val label = buildString {
+            if (frame.target > 0) {
+                val format = if (sampling) R.string.live_scan_sample_progress else R.string.live_scan_leaf_progress
+                append(getString(format, frame.finishedLeaves, frame.target))
+            }
+            if (frame.flagged > 0) {
+                append('\n')
+                append(getString(R.string.live_scan_flagged, frame.flagged))
+            }
+        }
+        if (binding.liveProgressLabel.text != label) binding.liveProgressLabel.text = label
+        // A second crop can need different advice. Keep it available on focus without
+        // making the overlay a TalkBack target or interrupting the main live region.
+        val extra = frame.leaves.firstOrNull {
+            it.hint != null && it.hint != Hint.KEEP_GOING && it.hint != frame.hint
+        }?.hint
+        val description = extra?.let { "$label\n${hintText(it, frame.leaves.size)}" }
+        if (binding.liveProgressLabel.contentDescription != description) {
+            binding.liveProgressLabel.contentDescription = description
         }
     }
 
@@ -345,7 +368,7 @@ class LiveScanActivity : AppCompatActivity() {
                 val bytes = frame.jpeg
                 val image = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                 if (image != null) show(listOf(VisibleLeaf(frame.id, frame.box, LeafState.UNSURE)), image)
-                contentDescription = getString(R.string.live_scan_capture_thumbnail, frame.id)
+                contentDescription = getString(R.string.live_scan_capture_thumbnail, index + 1)
             }
             val text = TextView(this).apply {
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -359,7 +382,7 @@ class LiveScanActivity : AppCompatActivity() {
                         CaptureCheckStatus.DONE -> R.string.live_capture_done
                         CaptureCheckStatus.FAILED -> R.string.live_capture_failed
                     },
-                    frame.id,
+                    index + 1,
                     frameState(result, frame.id),
                 )
             }
@@ -432,8 +455,8 @@ class LiveScanActivity : AppCompatActivity() {
     private fun renderAr(frame: LiveFrame?, bitmap: Bitmap, progress: ArProgress) {
         lastFrame = frame
         lastProgress = progress
-        binding.liveOverlay.show(frame?.leaves.orEmpty(), bitmap, progress)
-        updateProgress(frame, progress.covered.size.toFloat() / progress.total.coerceAtLeast(1), ar = true)
+        binding.liveOverlay.showLive(frame, bitmap, progress)
+        if (frame != null) updateProgress(frame, progress.fraction)
         binding.liveAnchor.isVisible = progress.needsAnchor
         val label = when (progress.direction) {
             ArDirection.AIM -> R.string.live_scan_aim
@@ -457,12 +480,8 @@ class LiveScanActivity : AppCompatActivity() {
         if (LiveCoverage.complete(frame, progress, ar = true)) endPass(covered = true)
     }
 
-    private fun render(current: LiveScanController.Sample) {
-        if (arMode && !current.metrics.inference) {
-            fallback()
-            return
-        }
-        val hint = when (current.hint) {
+    private fun hintText(value: Hint?, visible: Int): String {
+        val hint = when (value) {
             Hint.MORE_LIGHT -> R.string.live_scan_dark
             Hint.REDUCE_GLARE -> R.string.live_scan_bright
             Hint.CLOSER -> R.string.live_scan_closer
@@ -470,14 +489,27 @@ class LiveScanActivity : AppCompatActivity() {
             Hint.SHOW_UNDERSIDE -> R.string.live_scan_under
             Hint.SHOW_OLDER_LEAVES -> R.string.live_scan_older
             Hint.SHOW_NEWEST_LEAVES -> R.string.live_scan_newest
+            Hint.SHOW_UPPER -> R.string.live_scan_upper
+            Hint.SHOW_MIDDLE -> R.string.live_scan_middle
+            Hint.SHOW_LOWER -> R.string.live_scan_bottom
+            Hint.SHOW_LEFT -> R.string.live_scan_show_left
+            Hint.SHOW_RIGHT -> R.string.live_scan_show_right
+            Hint.MOVE_AROUND -> R.string.live_scan_around
+            Hint.SHOW_MORE -> R.string.live_scan_show_more
             Hint.KEEP_GOING -> R.string.live_scan_continue
             Hint.FIND_LEAVES -> R.string.live_scan_find_leaves
             else -> R.string.live_scan_ready
         }
-        val text = getString(hint, current.visible)
-        updateProgress(lastFrame, null, ar = false)
+        return getString(hint, visible)
+    }
+
+    private fun render(current: LiveScanController.Sample) {
+        if (arMode && !current.metrics.inference) {
+            fallback()
+            return
+        }
+        val text = hintText(current.hint, current.visible)
         val metrics = current.metrics
-        // The offer to continue owns the hint and the note until it is answered.
         if (binding.liveHint.text != text) binding.liveHint.text = text
         binding.liveNote.setText(
             when {
@@ -531,7 +563,7 @@ class LiveScanActivity : AppCompatActivity() {
 
     /**
      * [covered] is true only when the pass reached full coverage ([LiveCoverage]).
-     * Such a pass is sent by itself. An explicit Finish before coverage sends
+     * Such a pass is sent by itself. An explicit Stop before coverage sends
      * nothing and costs nothing.
      */
     private fun endPass(error: Int? = null, covered: Boolean = false) {
@@ -655,7 +687,7 @@ class LiveScanActivity : AppCompatActivity() {
             frame.audit -> getString(R.string.live_scan_audit)
             else -> getString(R.string.live_scan_unsure)
         }
-        binding.liveHint.text = getString(R.string.live_scan_leaf, frame.id, description)
+        binding.liveHint.text = getString(R.string.live_scan_leaf, reviewIndex + 1, description)
         binding.liveNote.text = when {
             checkFailed -> getString(R.string.live_scan_failed)
             result.awaiting -> getString(R.string.live_scan_sending)
@@ -705,7 +737,9 @@ class LiveScanActivity : AppCompatActivity() {
 
     private fun reviewSummary(result: LiveReview): String {
         val accepted = result.frames.count { result.answer(it.id) != null }
-        return getString(R.string.live_scan_summary, result.report.totalTracks, accepted, result.frames.size - accepted)
+        val summary = getString(R.string.live_scan_summary, accepted, result.frames.size - accepted)
+        val target = result.report.sampleTarget ?: return summary
+        return getString(R.string.live_scan_sample_progress, target, target) + "\n" + summary
     }
 
     private fun resetExplanation() {

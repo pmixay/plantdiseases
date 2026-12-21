@@ -16,8 +16,8 @@ import org.robolectric.annotation.Config
 @Config(sdk = [33], application = Application::class)
 class LiveCoverageTest {
     private val leaf = VisibleLeaf(1, Box(0.1f, 0.1f, 0.6f, 0.6f), LeafState.HEALTHY)
-    private val ready = LiveFrame(listOf(leaf), Hint.KEEP_GOING, ready = true)
-    private val unfinished = LiveFrame(listOf(leaf, leaf.copy(id = 2)), Hint.KEEP_GOING, ready = false, pending = 2)
+    private val ready = LiveFrame(listOf(leaf), Hint.KEEP_GOING, target = 1, finishedLeaves = 1)
+    private val unfinished = LiveFrame(listOf(leaf, leaf.copy(id = 2)), Hint.KEEP_GOING, target = 2, finishedLeaves = 0)
 
     private fun progress(covered: Int) =
         ArProgress(ArDirection.LEFT, (0 until covered).toSet(), 24, null, null)
@@ -28,14 +28,34 @@ class LiveCoverageTest {
         assertNull(LiveCoverage.gap(ready, null, ar = false))
         assertEquals(CoverageGap.Leaves(2), LiveCoverage.gap(unfinished, null, ar = false))
         assertFalse(LiveCoverage.complete(unfinished, null, ar = false))
-        // A frame without its count still reports at least one leaf to finish.
-        assertEquals(CoverageGap.Leaves(1), LiveCoverage.gap(unfinished.copy(pending = 0), null, ar = false))
+        assertFalse(LiveCoverage.complete(ready.copy(target = 2), null, ar = false))
+    }
+
+    @Test
+    fun fullSampleWaitsForFlagsAndRingButIgnoresOtherUninspectedLeaves() {
+        val frame = LiveFrame(
+            listOf(leaf.copy(state = LeafState.SCANNING)),
+            Hint.KEEP_GOING,
+            target = 12,
+            finishedLeaves = 12,
+            scanType = ScanType.SAMPLE,
+        )
+        val flagged = frame.copy(flagged = 1)
+        assertEquals(CoverageGap.Leaves(1), LiveCoverage.gap(flagged, null, ar = false))
+        assertFalse(LiveCoverage.complete(flagged, progress(24), ar = true))
+        assertTrue(flagged.progressFraction(1f) < 1f)
+        assertTrue(LiveCoverage.complete(frame, null, ar = false))
+        assertFalse(LiveCoverage.complete(frame, progress(16), ar = true))
+        assertTrue(frame.progressFraction(progress(16).fraction) < 1f)
+        assertTrue(LiveCoverage.complete(frame, progress(17), ar = true))
+        assertEquals(1f, frame.progressFraction(progress(17).fraction), 0f)
+        assertFalse(LiveCoverage.complete(frame.copy(leaves = emptyList()), progress(17), ar = true))
     }
 
     @Test
     fun nothingInViewIsNeverCovered() {
         assertEquals(CoverageGap.NoLeaves, LiveCoverage.gap(null, null, ar = false))
-        val empty = LiveFrame(emptyList(), Hint.FIND_LEAVES, ready = false)
+        val empty = LiveFrame(emptyList(), Hint.FIND_LEAVES, target = 0, finishedLeaves = 0)
         assertEquals(CoverageGap.NoLeaves, LiveCoverage.gap(empty, null, ar = false))
         assertFalse(LiveCoverage.complete(null, progress(24), ar = true))
     }

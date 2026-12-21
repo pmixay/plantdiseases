@@ -79,6 +79,7 @@
         </LinearLayout>
 
         <FrameLayout
+            android:id="@+id/live_camera_space"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1">
@@ -102,7 +103,8 @@
             android:layout_height="wrap_content"
             android:background="@drawable/bg_live_panel"
             android:orientation="vertical"
-            android:padding="@dimen/space_lg">
+            android:paddingHorizontal="@dimen/space_md"
+            android:paddingVertical="@dimen/space_xs">
 
             <ProgressBar
                 android:id="@+id/live_progress"
@@ -116,7 +118,7 @@
                 android:id="@+id/live_progress_label"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/space_xs"
+                android:layout_marginTop="@dimen/space_xxs"
                 android:textColor="@android:color/white"
                 android:textSize="@dimen/text_caption"
                 android:textStyle="bold" />
@@ -126,7 +128,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:textColor="#99F6BF"
-                android:textSize="@dimen/text_body"
+                android:textSize="@dimen/text_caption"
                 android:textStyle="bold"
                 android:visibility="gone" />
 
@@ -134,23 +136,25 @@
                 android:id="@+id/live_hint"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/space_sm"
+                android:layout_marginTop="@dimen/space_xs"
                 android:accessibilityLiveRegion="polite"
                 android:textColor="@android:color/white"
-                android:textSize="@dimen/text_title_sm"
+                android:textSize="@dimen/text_body"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/live_note"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/space_xs"
+                android:layout_marginTop="@dimen/space_xxs"
                 android:text="@string/live_scan_local"
                 android:textColor="@android:color/white"
-                android:textSize="@dimen/text_body" />
+                android:textSize="@dimen/text_caption"
+                android:textStyle="bold" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/live_anchor"
+                style="@style/App.Button.LiveCompact"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:minHeight="48dp"
@@ -162,6 +166,7 @@
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/live_explain"
+                style="@style/App.Button.LiveCompact"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:minHeight="48dp"
@@ -178,6 +183,7 @@
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/live_guide"
+                    style="@style/App.Button.LiveCompact"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -193,27 +199,29 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/space_sm"
+                android:layout_marginTop="@dimen/space_xs"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/live_action"
+                    style="@style/App.Button.LiveCompact"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:minHeight="56dp"
+                    android:minHeight="48dp"
                     android:textColor="#10211A"
                     app:backgroundTint="#99F6BF"
                     app:cornerRadius="@dimen/radius_lg" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/live_mode"
+                    style="@style/App.Button.LiveCompact"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="@dimen/space_sm"
                     android:layout_weight="1"
-                    android:minHeight="56dp"
+                    android:minHeight="48dp"
                     android:text="@string/live_scan_use_ar"
                     android:textColor="@android:color/white"
                     android:visibility="gone"

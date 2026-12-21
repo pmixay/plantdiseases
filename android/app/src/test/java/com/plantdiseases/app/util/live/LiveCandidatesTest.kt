@@ -1,5 +1,6 @@
 package com.plantdiseases.app.util.live
 
+import android.app.Application
 import com.plantdiseases.app.data.model.AnalysisResponse
 import com.plantdiseases.app.data.model.CANONICAL_ANALYSIS_CLASS_KEYS
 import com.plantdiseases.app.data.model.Detection
@@ -11,7 +12,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], application = Application::class)
 class LiveCandidatesTest {
     private val selector = LiveCandidates(Random(98))
     private val box = Box(0.1f, 0.1f, 0.9f, 0.9f)
@@ -70,6 +76,18 @@ class LiveCandidatesTest {
         selector.offer(8, unsure(1f, 8L), 8L, box, jpeg)
         selector.offer(9, unsure(0.95f, 9L), 9L, box, jpeg)
         assertEquals(listOf(8, 9, 7, 6, 5, 4, 3, 2), selector.select().map { it.id })
+    }
+
+    @Test
+    fun spreadSamplesLeadWithinEachGroup() {
+        for (id in 1..4) {
+            selector.offer(id, unsure(1f - id * 0.05f, id.toLong()), id.toLong(), box, jpeg)
+        }
+        selector.markSample(2, SampleRegion(0, null))
+        selector.markSample(3, SampleRegion(0, null))
+        selector.markSample(4, SampleRegion(2, null))
+        val frames = selector.select()
+        assertEquals(listOf(2, 4, 3, 1), frames.map { it.id })
     }
 
     @Test

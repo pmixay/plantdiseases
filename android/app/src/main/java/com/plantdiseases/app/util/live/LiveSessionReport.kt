@@ -42,6 +42,8 @@ data class LiveSessionReport(
     /** False when the pass ended before the plant was fully covered: nothing was sent. */
     val covered: Boolean = false,
     @SerialName("frontier_status") val frontierStatus: String? = null,
+    @SerialName("scan_type") val scanType: ScanType = ScanType.LEAF_BY_LEAF,
+    @SerialName("sample_target") val sampleTarget: Int? = null,
 ) {
     val inference: Boolean = inputSize != null
 

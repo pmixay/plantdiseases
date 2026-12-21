@@ -3,7 +3,12 @@ package com.plantdiseases.app.util.live
 import kotlin.math.abs
 
 /** One camera position relative to a leaf, when an AR pose is available. */
-data class LeafPose(val azimuthDegrees: Float, val distanceMeters: Float, val leafRelative: Boolean = false) {
+data class LeafPose(
+    val azimuthDegrees: Float,
+    val distanceMeters: Float,
+    val leafRelative: Boolean = false,
+    val cameraSector: Int? = null,
+) {
     internal fun distinctFrom(other: LeafPose): Boolean {
         val angle = abs(azimuthDegrees % 360f - other.azimuthDegrees % 360f) % 360f
         val distanceChange = abs(distanceMeters - other.distanceMeters) / other.distanceMeters
@@ -24,6 +29,8 @@ data class LeafVerdict(
     init {
         require(state != LeafState.DISEASED || serverConfirmed)
     }
+
+    val flagged get() = state == LeafState.UNSURE || state == LeafState.DISEASED
 
     val finished: Boolean
         get() = serverConfirmed || state == LeafState.HEALTHY || independentViews >= EvidenceLedger.MAX_VIEWS
