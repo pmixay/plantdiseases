@@ -13,6 +13,8 @@ data class LiveTrackReport(
     val state: LeafState,
     @SerialName("confirmed_class") val confirmedClass: String? = null,
     val audit: Boolean = false,
+    /** The server answer for this leaf came from Frontier, not Gamma. */
+    val frontier: Boolean = false,
 )
 
 /**
@@ -37,6 +39,9 @@ data class LiveSessionReport(
     val completed: Boolean = false,
     @SerialName("ar_sectors") val arSectors: Int? = null,
     @SerialName("peak_memory_mb") val peakMemoryMb: Int? = null,
+    /** False when the pass ended before the plant was fully covered: nothing was sent. */
+    val covered: Boolean = false,
+    @SerialName("frontier_status") val frontierStatus: String? = null,
 ) {
     val inference: Boolean = inputSize != null
 

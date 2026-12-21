@@ -77,12 +77,29 @@ class LiveConfirmationPolicyTest {
             ok.copy(isHealthy = true),
             ok.copy(confidence = 0.1f),
             ok.copy(family = "aqua"),
+            ok.copy(family = "frontier"),
+            ok.copy(requestedFamily = "frontier"),
             ok.copy(familyFallbackReason = "unavailable"),
             ok.copy(detection = ok.detection?.copy(isDiseased = false)),
             result("not_a_plant"),
         ).forEach { assertFalse(track.applyConfirmation(it, 123L, box)) }
         assertFalse(track.verdict.serverConfirmed)
         assertEquals(LeafState.UNSURE, track.verdict.state)
+    }
+
+    @Test
+    fun frontierAnswerConfirmsUnderTheSameRulesAsGamma() {
+        val second = result().copy(family = "frontier", requestedFamily = "frontier")
+        val track = ledger()
+        assertFalse(track.applyConfirmation(second.copy(warnings = listOf("low_confidence")), 123L, box))
+        assertFalse(track.applyConfirmation(second.copy(confidence = 0.7f), 123L, box))
+        assertFalse(track.applyConfirmation(second.copy(abstained = true), 123L, box))
+        assertTrue(track.applyConfirmation(second, 123L, box))
+        assertEquals(LeafState.DISEASED, track.verdict.state)
+        val decoded = Json.decodeFromString<LiveConfirmation>(
+            """{"available":false,"frontier":{"status":"unavailable","requested":1,"frames":[]}}""",
+        )
+        assertEquals("unavailable", decoded.frontier?.status)
     }
 
     @Test

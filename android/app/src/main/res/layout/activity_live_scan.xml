@@ -62,7 +62,7 @@
                 android:layout_weight="1"
                 android:maxLines="2"
                 android:minHeight="48dp"
-                android:text="@string/live_scan_species"
+                android:text="@string/live_scan_plant_wait"
                 android:textColor="#99F6BF"
                 android:visibility="gone"
                 app:backgroundTint="#E010211A"
@@ -175,12 +175,12 @@
                 android:orientation="horizontal">
 
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/live_confirm"
+                    android:id="@+id/live_more_time"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:minHeight="48dp"
-                    android:text="@string/live_scan_confirm"
+                    android:text="@string/live_scan_more_time"
                     android:textColor="#10211A"
                     android:visibility="gone"
                     app:backgroundTint="#99F6BF"

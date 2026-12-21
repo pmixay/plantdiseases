@@ -183,6 +183,8 @@ class MeteredAccessUiTest {
                 Triple(R.string.metered_quota_title_chat, R.string.metered_quota_body_chat, R.drawable.ic_doctor_chat),
             MeteredFeature.CARE_PLAN to
                 Triple(R.string.metered_quota_title_care_plan, R.string.metered_quota_body_care_plan, R.drawable.ic_care),
+            MeteredFeature.LIVE_SCAN to
+                Triple(R.string.metered_quota_title_live_scan, R.string.metered_quota_body_live_scan, R.drawable.ic_live_scan),
         )
         expected.forEach { (feature, copy) ->
             val policy = requireNotNull(

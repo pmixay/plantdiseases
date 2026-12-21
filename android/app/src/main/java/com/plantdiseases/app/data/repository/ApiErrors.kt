@@ -8,7 +8,7 @@ class NoNetworkException : Exception("No network connection")
 class RateLimitException : Exception("Server is busy, please wait")
 
 /** Which daily allowance a metered request spends. */
-enum class MeteredFeature { ANALYSIS, FRONTIER_ANALYSIS, IDENTIFICATION, CHAT, CARE_PLAN, OTHER }
+enum class MeteredFeature { ANALYSIS, FRONTIER_ANALYSIS, IDENTIFICATION, CHAT, CARE_PLAN, LIVE_SCAN, OTHER }
 
 class ProRequiredException(
     val plan: String?,

@@ -17,20 +17,26 @@ import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** In-memory live frames only. Confirmation does not create scan history or retain uploads. */
+/**
+ * In-memory live frames only. Nothing here creates scan history or retains uploads.
+ * Both calls carry the pass id as their idempotency key, so the server charges
+ * one live scan for the plant however many of the two a pass makes.
+ */
 class LiveScanRepository @Inject constructor(
     private val api: PlantApiClient,
     private val auth: AuthRepository,
 ) {
-    /** One Gamma allowance, including when a 401 makes the auth layer refresh its token. */
+    /** The pass's frames for Gamma, with Frontier on the hardest. One batch per pass id. */
     suspend fun confirm(
         frames: List<ByteArray>,
+        passId: String,
         expectedSessionId: String? = null,
     ): Result<LiveConfirmation> = withContext(Dispatchers.IO) {
         if (frames.size !in 1..MAX_FRAMES || frames.any { it.size !in 1..MAX_FRAME_BYTES }) {
             return@withContext Result.failure(IllegalArgumentException("Invalid live frame count or size"))
         }
-        val requestId = UUID.randomUUID().toString()
+        val requestId = passId.asPassId()
+            ?: return@withContext Result.failure(IllegalArgumentException("Invalid live pass id"))
         auth.authenticatedCall(expectedSessionId) { token ->
             val response = api.httpClient.post("api/live/confirm") {
                 metered(token, requestId)
@@ -42,7 +48,7 @@ class LiveScanRepository @Inject constructor(
                     ),
                 )
             }
-            response.meteredDenialOrNull(MeteredFeature.ANALYSIS)?.let { throw it }
+            response.meteredDenialOrNull(MeteredFeature.LIVE_SCAN)?.let { throw it }
             response.protectedBody<LiveConfirmation>().also { confirmation ->
                 val expected = if (confirmation.available) frames.size else 0
                 if (confirmation.results.size != expected) {
@@ -55,25 +61,27 @@ class LiveScanRepository @Inject constructor(
         }
     }
 
-    /** A separate user-initiated PlantNet lookup for one metadata-free whole-plant JPEG. */
+    /** The pass's PlantNet lookup for one metadata-free whole-plant JPEG. One per pass id. */
     suspend fun identifyWholePlant(
         jpeg: ByteArray,
+        passId: String,
         locale: String,
         expectedSessionId: String,
     ): Result<IdentifyResponse> = withContext(Dispatchers.IO) {
         if (jpeg.size !in 1..MAX_FRAME_BYTES) {
             return@withContext Result.failure(IllegalArgumentException("Invalid whole-plant frame size"))
         }
-        val requestId = UUID.randomUUID().toString()
+        val requestId = passId.asPassId()
+            ?: return@withContext Result.failure(IllegalArgumentException("Invalid live pass id"))
         val image = jpeg.copyOf()
         auth.authenticatedCall(expectedSessionId) { token ->
-            val response = api.httpClient.post("api/identify") {
+            val response = api.httpClient.post("api/live/identify") {
                 metered(token, requestId)
                 parameter("organ", "auto")
                 parameter("locale", if (locale.startsWith("ru", ignoreCase = true)) "ru" else "en")
                 setBody(MultiPartFormDataContent(formData { append("image", image, FRAME_HEADERS) }))
             }
-            response.meteredDenialOrNull(MeteredFeature.IDENTIFICATION)?.let { throw it }
+            response.meteredDenialOrNull(MeteredFeature.LIVE_SCAN)?.let { throw it }
             when (response.status.value) {
                 400, 415 -> throw UnsupportedImageException()
                 429 -> throw RateLimitException()
@@ -86,6 +94,9 @@ class LiveScanRepository @Inject constructor(
     companion object {
         const val MAX_FRAMES = 8
         const val MAX_FRAME_BYTES = 1024 * 1024
+
+        /** The server accepts only a UUID as the operation id. */
+        private fun String.asPassId(): String? = runCatching { UUID.fromString(this).toString() }.getOrNull()
 
         private val FRAME_HEADERS = Headers.build {
             append(HttpHeaders.ContentType, "image/jpeg")

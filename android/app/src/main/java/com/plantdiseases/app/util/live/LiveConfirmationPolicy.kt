@@ -6,8 +6,10 @@ import com.plantdiseases.app.data.model.diagnosticContractViolation
 import com.plantdiseases.app.data.model.isEffectivelyAbstained
 
 /**
- * Gamma judges a whole frame. A good diagnosis for another leaf in the same picture
- * must never confirm this track. Use the submitted frame's upright, normalized box.
+ * The server judges a whole frame: Gamma, or Frontier for the few frames Gamma
+ * was least sure of. Either answer confirms under the same rules. A good
+ * diagnosis for another leaf in the same picture must never confirm this track.
+ * Use the submitted frame's upright, normalized box.
  */
 fun EvidenceLedger.applyConfirmation(
     analysis: AnalysisResponse,
@@ -21,8 +23,8 @@ fun EvidenceLedger.applyConfirmation(
 
 internal fun AnalysisResponse.canConfirmLeaf(submitted: Box): Boolean =
     available &&
-        family == "gamma" &&
-        requestedFamily == "gamma" &&
+        family in CONFIRMING_FAMILIES &&
+        requestedFamily == family &&
         familyFallbackReason == null &&
         verdictStatus == "accepted" &&
         !isEffectivelyAbstained() &&
@@ -32,6 +34,8 @@ internal fun AnalysisResponse.canConfirmLeaf(submitted: Box): Boolean =
         (predictionSet == null || predictionSet.classes == listOf(classKey)) &&
         isHealthy == (classKey == "healthy") &&
         detection?.let { it.isDiseased == !isHealthy && it.matches(submitted) } == true
+
+private val CONFIRMING_FAMILIES = setOf("gamma", "frontier")
 
 private fun Detection.matches(submitted: Box): Boolean {
     val region = primaryRegion ?: return false

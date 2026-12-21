@@ -163,14 +163,11 @@
 
     <!-- Camera -->
     <string name="live_scan_open">Живой скан (тест)</string>
-    <string name="live_scan_species">Определить растение</string>
-    <string name="live_scan_plant_consent">Отправить этот снимок в PlantNet для определения вида? Спишется одно определение растения.</string>
-    <string name="live_scan_plant_send">Отправить снимок</string>
     <string name="live_scan_plant_wait">Определяем вид…</string>
     <string name="live_scan_plant_failed">Вид определить не удалось</string>
     <string name="live_scan_plant_match">Возможное совпадение</string>
     <string name="live_scan_loading">Проверяем модель…</string>
-    <string name="live_scan_local">Кадры остаются на телефоне, пока вы не решите их отправить.</string>
+    <string name="live_scan_local">Кадры остаются на телефоне, пока растение не снято полностью. После этого выбранные снимки уходят на наш сервер для проверки, а один общий снимок через него в PlantNet для определения растения, без отдельного вопроса.</string>
     <string name="live_scan_unavailable">Работает только камера. Поиск листьев недоступен.</string>
     <string name="live_scan_finder">Только поиск листьев. Модель Aqua недоступна.</string>
     <string name="live_scan_closer">Поднесите камеру ближе к одному листу</string>
@@ -182,17 +179,21 @@
     <string name="live_scan_empty">Нет кадров</string>
     <string name="live_scan_no_selection">Нет кадров для проверки. Снимите лист поближе при хорошем освещении.</string>
     <string name="live_scan_interrupted">Сканирование прервано</string>
-    <string name="live_scan_confirm">Отправить в Gamma</string>
+    <string name="live_scan_incomplete">Растение снято не полностью. Ничего не отправлено.</string>
+    <string name="live_scan_time_up">Время вышло, а растение снято ещё не полностью.</string>
+    <string name="live_scan_more_time">Продолжить</string>
+    <string name="live_scan_gap_none">В кадре нет листьев.</string>
+    <string name="live_scan_gap_leaves">Листьев, которым нужен ещё один ракурс: %1$d.</string>
+    <string name="live_scan_gap_sectors">Ракурсов вокруг растения: %1$d из %2$d нужных.</string>
+    <string name="live_scan_sent_plant">Растение определено. Снимки листьев проверять не пришлось.</string>
     <string name="live_scan_guide">Открыть справочник</string>
     <string name="live_scan_next">Далее %1$d/%2$d</string>
     <string name="live_scan_leaf">Лист %1$d, %2$s</string>
     <string name="live_scan_unconfirmed">нет подтверждения</string>
     <string name="live_scan_audit">на телефоне выглядит здоровым, выбран для проверки</string>
     <string name="live_scan_unsure">нужно уточнить</string>
-    <string name="live_scan_consent">Проверьте снимки перед отправкой. В Gamma уйдут полные кадры (%1$d). Спишется один анализ.</string>
-    <string name="live_scan_sending">Gamma проверяет выбранные снимки…</string>
+    <string name="live_scan_sending">Проверяем выбранные снимки и определяем растение…</string>
     <string name="live_scan_failed">Не удалось проверить снимки. Результат пока неясен.</string>
-    <string name="live_scan_checked">Gamma проверила выбранные снимки. Рамка выделяет проверенный лист.</string>
     <string name="live_scan_debug">%1$.1f кадр/с, %2$.2f мс на кадр\nНагрев %3$d из 6\nЛистьев в кадре: %4$d</string>
     <string name="live_scan_ar_ready">Доступен режим AR</string>
     <string name="live_scan_ar_active">Обзор в AR</string>
@@ -217,7 +218,7 @@
     <string name="live_scan_no_map">Aqua не смогла уверенно выделить область.</string>
     <string name="live_scan_map_note">Золотым отмечены места, где перекрытие листа повлияло на оценку Aqua. Подсветка примерная и не определяет расположение, размер или тяжесть повреждения.</string>
     <string name="live_scan_debug_models">%1$d пикс., %2$s, %3$d МБ\nПоиск %4$.1f мс, Aqua %5$.1f мс</string>
-    <string name="live_scan_summary">Треков: %1$d. Среди отправленных снимков подтверждено: %2$d, без подтверждения: %3$d</string>
+    <string name="live_scan_summary">Треков: %1$d. Среди отправленных снимков подтверждено: %2$d, без подтверждения: %3$d.</string>
     <string name="live_scan_ar_install">Для AR-режима нужны сервисы Google Play для AR</string>
     <string name="live_scan_ar_2d">Живой режим 2D</string>
     <string name="live_scan_metrics">Показать или скрыть показатели</string>
@@ -1507,6 +1508,8 @@
     <string name="metered_quota_body_chat">Шаги лечения из вашего диагноза по-прежнему доступны.</string>
     <string name="metered_quota_title_care_plan">Новые планы ухода на сегодня закончились</string>
     <string name="metered_quota_body_care_plan">Уже открытые планы и напоминания продолжают работать.</string>
+    <string name="metered_quota_title_live_scan">Живые сканы на сегодня закончились</string>
+    <string name="metered_quota_body_live_scan">Сканы по фото работают. Живые сканы вернутся после обновления лимита.</string>
     <string name="metered_quota_guest_hint">После входа в аккаунт дневной лимит больше.</string>
     <string name="metered_unavailable_title_frontier">Для Frontier нужен аккаунт</string>
     <string name="metered_reset_in_at">Обновится через %1$s, в %2$s</string>

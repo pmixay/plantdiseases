@@ -2,6 +2,7 @@ package com.plantdiseases.app.util.live
 
 import com.plantdiseases.app.data.model.AnalysisResponse
 import com.plantdiseases.app.data.model.LiveConfirmation
+import java.util.UUID
 
 /** A crop from one observed leaf. Missing classifier and rejected votes are distinct from healthy. */
 internal data class LeafObservation(
@@ -14,7 +15,13 @@ internal data class LeafObservation(
 
 internal data class VisibleLeaf(val id: Int, val box: Box, val state: LeafState)
 
-internal data class LiveFrame(val leaves: List<VisibleLeaf>, val hint: Hint, val ready: Boolean)
+/** [pending] counts the leaves in view that still need another independent view. */
+internal data class LiveFrame(
+    val leaves: List<VisibleLeaf>,
+    val hint: Hint,
+    val ready: Boolean,
+    val pending: Int = 0,
+)
 
 /** One instance per pass, confined to the camera executor until [finish]. */
 internal class LivePass {
@@ -88,6 +95,7 @@ internal class LivePass {
             visible,
             hint,
             tracks.isNotEmpty() && Guidance.shouldStop(0L, active.values.map { it.verdict }),
+            active.values.count { !it.verdict.finished },
         )
     }
 
@@ -100,32 +108,31 @@ internal class LivePass {
     }
 }
 
-/** Main-thread review. Only an explicit user action can claim a single confirmation batch. */
+/**
+ * Main-thread review of one pass. [passId] is the pass's single operation id:
+ * the confirmation batch and the identification both carry it, so the server
+ * charges one live scan for the plant. Each upload can be claimed only once.
+ */
 internal class LiveReview(
     report: LiveSessionReport,
     private val candidates: LiveCandidates,
     private var overview: ByteArray? = null,
+    val passId: String = UUID.randomUUID().toString(),
 ) {
     var report = report
         private set
     var frames = candidates.select()
         private set
     private val accepted = mutableMapOf<Int, AnalysisResponse>()
-    private var awaiting = false
+    var awaiting = false
+        private set
     var requested = false
         private set
 
     val hasOverview get() = overview != null
 
-    fun previewPlant(): ByteArray? = overview?.copyOf()
-
-    /** Separate opt-in from Gamma. The displayed bytes must match and may be claimed only once. */
-    fun takePlant(preview: ByteArray): ByteArray? {
-        val image = overview ?: return null
-        if (!image.contentEquals(preview)) return null
-        overview = null
-        return image
-    }
+    /** The wide frame for identification. It may be claimed only once. */
+    fun takePlant(): ByteArray? = overview.also { overview = null }
 
     fun answer(id: Int) = accepted[id]
 
@@ -142,16 +149,28 @@ internal class LiveReview(
         awaiting = false
         if (response?.available != true || response.results.size != frames.size) return false
         val audits = mutableSetOf<Int>()
+        val second = mutableSetOf<Int>()
         frames.zip(response.results).forEach { (frame, analysis) ->
             if (frame.audit) audits += frame.id
+            if (analysis.family == "frontier") second += frame.id
             if (frame.apply(analysis)) accepted[frame.id] = analysis
         }
         report = report.copy(
+            frontierStatus = response.frontier?.status,
             tracks = report.tracks.map { local ->
-                local.copy(confirmedClass = accepted[local.id]?.classKey, audit = local.id in audits)
+                local.copy(
+                    confirmedClass = accepted[local.id]?.classKey,
+                    audit = local.id in audits,
+                    frontier = local.id in second,
+                )
             },
         )
         return true
+    }
+
+    /** The pass reached full coverage, so its uploads may be sent. */
+    fun markCovered() {
+        report = report.copy(covered = true)
     }
 
     fun clear() {

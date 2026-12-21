@@ -156,14 +156,11 @@
 
     <!-- Camera -->
     <string name="live_scan_open">Live scan (test)</string>
-    <string name="live_scan_species">Identify this plant</string>
-    <string name="live_scan_plant_consent">Send this photo to PlantNet to suggest a species? This uses one plant identification.</string>
-    <string name="live_scan_plant_send">Send photo</string>
     <string name="live_scan_plant_wait">Checking the species…</string>
     <string name="live_scan_plant_failed">Species unavailable</string>
     <string name="live_scan_plant_match">Possible match</string>
     <string name="live_scan_loading">Checking the detector…</string>
-    <string name="live_scan_local">Frames stay on this phone until you choose to send them.</string>
+    <string name="live_scan_local">Frames stay on this phone until the plant is fully covered. Then the selected photos go to our server for checking and one wide photo goes through it to PlantNet to name the plant, without asking again.</string>
     <string name="live_scan_unavailable">Camera only. Leaf detection is unavailable.</string>
     <string name="live_scan_finder">Leaf tracking only. Aqua is unavailable.</string>
     <string name="live_scan_closer">Move closer to a single leaf</string>
@@ -175,17 +172,21 @@
     <string name="live_scan_empty">No frames captured</string>
     <string name="live_scan_no_selection">No frames selected for confirmation. Try a closer view in good light.</string>
     <string name="live_scan_interrupted">Scan interrupted</string>
-    <string name="live_scan_confirm">Send all to Gamma</string>
+    <string name="live_scan_incomplete">The plant is not fully covered. Nothing was sent.</string>
+    <string name="live_scan_time_up">Time is up and the plant is not fully covered yet.</string>
+    <string name="live_scan_more_time">Continue</string>
+    <string name="live_scan_gap_none">No leaves are in view.</string>
+    <string name="live_scan_gap_leaves">Leaves that still need another angle: %1$d.</string>
+    <string name="live_scan_gap_sectors">Angles around the plant: %1$d of the %2$d needed.</string>
+    <string name="live_scan_sent_plant">The plant was identified. No leaf photos needed checking.</string>
     <string name="live_scan_guide">Open guide</string>
     <string name="live_scan_next">Next %1$d/%2$d</string>
     <string name="live_scan_leaf">Leaf %1$d, %2$s</string>
     <string name="live_scan_unconfirmed">unconfirmed</string>
     <string name="live_scan_audit">healthy on phone, selected for audit</string>
     <string name="live_scan_unsure">uncertain</string>
-    <string name="live_scan_consent">Review the photos before sending. Gamma will receive %1$d full frames and use one analysis.</string>
-    <string name="live_scan_sending">Gamma is checking the selected photos…</string>
+    <string name="live_scan_sending">Checking the selected photos and identifying the plant…</string>
     <string name="live_scan_failed">Could not confirm these photos. Results remain uncertain.</string>
-    <string name="live_scan_checked">Gamma checked the selected photos. A coloured outline marks the reviewed leaf.</string>
     <string name="live_scan_debug">%1$.1f fps, %2$.2f ms per frame\nHeat level %3$d of 6\nLeaves in view: %4$d</string>
     <string name="live_scan_ar_ready">AR is available</string>
     <string name="live_scan_ar_active">AR coverage mode</string>
@@ -210,7 +211,7 @@
     <string name="live_scan_no_map">Aqua could not isolate a reliable area.</string>
     <string name="live_scan_map_note">Gold shows where covering the leaf changed the Aqua score. Highlights are approximate and cannot establish disease location, size or severity.</string>
     <string name="live_scan_debug_models">%1$d px, %2$s, %3$d MB\nDetector %4$.1f ms, Aqua %5$.1f ms</string>
-    <string name="live_scan_summary">%1$d tracks. Of the sent photos, %2$d confirmed and %3$d unresolved</string>
+    <string name="live_scan_summary">%1$d tracks. Of the sent photos, %2$d confirmed and %3$d unresolved.</string>
     <string name="live_scan_ar_install">AR mode needs Google Play Services for AR</string>
     <string name="live_scan_ar_2d">2D live mode</string>
     <string name="live_scan_metrics">Toggle performance details</string>
@@ -1509,6 +1510,8 @@
     <string name="metered_quota_body_chat">The treatment steps from your diagnosis are still there to follow.</string>
     <string name="metered_quota_title_care_plan">New care plans used up for today</string>
     <string name="metered_quota_body_care_plan">Plans you already opened and your reminders keep working.</string>
+    <string name="metered_quota_title_live_scan">Live scans used up for today</string>
+    <string name="metered_quota_body_live_scan">Photo scans still work. Live scans come back after the reset.</string>
     <string name="metered_quota_guest_hint">Signed-in accounts get a bigger daily allowance.</string>
     <string name="metered_unavailable_title_frontier">Frontier needs an account</string>
     <string name="metered_reset_in_at">Resets in %1$s, at %2$s</string>

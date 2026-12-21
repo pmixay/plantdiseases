@@ -25,7 +25,7 @@ import java.util.Locale
 /**
  * Shared, bilingual dialog for server-enforced feature budgets: the feature's
  * icon, a title naming the allowance that ran out (Gamma or Frontier scans,
- * identifications, AI Plant Doctor questions, care plans), one line on what
+ * identifications, AI Plant Doctor questions, care plans, live scans), one line on what
  * still works and when the allowance comes back ("Resets in 5 h 12 min, at
  * 03:00"). It never shows a "0 left" count. Guests are told that signing in
  * gives more, and while plans are offered they get "Sign in" beside "See plans".
@@ -129,6 +129,11 @@ private fun MeteredFeature.limitCopy(): FeatureLimitCopy = when (this) {
         R.string.metered_quota_title_care_plan,
         R.string.metered_quota_body_care_plan,
         R.drawable.ic_care,
+    )
+    MeteredFeature.LIVE_SCAN -> FeatureLimitCopy(
+        R.string.metered_quota_title_live_scan,
+        R.string.metered_quota_body_live_scan,
+        R.drawable.ic_live_scan,
     )
     MeteredFeature.OTHER -> FeatureLimitCopy(
         R.string.metered_quota_title,

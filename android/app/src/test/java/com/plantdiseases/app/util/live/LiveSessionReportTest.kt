@@ -40,12 +40,12 @@ class LiveSessionReportTest {
             setOf(
                 "device_model", "elapsed_ms", "frames", "mean_analysis_ms", "thermal_status", "input_size",
                 "detector_ms", "aqua_ms", "total_tracks", "tracks", "delegate", "model_version",
-                "completed", "ar_sectors", "peak_memory_mb", "inference", "fps",
+                "completed", "ar_sectors", "peak_memory_mb", "covered", "frontier_status", "inference", "fps",
             ),
             json.keys,
         )
         val tracks = json.getValue("tracks").jsonArray
-        assertEquals(setOf("id", "state", "views", "probabilities", "confirmed_class", "audit"), tracks[0].jsonObject.keys)
+        assertEquals(setOf("id", "state", "views", "probabilities", "confirmed_class", "audit", "frontier"), tracks[0].jsonObject.keys)
         assertEquals(JsonNull, tracks[1].jsonObject.getValue("confirmed_class"))
         val decoded = Json.decodeFromString<LiveSessionReport>(session.toJson())
         assertEquals(session, decoded)

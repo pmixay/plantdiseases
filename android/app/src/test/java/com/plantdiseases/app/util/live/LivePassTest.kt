@@ -5,6 +5,8 @@ import com.plantdiseases.app.data.model.CANONICAL_ANALYSIS_CLASS_KEYS
 import com.plantdiseases.app.data.model.Detection
 import com.plantdiseases.app.data.model.DetectionRegion
 import com.plantdiseases.app.data.model.LiveConfirmation
+import com.plantdiseases.app.data.model.LiveFrontier
+import com.plantdiseases.app.data.model.LiveFrontierFrame
 import com.plantdiseases.app.data.model.TopKEntry
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -12,6 +14,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.UUID
 
 class LivePassTest {
     private val metrics = LiveSessionReport("test", 500L, 3, 5.0, 0, inputSize = 320, modelVersion = "fixture")
@@ -146,7 +149,7 @@ class LivePassTest {
     }
 
     @Test
-    fun plantOverviewUsesASeparateConsentAndCanOnlyClaimTheDisplayedPhotoOnce() {
+    fun plantOverviewTravelsWithThePassAndCanBeClaimedOnlyOnce() {
         pass.observe(tracks, 1L, { suspected }) { byteArrayOf(1) }
         val wide = listOf(
             LeafDetection(Box(0.1f, 0.1f, 0.35f, 0.4f), 1f),
@@ -155,22 +158,66 @@ class LivePassTest {
         pass.observe(wide, 2_000L, { suspected }) { byteArrayOf(2) }
         val result = pass.finish(metrics)
         assertTrue(result.hasOverview)
-        assertArrayEquals(byteArrayOf(2), result.previewPlant())
-        assertNull(result.takePlant(byteArrayOf(1)))
-        assertArrayEquals(byteArrayOf(2), result.takePlant(byteArrayOf(2)))
-        assertNull(result.takePlant(byteArrayOf(2)))
+        assertArrayEquals(byteArrayOf(2), result.takePlant())
+        assertNull(result.takePlant())
+        assertFalse(result.hasOverview)
         assertFalse(result.requested)
         assertTrue(result.begin().isNotEmpty())
+    }
+
+    @Test
+    fun eachPassHasOneOperationIdSharedByBothUploads() {
+        pass.observe(tracks, 1L, { suspected }) { byteArrayOf(1) }
+        val first = pass.finish(metrics)
+        val other = LivePass().also { it.observe(tracks, 1L, { suspected }) { byteArrayOf(1) } }.finish(metrics)
+        assertEquals(first.passId, UUID.fromString(first.passId).toString())
+        assertFalse(first.passId == other.passId)
+        // Claiming the uploads does not change the id they are sent under.
+        val id = first.passId
+        first.begin()
+        first.takePlant()
+        assertEquals(id, first.passId)
+    }
+
+    @Test
+    fun pendingCountsLeavesThatStillNeedAViewAndCoverageIsRecorded() {
+        val frame = pass.observe(tracks, 1L, { suspected }) { byteArrayOf(1) }
+        assertFalse(frame.ready)
+        assertEquals(2, frame.pending)
+        val result = pass.finish(metrics)
+        assertFalse(result.report.covered)
+        result.markCovered()
+        assertTrue(result.report.covered)
+    }
+
+    @Test
+    fun frontierAnswersConfirmAndAreMarkedInTheReport() {
+        pass.observe(tracks, 1L, { suspected }) { byteArrayOf(1) }
+        val result = pass.finish(metrics)
+        assertTrue(result.begin().isNotEmpty())
+        assertTrue(result.awaiting)
+        val second = answer.copy(family = "frontier", requestedFamily = "frontier")
+        val reply = LiveConfirmation(
+            true,
+            listOf(second),
+            LiveFrontier("ran", 1, listOf(LiveFrontierFrame(0, "pests", 0.5f, "accepted"))),
+        )
+        assertTrue(result.merge(reply))
+        assertFalse(result.awaiting)
+        assertEquals(second, result.answer(1))
+        assertEquals("ran", result.report.frontierStatus)
+        assertTrue(result.report.tracks.single { it.id == 1 }.frontier)
+        assertFalse(result.report.tracks.single { it.id == 2 }.frontier)
     }
 
     @Test
     fun clearingReviewDropsBothUploads() {
         pass.observe(tracks, 1L, { suspected }) { byteArrayOf(1) }
         val result = pass.finish(metrics)
-        val preview = checkNotNull(result.previewPlant())
+        assertTrue(result.hasOverview)
         result.clear()
-        assertNull(result.previewPlant())
-        assertNull(result.takePlant(preview))
+        assertFalse(result.hasOverview)
+        assertNull(result.takePlant())
         assertTrue(result.begin().isEmpty())
     }
 
