@@ -22,8 +22,8 @@ device" below for the earlier device run and the remaining checks.
 
 On the Scan tab the live button appears only after the signed-in member's
 `community/admin/me` response says that roles are available and include admin.
-Entering or restarting checks again. The server authorizes the models and each
-upload. Metrics and the image-free JSON attachment have separate admin checks.
+Entering or restarting checks again. The server authorizes the detector and each
+upload. Aqua is public and shared with offline photo scans. Metrics and the image-free JSON attachment have separate admin checks.
 A guest can read, share as text or delete a saved result on this phone.
 
 Point the camera at the leaves. Tap a leaf to prioritise it and tap again to
@@ -40,7 +40,7 @@ for PlantNet, both carrying the same operation UUID. Only authentication
 refresh can repeat a request. Closing after submission can still cost the
 live scan. Only attributable, accepted server answers supply diagnoses.
 The sample fraction counts submitted leaves, including unresolved ones.
-My scans interleaves live and ordinary results. The live archive in private
+My scans interleaves live and ordinary results. Confirmation saves the result before species lookup. The live archive in private
 Application Support is excluded from backup. No saved result is resubmitted.
 
 ### Inference and verification
@@ -53,22 +53,41 @@ At nominal thermal state the requested interval is 33 ms on a Neural Engine
 configuration measured at 15 ms or faster, otherwise 66 ms. Fair and serious
 states slow the worker. Critical heat suspends inference.
 
-Before Core ML distribution, a missing pack endpoint or an unavailable
-pack selects the authorized LiteRT detector and the verified local Aqua
-installation. If Aqua was removed, install it from Profile first. The
-[private worker](../docs/LIVE_DETECTOR_EXPORT.md) must use the matching
-`Tools/coreml_graphs.py` for both models. The runtime requires Float16
-outputs backed by IOSurfaces. The independent probe files remain Float32.
-The plan in the admin report estimates placement. Check actual device
-execution with Core ML Instruments.
+The public `/api/aqua/coreml/` and admin `/api/live/coreml/` routes each
+provide a `manifest` and `pack`. The app checks sizes, paths, SHA-256,
+release bindings and golden predictions before activating each compiled
+model. Live scan needs a matching installed Aqua and detector. If Aqua
+was removed, download it from Profile first. Without a verified pack,
+the corresponding feature is unavailable. A failed transfer leaves the
+previous install in place.
+
+On a private Linux worker run `bash server/tools/coreml_worker.sh --bundle
+<release> --output-dir <new-directory>` from the checkout. Both paths must
+be outside it. For a selected dense detector add `--detector-onnx <selected-640>`
+or `--checkpoint <trusted-selected-checkpoint>` from that run. Use the
+matching `Tools/coreml_graphs.py`. The output is four private files,
+`aqua.json`, `aqua.pack`, `detector.json` and `detector.pack`. Keep them
+together in the immutable read-only directory configured by `LIVE_COREML_DIR`.
+Run `python3 server/tools/export_coreml_live.py --verify-only` with the same
+bundle and output arguments after transfer. Keep all model artifacts out
+of Git and app CI.
+
+Metal maps the full-range camera planes or a decoded BGRA photo and
+performs the training resize into a model-sized BGRA IOSurface. Vision
+receives upright pixels. Both paths require FP16 outputs, validated against
+Float32 ONNX probes. Direct Core ML reuses IOSurface output backings.
+Vision wins within 20% of the direct median. Core ML uses all compute units,
+with CPU only after load or validation failure. The admin report includes
+a separate CPU and Neural Engine measurement and the estimated compute
+plan. Check actual device execution with Core ML Instruments.
 
 Run `swift test --package-path ios` on macOS, then the release build and
 `ios/simulator.sh` on a Mac. The DEBUG UI flow uses `-UITest -LiveAdmin`
 and existing guide artwork without a camera or network. Test role loss,
 camera denial and Settings return, macro switching, light and focus, still
 capture failure, overlay alignment, AR with and without LiDAR, heat, memory
-and interrupted uploads on a signed iPhone. Check the fallback first, then
-the matching private Core ML pack. Verify costs with a single pass and
+and interrupted uploads on a signed iPhone. Check missing packs first, then
+the matching private Core ML packs. Verify costs with a single pass and
 confirm that opening history issues no live analysis requests.
 
 ## Layout
@@ -103,10 +122,8 @@ On Linux or macOS, `swift test --package-path ios` from the repository root runs
 `PlantCore` tests with Swift 6 and Python 3. SwiftUI, the camera, MapKit and the model
 runtime need the Apple build.
 
-The one third-party dependency is Google's on-device runtime,
-[LiteRT](https://github.com/google-ai-edge/LiteRT-Swift) 2.4.1, as a Swift package (its
-`TensorFlowLite` product). It ships arm64 slices only, so the simulator needs an Apple
-silicon Mac. The app downloads Aqua (about 6 MB) automatically after onboarding when online,
+The app uses Apple's frameworks for on-device inference. It downloads Aqua
+automatically after onboarding when online,
 including over cellular. If the transfer fails, the app tries again when it returns to the
 foreground or reconnects. Each of those also checks the server's manifest, so a new Aqua
 release replaces the installed one, and a manifest without a model removes it. How the model

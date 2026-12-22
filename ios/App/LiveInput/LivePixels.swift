@@ -61,7 +61,7 @@ final class LivePixels {
     self.scratch = scratch
     self.filters = filters
     image = buffer
-    target = try Self.view(cache, buffer, .bgra8Unorm, side, side, 0)
+    target = try Self.view(cache, buffer, .bgra8Unorm, side, side, 0, writing: true)
   }
 
   private static let readUsage = [kCVMetalTextureUsage as String: MTLTextureUsage.shaderRead.rawValue] as CFDictionary
@@ -69,10 +69,10 @@ final class LivePixels {
 
   private static func view(
     _ cache: CVMetalTextureCache, _ image: CVPixelBuffer, _ format: MTLPixelFormat,
-    _ width: Int, _ height: Int, _ plane: Int
+    _ width: Int, _ height: Int, _ plane: Int, writing: Bool = false
   ) throws -> CVMetalTexture {
     var view: CVMetalTexture?
-    let attributes = format == .bgra8Unorm ? writeUsage : readUsage
+    let attributes = writing ? writeUsage : readUsage
     guard CVMetalTextureCacheCreateTextureFromImage(
       nil, cache, image, attributes, format, width, height, plane, &view) == kCVReturnSuccess,
       let view, CVMetalTextureGetTexture(view) != nil
@@ -82,16 +82,28 @@ final class LivePixels {
 
   func render(_ frame: LiveFrame, _ geometry: LiveGeometry) async throws {
     let source = frame.buffer
-    guard CVPixelBufferGetPixelFormatType(source) == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
-      geometry.side == side,
-      let matrix = CVBufferCopyAttachment(source, kCVImageBufferYCbCrMatrixKey, nil)
-    else { throw APIError.invalid }
-    let hd = CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2)
-    guard hd || CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_601_4) else { throw APIError.invalid }
     let w = CVPixelBufferGetWidth(source)
     let h = CVPixelBufferGetHeight(source)
-    let y = try Self.view(cache, source, .r8Unorm, w, h, 0)
-    let uv = try Self.view(cache, source, .rg8Unorm, w / 2, h / 2, 1)
+    let swap = frame.rotation == .clockwise || frame.rotation == .counterclockwise
+    guard geometry.side == side, geometry.width == (swap ? h : w), geometry.height == (swap ? w : h),
+      CVPixelBufferGetIOSurface(source) != nil else { throw APIError.invalid }
+    let y, uv: CVMetalTexture
+    let mode: UInt32
+    switch CVPixelBufferGetPixelFormatType(source) {
+    case kCVPixelFormatType_32BGRA:
+      y = try Self.view(cache, source, .bgra8Unorm, w, h, 0)
+      uv = y  // Both slots must be bound, only texture zero is read.
+      mode = 2
+    case kCVPixelFormatType_420YpCbCr8BiPlanarFullRange:
+      guard let matrix = CVBufferCopyAttachment(source, kCVImageBufferYCbCrMatrixKey, nil)
+      else { throw APIError.invalid }
+      let hd = CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2)
+      guard hd || CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_601_4) else { throw APIError.invalid }
+      mode = hd ? 1 : 0
+      y = try Self.view(cache, source, .r8Unorm, w, h, 0)
+      uv = try Self.view(cache, source, .rg8Unorm, w / 2, h / 2, 1)
+    default: throw APIError.invalid
+    }
     defer { withExtendedLifetime((y, uv)) {} }
     let r = geometry.region
     let vertical = geometry.verticalFirst
@@ -106,7 +118,7 @@ final class LivePixels {
     }
     var parameters = SIMD8<UInt32>(
       UInt32(r.x), UInt32(r.y), UInt32(r.width), UInt32(r.height),
-      UInt32(frame.rotation.rawValue), hd ? 1 : 0, vertical ? 1 : 0, UInt32(PilResize.recordWidth))
+      UInt32(frame.rotation.rawValue), mode, vertical ? 1 : 0, UInt32(PilResize.recordWidth))
     guard let command = queue.makeCommandBuffer() else { throw APIError.unavailable }
     for pass in 0...1 {
       guard let encoder = command.makeComputeCommandEncoder() else { throw APIError.unavailable }

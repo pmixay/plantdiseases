@@ -88,8 +88,17 @@ final class LeafCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
   let capture = AVCaptureSession()
   private(set) var preview: AVCaptureVideoPreviewLayer?
   let ar: ARSession?
-  let stream: AsyncStream<LeafPacket>
-  private let output: AsyncStream<LeafPacket>.Continuation
+  // Buffer only wakeups. AsyncStream.finish() would retain a queued camera
+  // packet until drained, even when the worker had already returned.
+  let stream: AsyncStream<Void>
+  private var waiting: LeafPacket?
+  func nextPacket() -> LeafPacket? {
+    lock.withLock {
+      defer { waiting = nil }
+      return waiting
+    }
+  }
+  private let output: AsyncStream<Void>.Continuation
   private let control = DispatchQueue(label: "plant.live.camera", qos: .userInitiated)
   private let frames = DispatchQueue(label: "plant.live.motion", qos: .userInitiated)
   private let photos = AVCapturePhotoOutput()
@@ -103,7 +112,7 @@ final class LeafCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
   private var presentation: LeafDisplay?
   func centreAgain() { lock.withLock { resetCentre = true } }
   func takeReset() -> Bool { lock.withLock { defer { resetCentre = false }; return resetCentre } }
-  func publish(_ value: LeafDisplay) { lock.withLock { presentation = value } }
+  func publish(_ value: LeafDisplay) { lock.withLock { if !stopping { presentation = value } } }
   var display: LeafDisplay? { lock.withLock { presentation } }
   private var last = -1000
   private var lastFocus = -8000
@@ -121,7 +130,7 @@ final class LeafCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
   @MainActor init(spatial: Bool, failed: @escaping () -> Void) {
     ar = spatial ? ARSession() : nil
     self.failed = failed
-    let pair = AsyncStream.makeStream(of: LeafPacket.self, bufferingPolicy: .bufferingNewest(1))
+    let pair = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
     stream = pair.stream
     output = pair.continuation
     super.init()
@@ -231,6 +240,8 @@ final class LeafCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     let first = lock.withLock {
       if stopping { return false }
       stopping = true
+      waiting = nil
+      presentation = nil
       return true
     }
     guard first else { return }
@@ -263,6 +274,8 @@ final class LeafCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     guard video.availableVideoPixelFormatTypes.contains(format) else { return false }
     video.automaticallyConfiguresOutputBufferDimensions = false
     video.deliversPreviewSizedOutputBuffers = true
+    // Only request AVFoundation's native format here. LivePixels checks
+    // IOSurface backing and creates the Metal views without a CPU fallback.
     video.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: format]
     video.setSampleBufferDelegate(self, queue: frames)
     func configureConnection(_ connection: AVCaptureConnection?, angle: CGFloat) {
@@ -367,6 +380,7 @@ final class LeafCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     let frame = LiveFrame(buffer: image, rotation: .clockwise)
     let packet = LeafPacket(frame: frame, time: last, scene: view, depth: depth, still: still,
                             canTakeStill: stillReady, prepared: preparer.prepare(frame))
-    output.yield(packet)
+    lock.withLock { if !stopping { waiting = packet } }
+    output.yield(())
   }
 }

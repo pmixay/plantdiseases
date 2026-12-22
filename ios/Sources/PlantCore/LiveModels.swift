@@ -6,7 +6,7 @@ struct LiveThresholds: Equatable {
   let limit: Int
 }
 
-/// Both detector paths require a fresh authorized Android manifest for this pass.
+/// Fresh authorized detector thresholds and release bindings for this pass.
 struct LiveRelease {
   let version: String
   let graph: String
@@ -29,7 +29,7 @@ struct LiveRelease {
       let partner = small["sha256"]?.string.flatMap(AquaRelease.digest),
       let graph = large["sha256"]?.string.flatMap(AquaRelease.digest),
       let count = large["size_bytes"]?.number, count.rounded() == count,
-      (1...Double(AquaRelease.maxModelBytes)).contains(count),
+      (1...Double(64 * 1024 * 1024)).contains(count),
       let classes = large["classes"], classes["model_family"]?.string == "live_detector",
       classes["model_version"]?.string == version, classes["training"]?["img_size"]?.number == 640,
       classes["graph_sha256"]?["640"]?.string == graph,
@@ -83,37 +83,53 @@ struct LivePack {
     let digest: String
   }
 
-  static let paths = ["release.json", "aqua.json", "detector.f32", "aqua.f32"]
-    + ["detector", "aqua"].flatMap { name in
-      ["Manifest.json", "Data/com.apple.CoreML/model.mlmodel", "Data/com.apple.CoreML/weights/weight.bin"]
-        .map { "\(name).mlpackage/" + $0 }
+  enum Model: String {
+    case aqua, detector
+
+    var paths: [String] {
+      let prefix = self == .aqua ? ["release.json", "aqua.json"] : ["release.json"]
+      return prefix + [rawValue + ".f32"] +
+        ["Manifest.json", "Data/com.apple.CoreML/model.mlmodel", "Data/com.apple.CoreML/weights/weight.bin"]
+          .map { rawValue + ".mlpackage/" + $0 }
     }
+    var route: String { self == .aqua ? "aqua/coreml/" : "live/coreml/" }
+  }
+
+  let model: Model
+  let version: String
+  let bundle: String
   let digest: String
   let bytes: Int
   let members: [Member]
   let header: Data
 
-  static func parse(_ data: Data, release: LiveRelease) throws -> LivePack? {
+  static func parse(_ data: Data, release: LiveRelease? = nil) throws -> LivePack? {
     guard data.count <= 16384 else { throw APIError.invalid }
     let json = try AquaJSON.parse(data)
     guard let available = json["available"]?.bool else { throw APIError.invalid }
     if !available { return nil }
-    guard case .object(var fields) = json, json["schema"]?.number == 1,
-      json["version"]?.string == release.version,
-      json["sources"]?["live_detector_640"]?.string == release.graph,
-      json["sources"]?["live_detector_320"]?.string == release.partner,
-      json["bundle_id"]?.string.flatMap(AquaRelease.digest) != nil,
+    let model: Model = release == nil ? .aqua : .detector
+    let paths = model.paths
+    guard case .object(var fields) = json, json["schema"]?.number == 2,
+      json["model"]?.string == model.rawValue,
+      let version = json["version"]?.string, !version.isEmpty,
+      let bundle = json["bundle_id"]?.string.flatMap(AquaRelease.digest),
       let sources = json["sources"],
-      ["detector", "live_onnx", "aqua_onnx", "aqua_classifier", "live_classes"].allSatisfy({
-        sources[$0]?.string.flatMap(AquaRelease.digest) != nil
-      }),
-      let aqua = sources["aqua_classes"]?.string.flatMap(AquaRelease.digest),
       let digest = json["sha256"]?.string.flatMap(AquaRelease.digest),
       let probe = json["probe"], probe["pattern"]?.string == "xy-v1",
       probe["pixel_atol"]?.number == 2, probe["rtol"]?.number == 0.01,
       probe["score_atol"]?.number == 0.01, probe["logit_atol"]?.number == 0.05,
       let entries = json["members"]?.array, entries.count == paths.count
     else { throw APIError.invalid }
+    if let release {
+      guard version == release.version, sources["live_detector_640"]?.string == release.graph,
+        sources["live_detector_320"]?.string == release.partner,
+        ["detector", "live_onnx", "live_classes"].allSatisfy({
+          sources[$0]?.string.flatMap(AquaRelease.digest) != nil
+        }) else { throw APIError.invalid }
+    } else {
+      guard sources["aqua_onnx"]?.string.flatMap(AquaRelease.digest) != nil else { throw APIError.invalid }
+    }
     var members = [Member]()
     var start = 0
     for (entry, path) in zip(entries, paths) {
@@ -121,16 +137,16 @@ struct LivePack {
       guard entry["path"]?.string == path,
         let hash = entry["sha256"]?.string.flatMap(AquaRelease.digest),
         let size = entry["size_bytes"]?.number, size.rounded() == size,
-        (1...Double(limit)).contains(size), path != "aqua.json" || hash == aqua
+        (1...Double(limit)).contains(size), path != "aqua.json" || hash == sources["aqua_classes"]?.string
       else { throw APIError.invalid }
       members.append(Member(path: path, range: start..<(start + Int(size)), digest: hash))
       start += Int(size)
     }
     guard start <= 32 * 1024 * 1024, json["size_bytes"]?.number == Double(start),
-      members[2].range.count == 8400 * 5 * 4
+      members[paths.count - 4].range.count == (model == .aqua ? Diagnosis.labels.count : 42000) * 4
     else { throw APIError.invalid }
     for key in ["members", "size_bytes", "sha256"] { fields.removeValue(forKey: key) }
-    return LivePack(digest: digest, bytes: start, members: members,
+    return LivePack(model: model, version: version, bundle: bundle, digest: digest, bytes: start, members: members,
                     header: Data(AquaJSON.object(fields).canonical.utf8))
   }
 
@@ -142,5 +158,30 @@ struct LivePack {
       entries[root]?["path"]?.string == model,
       Set(entries.values.compactMap { $0["path"]?.string }) == [model, "com.apple.CoreML/weights"]
     else { throw APIError.invalid }
+  }
+}
+
+struct LiveBackend: Codable {
+  enum Path: String, Codable { case vision, direct }
+  struct Operation: Codable {
+    let index: Int
+    let name, device: String
+    let cost: Double?
+  }
+  var name = "all"
+  var path = Path.vision
+  var visionMS, directMS, neuralMS: Double?
+  var counts = [String: Int]()
+  var outsideANE = [Operation]()
+  var warmMS: Double { (path == .vision ? visionMS : directMS) ?? 0 }
+
+  static func choose(vision: Double?, direct: Double?) throws -> Path {
+    if let vision, direct.map({ vision <= 1.2 * $0 }) ?? true { return .vision }
+    guard direct != nil else { throw APIError.invalid }
+    return .direct
+  }
+
+  static func agrees(logit: Float, expected: Float) -> Bool {
+    logit.isFinite && expected.isFinite && abs(expected - logit) <= 0.05 + abs(expected) * 0.01
   }
 }

@@ -28,9 +28,10 @@ except ImportError:
     import community_geo
     import config
 try:
-    from . import community_http
+    from . import community_http, routes_live
 except ImportError:
     import community_http
+    import routes_live
 
 
 logger = logging.getLogger("plantdiseases")
@@ -435,6 +436,32 @@ def register(router: APIRouter, m) -> None:
             cache_control="public, max-age=604800",
         )
 
+
+    def iphone_aqua(download: bool):
+        sidecar = m.AQUA_STATIC_DIR / "classes.json"
+        try:
+            if (not sidecar.is_symlink() and sidecar.is_file() and sidecar.stat().st_size <= 65536
+                    and _valid_aqua_classes(json.loads(sidecar.read_bytes()))):
+                return routes_live.coreml_response(m, "aqua", download=download)
+        except (OSError, ValueError, TypeError, OverflowError, RecursionError):
+            pass
+        return JSONResponse({"available": False}, headers={"Cache-Control": "no-store"})
+
+    @router.get("/aqua/coreml/manifest")
+    async def aqua_coreml_manifest():
+        """Public iPhone Aqua manifest for the current release, or available=false."""
+        return await asyncio.to_thread(iphone_aqua, False)
+
+    @router.get(
+        "/aqua/coreml/pack",
+        responses={200: {
+            "description": "Ordered Aqua Core ML members or JSON with available=false.",
+            "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
+        }},
+    )
+    async def aqua_coreml_pack():
+        """Download the verified offline classifier for iPhone."""
+        return await asyncio.to_thread(iphone_aqua, True)
 
     @router.get("/aqua/manifest")
     async def aqua_manifest():

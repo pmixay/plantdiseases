@@ -38,6 +38,8 @@ ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/aqua/manifest"): "AquaManifestResponse",
     ("GET", "/api/live/manifest"): "LiveManifest",
     # iPhone only. The shared envelope is also the Android withdrawal DTO.
+    ("GET", "/api/aqua/coreml/manifest"): "LiveAvailability",
+    ("GET", "/api/aqua/coreml/pack"): "LiveAvailability",
     ("GET", "/api/live/coreml/manifest"): "LiveAvailability",
     ("GET", "/api/live/coreml/pack"): "LiveAvailability",
     ("GET", "/api/live/model"): "LiveAvailability",

@@ -88,7 +88,7 @@ struct LeafTracker {
   var activeIDs: Set<Int> { Set(tracks.keys) }
 
   private func pan(_ boxes: [LiveBox]) -> LeafShift? {
-    let previous = tracks.values.filter { $0.track.seen == last }
+    let previous = tracks.values.filter { $0.track.seen == last }.sorted { $0.track.id < $1.track.id }
     let count = min(previous.count, boxes.count)
     guard count >= 2 else { return nil }
     struct Bin {
@@ -139,6 +139,11 @@ struct LeafTracker {
       for (id, m) in tracks { tracks[id]?.carried = move.apply(m.carried ?? m.track.box) }
     } else {
       for id in tracks.keys { tracks[id]?.adrift = true }
+    }
+    // The camera may have swung to the next leaf. The same place on screen proves nothing then,
+    // and a new leaf must not take over the check mark and the photo of an old one.
+    tracks = tracks.filter { id, m in
+      !m.adrift || m.stable || id == locked || now - m.track.seen <= 250
     }
     let ids = tracks.keys.sorted()
     var created = [LeafTrack]()

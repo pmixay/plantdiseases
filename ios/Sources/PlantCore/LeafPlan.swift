@@ -124,7 +124,8 @@ struct LeafPlan {
     peaks.removeAll { now - $0.time >= 3000 || $0.count <= count }
     peaks.append((now, count))
     most = max(most, counted)
-    let floor = min(3, most)
+    // A plant with three or more leaves is never judged on one or two of them by itself.
+    let floor = most >= 3 ? 3 : min(most, 1)
     goal = min(8, max(peaks[0].count, collected, floor))
     if idle >= 6000 && move(collected) { stays = true }
     guard !complete, visible > 0, collected > 0 else { return }

@@ -13,14 +13,6 @@ extension Store {
     rq("live_scan_leaf_share", total, count, total)
   }
 
-  func unresolvedLeaves(_ count: Int) -> String {
-    let name = "live_scan_unresolved"
-    if AndroidStrings.bundled?.hasPlural(name) == true { return rq(name, count) }
-    if count == 1 { return t("Could not judge one leaf.", "Не удалось оценить один лист.") }
-    let noun = count < 5 ? "листа" : "листьев"
-    return t("Could not judge \(count) leaves.", "Не удалось оценить \(count) \(noun).")
-  }
-
   func leafReason(_ row: LeafAnswer) -> String? {
     guard !row.certain else { return nil }
     guard let response = row.response, response.available != false else { return r("live_scan_unknown_reason") }
@@ -62,7 +54,6 @@ struct LeafResultPage: View {
   @State private var report: LeafReport?
   @State private var open: Int?
   @State private var appearance: LeafAnswer?
-  @State private var photoOpen = false
   @State private var message: String?
 
   private var allowed: Bool { admin && (session.leafDemo || (session.signedIn && network.online)) }
@@ -74,7 +65,6 @@ struct LeafResultPage: View {
       VStack(alignment: .leading, spacing: Space.md) {
         if let data = record.overview ?? record.photos.first?.jpeg {
           LeafPicture(data: data, boxes: record.overview == nil ? [] : record.outlines, color: .white)
-            .onTapGesture { photoOpen = true }
         }
         status(summary)
         if !summary.diseases.isEmpty {
@@ -155,11 +145,6 @@ struct LeafResultPage: View {
                          description: (s.russian ? d.description_ru : d.description) ?? "")
       }
     }
-    .fullScreenCover(isPresented: $photoOpen) {
-      if let data = record.overview ?? record.photos.first?.jpeg, let image = UIImage(data: data) {
-        PhotoViewer(image: image)
-      }
-    }
     .navigationDestination(item: $open) { index in LeafDetail(rows: rows, index: index) }
     .snackbar($message)
   }
@@ -184,11 +169,10 @@ struct LeafResultPage: View {
         ResultBar(value: Double(v.share) / Double(max(1, v.checked)), fill: style.strong)
         if !certain { Text(s.r("live_scan_likely")).appFont(.body) }
       } else {
-        Text(s.liveText("live_scan_retake_plant", "Scan the plant again up close and in good light.",
-                        "Снимите растение ещё раз вблизи при хорошем освещении.")).appFont(.body)
+        Text(s.r("live_scan_retake_plant")).appFont(.body)
       }
       if v.unresolved > 0 {
-        Text(s.unresolvedLeaves(v.unresolved)).appFont(.body)
+        Text(s.rq("live_scan_unresolved", v.unresolved)).appFont(.body)
       }
       Text(record.date, style: .date).appFont(.caption)
     }.frame(maxWidth: .infinity, alignment: .leading).statusPanel(style).accessibilityIdentifier("liveVerdict")
@@ -218,18 +202,28 @@ private struct LeafPicture: View {
   let data: Data
   let boxes: [LiveBox]
   let color: Color
+  @State private var zoom = false
+  @State private var image: UIImage?
   var body: some View {
-    if let image = UIImage(data: data) {
-      Image(uiImage: image).resizable().scaledToFit()
-        .overlay {
-          Canvas { context, size in
-            for b in boxes where b.valid {
-              let rect = CGRect(x: CGFloat(b.left) * size.width, y: CGFloat(b.top) * size.height,
-                                width: CGFloat(b.width) * size.width, height: CGFloat(b.height) * size.height)
-              context.stroke(Path(roundedRect: rect, cornerRadius: 8), with: .color(color), lineWidth: 2)
+    Group {
+      if let image {
+        Image(uiImage: image).resizable().scaledToFit()
+          .overlay {
+            Canvas { context, size in
+              for b in boxes where b.valid {
+                let rect = CGRect(x: CGFloat(b.left) * size.width, y: CGFloat(b.top) * size.height,
+                                  width: CGFloat(b.width) * size.width, height: CGFloat(b.height) * size.height)
+                context.stroke(Path(roundedRect: rect, cornerRadius: 8), with: .color(color), lineWidth: 2)
+              }
             }
-          }
-        }.clipShape(RoundedRectangle(cornerRadius: Radius.lg))
+          }.clipShape(RoundedRectangle(cornerRadius: Radius.lg))
+          .onTapGesture { zoom = true }
+          .fullScreenCover(isPresented: $zoom) { PhotoViewer(image: image) }
+      } else { ProgressView() }
+    }.task(id: data) {
+      let bytes = data
+      let decoded = await Task.detached { LeafThumbnail.image(bytes, size: 1024) }.value
+      if !Task.isCancelled { image = decoded }
     }
   }
 }
@@ -238,9 +232,10 @@ private struct LeafRowView: View {
   @EnvironmentObject var s: Store
   let row: LeafAnswer
   let detail: String
+  @State private var image: UIImage?
   var body: some View {
     HStack(spacing: Space.md) {
-      if let image = LeafThumbnail.image(row.photo.jpeg, size: 144) {
+      if let image {
         Image(uiImage: image).resizable().scaledToFill().frame(width: 64, height: 64)
           .clipShape(RoundedRectangle(cornerRadius: Radius.small))
       }
@@ -252,6 +247,11 @@ private struct LeafRowView: View {
       Spacer()
       Image(systemName: "chevron.right")
     }.foregroundStyle(ink).contentShape(Rectangle())
+    .task(id: row.photo.jpeg) {
+      let bytes = row.photo.jpeg
+      let decoded = await Task.detached { LeafThumbnail.image(bytes, size: 144) }.value
+      if !Task.isCancelled { image = decoded }
+    }
   }
 }
 
@@ -292,7 +292,6 @@ private struct LeafDetail: View {
   @EnvironmentObject var s: Store
   let rows: [LeafAnswer]
   @State var index: Int
-  @State private var zoom = false
 
   var body: some View {
     let row = rows[index]
@@ -300,7 +299,6 @@ private struct LeafDetail: View {
     ScrollView {
       VStack(alignment: .leading, spacing: Space.md) {
         LeafPicture(data: row.photo.jpeg, boxes: [row.photo.target], color: status.strong)
-          .onTapGesture { zoom = true }
         VStack(alignment: .leading, spacing: Space.sm) {
           Text(s.leafTitle(row.answer, certain: row.certain)).appFont(.headline)
           if let reason = s.leafReason(row) { Text(reason).appFont(.body) }
@@ -342,9 +340,6 @@ private struct LeafDetail: View {
             .accessibilityIdentifier("liveNext")
         }
       }
-    }
-    .fullScreenCover(isPresented: $zoom) {
-      if let image = UIImage(data: row.photo.jpeg) { PhotoViewer(image: image) }
     }
   }
 

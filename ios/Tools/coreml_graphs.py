@@ -9,7 +9,6 @@ import onnx
 import onnxruntime as ort
 import torch
 import torch.nn.functional as F
-from ai_edge_litert.interpreter import Interpreter
 from onnx import helper, numpy_helper
 
 
@@ -57,8 +56,6 @@ def run_op(op, args, a):
         for attr in ("value_ints", "value_int", "value_floats", "value_float"):
             if attr in a:
                 return torch.tensor(a[attr])
-    if op == "Shape":
-        return torch.tensor(list(x.shape)[a.get("start", 0):a.get("end")])
     if op == "Gather" and x.ndim == 1 and a.get("axis", 0) == 0:
         return x[args[1].tolist()]
     if op == "Unsqueeze":
@@ -115,7 +112,7 @@ def run_op(op, args, a):
         return x.flatten(1)
     if op == "Reshape":
         return x.reshape([int(x.shape[i]) if v == 0 else v for i, v in enumerate(args[1].tolist())])
-    if op == "Transpose":
+    if op == "Transpose" and x.ndim == 2:
         return x.permute(a["perm"])
     if op == "MatMul":
         return x @ args[1]
@@ -139,8 +136,33 @@ class Graph(torch.nn.Module):
             needed.update(n.input)
             attrs = {a.name: helper.get_attribute_value(a) for a in n.attribute}
             steps.append((n.op_type, list(n.input), attrs, list(n.output)))
-        self.steps = steps[::-1]
+        # Fix batch one before tracing. Fold shape arithmetic (including shape
+        # Gather) here. Never trace indexing or a data-dependent reshape.
         self.params = {v.name: tensor(v) for v in graph.initializer if v.name in needed}
+        self.steps = []
+        shapes = {v.name: [d.dim_value for d in v.type.tensor_type.shape.dim]
+                  for v in [*graph.input, *graph.value_info]}
+        for op, inputs, attrs, outputs in reversed(steps):
+            if op == "Shape":
+                dims = shapes[inputs[0]]
+                if not dims or min(dims) <= 0:
+                    raise ValueError("unresolved shape")
+                result = torch.tensor(dims[attrs.get("start", 0):attrs.get("end")])
+            elif op == "Div" and all(i in self.params for i in inputs):
+                # Some static channel splits are expressed as Shape/Gather/Div/Slice.
+                numerator, denominator = (self.params[i] for i in inputs)
+                if numerator.is_floating_point() or denominator.is_floating_point():
+                    raise ValueError("unexpected floating-point shape")
+                result = torch.div(numerator, denominator, rounding_mode="trunc")
+            elif all(i in self.params for i in inputs):
+                result = run_op(op, [self.params[i] for i in inputs], attrs)
+            else:
+                fixed = {"Reshape", "Slice", "Unsqueeze", "Squeeze", "Split", "Resize", "ReduceMean"}
+                if op == "Gather" or (op in fixed and any(i and i not in self.params for i in inputs[1:])):
+                    raise ValueError(f"data-dependent {op}")
+                self.steps.append((op, inputs, attrs, outputs))
+                continue
+            self.params.update(zip(outputs, result if isinstance(result, tuple) else (result,), strict=True))
         self.register_buffer("mean", torch.from_numpy(mean))
         self.register_buffer("std", torch.from_numpy(std))
         self.register_buffer("bins", torch.arange(16, dtype=torch.float32).view(1, 16, 1, 1))
@@ -164,10 +186,10 @@ def rows(outputs):
     """Inverse of the fixed head rewrite. Compare all cells with the original ONNX output."""
     out = []
     for prediction, stride in zip(outputs, (8, 16, 32), strict=True):
-        l, t, r, b, score = prediction.detach().numpy()[0]
+        left, top, right, bottom, score = prediction.detach().numpy()[0]
         y, x = np.indices(score.shape, dtype=np.float32) + 0.5
-        out.append(np.stack([(x + (r-l)/2)*stride, (y + (b-t)/2)*stride,
-                             (l+r)*stride, (t+b)*stride, score], axis=-1).reshape(-1, 5))
+        out.append(np.stack([(x + (right-left)/2)*stride, (y + (bottom-top)/2)*stride,
+                             (left+right)*stride, (top+bottom)*stride, score], axis=-1).reshape(-1, 5))
     return np.concatenate(out)
 
 
@@ -191,7 +213,7 @@ def pattern(side):
 
 
 @torch.no_grad()
-def convert(name, source, classes, lite, work):
+def convert(name, source, classes, work):
     detector = name == "detector"
     side = 640 if detector else 224
     if (classes["training"]["img_size"] != side or classes["inference"]["layout"] != "NHWC"
@@ -210,18 +232,12 @@ def convert(name, source, classes, lite, work):
     if image.shape[1:] != [3, side, side] or (detector and (image.name != "images" or image.shape[0] != 1)):
         raise ValueError("unexpected source image")
     expected_shape = (1, 5, 8400) if detector else (1, len(classes["class_names"]))
-    interpreter = Interpreter(model_path=str(lite))
-    interpreter.allocate_tensors()
-    inp, = interpreter.get_input_details()
-    out, = interpreter.get_output_details()
-    if (tuple(inp["shape"]) != (1, side, side, 3) or inp["dtype"] != np.float32
-            or out["dtype"] != np.float32):
-        raise ValueError("unexpected LiteRT signature")
     mean, std = [np.array(classes["inference"][k], dtype=np.float32).reshape(1, 3, 1, 1)
                  for k in ("normalize_mean", "normalize_std")]
     if not np.isfinite(mean).all() or not np.isfinite(std).all() or np.any(std <= 0):
         raise ValueError("invalid normalization")
     threshold = np.float32(classes.get("detector", {}).get("score_threshold", 0.35)) if detector else None
+    model.graph.input[0].type.tensor_type.shape.dim[0].dim_value = 1
     graph = Graph(onnx.shape_inference.infer_shapes(model, data_prop=True).graph, detector, mean, std)
     example = pattern(side)
     trace = torch.jit.trace(graph.eval(), torch.from_numpy(example)).eval()
@@ -236,11 +252,7 @@ def convert(name, source, classes, lite, work):
             expected = expected[0].T
         actual = trace(torch.from_numpy(pixels))
         delta = check(rows(actual) if detector else actual.numpy(), expected, threshold)
-        interpreter.set_tensor(inp["index"], np.ascontiguousarray(normalized.transpose(0, 2, 3, 1)))
-        interpreter.invoke()
-        released = interpreter.get_tensor(out["index"])
-        error = check(released[0] if detector and released.ndim == 3 else released, expected, threshold)
-        print(name, i, "max_abs trace", delta, "LiteRT", error, "crossings 0")
+        print(name, i, "max_abs trace vs ONNX", delta, "crossings 0")
         if i == 0:
             (work / f"{name}.f32").write_bytes(expected.astype("<f4").tobytes(order="C"))
     names = ["p8", "p16", "p32"] if detector else ["logits"]
@@ -265,3 +277,4 @@ def convert(name, source, classes, lite, work):
                 or array.dataType != ct.proto.FeatureTypes_pb2.ArrayFeatureType.FLOAT16):
             raise ValueError(f"unexpected Core ML output for {key}")
     program.save(str(work / f"{name}.mlpackage"))
+    return spec.mlProgram

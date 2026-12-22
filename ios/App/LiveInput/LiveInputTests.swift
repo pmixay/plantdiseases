@@ -64,6 +64,110 @@
       }
     }
 
+    func testOutputRejectsWrongTypeShapeAndGoldenValue() throws {
+      let output = LiveOutput(name: "logits", shape: [1, 9], stride: 0)
+      for array in [try MLMultiArray(shape: [1, 9], dataType: .float32),
+                    try MLMultiArray(shape: [1, 8], dataType: .float16)] {
+        let result = try MLDictionaryFeatureProvider(dictionary: ["logits": MLFeatureValue(multiArray: array)])
+        XCTAssertThrowsError(try output.read(result) { _ in XCTFail("Invalid output accepted") })
+      }
+      let array = try MLMultiArray(shape: [1, 9], dataType: .float16)
+      array[0] = 3
+      let result = try MLDictionaryFeatureProvider(dictionary: ["logits": MLFeatureValue(multiArray: array)])
+      try output.read(result) { values in
+        XCTAssertTrue(LiveBackend.agrees(logit: values[0], expected: 3))
+        XCTAssertFalse(LiveBackend.agrees(logit: values[0], expected: 2))
+      }
+    }
+
+    func testBGRAUsesPillowRGBAndCentreCrop() async throws {
+      guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device") }
+      let classes: [String: Any] = [
+        "model_family": "aqua", "model_version": "v", "class_names": Diagnosis.labels,
+        "training": ["img_size": 224, "eval_resize_ratio": 1.05],
+        "inference": ["layout": "NHWC", "tta": "none", "output_semantics": "logits",
+                      "normalize_mean": [0, 0, 0], "normalize_std": [1, 1, 1]] as [String: Any],
+      ]
+      let profile = try AquaProfile(classes: AquaJSON.parse(JSONSerialization.data(withJSONObject: classes)),
+                                    version: "v")
+      let w = 479, h = 311
+      let attrs: [String: Any] = [kCVPixelBufferMetalCompatibilityKey as String: true,
+                                  kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any]()]
+      var buffer: CVPixelBuffer?
+      XCTAssertEqual(CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &buffer),
+                     kCVReturnSuccess)
+      let source = try XCTUnwrap(buffer)
+      var reference = [UInt8]()
+      XCTAssertEqual(CVPixelBufferLockBaseAddress(source, []), kCVReturnSuccess)
+      let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(source))
+      for y in 0..<h {
+        let row = base.advanced(by: y * CVPixelBufferGetBytesPerRow(source)).assumingMemoryBound(to: UInt8.self)
+        for x in 0..<w {
+          let r = UInt8(truncatingIfNeeded: x * 7 + y)
+          let g = UInt8(truncatingIfNeeded: y * 5)
+          let b = UInt8(truncatingIfNeeded: x * y)
+          reference += [r, g, b]
+          row[4*x] = b
+          row[4*x+1] = g
+          row[4*x+2] = r
+          row[4*x+3] = 255
+        }
+      }
+      CVPixelBufferUnlockBaseAddress(source, [])
+      let expected = profile.input(reference, channels: 3, width: w, height: h)
+      let pixels = try LivePixels(side: 224)
+      let frame = LiveFrame(buffer: source, rotation: .upright)
+      try await pixels.render(frame, frame.geometry(region: nil, aqua: profile))
+      for y in stride(from: 0, to: 224, by: 13) {
+        for x in stride(from: 0, to: 224, by: 17) {
+          let actual = try rgb(pixels.image, x, y)
+          for c in 0..<3 { XCTAssertEqual(Float(actual[c]) / 255, expected[(224 * y + x) * 3 + c]) }
+        }
+      }
+    }
+
+    func testVisionPredictorOnGeneratedImageModel() async throws {
+      guard #available(macOS 15, *) else { throw XCTSkip("Vision requires macOS 15") }
+      guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device") }
+      // Encode a weightless RGB -> ReLU -> multiarray network in the temporary
+      // directory using Apple's Model, FeatureTypes and NeuralNetwork proto fields.
+      func varint(_ n: Int) -> [UInt8] {
+        var value = n, bytes = [UInt8]()
+        while value >= 128 {
+          bytes.append(UInt8(value & 127) | 128)
+          value >>= 7
+        }
+        return bytes + [UInt8(value)]
+      }
+      func number(_ field: Int, _ n: Int) -> [UInt8] { varint(field * 8) + varint(n) }
+      func message(_ field: Int, _ bytes: [UInt8]) -> [UInt8] {
+        varint(field * 8 + 2) + varint(bytes.count) + bytes
+      }
+      func name(_ field: Int, _ value: String) -> [UInt8] { message(field, Array(value.utf8)) }
+      let image = number(1, 16) + number(2, 16) + number(3, 20)
+      let array = message(1, [3, 16, 16]) + number(2, 65568)
+      let input = name(1, "image") + message(3, message(4, image))
+      let output = name(1, "scores") + message(3, message(5, array))
+      let description = message(1, input) + message(10, output)
+      let layer = name(1, "relu") + name(2, "image") + name(3, "scores") + message(130, message(10, []))
+      let spec = number(1, 4) + message(2, description) + message(500, message(1, layer))
+      let files = FileManager.default
+      let url = files.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mlmodel")
+      defer { try? files.removeItem(at: url) }
+      try Data(spec).write(to: url)
+      let compiled = try await MLModel.compileModel(at: url)
+      defer { try? files.removeItem(at: compiled) }
+      let config = MLModelConfiguration()
+      config.computeUnits = .all
+      let model = try await MLModel.load(contentsOf: compiled, configuration: config)
+      let pixels = try LivePixels(side: 16)
+      try pixels.probe()
+      let result = try await VisionPrediction(model).predict(pixels.image)
+      let values = try XCTUnwrap(result.featureValue(for: "scores")?.multiArrayValue)
+      XCTAssertEqual(values.count, 3 * 16 * 16)
+      XCTAssertEqual(values[1].floatValue, 17, accuracy: 0.1)
+    }
+
     func testRotationTilePaddingAndFullRange() async throws {
       guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device") }
       let pixels = try LivePixels(side: 640)

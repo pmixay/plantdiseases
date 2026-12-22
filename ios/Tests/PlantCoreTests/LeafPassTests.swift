@@ -14,9 +14,10 @@ final class LeafPassTests: XCTestCase {
              probabilities: ["healthy": healthy, "pests": 1 - healthy], abstained: unclear)
   }
   @discardableResult private func see(_ pass: LeafPass, _ now: Int, _ boxes: [LiveBox],
-                                     still: Bool = false, direction: Float? = nil, fail: Bool = false,
+                                     shift: LeafShift? = LeafShift(), still: Bool = false,
+                                     direction: Float? = nil, fail: Bool = false,
                                      inspect: ((Int) -> LeafLook)? = nil) -> LeafSnapshot {
-    let tracks = pass.begin(boxes, at: now, shift: LeafShift(), still: still)
+    let tracks = pass.begin(boxes, at: now, shift: shift, still: still)
     let looks = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, inspect?($0.id) ?? look()) })
     return pass.finish(looks, pose: direction.map { LeafPose(angle: $0, distance: 1) }, centred: true,
                        photo: { id, _ in
@@ -69,6 +70,36 @@ final class LeafPassTests: XCTestCase {
         XCTAssertEqual(plan.complete, time == end)
       }
     }
+  }
+
+  func testGlimpsedSecondLeafDoesNotHoldThePass() {
+    var plan = LeafPlan()
+    plan.update(now: 0, visible: 2, counted: 2, open: 2, collected: 0)
+    plan.update(now: 1000, visible: 2, counted: 2, open: 0, collected: 1, gained: true)
+    for time in stride(from: 1100, through: 5000, by: 100) {
+      plan.update(now: time, visible: 1, counted: 1, open: 0, collected: 1)
+      XCTAssertEqual(plan.complete, time == 5000)
+    }
+  }
+
+  func testLeafLostAndFoundIsNotCountedTwice() {
+    let p = LeafPass()
+    for t in [0, 100] { see(p, t, [dense[0], dense[1]]) }
+    XCTAssertEqual(p.selected.count, 2)
+    for t in [200, 300] { see(p, t, [dense[0], dense[2]]) { self.look($0 == 3 ? 120 : 240) } }
+    for t in stride(from: 400, through: 4200, by: 100) {
+      XCTAssertEqual(see(p, t, [dense[0]]).complete, t == 4200)
+    }
+  }
+
+  func testSwingToTheNextLeafDoesNotInheritTheCheckMark() {
+    let p = LeafPass(), one = [dense[0]]
+    for t in [0, 100] { see(p, t, one) }
+    XCTAssertEqual(p.selected.count, 1)
+    see(p, 300, [], shift: nil)
+    XCTAssertEqual(see(p, 600, one, shift: nil).leaves.first?.collected, false)
+    see(p, 700, one)
+    XCTAssertEqual(p.selected.count, 2)
   }
 
   func testOneGoodLookSmallGoalAndLateFrame() {
@@ -157,6 +188,64 @@ final class LeafPassTests: XCTestCase {
     XCTAssertEqual(p.selected.count, 1)
     XCTAssertTrue(p.snapshot.leaves.first?.collected == true)
     XCTAssertEqual(p.total, 2)
+  }
+
+  func testReturnsWithinOneSecondAfterFourAndAfterTwelve() {
+    for delay in [500, 4000, 12000] {
+      let pass = LeafPass()
+      see(pass, 0, [dense[0]], still: true)
+      see(pass, 100, [])
+      let move = LeafShift(dx: 0.22)
+      let slots = pass.begin([move.apply(dense[0])], at: delay, shift: move)
+      XCTAssertTrue(slots.isEmpty)
+      let state = pass.finish([:], photo: { _, _ in nil }, wide: { nil })
+      XCTAssertEqual(pass.total, delay < 1000 ? 1 : 2)
+      XCTAssertEqual(state.leaves.first?.collected, delay < 10000)
+      if delay > 10000 {
+        see(pass, delay + 100, [dense[1]])
+        XCTAssertEqual(pass.selected.count, 2)
+      } else {
+        XCTAssertEqual(pass.selected.map(\.id), [1])
+      }
+    }
+  }
+
+  func testUnknownMotionAppearanceAndSimilarNeighbours() throws {
+    let pass = LeafPass()
+    var same = look()
+    same.hash = 0
+    see(pass, 0, [dense[0]], still: true) { _ in same }
+    _ = pass.begin([], at: 100)
+    _ = pass.finish([:], photo: { _, _ in nil }, wide: { nil })
+    let slots = pass.begin([dense[2], dense[3]], at: 4000, still: true)
+    XCTAssertEqual(slots.count, 2)
+    let first = try XCTUnwrap(slots.first)
+    let second = try XCTUnwrap(slots.last)
+    XCTAssertFalse(pass.recognize(first, appearance: 127))
+    XCTAssertTrue(pass.recognize(first, appearance: 63))
+    XCTAssertFalse(pass.recognize(second, appearance: 0))
+    let state = pass.finish([second.id: same], photo: { id, _ in
+      LeafPhoto(id: id, time: 4000, target: self.target, jpeg: Data([2]))
+    }, wide: { nil })
+    XCTAssertEqual(state.leaves.filter(\.collected).count, 2)
+    XCTAssertEqual(Set(pass.selected.map(\.id)), Set([1, second.id]))
+  }
+
+  func testReturnByWorldPlaceOutlivesImageMemory() {
+    for distance: Float in [0.039, 0.041] {
+      let pass = LeafPass(ar: true)
+      let tracks = pass.begin([dense[0]], at: 0, still: true, locate: { _ in LeafPoint(0, 0, 1) })
+      var same = look()
+      same.hash = 42
+      _ = pass.finish(Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, same) }), photo: { id, _ in
+        LeafPhoto(id: id, time: 0, target: self.target, jpeg: Data([1]))
+      }, wide: { nil })
+      let slots = pass.begin([dense[3]], at: 12000, still: true, locate: { _ in LeafPoint(distance, 0, 1) })
+      XCTAssertEqual(slots.isEmpty, distance < 0.04)
+      if let other = slots.first { XCTAssertFalse(pass.recognize(other, appearance: same.hash)) }
+      let state = pass.finish([:], photo: { _, _ in nil }, wide: { nil })
+      XCTAssertEqual(state.leaves.first?.collected, distance < 0.04)
+    }
   }
 
   func testClippingLightingAndSharpnessFloors() {

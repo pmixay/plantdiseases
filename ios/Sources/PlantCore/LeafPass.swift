@@ -108,8 +108,11 @@ final class LeafEvidence {
   }
 
   func matches(_ track: LeafTrack, hash: UInt64? = nil) -> Bool {
+    if let hash {
+      guard track.world == nil || world == nil, let appearance else { return false }
+      return (hash ^ appearance).nonzeroBitCount <= 6
+    }
     if let a = track.world, let world { return leafDistance(a, world) <= 0.04 }
-    if let hash, let appearance { return (hash ^ appearance).nonzeroBitCount <= 6 }
     guard let position else { return false }
     return position.similar(track.box) && position.iou(track.box) >= 0.4
   }
@@ -166,6 +169,25 @@ final class LeafPass {
     }
   }
 
+  private func bind(_ leaf: LeafEvidence, to track: LeafTrack) {
+    // The tracker can still hold the old ID after a jump. If it later
+    // reappears next to this track, it must earn its own evidence.
+    active = active.filter { $0.value !== leaf }
+    active[track.id] = leaf
+    if track.id == locked { leaf.chosen = true }
+    leaf.remember(track)
+  }
+
+  /// The quality pass already computed these bits. Resolve an appearance-only
+  /// return before spending a classification on what looks like a new leaf.
+  func recognize(_ track: LeafTrack, appearance: UInt64?) -> Bool {
+    guard let appearance, active[track.id]?.collected == false,
+      let old = known(track, hash: appearance) else { return false }
+    bind(old, to: track)
+    old.attempted = time
+    return true
+  }
+
   func begin(_ boxes: [LiveBox], at now: Int, shift: LeafShift? = nil, still: Bool = false,
              locate: (LiveBox) -> LeafPoint? = { _ in nil },
              projects: (LeafPoint, LiveBox) -> Bool = { _, _ in false }) -> [LeafTrack] {
@@ -184,8 +206,10 @@ final class LeafPass {
     appeared = false
     for t in tracks {
       if active[t.id] == nil {
-        if let old = known(t) { active[t.id] = old }
-        else { active[t.id] = LeafEvidence(t.id); appeared = true }
+        if let old = known(t) {
+          bind(old, to: t)
+          old.attempted = now
+        } else { active[t.id] = LeafEvidence(t.id); appeared = true }
       }
       let leaf = active[t.id]!
       leaf.sightings += still ? 2 : 1
@@ -213,12 +237,16 @@ final class LeafPass {
       return min(a.box.width, a.box.height) > min(b.box.width, b.box.height)
     }
     slots = Array(open.sorted(by: order).prefix(still ? 12 : 2))
-    if slots.count < 2, let better = improve.min(by: order) { slots.append(better) }
+    let better = improve.min { a, b in
+      if a.id == locked || b.id == locked { return a.id == locked && b.id != locked }
+      return (active[a.id]?.attempted ?? 0) < (active[b.id]?.attempted ?? 0)
+    }
+    if slots.count < 2, let better { slots.append(better) }
     return slots
   }
 
   private func spread(waiting: Set<Int>? = nil) -> LeafSpread? {
-    guard !plan.ar, plan.goal == 8 || (still && tracks.count >= 8) else { return nil }
+    guard !plan.ar, plan.goal == 8 else { return nil }
     let taken = Set(tracks.filter { active[$0.id]?.collected == true }.map(\.id))
     let open = waiting ?? Set(tracks.filter {
       !taken.contains($0.id) && active[$0.id]?.quality?.problem == nil && $0.box.whole()
@@ -247,12 +275,7 @@ final class LeafPass {
     }
     func take(_ t: LeafTrack) {
       guard collected.count < 8, let leaf = active[t.id], let look = looks[t.id] else { return }
-      if let hash = look.hash, let old = known(t, hash: hash) {
-        active[t.id] = old
-        old.remember(t)
-        if t.id == locked { old.chosen = true }
-        return
-      }
+      if recognize(t, appearance: look.hash) { return }
       leaf.observe(look, at: time) { photo(leaf.id, t.box) }
       if leaf.collected {
         leaf.chosen = t.id == locked
@@ -294,7 +317,9 @@ final class LeafPass {
     let gained = before < collected.count
     var directions = snapshot.directions
     directions.observe(pose, visible: !tracks.isEmpty)
-    plan.update(now: time, visible: shown.count, counted: counted.count,
+    // Without the missed ones: a leaf that was lost and found again would count as two.
+    let together = counted.filter { $0.track.seen == time }.count
+    plan.update(now: time, visible: shown.count, counted: together,
                 open: counted.filter { !$0.collected }.count, collected: collected.count,
                 rest: counted.count < whole.count || shown.contains { !$0.collected && !$0.track.box.whole() },
                 appeared: appeared, gained: gained, tapped: shown.contains { $0.locked && !$0.collected },

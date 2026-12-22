@@ -22,46 +22,26 @@ extension Session {
 }
 
 extension Store {
-  // The Android camera resources ship in strings_live_scan.xml with the v2 lanes.
-  // Keep the iPhone usable with the earlier resource bundle during integration.
-  func liveText(_ name: String, _ en: String, _ ru: String) -> String {
-    AndroidStrings.bundled?.hasString(name) == true ? r(name) : t(en, ru)
-  }
-
-  func checkLeaves(_ count: Int) -> String {
-    let name = "live_scan_check"
-    if AndroidStrings.bundled?.hasPlural(name) == true { return rq(name, count) }
-    let ru = count == 1 ? "лист" : count < 5 ? "листа" : "листьев"
-    return t(count == 1 ? "Check 1 leaf" : "Check \(count) leaves", "Проверить \(count) \(ru)")
-  }
-
-  func checkingLeaves(_ count: Int) -> String {
-    let name = "live_scan_checking_photos"
-    if AndroidStrings.bundled?.hasPlural(name) == true { return rq(name, count) }
-    if count == 1 { return t("Checking one leaf…", "Проверяем один лист…") }
-    return t("Checking \(count) leaves…", "Проверяем \(count) \(count < 5 ? "листа" : "листьев")…")
-  }
-
   func leafHint(_ hint: LeafHint) -> String {
     switch hint {
     case .find: return r("live_scan_find_leaves")
     case .closer: return r("live_scan_closer")
-    case .zoom: return liveText("live_scan_zoom", "Zoom in with two fingers", "Приблизьте картинку двумя пальцами")
+    case .zoom: return r("live_scan_zoom")
     case .steady: return r("live_scan_still")
     case .hold: return r("live_scan_hold_leaf")
-    case .still: return liveText("live_scan_hold_photo", "Hold still for a whole plant photo", "Не двигайтесь, снимаем всё растение")
-    case .angle: return liveText("live_scan_angle", "Try a slightly different angle", "Слегка измените угол съёмки")
+    case .still: return r("live_scan_hold_photo")
+    case .angle: return r("live_scan_angle")
     case .fit: return r("live_scan_fit_leaf")
     case .dark: return r("live_scan_dark")
     case .glare: return r("live_scan_bright")
-    case .keep: return liveText("live_scan_keep_going", "Move slowly along the leaves", "Медленно ведите камеру вдоль листьев")
+    case .keep: return r("live_scan_keep_going")
     case .more: return r("live_scan_show_more")
     case .move: return r("live_scan_around")
     case .done: return r("live_scan_checking_label")
-    case .left: return liveText("live_scan_around_left", "Move left around the plant", "Обойдите растение слева")
-    case .right: return liveText("live_scan_around_right", "Move right around the plant", "Обойдите растение справа")
-    case .tracking: return liveText("live_scan_ar_tracking", "Move slowly from side to side", "Медленно поводите телефоном из стороны в сторону")
-    case .range: return liveText("live_scan_ar_range", "View the plant from the side", "Посмотрите на растение сбоку")
+    case .left: return r("live_scan_around_left")
+    case .right: return r("live_scan_around_right")
+    case .tracking: return r("live_scan_ar_tracking")
+    case .range: return r("live_scan_ar_range")
     case .aim: return t("Keep the plant in view", "Держите растение в кадре")
     }
   }
@@ -89,6 +69,7 @@ struct LeafLiveScreen: View {
   @State private var saved = false
   @State private var checkingSpecies = false
   @State private var paused = false
+  @State private var tooHot = ProcessInfo.processInfo.thermalState == .critical
   @State private var permissionDenied = false
 
   var body: some View {
@@ -100,7 +81,7 @@ struct LeafLiveScreen: View {
           VStack(spacing: Space.lg) {
             Text(failure).appFont(.title).multilineTextAlignment(.center)
             if permissionDenied {
-              Button(s.liveText("live_scan_open_settings", "Open Settings", "Открыть настройки")) {
+              Button(s.r("live_scan_open_settings")) {
                 if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
               }.appButton(.filled)
             } else {
@@ -111,12 +92,14 @@ struct LeafLiveScreen: View {
         } else if let pending {
           VStack(spacing: Space.lg) {
             ProgressView()
-            Text(checkingSpecies ? s.r("live_scan_plant_wait") : s.checkingLeaves(pending.photos.count))
+            Text(checkingSpecies ? s.r("live_scan_plant_wait") : s.rq("live_scan_checking_photos", pending.photos.count))
               .appFont(.title)
-            Text(s.t("Keep the app open until the check finishes.", "Не закрывайте приложение до конца проверки."))
+            Text(s.r("live_scan_checking_time"))
               .appFont(.body).multilineTextAlignment(.center)
             LeafSlots(photos: pending.photos, goal: pending.photos.count)
-            Button(s.r("cancel")) { closing = true }.appButton(.outlined)
+            Button(s.r("cancel")) {
+              if saved { dismiss() } else { closing = true }
+            }.appButton(.outlined)
           }
           .padding(Space.gutter).pageBackground()
           .task(id: pending.id) { await upload(pending) }
@@ -146,6 +129,9 @@ struct LeafLiveScreen: View {
         stop()
       } else if value == .active && (paused || permissionDenied) { restart(spatial) }
     }
+    .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
+      tooHot = ProcessInfo.processInfo.thermalState == .critical
+    }
     .onDisappear { stop() }
   }
 
@@ -168,7 +154,7 @@ struct LeafLiveScreen: View {
             .glassButton().accessibilityLabel(s.r("live_scan_metrics")).accessibilityIdentifier("liveMetrics")
         }
         if !s.demo && ARWorldTrackingConfiguration.isSupported && display != nil {
-          Button(spatial ? "2D" : "AR") { restart(!spatial) }
+          Button(s.r(spatial ? "live_scan_mode_2d" : "live_scan_mode_ar")) { restart(!spatial) }
             .glassButton().accessibilityLabel(s.r(spatial ? "live_scan_use_2d" : "live_scan_use_ar"))
         }
       }
@@ -181,10 +167,14 @@ struct LeafLiveScreen: View {
           ProgressView().tint(.white)
         }
         if metrics && metricsAllowed, let m = display?.submission.metrics {
-          Text(String(format: "%.1f fps   %@   %.1f ms\n%@   %.1f ms   %@ %d",
+          VStack(alignment: .leading, spacing: Space.xxs) {
+            Text(String(format: "%.1f fps   %@   %.1f ms\n%@   %.1f ms   %@ %d",
                       m.fps, m.backend, m.detectorMS / Double(max(1, m.frames + m.tiles)),
                       m.classifier, m.aquaMS / Double(max(1, m.classified)),
                       s.t("Heat", "Нагрев"), m.thermalEnd))
+            if let detector = m.detectorPlan { Text(summary("640", detector)) }
+            if let aqua = m.aquaPlan { Text(summary("Aqua", aqua)) }
+          }
             .appFont(.caption).padding(Space.sm).glass(tint: tone("camera_control_scrim"))
             .frame(maxHeight: .infinity, alignment: .top).allowsHitTesting(false)
         }
@@ -192,29 +182,36 @@ struct LeafLiveScreen: View {
       if spatial {
         HStack {
           LeafRing(directions: display?.snapshot.directions ?? LeafDirections())
-          Button(s.liveText("live_scan_centre", "Set centre again", "Задать центр заново")) {
+          Button(s.r("live_scan_centre")) {
             camera?.centreAgain()
           }.glassButton()
         }
       }
-      Text(display.map { s.leafHint($0.snapshot.advice.hint) }
-           ?? s.liveText("live_scan_preparing", "Getting ready to find leaves…", "Готовимся искать листья…"))
+      Text(tooHot
+        ? s.t("Your iPhone is too hot. Scanning will resume when it cools down.",
+              "iPhone перегрелся. Сканирование продолжится, когда он остынет.")
+        : (display.map { s.leafHint($0.snapshot.advice.hint) } ?? s.r("live_scan_preparing")))
         .appFont(.title).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
       if let state = display?.snapshot, state.goal > 0 {
         LeafSlots(photos: state.photos, goal: state.goal)
       }
       if let display, !display.submission.photos.isEmpty {
-        Button(s.checkLeaves(display.submission.photos.count)) { submit(camera?.display?.submission ?? display.submission) }
+        Button(s.rq("live_scan_check", display.submission.photos.count)) { submit(camera?.display?.submission ?? display.submission) }
           .glassButton(prominent: true).accessibilityIdentifier("liveFinish")
       }
-      Text(s.liveText("live_scan_note",
-        "At the end, the leaf photos go to our server, and one wide photo goes through it to PlantNet to name the plant.",
-        "В конце снимки листьев уйдут на наш сервер, а один общий снимок - через него в PlantNet, чтобы узнать название растения."))
+      Text(s.r("live_scan_note"))
         .appFont(.caption).multilineTextAlignment(.center)
     }
     .padding(.horizontal, Space.md).padding(.bottom, Space.sm)
     .foregroundStyle(Color.white).background(Color.black.ignoresSafeArea())
     .environment(\.colorScheme, .dark).toolbar(.hidden, for: .navigationBar)
+  }
+
+  private func summary(_ name: String, _ plan: LiveBackend) -> String {
+    func ms(_ value: Double?) -> String { value.map { String(format: "%.1f", $0) } ?? "-" }
+    let counts = plan.counts.keys.sorted().map { "\($0) \(plan.counts[$0] ?? 0)" }.joined(separator: ", ")
+    return "\(name) \(plan.name) \(plan.path.rawValue), \(counts)\n"
+      + "Vision \(ms(plan.visionMS)), Core ML \(ms(plan.directMS)), CPU+ANE \(ms(plan.neuralMS)) ms"
   }
 
   private func stop() {
@@ -240,15 +237,13 @@ struct LeafLiveScreen: View {
   }
 
   private func failed(_ id: UUID) {
-    guard id == run, !paused, pending == nil, result == nil else { return }
+    guard id == run, !paused, pending == nil, result == nil, failure == nil else { return }
     if spatial {
       restart(false)
-      message = s.liveText("live_scan_ar_failed", "AR is unavailable. Continuing in 2D.",
-                           "AR недоступен. Продолжаем в 2D.")
+      message = s.r("live_scan_ar_failed")
     } else {
       stop()
-      failure = s.liveText("live_scan_no_finder_body", "Check your connection and try again. A photo scan is still available.",
-                           "Проверьте соединение и попробуйте ещё раз. Можно сделать обычный снимок.")
+      failure = s.r("live_scan_no_finder_body")
     }
   }
 
@@ -273,9 +268,19 @@ struct LeafLiveScreen: View {
     source.start()
     defer { source.stop() }
     do {
-      while s.aqua.busy { try await Task.sleep(for: .milliseconds(100)) }
+      for _ in 0..<150 {
+        if !s.aqua.busy { break }
+        try await Task.sleep(for: .milliseconds(100))
+      }
       guard !Task.isCancelled, id == run, !paused, camera === source else { return }
-      guard let models = try await LiveModelStore.shared.open() else { throw APIError.unavailable }
+      guard !s.aqua.busy, let models = try await LiveModelStore.shared.open() else {
+        guard !Task.isCancelled, id == run, camera === source else { return }
+        stop()
+        failure = Aqua.installed ? s.r("live_scan_no_finder_title") + " " + s.r("live_scan_no_finder_body")
+          : s.t("Live scan needs Aqua. Download it in Profile or use a photo scan.",
+                "Для живого скана нужна Aqua. Скачайте её в профиле или сделайте обычный снимок.")
+        return
+      }
       guard !Task.isCancelled, id == run, !paused, camera === source else { return }
       let worker = Task.detached(priority: .userInitiated) {
         try await LeafWorker(camera: source, models: models).run { update in
@@ -289,7 +294,12 @@ struct LeafLiveScreen: View {
         source.stop()
       })
     } catch {
-      if !Task.isCancelled { failed(id) }
+      if !Task.isCancelled, id == run, !paused, camera === source {
+        if let api = error as? APIError, case .server(404, _) = api {
+          stop()
+          failure = s.r("live_scan_no_finder_title") + " " + s.r("live_scan_no_finder_body")
+        } else { failed(id) }
+      }
     }
   }
 
@@ -314,30 +324,31 @@ struct LeafLiveScreen: View {
       #else
       record = try await send(batch, owner: owner)
       #endif
-      guard !Task.isCancelled, owner == session.member?.actorID else { return }
-      if record.rows.contains(where: { $0.answer != nil }) {
-        let photos = record.photos
-        let thumbnails = await Task.detached { LeafThumbnail.strip(photos) }.value
-        try Task.checkCancellation()
-        do {
-          try await s.leafArchive.save(record, thumbnails: thumbnails)
-          saved = true
-          s.newResult = true
-        } catch { message = s.r("live_scan_save_error") }
-      }
+      if session.leafDemo { await saveConfirmed(record) }
       if !Task.isCancelled && owner == session.member?.actorID { result = record }
     } catch {
       guard !Task.isCancelled else { return }
       if s.showLimit(error) {
-        failure = s.liveText("live_scan_network_limit_title", "Too many live scans today", "Лимит живых сканов на сегодня исчерпан")
+        failure = s.r("live_scan_network_limit_title")
       } else if error is URLError {
-        failure = s.t("No answer from the server. If the photos arrived, this scan may count toward your daily limit.",
-                      "Нет ответа от сервера. Если снимки дошли, скан может засчитаться в дневной лимит.")
+        failure = s.r("live_scan_no_answer")
       } else {
-        failure = s.liveText("live_scan_check_failed", "The server could not check these photos. This scan may count toward your daily limit.",
-                             "Сервер не смог проверить снимки. Скан может засчитаться в дневной лимит.")
+        failure = s.r("live_scan_check_failed")
       }
     }
+  }
+
+  private func saveConfirmed(_ record: LeafRecord) async {
+    let archive = s.leafArchive
+    do {
+      // Finishing the local write no longer depends on the lifetime of the screen.
+      try await Task.detached {
+        let thumbnails = LeafThumbnail.strip(record.photos)
+        try await archive.save(record, thumbnails: thumbnails)
+      }.value
+      saved = true
+      s.newResult = true
+    } catch { message = s.r("live_scan_save_error") }
   }
 
   private func send(_ batch: LeafSubmission, owner: String?) async throws -> LeafRecord {
@@ -347,8 +358,10 @@ struct LeafLiveScreen: View {
     try Task.checkCancellation()
     guard owner == session.member?.actorID else { throw APIError.signInRequired }
     let response: LeafBatch = try await API.fetch(request)
-    try Task.checkCancellation()
     var record = try submission.merge(response)
+    guard owner == session.member?.actorID else { throw APIError.signInRequired }
+    await saveConfirmed(record)
+    try Task.checkCancellation()
     guard owner == session.member?.actorID else { throw APIError.signInRequired }
     if let request = submission.identify(locale: s.locale) {
       checkingSpecies = true
@@ -357,6 +370,11 @@ struct LeafLiveScreen: View {
         if case .matches(let matches) = identity.outcome {
           record.species = matches.first?.scientific_name
           record.common = matches.first?.common_names?.first
+          if saved, let species = record.species {
+            do {
+              try await s.leafArchive.replaceSpecies(record.id, species: species, common: record.common)
+            } catch { message = s.r("live_scan_save_error") }
+          }
         }
       } catch { s.showLimit(error) }
     }
@@ -381,6 +399,7 @@ enum LeafThumbnail {
   static func image(_ data: Data, size: Int) -> UIImage? {
     guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
     let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                    kCGImageSourceShouldCacheImmediately: true,
                                     kCGImageSourceThumbnailMaxPixelSize: size]
     guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
     return UIImage(cgImage: cg)

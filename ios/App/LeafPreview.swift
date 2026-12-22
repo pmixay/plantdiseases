@@ -67,7 +67,12 @@ final class LeafSurface: UIView {
   func close() {
     link?.invalidate()
     link = nil
+    display = nil
     spatial?.isPlaying = false
+    spatial?.removeFromSuperview()
+    spatial = nil
+    video?.removeFromSuperlayer()
+    video = nil
   }
 
   @objc private func pinch(_ recognizer: UIPinchGestureRecognizer) {

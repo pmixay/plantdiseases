@@ -60,7 +60,7 @@ actor LeafArchive {
 
   func save(_ record: LeafRecord, thumbnails: [Data]) throws {
     guard record.photos.count == record.results.count, (1...8).contains(record.photos.count),
-      record.photos.allSatisfy(\.usable), record.rows.contains(where: { $0.answer != nil })
+      record.photos.allSatisfy(\.usable), record.results.contains(where: { (try? $0.validated()) != nil })
     else { throw APIError.invalid }
     try files.createDirectory(at: root, withIntermediateDirectories: true)
     #if os(iOS) || os(macOS)
@@ -81,6 +81,19 @@ actor LeafArchive {
       .write(to: temp.appendingPathComponent("card-v1"), options: options)
     try Task.checkCancellation()
     try files.moveItem(at: temp, to: folder(record.id))
+  }
+
+  /// Species is absent from the card. Replace only the full record, preserving
+  /// its date, evidence and ID. Never recreate a result deleted during lookup.
+  func replaceSpecies(_ id: UUID, species: String, common: String?) throws {
+    var record = try open(id)
+    record.species = species
+    record.common = common
+    var options: Data.WritingOptions = [.atomic]
+    #if os(iOS)
+    options.insert(.completeFileProtection)
+    #endif
+    try encoder.encode(record).write(to: folder(id).appendingPathComponent("result-v1"), options: options)
   }
 
   func list() throws -> [LeafCard] {

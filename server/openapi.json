@@ -4078,6 +4078,46 @@
         }
       }
     },
+    "/api/aqua/coreml/manifest": {
+      "get": {
+        "summary": "Aqua Coreml Manifest",
+        "description": "Public iPhone Aqua manifest for the current release, or available=false.",
+        "operationId": "aqua_coreml_manifest_api_aqua_coreml_manifest_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/aqua/coreml/pack": {
+      "get": {
+        "summary": "Aqua Coreml Pack",
+        "description": "Download the verified offline classifier for iPhone.",
+        "operationId": "aqua_coreml_pack_api_aqua_coreml_pack_get",
+        "responses": {
+          "200": {
+            "description": "Ordered Aqua Core ML members or JSON with available=false.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/aqua/manifest": {
       "get": {
         "summary": "Aqua Manifest",

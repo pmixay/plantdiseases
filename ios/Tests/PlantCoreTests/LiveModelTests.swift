@@ -85,26 +85,95 @@ final class LiveModelTests: XCTestCase {
     let off = Data(#"{"available":false}"#.utf8)
     XCTAssertNil(try LiveRelease.parse(off))
     XCTAssertNil(try LivePack.parse(off, release: release))
-    var members: [[String: Any]] = LivePack.paths.map {
+    var members: [[String: Any]] = LivePack.Model.detector.paths.map {
       ["path": $0, "sha256": hash, "size_bytes": $0 == "detector.f32" ? 168000 : 1]
     }
     func parse() throws -> LivePack? {
       let probe: [String: Any] = ["pattern": "xy-v1", "pixel_atol": 2, "rtol": 0.01,
                                   "score_atol": 0.01, "logit_atol": 0.05]
-      let payload: [String: Any] = ["schema": 1, "version": "v", "available": true, "probe": probe,
+      let payload: [String: Any] = ["schema": 2, "model": "detector", "version": "v", "available": true, "probe": probe,
         "bundle_id": hash, "sources": ["live_detector_640": hash, "live_detector_320": hash,
-          "aqua_classes": hash, "detector": hash, "live_onnx": hash, "aqua_onnx": hash,
-          "aqua_classifier": hash, "live_classes": hash],
-        "sha256": hash, "members": members, "size_bytes": 168009]
+          "detector": hash, "live_onnx": hash, "live_classes": hash],
+        "sha256": hash, "members": members, "size_bytes": 168004]
       return try LivePack.parse(JSONSerialization.data(withJSONObject: payload), release: release)
     }
-    XCTAssertEqual(try parse()?.members.last?.range.upperBound, 168009)
+    XCTAssertEqual(try parse()?.members.last?.range.upperBound, 168004)
     members[1]["path"] = "../aqua.json"
     XCTAssertThrowsError(try parse())
-    members[1]["path"] = "aqua.json"
+    members[1]["path"] = "detector.f32"
     members[1]["size_bytes"] = Int.max
     XCTAssertThrowsError(try parse())
     let invalid = #"{"rootModelIdentifier":"m","itemInfoEntries":{"m":{"path":"../model.mlmodel"}}}"#
     XCTAssertThrowsError(try LivePack.checkPackage(Data(invalid.utf8)))
+  }
+
+  func testPublicPackRequiresAquaSidecarAndCorrectLogitCount() throws {
+    let hash = String(repeating: "a", count: 64)
+    let size = Diagnosis.labels.count * 4
+    let members: [[String: Any]] = LivePack.Model.aqua.paths.map {
+      ["path": $0, "sha256": hash, "size_bytes": $0 == "aqua.f32" ? size : 1]
+    }
+    let probe: [String: Any] = ["pattern": "xy-v1", "pixel_atol": 2, "rtol": 0.01,
+                                "score_atol": 0.01, "logit_atol": 0.05]
+    var payload: [String: Any] = ["schema": 2, "model": "aqua", "version": "v", "available": true,
+      "probe": probe, "bundle_id": hash, "sources": ["aqua_classes": hash, "aqua_onnx": hash],
+      "sha256": hash, "members": members, "size_bytes": size + 5]
+    func parse() throws -> LivePack? { try LivePack.parse(JSONSerialization.data(withJSONObject: payload)) }
+    XCTAssertEqual(try parse()?.bundle, hash)
+    payload["model"] = "detector"
+    XCTAssertThrowsError(try parse())
+    payload["model"] = "aqua"
+    var broken = members
+    broken[2]["size_bytes"] = size + 4
+    payload["members"] = broken
+    payload["size_bytes"] = size + 9
+    XCTAssertThrowsError(try parse())
+    payload["members"] = members
+    payload["size_bytes"] = size + 5
+    payload["sources"] = ["aqua_onnx": hash]
+    XCTAssertThrowsError(try parse())
+  }
+
+  func testGoldenToleranceAndPathSelection() throws {
+    XCTAssertTrue(LiveBackend.agrees(logit: 1.05, expected: 1))
+    XCTAssertFalse(LiveBackend.agrees(logit: 1.07, expected: 1))
+    XCTAssertFalse(LiveBackend.agrees(logit: .nan, expected: 1))
+    XCTAssertEqual(try LiveBackend.choose(vision: 12, direct: 10), .vision)
+    XCTAssertEqual(try LiveBackend.choose(vision: 12.01, direct: 10), .direct)
+    XCTAssertEqual(try LiveBackend.choose(vision: nil, direct: 10), .direct)
+    XCTAssertEqual(try LiveBackend.choose(vision: 10, direct: nil), .vision)
+    XCTAssertThrowsError(try LiveBackend.choose(vision: nil, direct: nil))
+  }
+
+  func testCacheBuildsOnceAndOnlyPublishesVerifiedReplacements() async throws {
+    let cache = ModelCache(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+    defer { try? cache.remove() }
+    var downloads = 0, compilations = 0
+    func install(_ digest: String, valid: Bool = true) async throws -> URL {
+      try await cache.install(digest: digest, build: { stage in
+        downloads += 1
+        compilations += 1
+        try Data(digest.utf8).write(to: stage.appendingPathComponent("marker"))
+      }, load: { folder in
+        let value = try String(contentsOf: folder.appendingPathComponent("marker"), encoding: .utf8)
+        guard valid, value == digest else { throw APIError.invalid }
+        return folder
+      })
+    }
+    let first = try await install("v1")
+    let second = try await install("v1")
+    XCTAssertEqual(first, second)
+    XCTAssertEqual(downloads, 1)
+    XCTAssertEqual(compilations, 1)
+    do {
+      _ = try await install("bad", valid: false)
+      XCTFail("Published an invalid model")
+    } catch APIError.invalid {}
+    XCTAssertEqual(cache.active, first)
+    let third = try await install("v2")
+    XCTAssertNotEqual(first, third)
+    XCTAssertEqual(cache.active, third)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
+    XCTAssertEqual(compilations, 3)
   }
 }

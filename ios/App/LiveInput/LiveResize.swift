@@ -5,7 +5,7 @@ enum LiveResize {
 #include <metal_stdlib>
 using namespace metal;
 
-// p[0] = upright crop, p[1] = rotation, 709 flag, vertical first, filter record width.
+// p[0] = upright crop, p[1] = rotation, source (601, 709, BGRA), vertical first, filter record width.
 // An intermediate pixel is rounded to 8 bits after each pass, exactly as in PilResize.
 inline uint3 rounded8(uint3 v) { return min((v + (1u << 21)) >> 22, uint3(255)); }
 
@@ -27,6 +27,10 @@ kernel void liveFirst(texture2d<float, access::read> y [[texture(0)]],
             case 1: src = uint2(a.y, h-a.x); break;
             case 2: src = uint2(w-a.x, h-a.y); break;
             case 3: src = uint2(w-a.y, a.x); break;
+        }
+        if (mode.y == 2u) {
+            sum += uint3(round(y.read(src).rgb * 255.0f)) * f[2+i];
+            continue;
         }
         float luma = round(y.read(src).r * 255.0f);
         float2 c = round(uv.read(src/2u).rg * 255.0f) - 128.0f;

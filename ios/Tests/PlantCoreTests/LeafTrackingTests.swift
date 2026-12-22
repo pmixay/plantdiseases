@@ -30,9 +30,9 @@ final class LeafTrackingTests: XCTestCase {
                                   leaf(0.5, width: -0.1)], at: 200).isEmpty)
     XCTAssertTrue(tracker.update([leaf(0.1)], at: 100).isEmpty)
     _ = tracker.update([leaf(0.2)], at: 300)
-    XCTAssertTrue(tracker.update([], at: 1200).isEmpty)
+    XCTAssertTrue(tracker.update([], at: 1200, shift: LeafShift()).isEmpty)
     XCTAssertTrue(tracker.held(at: 1200).isEmpty)
-    XCTAssertEqual(tracker.update([leaf(0.2)], at: 1299).map(\.id), [1])
+    XCTAssertEqual(tracker.update([leaf(0.2)], at: 1299, shift: LeafShift()).map(\.id), [1])
     _ = tracker.update([], at: 2299)
     XCTAssertTrue(tracker.activeIDs.isEmpty)
     XCTAssertEqual(tracker.update([leaf(0.2)], at: 2300).map(\.id), [2])
@@ -60,17 +60,19 @@ final class LeafTrackingTests: XCTestCase {
 
   func testUniqueRecoveryOnlyAmongUnmatchedEndpoints() {
     func small(_ x: Float) -> LiveBox { leaf(x, width: 0.1) }
+    let still = LeafShift()
     var tracker = LeafTracker()
     _ = tracker.update([small(0.1), small(0.25)], at: 0)
-    _ = tracker.update([], at: 200)
-    XCTAssertEqual(tracker.update([small(0.25), small(0.175)], at: 400).map(\.box), [small(0.175),small(0.25)])
+    _ = tracker.update([], at: 200, shift: still)
+    XCTAssertEqual(tracker.update([small(0.25), small(0.175)], at: 400, shift: still).map(\.box),
+                   [small(0.175), small(0.25)])
     tracker = LeafTracker()
     _ = tracker.update([small(0.1)], at: 0)
-    _ = tracker.update([], at: 300)
-    XCTAssertFalse(tracker.update([small(0.02), small(0.18)], at: 600).contains { $0.id == 1 })
+    _ = tracker.update([], at: 300, shift: still)
+    XCTAssertFalse(tracker.update([small(0.02), small(0.18)], at: 600, shift: still).contains { $0.id == 1 })
     tracker = LeafTracker()
     _ = tracker.update([small(0.1)], at: 0)
-    XCTAssertTrue(tracker.update([leaf(0.18, 0.4, width: 0.1)], at: 600).isEmpty)
+    XCTAssertTrue(tracker.update([leaf(0.18, 0.4, width: 0.1)], at: 600, shift: still).isEmpty)
     XCTAssertEqual(tracker.update([small(0.1)], at: 1300, locked: 1).first?.id, 1)
     XCTAssertEqual(tracker.update([small(0.1)], at: 3100, locked: 1).first?.id, 2)
   }
@@ -95,7 +97,7 @@ final class LeafTrackingTests: XCTestCase {
     XCTAssertEqual(tracker.held(at: 600).first?.box, next.apply(shift.apply(leaf(0.1))))
     XCTAssertTrue(tracker.held(at: 601).isEmpty)
     XCTAssertEqual(shift.then(next).since(shift).dx, next.dx, accuracy: 0.0001)
-    XCTAssertEqual(tracker.update([next.apply(shift.apply(leaf(0.1)))], at: 700).first?.id, 1)
+    XCTAssertEqual(tracker.update([next.apply(shift.apply(leaf(0.1)))], at: 700, shift: LeafShift()).first?.id, 1)
     _ = tracker.update([], at: 800)
     XCTAssertEqual(tracker.held(at: 950).count, 1)
     XCTAssertTrue(tracker.held(at: 951).isEmpty)
@@ -105,6 +107,18 @@ final class LeafTrackingTests: XCTestCase {
     XCTAssertEqual(tracker.held(at: 100).first?.box.left, 0)
     _ = tracker.update([], at: 200, shift: LeafShift(dx: -0.08))
     XCTAssertTrue(tracker.held(at: 200).isEmpty)
+  }
+
+  func testSamePlaceAfterAnUnknownMoveIsAnotherLeaf() {
+    var tracker = LeafTracker()
+    _ = tracker.update([leaf(0.2)], at: 0)
+    XCTAssertEqual(tracker.update([leaf(0.2)], at: 250).first?.id, 1)
+    _ = tracker.update([], at: 400)
+    XCTAssertEqual(tracker.update([leaf(0.2)], at: 600).first?.id, 2)
+    tracker = LeafTracker()
+    _ = tracker.update([leaf(0.2)], at: 0)
+    _ = tracker.update([], at: 400, locked: 1)
+    XCTAssertEqual(tracker.update([leaf(0.2)], at: 600, locked: 1).first?.id, 1)
   }
 
   func testStableDepthRequiresFreshStrongProjection() {

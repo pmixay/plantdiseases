@@ -2,6 +2,7 @@ import Accelerate
 import CoreImage
 import CoreVideo
 import ImageIO
+import Metal
 
 /// Both camera sources deliver landscape 420f. Read only the Y plane for tracking
 /// and quality. JPEGs are made only when the pass retains a new or better photo.
@@ -87,7 +88,9 @@ final class LeafLuma {
 }
 
 final class LeafEncoder {
-  private let context = CIContext(options: [.cacheIntermediates: false])
+  private let context = MTLCreateSystemDefaultDevice().map {
+    CIContext(mtlDevice: $0, options: [.cacheIntermediates: false])
+  }
   private let color = CGColorSpaceCreateDeviceRGB()
 
   func jpeg(_ frame: LiveFrame, region: LiveRegion) -> Data? {
@@ -103,7 +106,7 @@ final class LeafEncoder {
         .cropped(to: CGRect(x: 0, y: 0, width: w, height: h)).settingProperties([:])
       let key = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
       for q in [0.9, 0.75] {
-        if let data = context.jpegRepresentation(of: upright, colorSpace: color, options: [key: q]),
+        if let data = context?.jpegRepresentation(of: upright, colorSpace: color, options: [key: q]),
           (1...1048576).contains(data.count) { return data }
       }
       return nil

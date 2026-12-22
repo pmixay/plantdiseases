@@ -191,6 +191,29 @@ final class LeafReviewTests: XCTestCase {
     }
   }
 
+  func testUnresolvedConfirmationSurvivesInterruptedSpeciesLookup() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let archive = LeafArchive(root: root)
+    let request = batch(1)
+    _ = try request.confirm()
+    var rejected = answer()
+    rejected.verdict_status = "abstained"
+    let record = try request.merge(LeafBatch(available: true, results: [rejected]))
+    try await archive.save(record, thumbnails: [])
+    let reopened = try await archive.open(record.id)
+    XCTAssertNil(reopened.species)
+    XCTAssertNil(reopened.summary.main)
+    XCTAssertEqual(reopened.summary.unresolved, 1)
+    try await archive.delete(record.id)
+    do {
+      try await archive.replaceSpecies(record.id, species: "Late", common: nil)
+      XCTFail("Recreated a deleted result")
+    } catch {}
+    let cards = try await archive.list()
+    XCTAssertTrue(cards.isEmpty)
+  }
+
   func testHistoryRoundTripAndImageFreeReport() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -203,7 +226,12 @@ final class LeafReviewTests: XCTestCase {
     XCTAssertEqual(cards.map(\.id), [record.id])
     XCTAssertTrue(HistoryScan.list([], cards, filter: .healthy).isEmpty)
     XCTAssertEqual(HistoryScan.list([], cards, filter: .diseased).count, 1)
+    try await archive.replaceSpecies(record.id, species: "Test", common: "Plant")
+    let updated = try await archive.list()
+    XCTAssertEqual(updated.map(\.id), [record.id])
     let reopened = try await archive.open(record.id)
+    XCTAssertEqual(reopened.species, "Test")
+    XCTAssertEqual(reopened.common, "Plant")
     XCTAssertEqual(reopened.summary.main?.answer?.class_name, "pests")
     XCTAssertEqual(reopened.photos[0].jpeg, record.photos[0].jpeg)
     let report = String(decoding: try JSONEncoder().encode(record.metrics), as: UTF8.self)

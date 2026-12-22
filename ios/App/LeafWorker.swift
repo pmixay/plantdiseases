@@ -56,7 +56,7 @@ struct LeafDisplay {
 }
 
 /// Owned by one detached task. Neither the display link nor the session delegate
-/// waits for it. AsyncStream holds only the newest packet during a slow prediction.
+/// waits for it. Only the newest packet waits during a slow prediction.
 final class LeafWorker {
   private let camera: LeafCamera
   private let models: LiveModels
@@ -81,7 +81,8 @@ final class LeafWorker {
 
   func run(_ show: @escaping @MainActor (LeafDisplay) -> Void) async throws {
     let backend = await models.detector.backend
-    metrics.plannedOperations = backend.plannedOperations
+    metrics.detectorPlan = backend
+    metrics.aquaPlan = await models.aqua.backend
     metrics.warmMS = backend.warmMS
     camera.pace(backend)
     let preparer = try LeafPreparer()
@@ -89,29 +90,35 @@ final class LeafWorker {
     camera.enableDetection(preparer)
     var lastUI = -1000
     var count = 0
-    for await packet in camera.stream {
+    for await _ in camera.stream {
       try Task.checkCancellation()
-      var stillFailed = false
-      defer { if packet.still { camera.consumedStill(failed: stillFailed) } }
-      do {
-        let display = try await update(packet)
-        try Task.checkCancellation()
-        camera.publish(display)
-        let next = display.snapshot.photos.count
-        if display.snapshot.complete || next != count || packet.time - lastUI >= 150 {
-          lastUI = packet.time
-          count = next
-          camera.follow(display.snapshot)
-          await show(display)
-        }
-        if display.snapshot.complete { return }
-        if display.snapshot.wantsStill { camera.requestStill() }
-      } catch is LiveSkip {
-        continue
-      } catch {
-        if packet.still { stillFailed = true; continue }
-        throw error
+      guard let display = try await processNext() else { continue }
+      try Task.checkCancellation()
+      camera.publish(display)
+      let next = display.snapshot.photos.count
+      if display.snapshot.complete || next != count || display.time - lastUI >= 150 {
+        lastUI = display.time
+        count = next
+        camera.follow(display.snapshot)
+        await show(display)
       }
+      if display.snapshot.complete { return }
+      if display.snapshot.wantsStill { camera.requestStill() }
+    }
+  }
+
+  /// End the packet lifetime before waiting for SwiftUI on the main actor.
+  private func processNext() async throws -> LeafDisplay? {
+    guard let packet = camera.nextPacket() else { return nil }
+    var failed = false
+    defer { if packet.still { camera.consumedStill(failed: failed) } }
+    do {
+      return try await update(packet)
+    } catch is LiveSkip {
+      return nil
+    } catch {
+      if packet.still { failed = true; return nil }
+      throw error
     }
   }
 
@@ -119,6 +126,7 @@ final class LeafWorker {
     var frame = packet.frame
     let lease = try await packet.prepared?.value
     frame.prepared = lease?.image
+    defer { withExtendedLifetime(lease) {} }
     let whole = try await models.detector.detect(frame, region: nil)
     record(whole.timing)
     metrics.prepareMS += lease?.ms ?? 0
@@ -192,6 +200,7 @@ final class LeafWorker {
       metrics.crops += 1
       if look.quality.side < 160 { metrics.small += 1 }
       if look.quality.problem == nil {
+        if pass.recognize(t, appearance: look.hash) { continue }
         let sample = try await models.aqua.classify(frame, region: crop)
         metrics.classified += 1
         metrics.classifier = sample.timing.backend
@@ -215,6 +224,8 @@ final class LeafWorker {
       let target = box.relative(to: crop, width: full.width, height: full.height)
       return LeafPhoto(id: id, time: now, target: target, jpeg: data)
     }, wide: { self.encoder.jpeg(frame, region: full) })
+    metrics.detectorPlan = backend
+    metrics.aquaPlan = await models.aqua.backend
     metrics.frames += 1
     if packet.still { metrics.stills += 1 }
     metrics.elapsedMS = LiveTiming.now - Double(start ?? now)

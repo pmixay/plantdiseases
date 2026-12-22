@@ -126,7 +126,7 @@ struct LeafMetrics: Codable {
   var version = ""
   var backend = ""
   var classifier = ""
-  var plannedOperations = [String: [String]]()
+  var detectorPlan, aquaPlan: LiveBackend?
   var warmMS = 0.0
   var thermalStart = 0, thermalEnd = 0
   var frames = 0, tiles = 0, crops = 0, small = 0, classified = 0, stills = 0, tracks = 0, directions = 0, goal = 0

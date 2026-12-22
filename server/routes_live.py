@@ -1,4 +1,4 @@
-"""Admin-only Android live scan hosting and confirmation routes.
+"""Admin-only live scan hosting and confirmation routes.
 
 The detector is an optional, immutable bundle. Until both detector sizes and both
 valid sidecars are provisioned, the manifest answers ``available:false`` and the
@@ -11,7 +11,8 @@ import asyncio
 from pathlib import Path
 
 from fastapi import APIRouter, Depends
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from starlette.background import BackgroundTask
 
 try:
     from . import bundle
@@ -31,6 +32,39 @@ def live_manifest_payload(static_dir: Path, *, bound: dict | None = None) -> dic
         return bundle.verify_live_profile(static_dir, bound=bound)
     except (bundle.BundleLoadError, OSError, ValueError, TypeError, OverflowError, RecursionError):
         return {"available": False}
+
+
+def coreml_response(m, kind: str, *, download: bool = False) -> Response:
+    """A fixed route selects the pack. The public route can only select Aqua."""
+    verified = getattr(m.pipeline, "verified_bundle", None)
+    if not m.LIVE_COREML_DIR or not verified:
+        return _unavailable()
+    headers = {"Cache-Control": "no-store"}
+    try:
+        directory = Path(m.LIVE_COREML_DIR)
+        static = m.AQUA_STATIC_DIR if kind == "aqua" else m.LIVE_STATIC_DIR
+        if not download:
+            payload = bundle.verify_coreml_pack(directory, verified.manifest, kind, static)
+            return JSONResponse(payload, headers=headers)
+        # Keep the verified descriptor across immutable directory swaps. Stream
+        # bounded chunks, even when multiple phones install Aqua concurrently.
+        path = directory / f"{kind}.pack"
+        if path.is_symlink() or not path.is_file():
+            return _unavailable()
+        stream = path.open("rb")
+        try:
+            payload = bundle.verify_coreml_pack(directory, verified.manifest, kind, static, opened=stream)
+            stream.seek(0)
+            headers["Content-Length"] = str(payload["size_bytes"])
+            return StreamingResponse(iter(lambda: stream.read(256 * 1024), b""),
+                                     media_type="application/octet-stream", headers=headers,
+                                     background=BackgroundTask(stream.close))
+        except BaseException:
+            stream.close()
+            raise
+    except (bundle.BundleLoadError, OSError, ValueError, TypeError, LookupError, AttributeError,
+            OverflowError, RecursionError):
+        return _unavailable()
 
 
 def register(router: APIRouter, m) -> None:
@@ -71,19 +105,10 @@ def register(router: APIRouter, m) -> None:
             headers={"Cache-Control": "no-cache"},
         )
 
-    def coreml_manifest() -> dict:
-        verified = getattr(m.pipeline, "verified_bundle", None)
-        if not m.LIVE_COREML_DIR or not verified:
-            return {"available": False}
-        try:
-            return bundle.verify_coreml_pack(Path(m.LIVE_COREML_DIR), verified.manifest, m.LIVE_STATIC_DIR)
-        except (bundle.BundleLoadError, OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
-            return {"available": False}
-
     @router.get("/live/coreml/manifest", dependencies=guarded)
     async def live_coreml_manifest():
         """Describe the release-bound iPhone pack, or return available=false."""
-        return JSONResponse(await asyncio.to_thread(coreml_manifest), headers={"Cache-Control": "no-store"})
+        return await asyncio.to_thread(coreml_response, m, "detector")
 
     @router.get(
         "/live/coreml/pack", dependencies=guarded,
@@ -94,12 +119,6 @@ def register(router: APIRouter, m) -> None:
     )
     async def live_coreml_pack():
         """Download the verified iPhone pack for this live detector release."""
-        payload = await asyncio.to_thread(coreml_manifest)
-        if not payload["available"]:
-            return _unavailable()
-        return FileResponse(
-            Path(m.LIVE_COREML_DIR) / "live.pack", media_type="application/octet-stream",
-            filename="live.pack", headers={"Cache-Control": "no-store"},
-        )
+        return await asyncio.to_thread(coreml_response, m, "detector", download=True)
 
     confirmation.register(router, m, current_manifest)

@@ -16,11 +16,12 @@ import bundle  # noqa: E402
 
 def pack(root: Path, output: Path, header: dict) -> None:
     """Fixed order, no filenames or offsets in the binary stream."""
+    kind = header["model"]
     (root / "release.json").write_bytes(bundle._canonical_json(header))
     entries = []
     digest = hashlib.sha256()
-    with (output / "live.pack").open("xb") as stream:
-        for path in bundle.COREML_MEMBERS:
+    with (output / f"{kind}.pack").open("xb") as stream:
+        for path in bundle.COREML_MEMBERS[kind]:
             source = root / path
             if source.is_symlink() or not source.resolve().is_relative_to(root.resolve()):
                 raise ValueError(f"unsafe member {path}")
@@ -29,13 +30,40 @@ def pack(root: Path, output: Path, header: dict) -> None:
             stream.write(data)
             digest.update(data)
         manifest = {**header, "members": entries, "size_bytes": stream.tell(), "sha256": digest.hexdigest()}
-    (output / "manifest.json").write_bytes(bundle._canonical_json(manifest))
+    (output / f"{kind}.json").write_bytes(bundle._canonical_json(manifest))
 
 
-def convert(release: bundle.VerifiedBundle, args, work: Path) -> dict:
+def check_program(program, fp16: int) -> None:
+    """Inspect what coremltools actually wrote, including any inserted operators."""
+    for function in program.functions.values():
+        for block in function.block_specializations.values():
+            constants = {}
+            for op in block.operations:
+                if (op.blocks or "gather" in op.type or "non_maximum_suppression" in op.type
+                        or op.type in {"transpose", "reshape_like", "reshape_dynamic"}):
+                    raise ValueError(f"unexpected ML Program operation: {op.type}")
+                if op.type in {"conv", "linear"}:
+                    weight, = op.inputs["weight"].arguments
+                    if constants.get(weight.name) != fp16 or op.outputs[0].type.tensorType.dataType != fp16:
+                        raise ValueError(f"expected constant FP16 weights and FP16 execution for {op.type}")
+                if op.type == "reshape":
+                    shape, = op.inputs["shape"].arguments
+                    if not shape.HasField("value") and shape.name not in constants:
+                        raise ValueError("dynamic reshape")
+                for output in op.outputs:
+                    if op.type == "const":
+                        constants[output.name] = output.type.tensorType.dataType
+                    tensor_type = output.type.tensorType
+                    if (tensor_type.rank != len(tensor_type.dimensions)
+                            or any(not d.HasField("constant") for d in tensor_type.dimensions)):
+                        raise ValueError(f"dynamic ML Program shape: {output.name}")
+
+
+def convert(release: bundle.VerifiedBundle, args, work: Path, stage: Path) -> None:
     # Only the iOS worker imports the conversion stack. Verification needs stdlib alone.
     sys.path.insert(0, str(SERVER.parent / "ios" / "Tools"))
     import coreml_graphs
+    from coremltools.proto import MIL_pb2
 
     root = release.root
     profile = bundle.verify_live_profile(root / "live", bound=release.manifest)
@@ -46,15 +74,22 @@ def convert(release: bundle.VerifiedBundle, args, work: Path) -> dict:
     source = args.detector_onnx or release.detector_path
     if args.checkpoint:
         source = coreml_graphs.export_checkpoint(args.checkpoint, work)
-    header = bundle.coreml_release(release.manifest, bundle._sha256_file(source))
     aqua = root / "aqua/classes.json"
     (work / "aqua.json").write_bytes(aqua.read_bytes())
-    for name, graph, sidecar, lite in (
-        ("detector", source, classes, "live/detector_640.tflite"),
-        ("aqua", root / "aqua/aqua_student.onnx", bundle._strict_json(aqua), "aqua/aqua_classifier.tflite"),
+    for name, graph, sidecar in (
+        ("detector", source, classes),
+        ("aqua", root / "aqua/aqua_student.onnx", bundle._strict_json(aqua)),
     ):
-        coreml_graphs.convert(name, graph, sidecar, root / lite, work)
-    return header
+        program = coreml_graphs.convert(name, graph, sidecar, work)
+        check_program(program, MIL_pb2.FLOAT16)
+        header = bundle.coreml_release(release.manifest, name, bundle._sha256_file(source))
+        pack(work, stage, header)
+        verify(release, stage, name)
+
+
+def verify(release: bundle.VerifiedBundle, directory: Path, kind: str) -> dict:
+    static = release.root / ("live" if kind == "detector" else "aqua")
+    return bundle.verify_coreml_pack(directory, release.manifest, kind, static)
 
 
 def main():
@@ -77,11 +112,11 @@ def main():
             work = Path(tmp)
             stage = work / "pack"
             stage.mkdir()
-            pack(work, stage, convert(release, args, work))
-            bundle.verify_coreml_pack(stage, release.manifest, release.root / "live")
+            convert(release, args, work, stage)
             stage.rename(target)
-    result = bundle.verify_coreml_pack(target, release.manifest, release.root / "live")
-    print("Verified", result["version"], result["size_bytes"], result["sha256"])
+    for kind in bundle.COREML_MEMBERS:
+        result = verify(release, target, kind)
+        print("Verified", kind, result["version"], result["size_bytes"], result["sha256"])
 
 
 if __name__ == "__main__":
