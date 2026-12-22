@@ -6,10 +6,9 @@ package com.plantdiseases.app.util.live
  * [AIM] leaves are in view and the plant centre is being set. [TRACKING] ARCore does not know where
  * the phone is, a slow move helps. [RANGE] the phone is too close to the middle of the plant, too
  * far or right above it. [FIND] no leaf is in view. [LEFT] and [RIGHT] walk that way around the
- * plant. [COVERED] seen from every side. The centre is set without a button and height does not
- * count, so [RETRY], [HIGHER] and [LOWER] are no longer sent.
+ * plant. [COVERED] seen from every side.
  */
-internal enum class ArDirection { AIM, RETRY, TRACKING, RANGE, FIND, LEFT, RIGHT, HIGHER, LOWER, COVERED }
+internal enum class ArDirection { AIM, TRACKING, RANGE, FIND, LEFT, RIGHT, COVERED }
 
 /**
  * Directions are numbered from 0 to [total] - 1 around the plant, as in [LeafPose.cameraSector].
@@ -24,7 +23,7 @@ internal data class ArProgress(
     val target: Int?,
 ) {
     val fraction get() = covered.size.toFloat() / total
-    val needsAnchor get() = direction == ArDirection.AIM || direction == ArDirection.RETRY
+    val needsAnchor get() = direction == ArDirection.AIM
     val sufficient get() = covered.size >= MIN_DIRECTIONS
 
     companion object {
