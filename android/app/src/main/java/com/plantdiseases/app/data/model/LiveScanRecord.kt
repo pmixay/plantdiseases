@@ -7,8 +7,8 @@ import kotlinx.serialization.encodeToString
 
 /**
  * What a saved live scan needs to rebuild its pages: the submitted leaves in
- * order, each with its target box and the server's answer. Performance
- * figures, camera poses, coverage and tracking data are not kept.
+ * order, each with its target box and the server's answer. The performance
+ * report is a separate file beside the photos, only for sharing.
  */
 @Serializable
 data class LiveScanRecord(

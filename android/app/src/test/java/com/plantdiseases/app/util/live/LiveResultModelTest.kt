@@ -100,7 +100,7 @@ class LiveResultModelTest {
     }
 
     @Test
-    fun abstentionsWarningsAmbiguityAndRejectedVotesNeverBecomeFindings() {
+    fun weakAnswersAreShownAsUncertainAndRejectedVotesNeverBecomeFindings() {
         val result = combine(
             healthy.copy(warnings = listOf("uncertain_healthy")),
             spots.copy(abstained = true),
@@ -112,11 +112,43 @@ class LiveResultModelTest {
             liveAnswer("pests", 0.70f),
             spots.copy(classKey = "pests"),
         )
-        assertEquals(9, result.unresolved)
-        assertEquals(0, result.accepted)
-        assertEquals(0, result.healthy)
-        assertTrue(result.diseases.isEmpty())
-        assertNull(result.main)
+        assertEquals(6, result.unresolved)
+        assertEquals(3, result.accepted)
+        assertEquals(1, result.healthy)
+        assertEquals(listOf("leaf_spot", "pests"), result.diseases.map { it.classKey })
+        assertTrue(result.diseases.none { it.certain })
+        assertEquals("leaf_spot", result.main?.classKey)
+        assertTrue(result.uncertain)
+    }
+
+    @Test
+    fun certainAnswersOutrankMoreFrequentUncertainOnes() {
+        val weakPests = liveAnswer("pests", 0.70f)
+        val certain = combine(weakPests, weakPests, spots)
+        assertSame(spots, certain.main)
+        assertFalse(certain.uncertain)
+        assertEquals(listOf("leaf_spot", "pests"), certain.diseases.map { it.classKey })
+        val healthyLed = combine(healthy, healthy, weakPests)
+        assertSame(healthy, healthyLed.main)
+        assertEquals(listOf(false), healthyLed.diseases.map { it.certain })
+        val weakHealthy = healthy.copy(warnings = listOf("uncertain_healthy"))
+        val weak = combine(weakHealthy, weakHealthy, weakPests)
+        assertSame(weakHealthy, weak.main)
+        assertTrue(weak.uncertain)
+        assertSame(weakPests, combine(weakHealthy, weakPests).main)
+    }
+
+    @Test
+    fun aHealthyVerdictKeepsUncertainDiseasesOffTheGalleryCard() {
+        val leaves = listOf(
+            liveScanLeaf(1, resultBox, healthy, true),
+            liveScanLeaf(2, resultBox, healthy, true),
+            liveScanLeaf(3, resultBox, liveAnswer("pests", 0.70f), false),
+        )
+        val saved = liveScanEntity("pass", leaves, null, 1L)
+        assertEquals("healthy", saved.classKey)
+        assertEquals(0, saved.diseaseCount)
+        assertEquals(0, saved.affected)
     }
 
     @Test
@@ -136,28 +168,35 @@ class LiveResultModelTest {
         assertEquals(UnresolvedReason.ABSTAINED, rejected.reason)
         assertEquals(LeafState.UNSURE, rejected.state)
         val weak = spots.copy(warnings = listOf("low_confidence"))
-        assertEquals(UnresolvedReason.WARNING, LiveLeafRow(4, weak, true, resultBox).reason)
+        val shown = LiveLeafRow(4, weak, false, resultBox)
+        assertEquals(UnresolvedReason.WARNING, shown.reason)
+        assertSame(weak, shown.answer)
+        assertFalse(shown.certain)
         assertEquals(UnresolvedReason.MISSING, LiveLeafRow(4, null, false, resultBox).reason)
     }
 
     @Test
-    fun suspectedClassIsOnlyACaveatForAnOtherwiseAcceptedHealthyVerdict() {
+    fun suspectedClassIsACaveatThatMakesAHealthyVerdictUncertain() {
         val warning = listOf("disease_suspected:pests")
         val warned = healthy.copy(warnings = warning)
         val row = LiveLeafRow(1, warned, true, resultBox)
         assertTrue(row.showSuspected)
-        assertNull(row.answer)
+        assertSame(warned, row.answer)
+        assertFalse(row.certain)
         assertFalse(LiveLeafRow(1, warned.copy(verdictStatus = "rejected"), true, resultBox).showSuspected)
         assertFalse(LiveLeafRow(1, warned.copy(abstained = true), true, resultBox).showSuspected)
         assertFalse(LiveLeafRow(1, spots.copy(warnings = warning), true, resultBox).showSuspected)
-        assertNull(combine(warned, spots.copy(familyFallbackReason = "unavailable")).main)
+        val result = combine(warned, spots.copy(familyFallbackReason = "unavailable"))
+        assertSame(warned, result.main)
+        assertTrue(result.uncertain)
+        assertEquals(1, result.unresolved)
     }
 
     @Test
     fun staleOrUnattributableFrameCannotGiveADiagnosis() {
         val detection = requireNotNull(spots.detection)
         val crowded = spots.copy(detection = detection.copy(regions = detection.regions + detection.regions))
-        assertNull(combine(crowded).main)
+        assertNull(LiveLeafRow(1, crowded, true, Box(0.1f, 0.1f, 0.8f, 0.8f)).answer)
         assertNull(LiveLeafRow(1, healthy, false, resultBox).answer)
         assertNull(LiveLeafRow(2, spots, true, Box(0f, 0f, 0.1f, 0.1f)).answer)
     }

@@ -166,7 +166,7 @@ internal class LiveResultImages(
 
     fun leaf(photo: LivePhoto, box: Box, row: LiveLeafRow) {
         reset()
-        val answer = row.answer?.takeUnless { it.isHealthy }
+        val answer = row.answer?.takeIf { row.certain && !it.isHealthy }
         leaf.explain.isVisible = answer != null
         display = scope.launch {
             if (show(leaf, photo, outline(box, row), box) == null) {

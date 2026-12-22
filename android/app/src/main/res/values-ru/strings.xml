@@ -299,7 +299,10 @@
     <string name="live_scan_unknown_reason">Сервер не дал ответа для этого листа.</string>
     <string name="live_scan_warning">Сервер отметил этот результат как сомнительный.</string>
     <string name="live_scan_ambiguous">Возможны несколько диагнозов.</string>
-    <string name="live_scan_retake">Снимите один лист крупным планом при хорошем освещении. Оставьте другие листья за пределами кадра.</string>
+    <string name="live_scan_retake">Для более точного ответа снимите лист ещё раз крупным планом при хорошем освещении.</string>
+    <string name="live_scan_likely">Это наиболее вероятный результат, но он не точный.</string>
+    <string name="live_scan_not_certain">%1$s, не точно</string>
+    <string name="live_scan_possible">Возможно: %1$s.</string>
     <string name="live_scan_previous">Предыдущий лист</string>
     <string name="live_scan_next">Следующий лист</string>
     <string name="live_scan_back">К результату растения</string>

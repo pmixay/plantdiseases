@@ -9,7 +9,9 @@ import com.google.common.truth.Truth.assertThat
 import com.plantdiseases.app.R
 import com.plantdiseases.app.data.model.AnalysisResponse
 import com.plantdiseases.app.data.model.LiveScanRecord
+import com.plantdiseases.app.data.model.PredictionSet
 import com.plantdiseases.app.databinding.ActivityLiveResultBinding
+import com.plantdiseases.app.util.DiseaseLabels
 import com.plantdiseases.app.util.live.LiveLeafRow
 import com.plantdiseases.app.util.live.LiveResultData
 import com.plantdiseases.app.util.live.LiveSpecies
@@ -107,5 +109,28 @@ class LiveResultContentTest {
         val text = content.shareText(saved, LiveSpecies("Ficus lyrata", null))
         assertThat(text).contains("Leaf spot, 1 of 2 leaves")
         assertThat(text).contains("1. Treatment step")
+    }
+
+    @Test
+    fun anAmbiguousLeafShowsItsLikelyDiagnosisAndTheOtherPossibleOnes() {
+        val answer = spots.copy(predictionSet = PredictionSet(classes = listOf("leaf_spot", "pests")))
+        val row = LiveLeafRow(8, answer, false, resultBox)
+        content.leaf(leaf, row)
+        assertThat(leaf.status.finding.text.toString()).isEqualTo("Leaf spot")
+        assertThat(leaf.status.noticeTitle.text.toString()).isEqualTo(context.getString(R.string.live_scan_ambiguous))
+        assertThat(leaf.status.noticeBody.text.toString()).contains(requireNotNull(DiseaseLabels.displayName("pests", false)))
+        assertThat(leaf.treatmentCard.visibility).isEqualTo(View.VISIBLE)
+        content.plant(plant, combineLiveVerdict(listOf(row)))
+        assertThat(plant.status.finding.text.toString()).isEqualTo("Leaf spot")
+        assertThat(plant.status.noticeTitle.text.toString()).isEqualTo(context.getString(R.string.live_scan_likely))
+    }
+
+    @Test
+    fun aScanWithoutAVerdictCanStillBeShared() {
+        val leaves = listOf(liveScanLeaf(9, resultBox, blurry, false), liveScanLeaf(3, resultBox, null, false))
+        val text = content.shareText(LiveResultData(leaves, leaves.map { { null } }), null)
+        assertThat(text).contains(context.getString(R.string.live_scan_result_uncertain))
+        assertThat(text).contains(context.getString(R.string.warning_blurry_image_title))
+        assertThat(text).contains(context.getString(R.string.live_scan_unknown_reason))
     }
 }

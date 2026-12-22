@@ -267,6 +267,31 @@ class LivePassTest {
     }
 
     @Test
+    fun everyLeafOfOneFrameIsSentAsItsOwnPhoto() {
+        val target = Box(0.1f, 0.1f, 0.9f, 0.9f)
+        val scan = LivePass { box -> LeafPhoto(byteArrayOf(if (box.left < 0.5f) 1 else 2), target) }
+        scan.observe(tracks, 1L, { suspected }) { byteArrayOf(9) }
+        val review = scan.finish(metrics)
+        assertEquals(setOf(1, 2), review.frames.map { it.jpeg.single().toInt() }.toSet())
+        assertTrue(review.frames.all { it.box == target })
+        assertArrayEquals(byteArrayOf(9), review.takePlant())
+    }
+
+    @Test
+    fun aLeafPhotoKeepsANarrowMarginAndMarksItsTarget() {
+        val middle = LiveFrameAnalyzer.leafCrop(Box(0.4f, 0.4f, 0.6f, 0.6f), 1000, 2000)
+        assertEquals(380f, middle.left.toFloat(), 1f)
+        assertEquals(620f, middle.right.toFloat(), 1f)
+        assertEquals(760f, middle.top.toFloat(), 1f)
+        assertEquals(1240f, middle.bottom.toFloat(), 1f)
+        assertEquals(0.083f, middle.target.left, 0.01f)
+        assertEquals(0.917f, middle.target.bottom, 0.01f)
+        val whole = LiveFrameAnalyzer.leafCrop(Box(0f, 0f, 1f, 1f), 640, 480)
+        assertEquals(Box(0f, 0f, 1f, 1f), whole.target)
+        assertTrue(middle.target.valid && middle.target.width * middle.target.height >= 0.6f)
+    }
+
+    @Test
     fun missingModelAbstentionAndBadQualityNeverEncodeOrVote() {
         val unusable = listOf(
             LeafObservation(quality),

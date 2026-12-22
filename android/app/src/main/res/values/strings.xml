@@ -290,7 +290,10 @@
     <string name="live_scan_unknown_reason">No usable answer from the server.</string>
     <string name="live_scan_warning">The server flagged this result as uncertain.</string>
     <string name="live_scan_ambiguous">Several diagnoses are possible.</string>
-    <string name="live_scan_retake">Scan one leaf up close in good light. Keep other leaves outside the frame.</string>
+    <string name="live_scan_retake">For a clearer answer, scan this leaf again up close and in good light.</string>
+    <string name="live_scan_likely">This is the most likely result, but it is not certain.</string>
+    <string name="live_scan_not_certain">%1$s, not certain</string>
+    <string name="live_scan_possible">Possible: %1$s.</string>
     <string name="live_scan_previous">Previous leaf</string>
     <string name="live_scan_next">Next leaf</string>
     <string name="live_scan_back">Back to plant result</string>

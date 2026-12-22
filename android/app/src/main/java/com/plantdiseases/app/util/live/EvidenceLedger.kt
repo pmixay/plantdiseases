@@ -37,8 +37,8 @@ data class LeafVerdict(
 }
 
 /**
- * A ledger belongs to exactly one track. The caller retains the whole frame referenced
- * by bestTimestampMs, not a crop or a frame for every vote. The mean is for guidance
+ * A ledger belongs to exactly one track. The caller retains the leaf photo taken
+ * at bestTimestampMs, not one for every vote. The mean is for guidance
  * only, pending independent track-level calibration on labelled scans.
  */
 class EvidenceLedger {
@@ -119,8 +119,8 @@ class EvidenceLedger {
             return verdict
         }
         lastAcceptedMs = timestampMs
-        // Gamma can only confirm a single detected region. Prefer an isolated
-        // quality-approved leaf for the photo, without changing its vote weight.
+        // A crop of an isolated leaf has no neighbours in it. Prefer such a
+        // quality-approved photo, without changing its vote weight.
         val photoRank = quality.weight + if (isolated) 1f else 0f
         // Do not invalidate an earlier candidate when encoding the replacement fails.
         val preferCapture = capture && complete && (!bestComplete || photoRank == bestWeight)

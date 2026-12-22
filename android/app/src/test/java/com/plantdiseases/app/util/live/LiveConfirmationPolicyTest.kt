@@ -15,6 +15,9 @@ import org.junit.Test
 
 class LiveConfirmationPolicyTest {
     private val box = Box(0.1f, 0.1f, 0.9f, 0.9f)
+
+    /** Fills less than 0.6 of the picture, so other leaves may share it. */
+    private val wide = Box(0.1f, 0.1f, 0.8f, 0.8f)
     private val region = DetectionRegion(x = 80, y = 60, width = 640, height = 480)
 
     private fun ledger() = EvidenceLedger().apply {
@@ -103,16 +106,47 @@ class LiveConfirmationPolicyTest {
     }
 
     @Test
-    fun multiRegionVotesOrInconsistentRegionListsCannotConfirmEvenAtPerfectOverlap() {
+    fun aLeafPhotoIsAboutItsTargetDespiteNeighbourEdges() {
+        val ok = result()
+        val detection = requireNotNull(ok.detection)
+        val edge = DetectionRegion(x = 0, y = 0, width = 90, height = 600)
+        assertTrue(ledger().applyConfirmation(ok.copy(detection = detection.copy(regions = listOf(region, edge))), 123L, box))
+        val none = detection.copy(primaryRegion = null, regions = emptyList())
+        assertTrue(ledger().applyConfirmation(ok.copy(detection = none), 123L, box))
+        assertFalse(ledger().applyConfirmation(ok.copy(detection = none), 123L, wide))
+        val neighbour = detection.copy(primaryRegion = edge, regions = listOf(region, edge))
+        assertFalse(ledger().applyConfirmation(ok.copy(detection = neighbour), 123L, box))
+    }
+
+    @Test
+    fun aWeakOrAmbiguousAnswerDescribesTheLeafWithoutConfirmingIt() {
+        val ok = result()
+        val weak = listOf(
+            ok.copy(warnings = listOf("low_confidence")),
+            ok.copy(predictionSet = PredictionSet(classes = listOf("pests", "leaf_spot"))),
+            ok.copy(detection = ok.detection?.copy(isDiseased = false)),
+        )
+        for (answer in weak) {
+            assertTrue(answer.describesLeaf(box))
+            assertFalse(answer.canConfirmLeaf(box))
+        }
+        assertFalse(ok.copy(abstained = true).describesLeaf(box))
+        assertFalse(ok.copy(warnings = listOf("blurry_image")).describesLeaf(box))
+        assertFalse(ok.describesLeaf(Box(0f, 0f, 0.4f, 0.4f)))
+    }
+
+    @Test
+    fun aWideFrameWithSeveralOrInconsistentRegionsCannotConfirm() {
         val track = ledger()
         val ok = result()
         val detection = requireNotNull(ok.detection)
         val other = region.copy(x = 0, y = 0, width = 64, height = 48)
         listOf(emptyList(), listOf(other), listOf(region, other)).forEach { regions ->
             val response = ok.copy(detection = detection.copy(regions = regions))
-            assertFalse(track.applyConfirmation(response, 123L, box))
+            assertFalse(track.applyConfirmation(response, 123L, wide))
         }
         assertFalse(track.verdict.serverConfirmed)
+        assertTrue(track.applyConfirmation(ok, 123L, wide))
     }
 
     @Test

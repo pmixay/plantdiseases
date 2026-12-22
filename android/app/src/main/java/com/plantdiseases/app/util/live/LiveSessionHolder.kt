@@ -107,9 +107,10 @@ internal class LiveResultSession(val review: LiveReview, val owner: String) {
         val photos = review.frames.map { frame -> { frame.jpeg } }
         val wide = overview
         val plant = species?.let { LiveSpecies(it.scientificName, it.displayCommonName) }
+        val report = review.report
         val now = System.currentTimeMillis()
         val done = withContext(NonCancellable + Dispatchers.IO) {
-            store.save(liveScanEntity(review.passId, leaves, plant, now), wide, photos)
+            store.save(liveScanEntity(review.passId, leaves, plant, now), wide, photos) { report.toJson() }
         }
         saved.value = if (done) SaveState.SAVED else SaveState.FAILED
     }

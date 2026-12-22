@@ -20,7 +20,7 @@ data class LiveScanHistoryItem(
 
 /**
  * Finished live scans on this phone: a `live_scans` row each, and one private
- * directory of photos per pass. Nothing here uploads anything.
+ * directory of photos and one image-free report per pass. Nothing here uploads anything.
  */
 class LiveScanStore(
     private val dao: LiveScanDao,
@@ -32,7 +32,12 @@ class LiveScanStore(
      * Write the photos, then the row that owns them. A failure removes what was
      * written. Returns true when the pass is saved, also if it already was.
      */
-    suspend fun save(scan: LiveScanEntity, overview: ByteArray?, leaves: List<() -> ByteArray>): Boolean =
+    suspend fun save(
+        scan: LiveScanEntity,
+        overview: ByteArray?,
+        leaves: List<() -> ByteArray>,
+        report: () -> String? = { null },
+    ): Boolean =
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 val directory = directory(scan.passId) ?: return@withLock false
@@ -42,6 +47,7 @@ class LiveScanStore(
                     check(directory.mkdirs()) { "Cannot create the photo directory" }
                     overview?.let { File(directory, OVERVIEW).writeBytes(it) }
                     leaves.forEachIndexed { index, jpeg -> File(directory, leafName(index)).writeBytes(jpeg()) }
+                    report()?.let { File(directory, REPORT).writeText(it) }
                     dao.insert(scan)
                     true
                 } catch (error: Exception) {
@@ -65,6 +71,9 @@ class LiveScanStore(
     fun overviewPhoto(passId: String) = File(File(root, passId), OVERVIEW)
 
     fun leafPhoto(passId: String, index: Int) = File(File(root, passId), leafName(index))
+
+    /** The scan's image-free performance report, for sharing. Missing on scans from the first builds. */
+    fun reportFile(passId: String) = File(File(root, passId), REPORT)
 
     /** The row goes first: a directory left behind by a failure is swept by [purgeOrphans]. */
     suspend fun delete(passId: String) {
@@ -106,6 +115,7 @@ class LiveScanStore(
         const val DIRECTORY = "live_scans"
         private const val TAG = "LiveScanStore"
         private const val OVERVIEW = "overview.jpg"
+        private const val REPORT = "report.json"
 
         private fun leafName(index: Int) = "leaf_$index.jpg"
     }

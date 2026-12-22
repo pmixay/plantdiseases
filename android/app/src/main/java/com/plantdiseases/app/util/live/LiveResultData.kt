@@ -43,6 +43,8 @@ internal fun liveScanEntity(
     timestamp: Long,
 ): LiveScanEntity {
     val combined = combineLiveVerdict(leaves.map { it.row() })
+    // Uncertain diseases beside a healthy verdict stay on the page, off the gallery card.
+    val diseases = combined.diseases.takeIf { combined.main?.isHealthy == false }.orEmpty()
     return LiveScanEntity(
         passId = passId,
         timestamp = timestamp,
@@ -54,8 +56,8 @@ internal fun liveScanEntity(
         checked = combined.checked,
         healthy = combined.healthy,
         unresolved = combined.unresolved,
-        affected = combined.diseases.firstOrNull()?.count ?: 0,
-        diseaseCount = combined.diseases.size,
+        affected = diseases.firstOrNull()?.count ?: 0,
+        diseaseCount = diseases.size,
         resultJson = LiveScanRecord(leaves = leaves).toJson(),
     )
 }

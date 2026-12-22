@@ -128,7 +128,12 @@ class PhotoViewerActivity : AppCompatActivity() {
 
         override fun onCreateViewHolder(parent: android.view.ViewGroup, viewType: Int): PageHolder {
             val container = FrameLayout(parent.context).apply {
-                layoutParams = ViewPager2_PAGE_PARAMS
+                // One instance per page: RecyclerView keeps the page's holder in it,
+                // so a shared one breaks the pager as soon as a second page binds.
+                layoutParams = RecyclerView.LayoutParams(
+                    RecyclerView.LayoutParams.MATCH_PARENT,
+                    RecyclerView.LayoutParams.MATCH_PARENT,
+                )
             }
             val image = ZoomableImageView(parent.context).apply {
                 layoutParams = FrameLayout.LayoutParams(
@@ -176,11 +181,6 @@ class PhotoViewerActivity : AppCompatActivity() {
             }
             context.startActivity(intent, options)
         }
-
-        private val ViewPager2_PAGE_PARAMS = RecyclerView.LayoutParams(
-            RecyclerView.LayoutParams.MATCH_PARENT,
-            RecyclerView.LayoutParams.MATCH_PARENT,
-        )
     }
 }
 

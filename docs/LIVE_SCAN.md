@@ -255,11 +255,14 @@ server only checks a few chosen frames.
 
 ### 3.4 Confirming: the server checks the best frames
 
-- **What is sent.** The best retained upright full frame for each selected
-  track. A single detection takes priority over higher crop quality in a
-  crowded frame. `LiveFrameAnalyzer` re-encodes the image as a JPEG with a
-  long side of at most 1024 px. Consider the background while framing
-  because a covered pass sends automatically.
+- **What is sent.** The best retained photo of each selected leaf: the leaf
+  with a 10% margin, cut from the full-resolution camera image. The server
+  votes over everything in a photo, so a wide frame of a plant could not be
+  tied to one leaf. A single detection takes priority over higher crop
+  quality in a crowded frame. `LiveFrameAnalyzer` encodes the crop as a JPEG
+  with a long side of at most 1024 px. The one wide photo for species is
+  still a full frame, so consider the background: a covered pass sends
+  automatically.
 - **What runs.** The server calls `pipeline.analyze` on each frame using
   the vote measured in notebook §6. On `val_realworld` (#32) crops alone
   scored 0.758 disease macro-F1 against 0.876 for the served vote.
@@ -357,9 +360,9 @@ sections in the same order: photo, verdict, diseases found, species, care
 plan, treatment, prevention, checked leaves. The shared pieces live in
 `ui/result/ResultSections.kt`. The bottom bar leads to the next step: the
 plan when there is a verdict, a new scan when there is none. Otherwise New
-scan stays in the header. Share sends the readable result. While the pass is
-in memory it also streams the image-free JSON report through a private
-read-only provider. Its unique URI expires on the next share, after a day
+scan stays in the header. Share is always there once the check ends, also
+without a verdict and on a reopened scan. It sends the readable result and
+the image-free JSON report, streamed through a private read-only provider. Its unique URI expires on the next share, after a day
 of device uptime or when the process exits, whichever happens first.
 
 The header uses the exact overview JPEG submitted for identification.
@@ -373,22 +376,28 @@ The verdict describes a **sample**. Its denominator is the number of
 selected leaf frames (up to eight), even when the camera sampled twelve
 leaves. It shows a share of leaves and no confidence for the plant. Each
 target has at most one vote, the answer in its batch slot
-after any Frontier substitution. Only answers confirmed by the review
-policy count towards a finding. Missing answers, warnings, abstentions and
-failed attribution stay unresolved and the card reports their count.
+after any Frontier substitution. An answer is **certain** when the review
+policy confirms it (§4.3). An accepted answer about the same leaf with a
+warning, under 0.75 confidence or with several possible classes is shown as
+**uncertain**, with the reason, as a photo scan shows it. Missing answers,
+abstentions and failed attribution stay unresolved and the card reports
+their count.
 
-- Any confirmed disease takes precedence. The most frequent disease leads,
-  then the higher mean confidence, then the first in submission order.
+- Any certain disease takes precedence, then the most frequent, then the
+  higher mean confidence, then the first in submission order. An uncertain
+  disease leads only when healthy leaves do not outweigh the rest of the
+  sample, and the card says that the result is not certain.
   Each disease has a count, its highest-confidence thumbnail and the regular
   appearance dialog with its guide link.
-- Healthy requires at least one confirmed answer, all confirmed leaves
-  healthy and at most half the sample unresolved. Otherwise the result
-  stays inconclusive. An empty sample has no diagnosis.
+- Healthy requires no certain disease and healthy answers for at least half
+  the sample. Without any certain answer they must also outnumber the
+  diseased leaves, and the card says "Not sure it is healthy". Without a
+  leading answer the result stays inconclusive. An empty sample has no diagnosis.
 - The main finding uses the normal care-plan card with the app's local
   rules for that class. This basic plan has no species-specific tailoring.
   It uses no extra quota and writes no cache. An inconclusive sample
   gets no plan.
-- **Checked leaves** opens the full result of one leaf: its frame and target
+- **Checked leaves** opens the full result of one leaf: its photo and target
   box, confidence, model, plan, treatment and alternatives, or the reason it
   could not be judged. On diseased leaves, local Aqua highlights show
   sensitivity to masking. They cannot establish damage location, size or
@@ -398,8 +407,9 @@ failed attribution stay unresolved and the card reports their count.
 the scan is saved on the phone once. `LiveScanStore` writes the overview and
 the submitted leaf JPEGs to `files/live_scans/<pass ID>/`, then one
 `live_scans` row with the combined summary and a versioned JSON record of
-each leaf's answer, box and order. Timings, poses, coverage and tracking data
-are not kept. Closing during the check, an early stop, a failed upload and a
+each leaf's answer, box and order. The image-free session report goes into the
+same folder as `report.json` and leaves the phone only when the user shares
+it. Closing during the check, an early stop, a failed upload and a
 quota denial before the leaf answers save nothing. A failed save shows a short
 message and leaves the result on screen.
 
@@ -523,11 +533,13 @@ its best frame. The server model (Gamma, or Frontier where it replaced Gamma)
 must accept the diagnosis with a consistent probability
 vector, no warnings and at least 0.75 confidence. A viral verdict always
 carries a warning, so it remains unresolved. If a prediction set is
-present, it must contain only the winning class. Gamma combines votes from
-detected regions, so Android leaves a multi-region result unconfirmed.
-The sole detected region must also be the primary region and must overlap
-the submitted leaf box by at least 0.5 intersection over union,
-measured in upright image coordinates. These are provisional closed-test
+present, it must contain only the winning class. In a leaf photo, where the
+target box fills at least 0.6 of the image, at least half of the primary
+region must lie on the target. A photo without a detected region also counts,
+because the server then judges the whole crop. An overlapping neighbour can
+still influence the vote. In a wider frame Gamma combines votes from every
+detected leaf, so Android accepts only a lone region that overlaps the target
+by at least 0.5 intersection over union. These are provisional closed-test
 checks. Track-level calibration still requires labelled scans.
 
 ### 4.4 Model files

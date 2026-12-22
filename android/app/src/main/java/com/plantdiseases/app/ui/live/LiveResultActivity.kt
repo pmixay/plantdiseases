@@ -398,9 +398,8 @@ class LiveResultActivity : AppCompatActivity() {
         } else {
             bindNextStep(main)
             binding.showLeaves.isVisible = !result?.rows.isNullOrEmpty()
-            binding.share.isVisible = !checkRunning() && (session != null || main != null)
-            binding.share.contentDescription =
-                getString(if (session != null) R.string.live_scan_share else R.string.share)
+            binding.share.isVisible = !checkRunning() && (session != null || result != null)
+            binding.share.contentDescription = getString(R.string.share)
         }
         updateSticky()
     }
@@ -523,8 +522,17 @@ class LiveResultActivity : AppCompatActivity() {
         val live = session
         if (live != null) {
             shareLiveReport(live.review.report, text) { canInteract() && !checkRunning() }
-        } else if (text != null) {
-            shareLiveText(text)
+            return
+        }
+        lifecycleScope.launch {
+            val report = store.reportFile(passId)
+            // Scans saved by the first builds have no report.
+            val kept = withContext(Dispatchers.IO) { report.isFile }
+            when {
+                !canInteract() -> Unit
+                kept -> shareLiveReport(report::readBytes, text) { canInteract() }
+                text != null -> shareLiveText(text)
+            }
         }
     }
 

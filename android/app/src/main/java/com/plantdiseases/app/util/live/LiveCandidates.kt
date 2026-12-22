@@ -3,7 +3,7 @@ package com.plantdiseases.app.util.live
 import com.plantdiseases.app.data.model.AnalysisResponse
 import kotlin.random.Random
 
-/** One immutable upload slot. Its bytes and target box always refer to the same upright frame. */
+/** One immutable upload slot. Its box marks the target leaf in its own upright photo. */
 class LiveCandidate internal constructor(
     val id: Int,
     val timestampMs: Long,
@@ -30,7 +30,10 @@ class LiveCandidates(private val random: Random = Random.Default) {
         val box: Box,
         val bytes: ByteArray,
         val auditRank: Long,
+        ownPhoto: Boolean,
     ) {
+        /** Leaves in one shared frame have equal keys. A leaf's own crop is unique to its track. */
+        val photoKey = if (ownPhoto) -1L - id else timestampMs
         val verdict get() = ledger.verdict
         val audit get() = verdict.state == LeafState.HEALTHY
         val priority get() = verdict.flagged
@@ -55,7 +58,15 @@ class LiveCandidates(private val random: Random = Random.Default) {
     }
 
     @Synchronized
-    fun offer(trackId: Int, ledger: EvidenceLedger, timestampMs: Long, box: Box, jpeg: ByteArray, selected: Boolean = false) {
+    fun offer(
+        trackId: Int,
+        ledger: EvidenceLedger,
+        timestampMs: Long,
+        box: Box,
+        jpeg: ByteArray,
+        selected: Boolean = false,
+        ownPhoto: Boolean = false,
+    ) {
         val verdict = ledger.verdict
         if (verdict.serverConfirmed || verdict.bestTimestampMs != timestampMs) return
         if (!box.valid || jpeg.size !in 1..MAX_FRAME_BYTES) return
@@ -66,7 +77,7 @@ class LiveCandidates(private val random: Random = Random.Default) {
         // best frame improves many times or an evicted leaf appears again.
         val rank = Random(seed xor trackId.toLong()).nextLong()
         if (selected) chosen.add(trackId)
-        frames[trackId] = Frame(trackId, ledger, timestampMs, box, jpeg.copyOf(), rank)
+        frames[trackId] = Frame(trackId, ledger, timestampMs, box, jpeg.copyOf(), rank, ownPhoto)
         trim()
     }
 
@@ -74,8 +85,8 @@ class LiveCandidates(private val random: Random = Random.Default) {
     @Synchronized
     fun select(): List<LiveCandidate> = trim()
         .filter { it.id in chosen || it.priority || it.audit }
-        // Two leaves may use one upright image. A whole-frame verdict has one target.
-        .distinctBy { it.timestampMs }
+        // Two leaves may use one shared frame. Its verdict has one target.
+        .distinctBy { it.photoKey }
         .take(MAX_FRAMES)
         .map { frame ->
             val snapshot = frame.verdict
@@ -116,8 +127,8 @@ class LiveCandidates(private val random: Random = Random.Default) {
         // Unchosen SEEN frames cannot claim a timestamp ahead of an audit.
         val (tapped, pending) = waiting.partition { it.id in chosen }
         val rankedPhotos = preferred(preferSpread(flags) + tapped + audits) + pending
-        val timestamps = mutableSetOf<Long>()
-        val (unique, duplicates) = rankedPhotos.partition { timestamps.add(it.timestampMs) }
+        val photos = mutableSetOf<Long>()
+        val (unique, duplicates) = rankedPhotos.partition { photos.add(it.photoKey) }
         val ordered = unique + duplicates
         val keepChecks = ordered.filterNot { it.audit }.take(MAX_FRAMES)
         val keepAudits = ordered.filter { it.audit }.take(MAX_AUDITS)

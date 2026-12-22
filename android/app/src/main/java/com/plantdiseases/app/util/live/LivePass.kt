@@ -44,8 +44,14 @@ internal data class LiveFrame(
     fun progressFraction(coverage: Float?) = Guidance.progressFraction(finishedLeaves, target, coverage, ready)
 }
 
-/** One instance per pass, confined to the camera executor until [finish]. */
-internal class LivePass {
+/** An upright JPEG of one leaf, with the leaf's box normalized to that photo. */
+internal class LeafPhoto(val jpeg: ByteArray, val box: Box)
+
+/**
+ * One instance per pass, confined to the camera executor until [finish]. [crop] photographs one
+ * leaf from the frame being observed. Without it, leaves share the whole encoded frame.
+ */
+internal class LivePass(private val crop: ((Box) -> LeafPhoto?)? = null) {
     private class ActiveLeaf {
         val ledger = EvidenceLedger()
         var lastSeen = 0L
@@ -75,7 +81,7 @@ internal class LivePass {
 
     fun snapshot(metrics: LiveSessionReport) = metrics.copy(totalTracks = reports.size, viewsPerTrack = histogram.toList())
 
-    /** Inspect two observed leaves per frame. Lazily encode the whole frame at most once. */
+    /** Inspect two observed leaves per frame. Lazily encode the whole frame at most once, for the wide photo. */
     fun observe(
         detections: List<LeafDetection>,
         timestampMs: Long,
@@ -125,12 +131,12 @@ internal class LivePass {
             )
         }
         val slots = InspectionSlots.choose(options, timestampMs, sampling, sector)
-        val jpeg = lazy(LazyThreadSafetyMode.NONE) { encode()?.takeIf { it.size in 1..1_048_576 } }
+        val frame = lazy(LazyThreadSafetyMode.NONE) { encode()?.takeIf { it.size in 1..MAX_JPEG_BYTES } }
         var hint = Guidance.hint(tracks.size)
         var justCaptured = false
         for (slot in slots) {
             val id = slot.track.id
-            val captured = record(slot, inspect(slot.track), timestampMs, tracks, detections.size == 1, jpeg)
+            val captured = record(slot, inspect(slot.track), timestampMs, tracks, detections.size == 1, frame)
             if (captured) justCaptured = true
             if (slot.locked || (hint == Hint.KEEP_GOING && !slots.first().locked)) hint = active.getValue(id).hint
         }
@@ -175,9 +181,12 @@ internal class LivePass {
         timestampMs: Long,
         tracks: List<LeafTrack>,
         isolated: Boolean,
-        jpeg: Lazy<ByteArray?>,
+        frame: Lazy<ByteArray?>,
     ): Boolean {
         val track = slot.track
+        val photo = lazy(LazyThreadSafetyMode.NONE) {
+            if (crop == null) frame.value?.let { LeafPhoto(it, track.box) } else crop.invoke(track.box)
+        }
         val region = slot.region
         val leaf = active.getValue(track.id)
         leaf.attempted = timestampMs
@@ -198,7 +207,7 @@ internal class LivePass {
             capture = capture && !leaf.captured,
             photoOnly = slot.verdict.finished,
             complete = complete,
-            canStorePhoto = { (complete || (!slot.locked && !leaf.captured)) && jpeg.value != null },
+            canStorePhoto = { (complete || (!slot.locked && !leaf.captured)) && photo.value != null },
         )
         histogram[previousViews]--
         histogram[vote.independentViews]++
@@ -206,7 +215,7 @@ internal class LivePass {
         val stored = vote.bestTimestampMs == timestampMs
         // A fresh usable view can earn credit without replacing a better JPEG.
         val accepted = ledger.lastAcceptedMs == timestampMs
-        val capturedView = capture && accepted && jpeg.value != null
+        val capturedView = capture && accepted && photo.value != null
         val justCaptured = capturedView && !leaf.captured
         if (capturedView) {
             leaf.captured = true
@@ -217,9 +226,17 @@ internal class LivePass {
             candidates.markSample(track.id, region)
         }
         if (stored) {
-            val bytes = checkNotNull(jpeg.value)
-            candidates.offer(track.id, ledger, timestampMs, box, bytes, selected = leaf.captured)
-            considerOverview(tracks, observation.quality, bytes)
+            val best = checkNotNull(photo.value)
+            candidates.offer(
+                track.id,
+                ledger,
+                timestampMs,
+                best.box,
+                best.jpeg,
+                selected = leaf.captured,
+                ownPhoto = crop != null,
+            )
+            considerOverview(tracks, observation.quality, frame)
         }
         reports[track.id] = LiveTrackReport(track.id, vote.independentViews, vote.probabilities, vote.state)
         leaf.hint = when {
@@ -230,13 +247,14 @@ internal class LivePass {
         return justCaptured
     }
 
-    private fun considerOverview(tracks: List<LeafTrack>, quality: Quality, bytes: ByteArray) {
+    private fun considerOverview(tracks: List<LeafTrack>, quality: Quality, frame: Lazy<ByteArray?>) {
         val whole = tracks.count {
             val box = it.box
             box.left > 0.02f && box.right < 0.98f && box.top > 0.02f && box.bottom < 0.98f
         }
         val rank = whole + quality.weight * 0.5f
         if (rank > overviewRank) {
+            val bytes = frame.value ?: return
             overviewRank = rank
             overview = bytes.copyOf()
         }
@@ -253,6 +271,10 @@ internal class LivePass {
             sampleTarget = plan.target.takeIf { plan.type == ScanType.SAMPLE },
         )
         return LiveReview(report, candidates, overview).also { overview = null }
+    }
+
+    private companion object {
+        const val MAX_JPEG_BYTES = 1_048_576
     }
 }
 

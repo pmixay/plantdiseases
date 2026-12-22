@@ -87,6 +87,14 @@ class LiveScanStoreTest {
     }
 
     @Test
+    fun theReportIsKeptForSharingAndDeletedWithTheScan() = runBlocking<Unit> {
+        assertThat(store.save(entity(), null, photos) { "{}" }).isTrue()
+        assertThat(store.reportFile(passId).readText()).isEqualTo("{}")
+        store.delete(passId)
+        assertThat(store.reportFile(passId).exists()).isFalse()
+    }
+
+    @Test
     fun aPassIsSavedOnce() = runBlocking<Unit> {
         store.save(entity(), byteArrayOf(9), photos)
         assertThat(store.save(entity(timestamp = 2000L), byteArrayOf(4), photos)).isTrue()

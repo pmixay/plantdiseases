@@ -36,11 +36,13 @@ internal fun AppCompatActivity.shareLiveText(text: String) {
 }
 
 /** The image-free session report, with the readable result as the message when there is one. */
-internal fun AppCompatActivity.shareLiveReport(result: LiveSessionReport, text: String? = null, stillCurrent: () -> Boolean) {
+internal fun AppCompatActivity.shareLiveReport(result: LiveSessionReport, text: String? = null, stillCurrent: () -> Boolean) =
+    shareLiveReport({ result.toJson().encodeToByteArray() }, text, stillCurrent)
+
+/** As above, for a report that [read] loads off the main thread, such as a saved scan's file. */
+internal fun AppCompatActivity.shareLiveReport(read: () -> ByteArray, text: String?, stillCurrent: () -> Boolean) {
     lifecycleScope.launch {
-        val bytes = withContext(Dispatchers.Default) {
-            runCatching { result.toJson().encodeToByteArray() }.getOrNull()
-        }
+        val bytes = withContext(Dispatchers.IO) { runCatching(read).getOrNull() }
         if (!stillCurrent()) return@launch
         if (bytes == null) {
             Toast.makeText(this@shareLiveReport, R.string.live_scan_share_error, Toast.LENGTH_SHORT).show()

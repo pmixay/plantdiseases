@@ -34,9 +34,10 @@ internal class TileCadence {
     }
 }
 
-/** Coordinates, votes and confirmation JPEGs always refer to the same upright camera image. */
+/** Coordinates, votes and leaf photos of one update always come from the same upright camera image. */
 internal class LiveFrameAnalyzer(private val detector: LeafDetector, private val aqua: AquaClassifier?) {
-    private val pass = LivePass()
+    private var observed: Bitmap? = null
+    private val pass = LivePass { box -> observed?.let { encodeLeaf(it, box) } }
     private val buffer = ByteArrayOutputStream()
     private val qualities = intArrayOf(90, 75)
     private val limit = BlurGate.DOWNSCALE_MAX_SIDE
@@ -86,10 +87,15 @@ internal class LiveFrameAnalyzer(private val detector: LeafDetector, private val
         detectorNs += elapsed
         detectorCalls++
         val aquaBefore = aquaNs
-        val frame = pass.observe(detections, timestampMs, depth, pose?.cameraSector, { track ->
-            val relative = track.world?.let { depth?.relativePose(it) } ?: pose
-            inspect(image, track.box).copy(pose = relative)
-        }, { encodeFrame(image) })
+        observed = image
+        val frame = try {
+            pass.observe(detections, timestampMs, depth, pose?.cameraSector, { track ->
+                val relative = track.world?.let { depth?.relativePose(it) } ?: pose
+                inspect(image, track.box).copy(pose = relative)
+            }, { encodeFrame(image) })
+        } finally {
+            observed = null
+        }
         if (aquaNs != aquaBefore) aquaFrameTiming.addNanos(aquaNs - aquaBefore)
         return frame
     }
@@ -179,7 +185,22 @@ internal class LiveFrameAnalyzer(private val detector: LeafDetector, private val
     private fun encodeFrame(image: Bitmap): ByteArray? {
         val start = SystemClock.elapsedRealtimeNanos()
         source.set(0, 0, image.width, image.height)
-        val scaled = render(image, 1024)
+        return compress(render(image, MAX_PHOTO_SIDE), start)
+    }
+
+    /**
+     * One leaf from the full-resolution camera image, with a narrow margin. The server votes over
+     * everything in a photo, so a wide frame could not be tied to a single leaf.
+     */
+    private fun encodeLeaf(image: Bitmap, box: Box): LeafPhoto? {
+        val start = SystemClock.elapsedRealtimeNanos()
+        val area = leafCrop(box, image.width, image.height)
+        source.set(area.left, area.top, area.right, area.bottom)
+        val jpeg = compress(render(image, MAX_PHOTO_SIDE), start) ?: return null
+        return LeafPhoto(jpeg, area.target)
+    }
+
+    private fun compress(scaled: Bitmap, start: Long): ByteArray? {
         for (quality in qualities) {
             buffer.reset()
             if (scaled.compress(Bitmap.CompressFormat.JPEG, quality, buffer) && buffer.size() in 1..1_048_576) {
@@ -213,6 +234,28 @@ internal class LiveFrameAnalyzer(private val detector: LeafDetector, private val
     }
 
     companion object {
+        private const val MAX_PHOTO_SIDE = 1024
+        private const val LEAF_MARGIN = 0.10f
+
+        /** Pixels to cut out around a leaf, and the leaf's normalized box inside them. */
+        internal class LeafCrop(val left: Int, val top: Int, val right: Int, val bottom: Int, val target: Box)
+
+        internal fun leafCrop(box: Box, width: Int, height: Int): LeafCrop {
+            val marginX = box.width * LEAF_MARGIN
+            val marginY = box.height * LEAF_MARGIN
+            val left = ((box.left - marginX) * width).toInt().coerceIn(0, width - 1)
+            val top = ((box.top - marginY) * height).toInt().coerceIn(0, height - 1)
+            val right = ceil((box.right + marginX) * width).toInt().coerceIn(left + 1, width)
+            val bottom = ceil((box.bottom + marginY) * height).toInt().coerceIn(top + 1, height)
+            val target = Box(
+                ((box.left * width - left) / (right - left)).coerceIn(0f, 1f),
+                ((box.top * height - top) / (bottom - top)).coerceIn(0f, 1f),
+                ((box.right * width - left) / (right - left)).coerceIn(0f, 1f),
+                ((box.bottom * height - top) / (bottom - top)).coerceIn(0f, 1f),
+            )
+            return LeafCrop(left, top, right, bottom, target)
+        }
+
         private fun luma(pixel: Int): Int =
             (77 * (pixel shr 16 and 255) + 150 * (pixel shr 8 and 255) + 29 * (pixel and 255)) shr 8
 

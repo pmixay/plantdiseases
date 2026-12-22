@@ -3,18 +3,26 @@ package com.plantdiseases.app.util.live
 import com.plantdiseases.app.data.model.AnalysisResponse
 import com.plantdiseases.app.data.model.effectiveAbstentionReason
 
-/** Only a response accepted by the ledger can supply diagnosis content. */
+/**
+ * A response accepted by the ledger supplies a certain [answer]. A weak or ambiguous one about
+ * the same leaf is still shown, marked uncertain, as on a photo scan.
+ */
 internal class LiveLeafRow(
     val id: Int,
     response: AnalysisResponse?,
     confirmed: Boolean,
     box: Box,
 ) {
-    val answer = response?.takeIf { confirmed && it.canConfirmLeaf(box) }
+    private val clear = response?.canConfirmLeaf(box) == true
+    val certain = clear && confirmed
+    val answer = response?.takeIf { certain || (!clear && it.describesLeaf(box)) }
     val family = response?.family?.takeIf { it == "gamma" || it == "frontier" }
     val confidence = answer?.confidence
     val abstention = response?.effectiveAbstentionReason()
     val warnings = response?.warnings.orEmpty()
+
+    /** Classes the server could not rule out. */
+    val possible = response?.predictionSet?.classes.orEmpty()
     val showSuspected = response?.available == true &&
         response.verdictStatus == "accepted" &&
         response.isHealthy &&
@@ -26,8 +34,9 @@ internal class LiveLeafRow(
         else -> LeafState.DISEASED
     }
 
+    /** Why the leaf has no answer, or why its answer is uncertain. */
     val reason = when {
-        answer != null -> null
+        certain -> null
         response == null || !response.available -> UnresolvedReason.MISSING
         abstention != null -> UnresolvedReason.ABSTAINED
         warnings.isNotEmpty() -> UnresolvedReason.WARNING
@@ -53,6 +62,8 @@ internal data class LiveFinding(
     val count: Int,
     val meanConfidence: Double,
     val bestLeafId: Int,
+    /** At least one leaf has a clear answer for this class. */
+    val certain: Boolean,
 )
 
 internal data class CombinedLiveVerdict(
@@ -61,11 +72,18 @@ internal data class CombinedLiveVerdict(
     val unresolved: Int,
     val diseases: List<LiveFinding>,
     val main: AnalysisResponse?,
+    /** [main] rests on weak or ambiguous answers only. */
+    val uncertain: Boolean,
 ) {
     val accepted = checked - unresolved
 }
 
-/** One vote per submitted target. Exact ties retain submission order. */
+private val strongest = compareBy<LiveLeafRow> { it.certain }.thenBy { it.confidence ?: 0f }
+
+/**
+ * One vote per submitted target. Exact ties retain submission order. A clear disease always
+ * leads. An uncertain one leads only when healthy leaves do not outweigh the rest.
+ */
 internal fun combineLiveVerdict(rows: List<LiveLeafRow>): CombinedLiveVerdict {
     val healthy = rows.filter { it.state == LeafState.HEALTHY }
     val unresolved = rows.count { it.answer == null }
@@ -76,18 +94,31 @@ internal fun combineLiveVerdict(rows: List<LiveLeafRow>): CombinedLiveVerdict {
                 key,
                 leaves.size,
                 leaves.map { requireNotNull(it.confidence) }.average(),
-                leaves.maxBy { requireNotNull(it.confidence) }.id,
+                leaves.maxWith(strongest).id,
+                leaves.any { it.certain },
             )
         }
         .sortedWith(
-            compareByDescending<LiveFinding> { it.count }
+            compareByDescending<LiveFinding> { it.certain }
+                .thenByDescending { it.count }
                 .thenByDescending { it.meanConfidence },
         )
     val leading = diseases.firstOrNull()
+    val affected = diseases.sumOf { it.count }
+    val mostlyHealthy = healthy.isNotEmpty() &&
+        healthy.size >= rows.size - healthy.size &&
+        (healthy.any { it.certain } || healthy.size > affected)
     val main = when {
-        leading != null -> rows.first { it.id == leading.bestLeafId }.answer
-        healthy.isNotEmpty() && healthy.size >= unresolved -> healthy.mapNotNull { it.answer }.maxBy { it.confidence }
+        leading != null && (leading.certain || !mostlyHealthy) -> rows.first { it.id == leading.bestLeafId }
+        mostlyHealthy -> healthy.maxWith(strongest)
         else -> null
     }
-    return CombinedLiveVerdict(rows.size, healthy.size, unresolved, diseases, main)
+    return CombinedLiveVerdict(
+        checked = rows.size,
+        healthy = healthy.size,
+        unresolved = unresolved,
+        diseases = diseases,
+        main = main?.answer,
+        uncertain = main?.certain == false,
+    )
 }
