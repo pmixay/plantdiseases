@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The live scan's camera screen (LiveScanActivity). The result page's texts are in strings.xml. -->
+<resources>
+    <!-- The one instruction under the picture -->
+    <string name="live_scan_preparing">Getting ready to find leaves…</string>
+    <string name="live_scan_downloading">Downloading the leaf finder. This happens only once.</string>
+    <string name="live_scan_find_leaves">Point the camera at the leaves</string>
+    <string name="live_scan_closer">Move closer to the leaves</string>
+    <string name="live_scan_zoom">Zoom in with two fingers</string>
+    <string name="live_scan_still">Hold the phone still</string>
+    <string name="live_scan_hold_leaf">Stay on the leaf you tapped</string>
+    <string name="live_scan_hold_photo">Hold still, the whole plant is being photographed</string>
+    <string name="live_scan_angle">Look at the leaf from a slightly different angle</string>
+    <string name="live_scan_fit_leaf">Fit the whole leaf in the picture</string>
+    <string name="live_scan_keep_going">Move slowly along the leaves</string>
+    <string name="live_scan_show_more">Show more leaves or check these</string>
+    <string name="live_scan_around_left">Go around the plant to the left</string>
+    <string name="live_scan_around_right">Go around the plant to the right</string>
+    <string name="live_scan_ar_tracking">Move the phone slowly from side to side</string>
+    <string name="live_scan_ar_range">Look at the plant from the side, from arm\'s length</string>
+    <string name="live_scan_opening">Opening the check…</string>
+
+    <!-- The short label at a leaf. The others are in strings.xml. -->
+    <string name="live_pill_zoom">Zoom in</string>
+
+    <!-- Panel -->
+    <string name="live_scan_note">At the end, the leaf photos go to our server, and one wide photo goes through it to PlantNet to name the plant.</string>
+    <string name="live_scan_slots">%1$d of %2$d leaves collected</string>
+    <plurals name="live_scan_check">
+        <item quantity="one">Check %1$d leaf</item>
+        <item quantity="other">Check %1$d leaves</item>
+    </plurals>
+
+    <!-- Top bar -->
+    <string name="live_scan_mode_2d">2D</string>
+    <string name="live_scan_mode_ar">AR</string>
+    <string name="live_scan_light_on">Turn on the light</string>
+    <string name="live_scan_light_off">Turn off the light</string>
+    <string name="live_scan_centre">Set centre again</string>
+    <string name="live_scan_ar_failed">AR does not work right now. The scan goes on in 2D.</string>
+    <string name="live_scan_restarted">The scan was interrupted, so it starts over</string>
+    <string name="live_scan_start_over_title">Start over?</string>
+    <string name="live_scan_start_over_body">The leaves collected so far will be dropped. Nothing has been sent.</string>
+
+    <!-- When the scan cannot run -->
+    <string name="live_scan_permission_body">The live scan finds leaves in the camera picture. Nothing is sent until the scan is finished.</string>
+    <string name="live_scan_permission_settings">Camera access is switched off for this app. Allow it in the app settings, then come back.</string>
+    <string name="live_scan_open_settings">Open settings</string>
+    <string name="live_scan_no_finder_title">The leaf finder is not available</string>
+    <string name="live_scan_no_finder_body">Check the internet connection and try again. A photo scan works without it.</string>
+    <string name="live_scan_camera_body">Close other apps that use the camera and try again.</string>
+    <string name="live_scan_offline_title">No connection</string>
+    <string name="live_scan_offline_body">The live scan needs the internet. Check the connection and try again.</string>
+
+    <!-- Metrics, for admins only -->
+    <string name="live_scan_debug">%1$.1f fps, %2$.2f ms per frame\nHeat level %3$d of 6\nLeaves in view: %4$d</string>
+    <string name="live_scan_debug_models">%1$d px, %2$s, %3$d MB\nDetector %4$.1f ms, Aqua %5$.1f ms</string>
+    <string name="live_scan_debug_tracks">%1$d IDs, %2$.2f new per frame\nViews 0 to 4\n%3$s</string>
+    <string name="live_scan_debug_speed">%1$s detect mean/p90 %2$.1f/%3$.1f ms, Aqua %4$.1f/%5$.1f ms</string>
+</resources>

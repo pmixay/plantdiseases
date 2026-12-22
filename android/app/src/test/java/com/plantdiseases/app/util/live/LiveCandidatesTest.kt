@@ -6,11 +6,9 @@ import com.plantdiseases.app.data.model.CANONICAL_ANALYSIS_CLASS_KEYS
 import com.plantdiseases.app.data.model.Detection
 import com.plantdiseases.app.data.model.DetectionRegion
 import com.plantdiseases.app.data.model.TopKEntry
-import kotlin.random.Random
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,7 +18,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class)
 class LiveCandidatesTest {
-    private val selector = LiveCandidates(Random(98))
+    private val selector = LiveCandidates()
     private val box = Box(0.1f, 0.1f, 0.9f, 0.9f)
     private val jpeg = byteArrayOf(1, 2, 3)
 
@@ -61,87 +59,46 @@ class LiveCandidatesTest {
         ),
     )
 
-    @Test
-    fun concerningTracksComeFirstWithAtMostTwoHealthyAuditsAndEightTotal() {
-        for (id in 100..150) selector.offer(id, healthy(id.toLong()), id.toLong(), box, jpeg)
-        val audits = selector.select()
-        assertEquals(2, audits.size)
-        assertTrue(audits.all { it.audit })
-        assertEquals(audits.map { it.id }, selector.select().map { it.id })
-
-        for (id in 1..7) selector.offer(id, unsure(id / 10f + 0.2f, id.toLong()), id.toLong(), box, jpeg)
-        val mixed = selector.select()
-        assertEquals(8, mixed.size)
-        assertEquals(1, mixed.count { it.audit })
-        assertEquals(listOf(7, 6, 5, 4, 3, 2, 1), mixed.take(7).map { it.id })
-        selector.offer(8, unsure(1f, 8L), 8L, box, jpeg)
-        selector.offer(9, unsure(0.95f, 9L), 9L, box, jpeg)
-        assertEquals(listOf(8, 9, 7, 6, 5, 4, 3, 2), selector.select().map { it.id })
-    }
+    private fun offer(id: Int, ledger: EvidenceLedger, time: Long = 1L, selected: Boolean = false) =
+        selector.offer(id, ledger, time, box, jpeg, selected)
 
     @Test
-    fun selectedSeenAndHealthyLeavesSurviveTrimmingAndWinSharedFrames() {
-        for (id in 1..10) selector.offer(id, unsure(1f, id.toLong()), id.toLong(), box, jpeg)
-        val seen = EvidenceLedger().apply { add(1L, 300, 0.01f, 0L) }
-        selector.offer(20, seen, 1L, box, jpeg, selected = true)
-        selector.offer(21, healthy(21L), 21L, box, jpeg, selected = true)
-        for (id in 22..30) selector.offer(id, unsure(1f, id.toLong()), id.toLong(), box, jpeg)
+    fun tappedLeavesLeadThenSuspiciousOnesThenTheRest() {
+        val unclear = EvidenceLedger().apply { observeUnclear(1L, Quality(320, 200.0, 0.5f)) }
+        assertTrue(offer(1, unclear))
+        assertTrue(offer(2, healthy()))
+        assertTrue(offer(3, unsure(0.5f)))
+        assertTrue(offer(4, unsure(0.9f)))
+        assertTrue(offer(5, healthy(), selected = true))
+        assertTrue(offer(6, healthy()))
+        selector.markChosen(6)
         val frames = selector.select()
-        assertEquals(listOf(20, 21), frames.take(2).map { it.id })
-        assertEquals(8, frames.size)
-        assertEquals(8, frames.distinctBy { it.timestampMs }.size)
-        assertFalse(frames.first().audit)
-        assertTrue(frames[1].audit)
+        assertEquals(listOf(5, 6, 4, 3, 2, 1), frames.map { it.id })
+        assertEquals(listOf(true, true, false, false, true, false), frames.map { it.audit })
     }
 
     @Test
-    fun sharedFramesCannotCrowdOutDistinctFlagsOrSpareAudits() {
-        for (id in 1..8) {
-            val time = (id + 1L) / 2
-            selector.offer(id, unsure(1f, time), time, box, jpeg, selected = id % 2 == 1)
-        }
-        selector.offer(9, unsure(0.6f, 5L), 5L, box, jpeg)
-        selector.offer(10, healthy(1L), 1L, box, jpeg, selected = true)
-        selector.offer(11, healthy(6L), 6L, box, jpeg)
-        selector.offer(12, healthy(7L), 7L, box, jpeg)
-        val frames = selector.select()
-        assertEquals(7, frames.size)
-        assertEquals(setOf(1L, 2L, 3L, 4L, 5L, 6L, 7L), frames.map { it.timestampMs }.toSet())
-        assertEquals(2, frames.count { it.audit })
+    fun everyCollectedLeafIsSentAndTheNinthIsRefused() {
+        for (id in 1..8) assertTrue(offer(id, healthy()))
+        assertFalse(offer(9, unsure(1f), selected = true))
+        assertEquals((1..8).toList(), selector.select().map { it.id })
+        // A better photo of a leaf that is already in needs no free place.
+        val ledger = unsure(0.5f)
+        selector.clear()
+        for (id in 1..7) offer(id, healthy())
+        offer(8, ledger)
+        ledger.add(2L, 320, 0.5f, 0L)
+        assertTrue(offer(8, ledger, 2L))
+        assertEquals(8, selector.select().size)
     }
 
     @Test
-    fun anEvictedPhotoCannotBlockAUsableReplacement() {
-        val ledger = unsure(0.6f, 0L)
-        selector.offer(1, ledger, 0L, box, jpeg)
-        for (id in 2..9) selector.offer(id, unsure(1f, id.toLong()), id.toLong(), box, jpeg)
-        assertNull(ledger.verdict.bestTimestampMs)
-        ledger.add(11L, 180, 0.6f, 0L)
-        selector.offer(1, ledger, 11L, box, byteArrayOf(7), selected = true)
-        assertEquals(11L, selector.select().first().timestampMs)
-        assertArrayEquals(byteArrayOf(7), selector.select().first().jpeg)
-    }
-
-    @Test
-    fun spreadSamplesLeadWithinEachGroup() {
-        for (id in 1..4) {
-            selector.offer(id, unsure(1f - id * 0.05f, id.toLong()), id.toLong(), box, jpeg)
-        }
-        selector.markSample(2, SampleRegion(0, null))
-        selector.markSample(3, SampleRegion(0, null))
-        selector.markSample(4, SampleRegion(2, null))
-        val frames = selector.select()
-        assertEquals(listOf(2, 4, 3, 1), frames.map { it.id })
-    }
-
-    @Test
-    fun seenLeafBecomesAnAuditOnlyAfterASecondViewEvenWhenItsBestPhotoDidNotChange() {
+    fun aLeafSeenOnceIsSentAndItsAnswerBelongsToItsBestPhoto() {
         val ledger = EvidenceLedger().apply { add(1L, 320, 0.01f, 0L) }
-        selector.offer(1, ledger, 1L, box, jpeg)
-        assertTrue(selector.select().isEmpty())
+        offer(1, ledger)
+        assertTrue(selector.select().single().audit)
         ledger.add(2L, 240, 0.01f, -1L)
         val audit = selector.select().single()
-        assertTrue(audit.audit)
         assertEquals(1L, audit.timestampMs)
         assertTrue(audit.apply(response()))
         assertEquals(LeafState.DISEASED, ledger.verdict.state)

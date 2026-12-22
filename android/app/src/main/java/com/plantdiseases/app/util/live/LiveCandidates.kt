@@ -1,13 +1,13 @@
 package com.plantdiseases.app.util.live
 
 import com.plantdiseases.app.data.model.AnalysisResponse
-import kotlin.random.Random
 
 /** One immutable upload slot. Its box marks the target leaf in its own upright photo. */
 class LiveCandidate internal constructor(
     val id: Int,
     val timestampMs: Long,
     val box: Box,
+    /** The phone saw nothing wrong on this leaf. The report compares that with the server's answer. */
     val audit: Boolean,
     private val bytes: ByteArray,
     private val merge: (AnalysisResponse) -> Boolean,
@@ -18,45 +18,32 @@ class LiveCandidate internal constructor(
 }
 
 /**
- * One pass retains at most eight candidate JPEGs and two healthy audit JPEGs.
- * A later, less sharp observation can change a track's state without replacing
- * its best frame. Re-read the ledger before ranking or applying a response.
+ * The photos of the collected leaves, one per leaf and at most eight, all of them for the server.
+ * A later, less sharp look can change a leaf's local state without replacing its photo, so the
+ * ledger is read again before ranking or applying a response.
  */
-class LiveCandidates(private val random: Random = Random.Default) {
-    private class Frame(
+class LiveCandidates {
+    private class Photo(
         val id: Int,
         val ledger: EvidenceLedger,
         val timestampMs: Long,
         val box: Box,
         val bytes: ByteArray,
-        val auditRank: Long,
-        ownPhoto: Boolean,
     ) {
-        /** Leaves in one shared frame have equal keys. A leaf's own crop is unique to its track. */
-        val photoKey = if (ownPhoto) -1L - id else timestampMs
         val verdict get() = ledger.verdict
-        val audit get() = verdict.state == LeafState.HEALTHY
-        val priority get() = verdict.flagged
-        val risk: Float
-            get() = verdict.probabilities.filterKeys { it !in NON_DISEASE }.values.maxOrNull() ?: 0f
+        val risk get() = EvidenceLedger.risk(verdict.probabilities)
     }
 
-    private val frames = mutableMapOf<Int, Frame>()
-    private var seed = random.nextLong()
-    private val samples = mutableMapOf<Int, SampleRegion>()
+    private val photos = LinkedHashMap<Int, Photo>()
     private val chosen = mutableSetOf<Int>()
 
-    // The best photo may predate the final vote. Keep sample membership independent of its timestamp.
-    @Synchronized
-    internal fun markSample(id: Int, region: SampleRegion) {
-        samples[id] = region
-    }
-
+    /** A tapped leaf goes first, whether it was tapped before or after it was collected. */
     @Synchronized
     internal fun markChosen(id: Int) {
-        if (id in frames) chosen.add(id)
+        chosen.add(id)
     }
 
+    /** False when nothing was stored: the photo is unusable, older than the one kept, or all places are taken. */
     @Synchronized
     fun offer(
         trackId: Int,
@@ -65,100 +52,49 @@ class LiveCandidates(private val random: Random = Random.Default) {
         box: Box,
         jpeg: ByteArray,
         selected: Boolean = false,
-        ownPhoto: Boolean = false,
-    ) {
+    ): Boolean {
         val verdict = ledger.verdict
-        if (verdict.serverConfirmed || verdict.bestTimestampMs != timestampMs) return
-        if (!box.valid || jpeg.size !in 1..MAX_FRAME_BYTES) return
-        val previous = frames[trackId]
-        if (previous != null && (previous.ledger !== ledger || previous.timestampMs >= timestampMs)) return
-
-        // A random rank per ID gives every healthy leaf one chance, even if its
-        // best frame improves many times or an evicted leaf appears again.
-        val rank = Random(seed xor trackId.toLong()).nextLong()
+        if (verdict.serverConfirmed || verdict.bestTimestampMs != timestampMs) return false
+        if (!box.valid || jpeg.size !in 1..MAX_PHOTO_BYTES) return false
+        val previous = photos[trackId]
+        if (previous == null && photos.size == MAX_PHOTOS) return false
+        if (previous != null && (previous.ledger !== ledger || previous.timestampMs >= timestampMs)) return false
         if (selected) chosen.add(trackId)
-        frames[trackId] = Frame(trackId, ledger, timestampMs, box, jpeg.copyOf(), rank, ownPhoto)
-        trim()
+        photos[trackId] = Photo(trackId, ledger, timestampMs, box, jpeg.copyOf())
+        return true
     }
 
-    /** A chosen frame can be SEEN with just one vote. It still needs normal confirmation. */
+    /** Tapped leaves, then suspicious ones, then the rest, the ones the phone could not judge last. */
     @Synchronized
-    fun select(): List<LiveCandidate> = trim()
-        .filter { it.id in chosen || it.priority || it.audit }
-        // Two leaves may use one shared frame. Its verdict has one target.
-        .distinctBy { it.photoKey }
-        .take(MAX_FRAMES)
-        .map { frame ->
-            val snapshot = frame.verdict
-            LiveCandidate(frame.id, frame.timestampMs, frame.box, frame.audit, frame.bytes) { analysis ->
+    fun select(): List<LiveCandidate> = photos.values
+        .filter { !it.verdict.serverConfirmed && it.verdict.bestTimestampMs == it.timestampMs }
+        .sortedWith(
+            compareByDescending<Photo> { it.id in chosen }
+                .thenByDescending { it.verdict.flagged }
+                .thenByDescending { it.risk }
+                .thenByDescending { it.verdict.independentViews }
+                .thenBy { it.id },
+        )
+        .map { photo ->
+            val snapshot = photo.verdict
+            val audit = snapshot.state == LeafState.SEEN || snapshot.state == LeafState.HEALTHY
+            LiveCandidate(photo.id, photo.timestampMs, photo.box, audit, photo.bytes) { analysis ->
                 synchronized(this) {
-                    frames[frame.id] === frame &&
-                        frame.verdict === snapshot &&
-                        frame.ledger.applyConfirmation(analysis, frame.timestampMs, frame.box)
+                    photos[photo.id] === photo &&
+                        photo.verdict === snapshot &&
+                        photo.ledger.applyConfirmation(analysis, photo.timestampMs, photo.box)
                 }
             }
         }
 
     @Synchronized
     fun clear() {
-        frames.clear()
-        samples.clear()
+        photos.clear()
         chosen.clear()
-        seed = random.nextLong()
     }
 
-    private fun trim(): List<Frame> {
-        val valid = frames.values.filter {
-            !it.verdict.serverConfirmed && it.verdict.bestTimestampMs == it.timestampMs
-        }
-        val (healthy, remaining) = valid.partition { it.audit }
-        // Keep early SEEN frames in spare slots. A second independent view
-        // can establish a healthy audit even if it is less sharp than the first.
-        val ranked = remaining.sortedWith(
-            compareByDescending<Frame> { it.priority }
-                .thenByDescending { it.risk }
-                .thenByDescending { it.verdict.independentViews }
-                .thenBy { it.id },
-        )
-        val (flags, waiting) = ranked.partition { it.priority }
-        val audits = preferSpread(healthy.sortedBy { it.auditRank })
-        // Shared photos need one upload slot. Keep alternate targets only in
-        // spare space, in case the first target gets a better photo later.
-        // Unchosen SEEN frames cannot claim a timestamp ahead of an audit.
-        val (tapped, pending) = waiting.partition { it.id in chosen }
-        val rankedPhotos = preferred(preferSpread(flags) + tapped + audits) + pending
-        val photos = mutableSetOf<Long>()
-        val (unique, duplicates) = rankedPhotos.partition { photos.add(it.photoKey) }
-        val ordered = unique + duplicates
-        val keepChecks = ordered.filterNot { it.audit }.take(MAX_FRAMES)
-        val keepAudits = ordered.filter { it.audit }.take(MAX_AUDITS)
-        val keep = preferred(keepChecks + keepAudits)
-        val retained = keep.map { it.id }.toSet()
-        frames.values.removeAll {
-            val evicted = it.id !in retained
-            if (evicted) it.ledger.evicted(it.timestampMs)
-            evicted
-        }
-        chosen.retainAll(frames.keys)
-        return keep
-    }
-
-    private fun preferred(ranked: List<Frame>): List<Frame> =
-        if (chosen.isEmpty()) ranked else ranked.sortedByDescending { it.id in chosen }
-
-    /** First representative of each sampled region, then other samples, then the original ranking. */
-    private fun preferSpread(ranked: List<Frame>): List<Frame> {
-        if (samples.isEmpty()) return ranked
-        val (sampled, other) = ranked.partition { it.id in samples }
-        val seen = mutableSetOf<SampleRegion>()
-        val (first, rest) = sampled.partition { seen.add(samples.getValue(it.id)) }
-        return first + rest + other
-    }
-
-    private companion object {
-        const val MAX_FRAMES = 8
-        const val MAX_AUDITS = 2
-        const val MAX_FRAME_BYTES = 1024 * 1024
-        val NON_DISEASE = setOf("healthy", "not_a_plant", "unknown")
+    internal companion object {
+        const val MAX_PHOTOS = 8
+        const val MAX_PHOTO_BYTES = 1024 * 1024
     }
 }

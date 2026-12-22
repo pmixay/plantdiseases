@@ -24,16 +24,16 @@ import java.util.UUID
 @Config(sdk = [33], application = Application::class)
 class LivePassTest {
     private val metrics = LiveSessionReport("test", 500L, 3, 5.0, 0, inputSize = 320, modelVersion = "fixture")
-    private val pass = LivePass()
+    private val target = Box(0.1f, 0.1f, 0.9f, 0.9f)
+    private val pass = scan()
     private val quality = Quality(240, 200.0, 0.5f)
-    private val tracks = listOf(
-        LeafDetection(Box(0f, 0f, 0.5f, 1f), 1f),
-        LeafDetection(Box(0.5f, 0f, 1f, 1f), 1f),
-    )
     private val pests = CANONICAL_ANALYSIS_CLASS_KEYS.associateWith { if (it == "pests") 1f else 0f }
     private val healthy = CANONICAL_ANALYSIS_CLASS_KEYS.associateWith { if (it == "healthy") 1f else 0f }
-    private val suspected = LeafObservation(quality, pests, false, 0L)
-    private val region = DetectionRegion(x = 0, y = 0, width = 400, height = 600)
+    private val suspected = LeafObservation(quality, pests, false)
+    private val fine = suspected.copy(probabilities = healthy)
+    private val unclear = LeafObservation(quality)
+    private val small = LeafObservation(quality.copy(cropShortSidePx = 120))
+    private val region = DetectionRegion(x = 80, y = 60, width = 640, height = 480)
     private val answer = AnalysisResponse(
         requestedFamily = "gamma",
         verdictStatus = "accepted",
@@ -50,231 +50,409 @@ class LivePassTest {
             regions = listOf(region),
         ),
     )
-    private val response = LiveConfirmation(true, listOf(answer))
 
+    /** Three rows of four leaves, numbered from the top left. */
     private val dense = List(12) {
         val x = 0.05f + it % 4 * 0.22f
         val y = 0.08f + it / 4 * 0.3f
         LeafDetection(Box(x, y, x + 0.14f, y + 0.2f), 1f)
     }
+    private var photos = 0
 
-    @Test
-    fun lockedLeafGetsTheFirstSlotSurvivesOcclusionAndCountsOnceWithoutClearingItsFlag() {
-        val initial = pass.observe(dense, 100L, { suspected }) { byteArrayOf(1) }
-        val start = pass.snapshot(metrics)
-        assertEquals(12, start.totalTracks)
-        assertEquals(listOf(10, 2, 0, 0, 0), start.viewsPerTrack)
-        val target = initial.leaves.last { !it.checking }.id
-        pass.lock(target)
-        val missed = pass.observe(dense.filterIndexed { index, _ -> index + 1 != target }, 300L, { suspected }) { byteArrayOf(2) }
-        assertEquals(target, missed.lockedId)
-        assertFalse(missed.justCaptured)
-        assertFalse(missed.leaves.any { it.locked })
-        val order = mutableListOf<Int>()
-        val frame = pass.observe(dense.reversed(), 700L, {
-            order.add(it.id)
-            suspected
-        }) { byteArrayOf(3) }
-        assertEquals(2, order.size)
-        assertEquals(target, order.first())
-        val leaf = frame.leaves.single { it.locked }
-        assertEquals(target, leaf.id)
-        assertTrue(leaf.sampled && leaf.captured && leaf.primary && leaf.flagged)
-        assertEquals(1, frame.finishedLeaves)
-        assertEquals(12, frame.target)
-        assertTrue(frame.justCaptured)
-        assertFalse(frame.ready)
-        val repeat = pass.observe(dense, 900L, { suspected }) { byteArrayOf(4) }
-        assertFalse(repeat.justCaptured)
-        assertEquals(1, repeat.finishedLeaves)
-        pass.lock(null)
-        val released = pass.observe(dense, 1_000L, { suspected }) { byteArrayOf(5) }
-        assertNull(released.lockedId)
-        assertTrue(released.leaves.none { it.locked })
-        val result = pass.finish(metrics)
-        assertEquals(target, result.frames.first().id)
-        assertArrayEquals(byteArrayOf(3), result.frames.first().jpeg)
-        assertEquals(12, result.report.totalTracks)
-        assertEquals(listOf(9, 3, 0, 0, 0), result.report.viewsPerTrack)
-        assertEquals(listOf(10, 2, 0, 0, 0), start.viewsPerTrack)
-    }
+    private fun scan() = LivePass { LeafPhoto(byteArrayOf((++photos).toByte()), target) }
 
-    @Test
-    fun captureRequiresACompleteApprovedLeafAndAnEncodedFrame() {
-        val edge = dense.first().copy(box = dense.first().box.copy(left = 0f))
-        val empty = LeafObservation(quality)
-        pass.observe(listOf(edge), 1L, { empty }) { null }
-        pass.lock(1)
-        val clipped = pass.observe(listOf(edge), 100L, { suspected }) { error("clipped") }
-        assertFalse(clipped.justCaptured)
-        assertEquals(Hint.FIT_LEAF, clipped.hint)
-        val unusable = listOf(
-            empty,
-            suspected.copy(abstained = true),
-            suspected.copy(quality = quality.copy(blurVariance = 1.0)),
-            suspected.copy(quality = quality.copy(cropShortSidePx = 159)),
-        )
-        unusable.forEachIndexed { index, observation ->
-            val frame = pass.observe(dense.take(1), 200L + index * 100, { observation }) { error("unusable") }
-            assertFalse(frame.justCaptured)
+    private fun LivePass.see(
+        time: Long,
+        leaves: List<LeafDetection>,
+        shift: FrameShift? = null,
+        pose: LeafPose? = null,
+        still: Boolean = false,
+        look: (LeafTrack) -> LeafObservation = { suspected },
+    ) = observe(LeafUpdate(leaves, time, shift, pose = pose, still = still), look) { byteArrayOf(99) }
+
+    /** Updates every 100 ms from [from] to [to], until the pass ends. */
+    private fun LivePass.watch(
+        from: Long,
+        to: Long,
+        leaves: List<LeafDetection>,
+        pose: LeafPose? = null,
+        look: (LeafTrack) -> LeafObservation = { suspected },
+    ): LiveFrame {
+        var frame = see(from, leaves, pose = pose, look = look)
+        var time = from + 100L
+        while (time <= to && !frame.complete) {
+            frame = see(time, leaves, pose = pose, look = look)
+            time += 100L
         }
-        assertFalse(pass.observe(dense.take(1), 600L, { suspected }) { null }.justCaptured)
-        assertTrue(pass.observe(dense.take(1), 700L, { suspected }) { byteArrayOf(7) }.justCaptured)
-        val result = pass.finish(metrics)
-        assertEquals(1, result.report.tracks.single().views)
-        assertEquals(700L, result.frames.single().timestampMs)
+        return frame
     }
 
     @Test
-    fun tappingAFinishedLeafOnlyChangesThePhotoAndDoesNotReopenTheVerdict() {
+    fun oneGoodLookCollectsALeafAndASmallPlantEndsByItself() {
         val one = dense.take(1)
-        val first = suspected.copy(probabilities = healthy, pose = LeafPose(0f, 1f))
-        pass.observe(one, 0L, { first }) { byteArrayOf(1) }
-        val done = pass.observe(one, 100L, { first.copy(pose = LeafPose(20f, 1f)) }) { byteArrayOf(2) }
-        assertTrue(done.ready)
-        pass.lock(1)
-        val captured = pass.observe(one, 200L, { suspected.copy(pose = LeafPose(40f, 1f)) }) { byteArrayOf(3) }
-        assertTrue(captured.justCaptured)
-        assertTrue(captured.ready)
-        val result = pass.finish(metrics)
-        assertEquals(LeafState.HEALTHY, result.report.tracks.single().state)
-        assertEquals(listOf(0, 0, 1, 0, 0), result.report.viewsPerTrack)
-        assertArrayEquals(byteArrayOf(3), result.frames.single().jpeg)
+        val first = pass.see(0L, one) { error("a detection seen once can be noise") }
+        assertEquals(1, first.goal)
+        assertTrue(first.collected.isEmpty())
+        val second = pass.see(100L, one)
+        assertEquals(1, second.newlyCollected)
+        assertEquals(listOf(1), second.collected.map { it.id })
+        assertFalse(second.collected.single().unclear)
+        assertTrue(second.leaves.single().collected)
+        // More leaves can still come into view, so the first one alone does not end the pass at once.
+        assertFalse(second.complete)
+        val done = pass.watch(200L, 5_000L, one)
+        assertTrue(done.complete)
+        assertEquals(4_100L, done.timestampMs)
+        assertEquals(Hint.DONE, done.hint)
+        assertNull(done.newlyCollected)
+        val late = pass.see(4_200L, dense) { error("the pass is over") }
+        assertTrue(late.complete)
+        assertEquals(1, late.collected.size)
+        val review = pass.finish(metrics)
+        assertEquals(1, review.frames.size)
+        assertEquals(1, review.report.sampleTarget)
+        assertArrayEquals(byteArrayOf(99), review.takePlant())
     }
 
     @Test
-    fun tapsCannotBypassSampleSpacingAndExpiredTracksStayInTheHistogram() {
-        val empty = LeafObservation(quality)
-        pass.observe(dense, 0L, { empty }) { null }
-        fun capture(id: Int, time: Long): LiveFrame {
-            pass.lock(id)
-            return pass.observe(dense, time, { if (it.id == id) suspected else empty }) { byteArrayOf(1) }
+    fun aLargePlantEndsAsSoonAsEightLeavesAreCollected() {
+        val done = pass.watch(0L, 5_000L, dense) { fine }
+        assertTrue(done.complete)
+        assertEquals(8, done.goal)
+        assertEquals(8, done.collected.size)
+        // Two leaves in each update after the first one.
+        assertEquals(400L, done.timestampMs)
+        val review = pass.finish(metrics)
+        // Healthy leaves are sent too, every one with its own photo and box.
+        assertEquals(8, review.frames.size)
+        assertEquals(8, review.frames.map { it.jpeg.single() }.distinct().size)
+        assertTrue(review.frames.all { it.audit && it.box == target })
+        assertEquals(12, review.report.totalTracks)
+    }
+
+    @Test
+    fun atMostFourPhotosComeFromOneThirdWhileOthersWait() {
+        val top = List(8) {
+            val x = 0.05f + it % 4 * 0.22f
+            val y = 0.03f + it / 4 * 0.12f
+            LeafDetection(Box(x, y, x + 0.14f, y + 0.1f), 1f)
         }
-        assertEquals(1, capture(1, 100L).finishedLeaves)
-        assertEquals(2, capture(2, 200L).finishedLeaves)
-        assertEquals(2, capture(3, 300L).finishedLeaves)
-        for (time in 900L..2_700L step 600L) capture(3, time)
-        val eligible = capture(3, 3_100L)
-        assertEquals(3, eligible.finishedLeaves)
-        assertFalse(eligible.justCaptured)
-        val expired = pass.observe(emptyList(), 5_000L, { error("no leaves") }) { null }
-        assertNull(expired.lockedId)
-        assertEquals(listOf(9, 3, 0, 0, 0), pass.finish(metrics).report.viewsPerTrack)
+        val bottom = dense.takeLast(4)
+        val done = pass.watch(0L, 5_000L, top + bottom)
+        assertTrue(done.complete)
+        assertEquals(4, done.collected.count { it.id <= 8 })
+        val alone = scan().watch(0L, 5_000L, top)
+        assertTrue(alone.complete)
+        assertEquals(8, alone.collected.size)
     }
 
     @Test
-    fun tappingAPreviouslyIsolatedLeafKeepsTheBetterFrameAndItsOriginalBox() {
-        val first = dense.take(1)
-        val seen = suspected.copy(probabilities = healthy)
-        pass.observe(first, 0L, { seen }) { byteArrayOf(1) }
-        pass.lock(1)
-        val moved = first.single().copy(box = first.single().box.shifted(0.01f, 0f))
-        val frame = pass.observe(listOf(moved, dense[1]), 100L, { seen }) { byteArrayOf(2) }
-        assertTrue(frame.justCaptured)
-        assertFalse(frame.ready)
-        val selected = pass.finish(metrics).frames.single()
-        assertEquals(1, selected.id)
-        assertEquals(0L, selected.timestampMs)
-        assertEquals(first.single().box, selected.box)
-        assertArrayEquals(byteArrayOf(1), selected.jpeg)
+    fun aLeafTheClassifierCannotJudgeIsCollectedAfterTwoGoodLooks() {
+        val one = dense.take(1)
+        pass.see(0L, one)
+        assertNull(pass.see(100L, one) { unclear }.newlyCollected)
+        val frame = pass.see(200L, one) { suspected.copy(abstained = true) }
+        assertEquals(1, frame.newlyCollected)
+        assertTrue(frame.collected.single().unclear)
+        val clear = pass.see(1_000L, one)
+        assertFalse(clear.collected.single().unclear)
+        val review = pass.finish(metrics)
+        assertEquals(1_000L, review.frames.single().timestampMs)
+        assertEquals(1, review.report.tracks.single().views)
     }
 
     @Test
-    fun aFailedCaptureKeepsTheOldJpegAndACompleteRetryCanReplaceAClippedOne() {
-        val whole = dense.first()
-        val edge = whole.copy(box = whole.box.copy(left = 0f))
-        val first = suspected.copy(quality = quality.copy(cropShortSidePx = 320))
-        fun attempt(scan: LivePass): LiveFrame {
-            scan.observe(listOf(edge), 0L, { first }) { byteArrayOf(1) }
-            scan.lock(1)
-            return scan.observe(listOf(whole), 100L, { suspected }) { null }
+    fun aPhotoOfAnUnclearLeafCanStillBeConfirmed() {
+        pass.watch(0L, 300L, dense.take(1)) { unclear }
+        val review = pass.finish(metrics)
+        assertEquals(0, review.report.tracks.single().views)
+        assertFalse(review.begin().single().audit)
+        assertTrue(review.merge(LiveConfirmation(true, listOf(answer))))
+        assertEquals("pests", review.report.tracks.single().confirmedClass)
+    }
+
+    @Test
+    fun badOrClippedLooksAreNeverCollectedAndTellWhy() {
+        val edge = dense.first().copy(box = dense.first().box.copy(left = 0f))
+        val clipped = pass.watch(0L, 2_000L, listOf(edge)) { error("clipped") }
+        assertEquals(Hint.FIT_LEAF, clipped.hint)
+        assertTrue(clipped.leaves.single().primary)
+        assertFalse(clipped.complete)
+        val problems = mapOf(
+            Hint.CLOSER to small,
+            Hint.HOLD_STILL to suspected.copy(quality = quality.copy(blurVariance = 1.0)),
+            Hint.REDUCE_GLARE to suspected.copy(quality = quality.copy(exposure = 1f)),
+        )
+        for ((hint, look) in problems) {
+            val scan = scan()
+            val frame = scan.watch(0L, 2_000L, dense.take(1)) { look }
+            assertEquals(hint, frame.hint)
+            assertEquals(hint, frame.leaves.single().hint)
+            assertTrue(frame.collected.isEmpty())
+            assertTrue(scan.finish(metrics).frames.isEmpty())
         }
-        assertFalse(attempt(pass).justCaptured)
-        val previous = pass.finish(metrics).frames.single()
-        assertEquals(0L, previous.timestampMs)
-        assertEquals(edge.box, previous.box)
-        assertArrayEquals(byteArrayOf(1), previous.jpeg)
-        val retry = LivePass()
-        attempt(retry)
-        val frame = retry.observe(listOf(whole), 200L, { suspected }) { byteArrayOf(3) }
-        assertTrue(frame.justCaptured)
-        val selected = retry.finish(metrics).frames.single()
-        assertEquals(200L, selected.timestampMs)
-        assertEquals(whole.box, selected.box)
-        assertArrayEquals(byteArrayOf(3), selected.jpeg)
+        assertEquals(0, photos)
     }
 
     @Test
-    fun sampleCreditRetryCannotDowngradeTheSelectedPhoto() {
-        val empty = LeafObservation(quality)
-        pass.observe(dense, 0L, { empty }) { null }
-        fun tap(id: Int, time: Long, view: LeafObservation): LiveFrame {
-            pass.lock(id)
-            return pass.observe(dense, time, { if (it.id == id) view else empty }) { byteArrayOf(id.toByte()) }
+    fun aLeafThatCannotBeCollectedStopsHoldingThePassBack() {
+        val done = pass.watch(0L, 20_000L, dense.take(4)) { if (it.id == 4) small else suspected }
+        assertTrue(done.complete)
+        assertEquals(3, done.collected.size)
+        assertTrue(done.timestampMs in 10_000L..11_000L)
+    }
+
+    @Test
+    fun twoOfManyLeavesNeverEndThePassByThemselves() {
+        val frame = pass.watch(0L, 30_000L, dense.take(5)) { if (it.id > 2) small else suspected }
+        assertFalse(frame.complete)
+        assertEquals(2, frame.collected.size)
+        assertEquals(Hint.ZOOM_IN, frame.hint)
+        // The button ends it with what is there.
+        assertEquals(2, pass.finish(metrics).frames.size)
+    }
+
+    @Test
+    fun aLeafCutByTheEdgeOnlyDelaysTheEnd() {
+        val cut = LeafDetection(Box(0.7f, 0.7f, 0.99f, 0.999f), 1f)
+        val done = pass.watch(0L, 20_000L, dense.take(3) + cut)
+        assertTrue(done.complete)
+        assertEquals(3, done.collected.size)
+        assertTrue(done.timestampMs in 4_000L..5_000L)
+    }
+
+    @Test
+    fun aTappedLeafGoesFirstAndLeadsTheUpload() {
+        val start = pass.see(0L, dense)
+        assertTrue(start.leaves.none { it.locked })
+        pass.lock(12)
+        val order = mutableListOf<Int>()
+        val frame = pass.see(100L, dense) {
+            order += it.id
+            if (it.id == 12) fine else suspected
         }
-        tap(1, 100L, suspected)
-        tap(2, 200L, suspected)
-        assertEquals(2, tap(3, 300L, suspected).finishedLeaves)
-        for (time in 900L..2_700L step 600L) tap(3, time, empty)
-        assertEquals(2, tap(3, 3_100L, empty).finishedLeaves)
-        val worse = suspected.copy(quality = quality.copy(cropShortSidePx = 180))
-        assertEquals(3, tap(3, 3_200L, worse).finishedLeaves)
-        assertEquals(300L, pass.finish(metrics).frames.single { it.id == 3 }.timestampMs)
-    }
-
-    @Test
-    fun switchingToSampleModeRequiresFreshEvidenceEvenForPreviouslyFinishedLeaves() {
-        val few = dense.take(3)
-        val seen = suspected.copy(probabilities = healthy, pose = LeafPose(0f, 1f))
-        pass.observe(few, 0L, { seen }) { byteArrayOf(1) }
-        pass.lock(1)
-        val second = pass.observe(few, 100L, { seen.copy(pose = LeafPose(20f, 1f)) }) { byteArrayOf(2) }
-        assertTrue(second.justCaptured)
-        assertFalse(second.ready)
+        assertEquals(12, order.first())
+        assertEquals(12, frame.lockedId)
+        val leaf = frame.leaves.single { it.locked }
+        assertTrue(leaf.id == 12 && leaf.collected)
         pass.lock(null)
-        var frame = pass.observe(dense, 200L, { LeafObservation(quality) }) { error("abstained") }
-        assertEquals(ScanType.SAMPLE, frame.scanType)
-        assertEquals(0, frame.finishedLeaves)
-        for (i in 3..200) {
-            frame = pass.observe(dense, i * 100L, { seen.copy(pose = LeafPose(i * 20f, 1f)) }) { byteArrayOf(3) }
-            if (frame.ready) break
-        }
-        assertTrue(LiveCoverage.complete(frame, null, ar = false))
-        assertEquals(12, frame.finishedLeaves)
-        assertEquals(listOf(0, 0, 12, 0, 0), pass.finish(metrics).report.viewsPerTrack)
+        assertNull(pass.see(200L, dense).lockedId)
+        assertEquals(12, pass.finish(metrics).frames.first().id)
     }
 
     @Test
-    fun frameEncodesOnceAndOnlyTheOverlappingLeafIsConfirmedAfterExplicitRequest() {
-        var encoded = 0
-        val frame = pass.observe(tracks, 1L, { suspected }) { byteArrayOf((++encoded).toByte()) }
-        assertEquals(1, encoded)
-        assertFalse(frame.ready)
-        assertEquals(Hint.SHOW_UNDERSIDE, frame.hint)
-        assertTrue(frame.leaves.all { it.state == LeafState.UNSURE })
+    fun aTappedLeafKeepsOnePlaceUntilItCanBeTaken() {
+        pass.see(0L, dense)
+        pass.lock(6)
+        val waiting = pass.watch(100L, 3_000L, dense) { if (it.id == 6) small else suspected }
+        assertEquals(7, waiting.collected.size)
+        assertFalse(waiting.complete)
+        assertEquals(Hint.CLOSER, waiting.hint)
+        assertEquals(6, waiting.leaves.single { it.primary }.id)
+        val done = pass.see(3_100L, dense)
+        assertTrue(done.complete)
+        assertEquals(6, done.newlyCollected)
+        assertEquals(6, pass.finish(metrics).frames.first().id)
+    }
+
+    @Test
+    fun tappingACollectedLeafStillPutsItFirst() {
+        pass.watch(0L, 400L, dense.take(3))
+        pass.lock(3)
+        pass.see(500L, dense.take(3))
+        assertEquals(3, pass.finish(metrics).frames.first().id)
+    }
+
+    @Test
+    fun aBetterViewReplacesThePhotoAndAWorseOneDoesNot() {
+        val one = dense.take(1)
+        val sharp = suspected.copy(quality = quality.copy(cropShortSidePx = 320))
+        pass.see(0L, one)
+        pass.see(100L, one)
+        assertNull(pass.see(900L, one) { sharp }.newlyCollected)
+        pass.see(1_700L, one)
+        val selected = pass.finish(metrics).frames.single()
+        assertEquals(900L, selected.timestampMs)
+        assertArrayEquals(byteArrayOf(2), selected.jpeg)
+        assertEquals(2, photos)
+    }
+
+    @Test
+    fun aFailedPhotoLeavesNoVoteAndTheNextLookTriesAgain() {
+        var ready = false
+        val scan = LivePass { if (ready) LeafPhoto(byteArrayOf(7), target) else null }
+        assertTrue(scan.watch(0L, 500L, dense.take(1)).collected.isEmpty())
+        assertEquals(0, scan.snapshot(metrics).viewsPerTrack[1])
+        ready = true
+        assertEquals(1, scan.see(600L, dense.take(1)).newlyCollected)
+        assertArrayEquals(byteArrayOf(7), scan.finish(metrics).frames.single().jpeg)
+    }
+
+    @Test
+    fun aCollectedLeafThatComesBackIsNotCollectedTwice() {
+        val one = dense.take(1)
+        pass.watch(0L, 200L, one)
+        // Away for long enough to lose its track, while the picture stands still.
+        for (time in 300L..4_000L step 100L) pass.see(time, emptyList(), shift = FrameShift())
+        val back = pass.watch(4_100L, 4_300L, one)
+        assertTrue(back.leaves.single().collected)
+        assertEquals(1, back.collected.size)
+        assertEquals(1, pass.finish(metrics).frames.size)
+    }
+
+    @Test
+    fun oneStillCollectsManySmallLeavesAtOnce() {
+        val before = pass.watch(0L, 2_000L, dense) { small }
+        assertTrue(before.wantsStill)
+        assertEquals(Hint.HOLD_FOR_PHOTO, before.hint)
+        val after = pass.see(2_100L, dense, still = true) { suspected }
+        assertEquals(8, after.collected.size)
+        assertTrue(after.complete)
+        assertFalse(after.wantsStill)
+    }
+
+    @Test
+    fun stillsWithoutAGainAreNotAskedForForever() {
+        pass.watch(0L, 1_000L, dense) { small }
+        pass.see(1_100L, dense, still = true) { small }
+        assertTrue(pass.watch(1_200L, 2_000L, dense) { small }.wantsStill)
+        pass.see(2_100L, dense, still = true) { small }
+        val frame = pass.watch(2_200L, 4_000L, dense) { small }
+        assertFalse(frame.wantsStill)
+        assertEquals(Hint.CLOSER, frame.hint)
+    }
+
+    @Test
+    fun aLargePlantInArWantsThreeDirections() {
+        fun side(sector: Int) = LeafPose(sector * 30f, 1f, cameraSector = sector)
+        val front = pass.watch(0L, 2_000L, dense, side(0))
+        assertFalse(front.complete)
+        assertEquals(4, front.collected.size)
+        assertEquals(Hint.MOVE_AROUND, front.hint)
+        assertFalse(front.wantsStill)
+        assertEquals(6, pass.watch(2_100L, 3_500L, dense, side(1)).collected.size)
+        val done = pass.watch(3_600L, 6_000L, dense, side(2))
+        assertTrue(done.complete)
+        assertEquals(8, done.collected.size)
+    }
+
+    @Test
+    fun aPlantByAWallStillEndsInAr() {
+        val done = pass.watch(0L, 20_000L, dense, LeafPose(0f, 1f, cameraSector = 0))
+        assertTrue(done.complete)
+        assertEquals(8, done.collected.size)
+        assertTrue(done.timestampMs < 10_000L)
+    }
+
+    @Test
+    fun onlyTheAnswerForItsOwnPhotoConfirmsALeaf() {
+        pass.watch(0L, 200L, dense.take(2))
         val result = pass.finish(metrics)
-        assertFalse(result.merge(response))
-        assertEquals(1, result.begin().size)
+        val reply = LiveConfirmation(true, listOf(answer, answer.copy(abstained = true)))
+        assertFalse(result.merge(reply))
+        assertEquals(2, result.begin().size)
         assertTrue(result.begin().isEmpty())
-        assertTrue(result.merge(response))
-        assertFalse(result.merge(response))
+        assertTrue(result.merge(reply))
+        assertFalse(result.merge(reply))
         assertEquals(answer, result.answer(1))
         assertNull(result.answer(2))
         assertTrue(result.report.completed)
-        assertEquals(2, result.report.totalTracks)
         assertEquals(listOf("pests", null), result.report.tracks.map { it.confirmedClass })
         assertTrue(result.report.tracks.all { it.state == LeafState.UNSURE && it.probabilities == pests })
     }
 
     @Test
-    fun everyLeafOfOneFrameIsSentAsItsOwnPhoto() {
-        val target = Box(0.1f, 0.1f, 0.9f, 0.9f)
-        val scan = LivePass { box -> LeafPhoto(byteArrayOf(if (box.left < 0.5f) 1 else 2), target) }
-        scan.observe(tracks, 1L, { suspected }) { byteArrayOf(9) }
-        val review = scan.finish(metrics)
-        assertEquals(setOf(1, 2), review.frames.map { it.jpeg.single().toInt() }.toSet())
-        assertTrue(review.frames.all { it.box == target })
-        assertArrayEquals(byteArrayOf(9), review.takePlant())
+    fun theLocalDecisionStaysInTheReportNextToTheServersAnswer() {
+        pass.watch(0L, 200L, dense.take(1)) { fine }
+        val result = pass.finish(metrics)
+        result.begin()
+        assertTrue(result.merge(LiveConfirmation(true, listOf(answer))))
+        val report = result.report.tracks.single()
+        assertTrue(report.audit)
+        assertEquals(LeafState.SEEN, report.state)
+        assertEquals(healthy, report.probabilities)
+        assertEquals("pests", report.confirmedClass)
+    }
+
+    @Test
+    fun lateAndPartialRepliesCannotUpdateAnyTrack() {
+        val whole = LiveConfirmation(true, listOf(answer))
+        val outcomes = listOf(null, LiveConfirmation(false), LiveConfirmation(true, emptyList()), LiveConfirmation(true, listOf(answer, answer)), whole)
+        for (outcome in outcomes) {
+            val scan = scan()
+            scan.watch(0L, 200L, dense.take(1))
+            val result = scan.finish(metrics)
+            result.begin()
+            if (outcome === whole) result.clear()
+            assertFalse(result.merge(outcome))
+            assertTrue(result.report.tracks.all { it.confirmedClass == null })
+            assertTrue(result.begin().isEmpty())
+        }
+    }
+
+    @Test
+    fun theWidePhotoShowsTheMostLeavesAndCanBeClaimedOnlyOnce() {
+        var wide = 0
+        fun see(time: Long, leaves: List<LeafDetection>) =
+            pass.observe(LeafUpdate(leaves, time), { suspected }) { byteArrayOf((++wide).toByte()) }
+        see(0L, dense.take(1))
+        see(100L, dense.take(1))
+        see(200L, dense.take(3))
+        see(300L, dense.take(3))
+        see(1_100L, dense.take(1))
+        val result = pass.finish(metrics)
+        assertTrue(result.hasOverview)
+        assertArrayEquals(byteArrayOf(2), result.takePlant())
+        assertNull(result.takePlant())
+        assertFalse(result.hasOverview)
+        assertTrue(result.begin().isNotEmpty())
+    }
+
+    @Test
+    fun eachPassHasOneOperationIdSharedByBothUploads() {
+        val first = pass.finish(metrics)
+        val other = scan().finish(metrics)
+        assertEquals(first.passId, UUID.fromString(first.passId).toString())
+        assertFalse(first.passId == other.passId)
+        // Claiming the uploads does not change the id they are sent under.
+        val id = first.passId
+        first.begin()
+        first.takePlant()
+        assertEquals(id, first.passId)
+    }
+
+    @Test
+    fun onlyAFinishedPassIsMarkedAndClearingDropsBothUploads() {
+        pass.watch(0L, 200L, dense.take(1))
+        val result = pass.finish(metrics)
+        assertFalse(result.report.covered)
+        result.markCovered()
+        assertTrue(result.report.covered)
+        assertTrue(result.hasOverview)
+        result.clear()
+        assertFalse(result.hasOverview)
+        assertNull(result.takePlant())
+        assertTrue(result.begin().isEmpty())
+    }
+
+    @Test
+    fun frontierAnswersConfirmAndAreMarkedInTheReport() {
+        pass.watch(0L, 200L, dense.take(2))
+        val result = pass.finish(metrics)
+        assertEquals(2, result.begin().size)
+        assertTrue(result.awaiting)
+        val second = answer.copy(family = "frontier", requestedFamily = "frontier")
+        val reply = LiveConfirmation(
+            true,
+            listOf(second, answer),
+            LiveFrontier("ran", 1, listOf(LiveFrontierFrame(0, "pests", 0.5f, "accepted"))),
+        )
+        assertTrue(result.merge(reply))
+        assertFalse(result.awaiting)
+        assertEquals(second, result.answer(1))
+        assertEquals("ran", result.report.frontierStatus)
+        assertTrue(result.report.tracks.single { it.id == 1 }.frontier)
+        assertFalse(result.report.tracks.single { it.id == 2 }.frontier)
     }
 
     @Test
@@ -289,161 +467,6 @@ class LivePassTest {
         val whole = LiveFrameAnalyzer.leafCrop(Box(0f, 0f, 1f, 1f), 640, 480)
         assertEquals(Box(0f, 0f, 1f, 1f), whole.target)
         assertTrue(middle.target.valid && middle.target.width * middle.target.height >= 0.6f)
-    }
-
-    @Test
-    fun missingModelAbstentionAndBadQualityNeverEncodeOrVote() {
-        val unusable = listOf(
-            LeafObservation(quality),
-            suspected.copy(abstained = true),
-            suspected.copy(quality = quality.copy(cropShortSidePx = 100)),
-            suspected.copy(quality = quality.copy(blurVariance = 3.0)),
-            suspected.copy(quality = quality.copy(exposure = 1f)),
-        )
-        unusable.forEachIndexed { index, observation ->
-            val frame = pass.observe(tracks, index.toLong(), { observation }) { error("must stay image-free") }
-            assertTrue(frame.leaves.all { it.state == LeafState.SCANNING })
-        }
-        val review = pass.finish(metrics)
-        assertTrue(review.frames.isEmpty())
-        assertTrue(review.begin().isEmpty())
-        assertTrue(review.report.tracks.all { it.views == 0 })
-    }
-
-    @Test
-    fun flagsKeepBothSlotsAndOccludedLeavesAreAbsentButAuditable() {
-        val detections = (0..5).map { LeafDetection(Box(it / 6f, 0f, (it + 1) / 6f, 1f), 1f) }
-        val ids = mutableListOf<Int>()
-        repeat(3) { time ->
-            pass.observe(detections, time.toLong(), {
-                ids += it.id
-                suspected
-            }) { byteArrayOf(1) }
-        }
-        assertEquals(6, ids.size)
-        assertEquals(2, ids.distinct().size)
-        assertTrue(ids.distinct().size <= 2)
-        assertTrue(pass.observe(emptyList(), 1200L, { error("no leaves") }) { null }.leaves.isEmpty())
-        val result = pass.finish(metrics)
-        assertEquals(6, result.report.tracks.size)
-        assertTrue(result.frames.size <= 2)
-    }
-
-    @Test
-    fun healthyAuditPreservesTheLocalDecisionAndItsBestFrameAcrossDisagreement() {
-        val leaf = listOf(tracks.first())
-        val observation = suspected.copy(probabilities = healthy, quality = quality.copy(cropShortSidePx = 320))
-        pass.observe(leaf, 100L, { observation }) { byteArrayOf(23) }
-        val frame = pass.observe(leaf, 200L, { observation.copy(quality = quality, appearance = -1L) }) {
-            error("best frame retained")
-        }
-        assertTrue(frame.ready)
-        val result = pass.finish(metrics)
-        assertArrayEquals(byteArrayOf(23), result.begin().single().jpeg)
-        assertTrue(result.merge(LiveConfirmation(true, listOf(answer))))
-        val report = result.report.tracks.single()
-        assertTrue(report.audit)
-        assertEquals(LeafState.HEALTHY, report.state)
-        assertEquals(healthy, report.probabilities)
-        assertEquals("pests", report.confirmedClass)
-    }
-
-    @Test
-    fun lateAndPartialRepliesCannotUpdateAnyTrack() {
-        val outcomes = listOf(null, LiveConfirmation(false), LiveConfirmation(true, emptyList()), LiveConfirmation(true, listOf(answer, answer)), response)
-        for (outcome in outcomes) {
-            val scan = LivePass()
-            scan.observe(tracks, 1L, { suspected }) { byteArrayOf(1) }
-            val result = scan.finish(metrics)
-            result.begin()
-            if (outcome === response) result.clear()
-            assertFalse(result.merge(outcome))
-            assertTrue(result.report.tracks.all { it.confirmedClass == null })
-            assertTrue(result.begin().isEmpty())
-        }
-    }
-
-    @Test
-    fun singleLeafFrameIsPreferredForGammaEvenWithSlightlyLowerQuality() {
-        pass.observe(tracks, 1L, { suspected }) { byteArrayOf(1) }
-        pass.observe(tracks.take(1), 2L, { suspected.copy(quality = quality.copy(cropShortSidePx = 200)) }) { byteArrayOf(2) }
-        val review = pass.finish(metrics)
-        assertArrayEquals(byteArrayOf(2), review.frames.single { it.id == 1 }.jpeg)
-        assertArrayEquals(byteArrayOf(1), review.frames.single { it.id == 2 }.jpeg)
-        assertEquals(1, review.report.tracks.first().views)
-    }
-
-    @Test
-    fun plantOverviewTravelsWithThePassAndCanBeClaimedOnlyOnce() {
-        pass.observe(tracks, 1L, { suspected }) { byteArrayOf(1) }
-        val wide = listOf(
-            LeafDetection(Box(0.1f, 0.1f, 0.35f, 0.4f), 1f),
-            LeafDetection(Box(0.55f, 0.55f, 0.85f, 0.9f), 1f),
-        )
-        pass.observe(wide, 2_000L, { suspected }) { byteArrayOf(2) }
-        val result = pass.finish(metrics)
-        assertTrue(result.hasOverview)
-        assertArrayEquals(byteArrayOf(2), result.takePlant())
-        assertNull(result.takePlant())
-        assertFalse(result.hasOverview)
-        assertFalse(result.requested)
-        assertTrue(result.begin().isNotEmpty())
-    }
-
-    @Test
-    fun eachPassHasOneOperationIdSharedByBothUploads() {
-        pass.observe(tracks, 1L, { suspected }) { byteArrayOf(1) }
-        val first = pass.finish(metrics)
-        val other = LivePass().also { it.observe(tracks, 1L, { suspected }) { byteArrayOf(1) } }.finish(metrics)
-        assertEquals(first.passId, UUID.fromString(first.passId).toString())
-        assertFalse(first.passId == other.passId)
-        // Claiming the uploads does not change the id they are sent under.
-        val id = first.passId
-        first.begin()
-        first.takePlant()
-        assertEquals(id, first.passId)
-    }
-
-    @Test
-    fun pendingCountsLeavesThatStillNeedAViewAndCoverageIsRecorded() {
-        val frame = pass.observe(tracks, 1L, { suspected }) { byteArrayOf(1) }
-        assertFalse(frame.ready)
-        assertEquals(2, frame.pending)
-        val result = pass.finish(metrics)
-        assertFalse(result.report.covered)
-        result.markCovered()
-        assertTrue(result.report.covered)
-    }
-
-    @Test
-    fun frontierAnswersConfirmAndAreMarkedInTheReport() {
-        pass.observe(tracks, 1L, { suspected }) { byteArrayOf(1) }
-        val result = pass.finish(metrics)
-        assertTrue(result.begin().isNotEmpty())
-        assertTrue(result.awaiting)
-        val second = answer.copy(family = "frontier", requestedFamily = "frontier")
-        val reply = LiveConfirmation(
-            true,
-            listOf(second),
-            LiveFrontier("ran", 1, listOf(LiveFrontierFrame(0, "pests", 0.5f, "accepted"))),
-        )
-        assertTrue(result.merge(reply))
-        assertFalse(result.awaiting)
-        assertEquals(second, result.answer(1))
-        assertEquals("ran", result.report.frontierStatus)
-        assertTrue(result.report.tracks.single { it.id == 1 }.frontier)
-        assertFalse(result.report.tracks.single { it.id == 2 }.frontier)
-    }
-
-    @Test
-    fun clearingReviewDropsBothUploads() {
-        pass.observe(tracks, 1L, { suspected }) { byteArrayOf(1) }
-        val result = pass.finish(metrics)
-        assertTrue(result.hasOverview)
-        result.clear()
-        assertFalse(result.hasOverview)
-        assertNull(result.takePlant())
-        assertTrue(result.begin().isEmpty())
     }
 
     @Test

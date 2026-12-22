@@ -224,12 +224,15 @@
         <item name="elevation">0dp</item>
     </style>
 
-    <style name="App.Button.LiveCompact" parent="App.Button.Filled">
-        <item name="android:paddingHorizontal">@dimen/space_sm</item>
-        <item name="android:paddingVertical">@dimen/space_xs</item>
-        <item name="android:textSize">@dimen/text_body_sm</item>
+    <!-- The main button of the live scan, on the camera picture. It looks the
+         same in both themes. -->
+    <style name="App.Button.Live" parent="App.Button.Filled">
+        <item name="backgroundTint">@color/live_accent</item>
+        <item name="android:textColor">@color/live_ink</item>
+        <item name="android:minHeight">56dp</item>
+        <item name="android:paddingHorizontal">@dimen/space_md</item>
+        <item name="android:textSize">@dimen/text_title_sm</item>
         <item name="android:textStyle">bold</item>
-        <item name="android:textAllCaps">false</item>
     </style>
 
     <!-- The big centred "join" button laid over a blurred nearby-scans strip

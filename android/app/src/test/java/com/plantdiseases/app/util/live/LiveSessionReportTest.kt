@@ -42,8 +42,7 @@ class LiveSessionReportTest {
             totalTracks = 2,
             detectorFrames = 4,
             viewsPerTrack = listOf(0, 0, 2, 0, 0),
-            scanType = ScanType.SAMPLE,
-            sampleTarget = 12,
+            sampleTarget = 8,
             tracks = listOf(track, track.copy(id = 2, confirmedClass = null)),
         )
         val json = Json.parseToJsonElement(session.toJson()).jsonObject

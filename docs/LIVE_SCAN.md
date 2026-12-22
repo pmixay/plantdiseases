@@ -14,31 +14,27 @@ Use an Android 12+ build containing the live screen. This tree reports
 a community admin (§4.1) and allow camera access.
 
 1. Open the ordinary scan tab. Tap the top-right **Live scan** icon.
-   The app checks the role again and requests a fresh detector manifest.
-   Without a verified 320 px graph the 2D camera offers framing and lighting
-   feedback only. With the detector, it checks for an Aqua update before
-   tracking leaves. A failed update can leave the last verified Aqua active.
-   Without usable Aqua votes there are no photos for Gamma or PlantNet.
-2. Keep one leaf in focus in good light. Change both angle and distance
-   slowly in 2D. Tap a leaf to prioritise it. The app inspects up to two
-   leaves per analysed frame. A repeated view can improve the selected photo
-   without adding a vote.
-3. On a compatible phone, **Restart in AR** discards the current pass and
-   requests the 640 px graph. Aim the dot at the centre of one plant and tap
-   **Set plant centre**. If the dot remains, move slowly and retry. The two rings
-   represent 12 angles at two heights. White marks the camera sector, mint a
-   visited sector and amber the next suggested sector. The count advances
-   only with a tracked anchor, a valid camera position and visible leaves.
-   AR startup failure returns to the 2D camera.
-4. Keep going until the leaf bar reaches the current goal. Large plants
-   use a sample of 12 leaves (§3.8). In AR, the bar also
-   includes the ring coverage and cannot reach full until the minimum ring
-   coverage is visited. The pass then ends and sends itself: selected leaf
-   photos for checking and one wide photo for the plant's name. There is no
-   send button and no separate question. This costs one live scan (§3.4).
-   **Stop scan** is always available. It ends an
-   incomplete pass without sending or charging it. When no leaf is visible,
-   the hint asks the user to move closer or point at one leaf.
+   The camera opens at once. Meanwhile the app checks the role again,
+   requests a fresh detector manifest and checks for an Aqua update. The
+   detector joins the running picture. Without a verified detector the
+   screen says so and offers another try.
+2. Point the camera at the leaves. Each leaf gets a thin white outline. One
+   good look collects it: a light tap of the phone, a check mark on the leaf
+   and its photo in the next free place of the row. One instruction at a time
+   says what helps, and a short label shows which leaf it is about. Tap a leaf
+   to put it first, tap it again to release it. Pinch to zoom.
+3. On a compatible phone, **AR** in the top bar starts the pass again in AR,
+   after a question if leaves are already collected. The centre of the plant
+   is set by itself, and **Set centre again** corrects it. A plant with eight
+   leaves or more also needs three of twelve directions, and a small ring
+   shows them from above. If AR cannot run, the scan goes on in 2D.
+4. The pass ends by itself when all places are filled, or when every leaf in
+   view is collected and nothing new comes for four seconds (§3.8). The result
+   page opens and sends the leaf photos and one wide photo. **Check N leaves**
+   does the same earlier, from the first leaf on. This costs one live scan
+   (§3.4). Closing the screen before that sends nothing and costs nothing.
+   So does leaving the app: the photos are dropped and the pass starts again
+   on return.
 5. The results screen shows batch progress, then the plant summary and
    the selected targets under **Checked leaves**. Tap a row to see its
    submitted image and original leaf box. Only an accepted answer can
@@ -250,26 +246,32 @@ server only checks a few chosen frames.
   `prepare_ms` covers resize and input packing and `runner_ms` covers
   synchronous transfer, inference, readback and output validation.
 
-### 3.3 Judging: one verdict per leaf from independent views
+### 3.3 Judging: one good look per leaf
 
-- Aqua runs on at most two crops per frame in inspection priority order
-  (§3.8), with the same preprocessing as the photo path. Each observation
-  uses the box and pixels from that frame. A retained photo can predate
-  the final vote. Its box, timestamp and JPEG stay together.
-- **Evidence ledger.** Each track records the best frame timestamp and up
-  to four votes. Each vote after the first must differ from every previous
-  view. AR poses with the same reference type (leaf or plant) need at least
-  15 degrees of azimuth change or 25% change in distance. In 2D or when the
-  reference type changes, the 64-bit appearance hash must change by at least
-  10 bits and the crop short side by at least 15%. Intermediate views can
-  still improve the best photo while the track is unfinished.
-- **Quality weights.** Blur statistic (the same as `util/BlurGate.kt`), crop size
-  (at least 160 px on the short side), exposure. A view below the floors is ignored.
-- **Fusion and calibration.** The phone uses a quality-weighted mean of
-  accepted probability vectors. Local green needs at least two consistent
-  views. Capturing a finished leaf or rechecking it for sample credit
-  leaves the verdict unchanged. Fitting a track-level
-  temperature still requires labelled scans.
+The phone decides which photo of a leaf is good enough to send. The server
+decides what is wrong with the leaf.
+
+- **A good look.** The whole leaf is in the picture, its box is at least
+  160 px on the short side, the crop passes the blur statistic of
+  `util/BlurGate.kt`, the light is right, and Aqua looked at the crop. The
+  look, its box and its photo always come from the same image. Two leaves are
+  looked at per update, twelve in a still.
+- **Unclear leaves.** When Aqua abstains, or is not installed, a leaf is
+  collected after two good looks, or after one in a still. It is marked as
+  unclear in the ledger and the server decides. So no leaf can hold a pass
+  up for a reason the person cannot see or change.
+- **Evidence ledger.** Each leaf keeps one photo and up to four votes. A leaf
+  that is already collected is looked at again when nothing else waits, and a
+  clearly better photo replaces the first one. Votes after the first need
+  another angle, as before: 15 degrees or 25% of distance in AR, or a changed
+  appearance hash and crop size in 2D.
+- **What the vote is for.** Its risk ranks leaves for the free places and for
+  the upload, and it goes into the report. The scan screen shows no
+  diagnosis: no colour, no word and no count of suspicious leaves.
+- **The same leaf twice.** `LeafMemory` moves collected leaves along with the
+  camera. A leaf that leaves the picture and comes back under a new track ID
+  is recognised by its place in space, its place in the picture or its look,
+  and is neither collected nor counted again.
 
 ### 3.4 Confirming: the server checks the best frames
 
@@ -284,11 +286,9 @@ server only checks a few chosen frames.
 - **What runs.** The server calls `pipeline.analyze` on each frame using
   the vote measured in notebook §6. On `val_realworld` (#32) crops alone
   scored 0.758 disease macro-F1 against 0.876 for the served vote.
-- **Which leaves.** Prefer chosen leaves, including a one-view SEEN
-  leaf. Otherwise rank uncertain tracks first and use spare slots for
-  healthy audits. The two-audit limit includes chosen healthy leaves.
-  A shared frame has one upload slot and one target. At most eight
-  full frames are sent per scan, in review order.
+- **Which leaves.** Tapped leaves first, then leaves whose vote is
+  suspicious, then by risk down to the healthy ones. At most eight, one
+  photo each, and every collected leaf has a photo that can be sent.
 - **Second opinion.** After Gamma the server picks the hardest frames of
   the batch and runs Frontier on at most two of them (`live_confirm.hardest`).
   A frame is hard when Gamma looked at a plant and could not settle: its
@@ -327,28 +327,24 @@ server only checks a few chosen frames.
 
 ### 3.5 Guidance
 
-- **Choose a leaf.** Tap a detected leaf to give it a blue outline and
-  the first of the two inspection slots. Tap it again or tap empty space
-  to release it. Tapping another leaf switches the selection. The hit test
-  uses the overlay's upright viewport, including the fitted AR bitmap.
-  CameraX meters the tap. AR keeps AUTO focus and prioritises the leaf
-  without point metering. A missed detection cannot produce a capture.
-- **Capture feedback.** The first usable view with a complete box, an
-  accepted Aqua observation and a retained JPEG produces a short message
-  and a confirmation haptic where enabled. A capture does not establish
-  a healthy verdict. A repeat can improve the photo without adding a vote.
-  After one uncertain view with no more specific question, the brief
-  “Hold still on this leaf” hint gives way to angle and distance guidance.
-  Compare `small_crops` (short side below 160 px) with `crop_checks` and
-  `aqua_calls` to distinguish size problems from repeated viewpoints.
-- **2D hints (phase 1).** From quality only: "closer" (crop under 160 px), "hold
-  still" (blur), "more light" (exposure), "found N leaves, keep going".
-- **Question-driven hints (phase 2).** For unfinished amber tracks, quality
-  permitting, the first matching rule on the top two classes wins.
-  - `pests` in the top two: "show the underside of this leaf";
-  - `leaf_scorch_underwatering` against `nutrient_deficiency`: "show the lower, older
-    leaves" (deficiency tends to start on old leaves);
-  - `viral_disease`: "show the newest leaves".
+- **One instruction at a time.** `Guidance.advise` picks the line under the
+  picture from the leaves that are still open. A tapped leaf comes first, then
+  the problem that most leaves in view share. A line stays for at least
+  1.2 seconds, except after a tap and at the end. If nothing was collected for
+  five seconds, the advice changes: "Zoom in with two fingers" after "Move
+  closer", because the same words will not help.
+- **One label on the picture.** It repeats the instruction in one or two words
+  next to the leaf it is about. No other text is drawn.
+- **Choose a leaf.** A tap gives a leaf a blue outline, the first look and the
+  first place in the upload, and focuses the camera on it. It is collected as
+  soon as one look is good. A second tap, or a tap next to all leaves, releases
+  it. The tap is matched with the outlines as they are drawn at that moment.
+- **Whole-plant photo.** With three or more leaves too small in the video, the
+  pass asks for one full-resolution photo and for a still hand. A phone that
+  cannot take it, or two photos that bring nothing, only end this offer.
+- **Outlines.** `LiveOverlayView` asks on every drawn frame where the camera
+  motion has carried each box. A new detection is reached within 80 ms instead
+  of in a jump. A leaf the detector misses stays for up to 600 ms, then fades.
 - **Coverage (phase 3).** AR counts 12 directions around the plant and ignores
   height. A direction counts while a leaf is in view, the camera is tracked,
   0.12 to 4 m from the middle of the plant and not right above it. The arrow
@@ -359,19 +355,10 @@ server only checks a few chosen frames.
   for 2.5 seconds, a usual leaf size gives a rough distance, which a measured
   one can replace for 10 seconds. The person can set the centre again, which
   starts the directions again.
-- **Fully covered.** This is the one condition that sends a pass
-  (`util/live/LiveCoverage`). Sample mode uses §3.8. In leaf-by-leaf 2D
-  a leaf is in view and every leaf in
-  view is finished, meaning a firm local healthy verdict from two consistent
-  independent views or four independent views (§3.3). In AR: the same, and
-  the camera has visited at least 70% of the ring sectors around the plant
-  anchor (17 of 24). Expired tracks remain in the report.
-- **Not covered.** The screen names what is missing, such as leaves that need
-  another angle or ring sectors that have not been visited. The user can tap
-  **Stop scan** at any point. A pass that ends without full
-  coverage uploads nothing and incurs no charge. An explicit stop after
-  analysis starts leaves an image-free report available to share. Leaving
-  the screen or changing mode discards the pass.
+- **When a pass is sent.** When it is complete (§3.8) or when the person taps
+  **Check N leaves**. Both happen with the sentence about the photos and
+  PlantNet on screen. Everything else drops the photos: closing, leaving the
+  app, changing the mode or a camera error.
 
 ### 3.6 Result and help
 
@@ -636,7 +623,7 @@ checks. Track-level calibration still requires labelled scans.
 
 - Unsent frames, poses, coverage directions and Aqua probes stay on the phone.
   The app checks authorization and downloads models before recognition.
-- Nothing is uploaded until the plant is fully covered (§3.5). Then the
+- Nothing is uploaded until the pass is finished (§3.8). Then the
   server receives up to eight metadata-free JPEGs without a further
   question. Live confirmation does not write server history, publish
   a post, issue a feedback token or add any training examples.
@@ -705,7 +692,7 @@ unsupported combinations explicitly. Keep manual ground truth separate.
 | Walk around a plant in AR with collected leaves | The camera view stays smooth, boxes stay on their leaves between detections, check marks stay in place. |
 | Move a leaf out of view for two seconds | Recovery by its place in space requires a fresh, unique match. No ghost leaf is displayed. Record ID switches by hand. |
 | Overlap two leaves, then isolate one | Multiple Gamma regions stay unresolved. Review shows the exact submitted target. |
-| Stop, review, switch accounts or restart mid-request | No upload before full coverage and no stale result on the new pass. |
+| Stop, review, switch accounts or restart mid-request | No upload before the pass is finished (§3.8) and no stale result on the new pass. |
 | Optional highlights and species card | Cancelling either action preserves the verdict. Highlights stay inside the photo and never change the guide. |
 | Repeat completed passes in each mode | Inspect stage times, sampled PSS, FPS, heat, coverage and memory after leaving. Check the report for the absence of images and coordinates. |
 
@@ -795,12 +782,12 @@ interpreter integration still need device tests.
 | `ui/live/LiveScanActivity.kt`, `LiveScanController.kt`, `res/layout/activity_live_scan.xml` | The live screen |
 | `ui/live/LiveResultActivity.kt`, `util/live/LiveSessionHolder.kt`, `LiveProblem.kt`, `LiveResultModel.kt` | Covered pass handoff, uploads, failures and plant summary |
 | `ui/live/LeafPhotoView.kt`, `LiveResultImages.kt` | Result photos with leaf outlines and highlights |
-| `ui/live/LiveOverlayView.kt` | Outlines over the camera preview and coverage rings |
+| `ui/live/LiveOverlayView.kt`, `OverlayLeaves.kt`, `CameraPills.kt`, `LeafSlotsView.kt`, `LiveHints.kt` | Outlines, check marks and the direction ring on the picture, the row of places, the instruction |
 | `ui/live/ArScene.kt`, `ArSurface.kt`, `ArHealth.kt`, `util/live/ArCoreSessionController.kt` | The AR pass: session, camera view on the GPU, images for the detector, plant anchor and failure checks |
 | `util/live/ArCameraView.kt`, `ArLeafMap.kt`, `ArCentring.kt`, `ArImageCrop.kt` | Camera poses, boxes and marks in space, automatic plant centre, the on-screen part of the image |
 | `util/live/ArCoverage.kt`, `ArScanGuide.kt` | Directions around the plant and movement hints |
 | `util/live/ArDepthSnapshot.kt` | Leaf places from feature points and reprojection for short rescans |
-| `util/live/LiveFrameAnalyzer.kt`, `LivePass.kt`, `LiveCandidates.kt`, `LiveCoverage.kt` | Frame quality, bounded evidence, the full-coverage rule, review and the pass id |
+| `util/live/LiveFrameAnalyzer.kt`, `LivePass.kt`, `LiveCandidates.kt`, `ScanPlan.kt`, `LeafMemory.kt`, `Guidance.kt` | Frame quality, bounded evidence, goal and end of a pass, hints, review and the pass id |
 | `util/live/LiveConfirmationPolicy.kt`, `LiveSessionReport.kt` | Acceptance checks and image-free report |
 | `util/live/LeafSensitivity.kt` | On-demand approximate highlights |
 | `util/live/LeafDetector.kt`, `DetectorRuntime.kt`, `LeafTiles.kt` | LiteRT backend checks, tiled detection, letterbox through `PilResize` |
@@ -809,7 +796,7 @@ interpreter integration still need device tests.
 | `util/live/LiveModelManager.kt` | Installation, SHA-256 checks and storage |
 | `data/repository/LiveModelRepository.kt`, `LiveScanRepository.kt` | Manifest, model, confirmation and optional identification |
 | `res/values/strings.xml`, `values-ru/strings.xml` | EN and RU strings |
-| Tests | `LiveScanGateTest` (Robolectric, `@Config(sdk = [33])`: gone for a guest, an error, `available: false` and non-admins, shown for an admin), `LeafTrackerTest`, `EvidenceLedgerTest`, `GuidanceTest`, `LiveCoverageTest` (the full-coverage rule that sends a pass), `LivePassTest` (one pass id for both uploads), a letterbox parity test against Pillow digests |
+| Tests | `LiveScanGateTest` (Robolectric, `@Config(sdk = [33])`: gone for a guest, an error, `available: false` and non-admins, shown for an admin), `LeafTrackerTest`, `EvidenceLedgerTest`, `GuidanceTest`, `ScanPlanTest` (goal and end of a pass), `OverlayLeavesTest` (outlines between detections), `LivePassTest` (one pass id for both uploads), a letterbox parity test against Pillow digests |
 
 **Server**
 
@@ -827,54 +814,34 @@ interpreter integration still need device tests.
 **Notebook.** The detector TFLite export and its parity check, edited with `nbtool.py`
 and run on the GPU machine (never locally).
 
-## 3.8 Dense plants and honest sizing
+## 3.8 How many leaves, and when it is done
 
-The live screen estimates size from the largest simultaneous detector result retained
-for three seconds. Track IDs are deliberately excluded from this estimate. A leaf
-that disappears for a second and returns under another tracker ID does not increase
-the estimate. The estimate is used only for the small-plant target and is never
-shown as a cumulative track count.
+`ScanPlan` decides both. The person sees the goal as a row of places that fill
+with leaf photos, never as a percentage or an estimate of the plant's size.
 
-An estimate of 12 or more switches to sample mode. Two dense views
-within the window or the first credited sample make the switch permanent.
-Otherwise the mode can revert when the estimate drops to eight or fewer.
-Sample mode credits at most two leaves per rolling three seconds in 2D
-or two per AR azimuth across both rings. For 2D, the app uses thirds of
-the detected extent, switching to horizontal thirds for a flat row.
-AR uses height thirds when depth provides enough vertical range.
-Each third can contribute up to six leaves. No coordinates or sector
-labels are sent in the report.
+- **Goal.** The most leaves seen together within the last three seconds, at
+  most eight, which is what one upload holds. Track IDs are left out, so a leaf
+  that comes back under another ID does not raise it. The goal grows when more
+  leaves come into view, and shrinks when the peak is older than three seconds,
+  never below the leaves already collected.
+- **Done.** The pass ends when the goal is collected. A goal of three to seven
+  has to stand for three seconds after the first leaf. It also ends when every
+  leaf in view is collected and nothing new came for four seconds. With one or
+  two leaves this is the only way, so that a person who shows leaf after leaf
+  can reach the next one. When three or more
+  leaves were seen together, it never ends by itself with fewer than three.
+- **Never stuck.** A leaf that is cut by the edge of the picture, too small or
+  blurred gets advice. After ten seconds without a new leaf it no longer holds
+  the pass up, a tapped one after 25. **Check N leaves** works at any time
+  from the first leaf.
+- **Spread.** On a plant with eight leaves or more, at most four come from one
+  third of its height (or width, for a flat row) while another third still shows
+  leaves to collect. There is no waiting time between leaves. A tapped leaf is
+  exempt. In AR the directions do this instead.
+- **Directions in AR.** With a goal of eight the pass needs three of the twelve
+  directions around the plant (§3.5). Some places stay free for them: four
+  leaves can come from the first direction and six from two. If the person stays
+  on one side for six seconds, the pass takes what that side offers. Smaller
+  plants need no directions.
 
-An eligible tap in sample mode earns one of the 12 places, even when
-the verdict is still uncertain. A leaf finished before the switch or
-while a limit was full needs a fresh accepted observation to earn credit.
-The same ID cannot earn a second place.
-If a limit blocks credit, the photo can still be selected for checking.
-Keep the lock and show a fresh usable view when the region has room.
-The photo queue prefers chosen leaves, including a one-view SEEN leaf,
-and still deduplicates timestamps, limits healthy audits to two and sends
-at most eight leaf frames plus one wide frame. All confirmation checks apply.
-
-After the selected leaf, inspection slots favour unfinished suspicious leaves. A suspicious
-leaf has an UNSURE or disease state. The remaining slots prefer a region with
-fewer samples, then a larger and sharper crop. A visible suspicious leaf keeps the
-pass incomplete until it is finished or has been absent for more than one second.
-The overlay draws checking, suspicious and sampled leaves, with a maximum of eight
-outlines in sample mode. It does not paint tracker IDs.
-
-The progress label says Checked 3 of 5 leaves for a small plant and Checked 7 of 12
-sample leaves for a dense plant. It adds the number of leaves that need a closer
-look and a region hint such as Show lower leaves or Move around the plant. A
-leaf-by-leaf pass completes when its visible estimate is reached and no visible
-suspicious leaf is pending. A sample pass completes after 12 spread samples, no
-visible suspicious leaf is pending, and AR has reached the existing 17 of 24
-ring-sector minimum. Completion still sends one pass with the existing idempotency
-and metering behavior. Stop scan remains available. Stopping early drops all
-uploads and sends no pass.
-
-For a five-leaf plant, keep the whole plant in view, then change angle slowly
-until the bar reaches five. Suspicious leaves may ask for another side or the
-underside. For a 60-leaf plant, the title changes to Large plant, follow the
-region hint, move around the plant, and collect 12 representative leaves. The
-time to completion needs device testing with up to two inspections
-per analyzed frame.
+All of these numbers are design values. None has been measured on a phone yet.

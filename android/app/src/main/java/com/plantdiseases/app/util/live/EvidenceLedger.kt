@@ -9,6 +9,8 @@ data class LeafPose(
     val leafRelative: Boolean = false,
     val cameraSector: Int? = null,
 ) {
+    internal val valid get() = azimuthDegrees.isFinite() && distanceMeters.isFinite() && distanceMeters > 0f
+
     internal fun distinctFrom(other: LeafPose): Boolean {
         val angle = abs(azimuthDegrees % 360f - other.azimuthDegrees % 360f) % 360f
         val distanceChange = abs(distanceMeters - other.distanceMeters) / other.distanceMeters
@@ -31,15 +33,12 @@ data class LeafVerdict(
     }
 
     val flagged get() = state == LeafState.UNSURE || state == LeafState.DISEASED
-
-    val finished: Boolean
-        get() = serverConfirmed || state == LeafState.HEALTHY || independentViews >= EvidenceLedger.MAX_VIEWS
 }
 
 /**
- * A ledger belongs to exactly one track. The caller retains the leaf photo taken
- * at bestTimestampMs, not one for every vote. The mean is for guidance
- * only, pending independent track-level calibration on labelled scans.
+ * A ledger belongs to exactly one leaf. One good view is enough to send it, so the phone's own
+ * votes only rank leaves. The caller keeps the leaf photo taken at bestTimestampMs, not one for
+ * every vote. The mean is for ranking only, pending track-level calibration on labelled scans.
  */
 class EvidenceLedger {
     private data class View(
@@ -62,21 +61,10 @@ class EvidenceLedger {
     }
 
     private val views = mutableListOf<View>()
-    private var bestWeight = 0f
-    private var bestComplete = false
+    private var bestRank = 0f
     private var lastTimestamp = -1L
-    internal var lastAcceptedMs = -1L
-        private set
     var verdict: LeafVerdict = LeafVerdict()
         private set
-
-    /** A later usable frame can compete again once the bounded queue evicts this photo. */
-    internal fun evicted(timestampMs: Long) {
-        if (verdict.serverConfirmed || verdict.bestTimestampMs != timestampMs) return
-        bestWeight = 0f
-        bestComplete = false
-        verdict = verdict.copy(bestTimestampMs = null)
-    }
 
     /**
      * Only for an accepted server verdict on this track's selected frame. Never call
@@ -95,9 +83,14 @@ class EvidenceLedger {
         return verdict
     }
 
+    /** Whether the classifier gave a usable opinion on a crop. A refusal is never a healthy vote. */
+    internal fun accepts(probabilities: Map<String, Float>, abstained: Boolean): Boolean =
+        !abstained && acceptable(probabilities)
+
     /**
      * Pass the model's original probability vector and rejection flag. Never convert
      * rejected logits, poor crops or an out-of-order callback into a healthy vote.
+     * [canStorePhoto] encodes the photo. When it fails, an earlier photo stays valid.
      */
     fun observe(
         timestampMs: Long,
@@ -106,31 +99,14 @@ class EvidenceLedger {
         abstained: Boolean,
         embeddingHash: Long? = null,
         pose: LeafPose? = null,
-        isolated: Boolean = false,
-        capture: Boolean = false,
-        photoOnly: Boolean = false,
-        complete: Boolean = true,
         canStorePhoto: () -> Boolean = { true },
     ): LeafVerdict {
         if (verdict.serverConfirmed || timestampMs <= lastTimestamp) return verdict
         lastTimestamp = timestampMs
-        if (abstained || !quality.usable || !acceptable(probabilities)) return verdict
-        if (pose != null && (!pose.azimuthDegrees.isFinite() || !pose.distanceMeters.isFinite() || pose.distanceMeters <= 0f)) {
-            return verdict
-        }
-        lastAcceptedMs = timestampMs
-        // A crop of an isolated leaf has no neighbours in it. Prefer such a
-        // quality-approved photo, without changing its vote weight.
-        val photoRank = quality.weight + if (isolated) 1f else 0f
-        // Do not invalidate an earlier candidate when encoding the replacement fails.
-        val preferCapture = capture && complete && (!bestComplete || photoRank == bestWeight)
-        if ((preferCapture || photoRank > bestWeight) && canStorePhoto()) {
-            bestWeight = photoRank
-            bestComplete = complete
-            verdict = verdict.copy(bestTimestampMs = timestampMs)
-        }
-        if (photoOnly || views.size == MAX_VIEWS) return verdict
-        val view = View(quality, probabilities.toMap(), embeddingHash, pose)
+        if (!quality.usable || !accepts(probabilities, abstained)) return verdict
+        keepBetter(timestampMs, CLEAR + quality.weight, canStorePhoto)
+        if (views.size == MAX_VIEWS) return verdict
+        val view = View(quality, probabilities.toMap(), embeddingHash, pose?.takeIf { it.valid })
         if (!views.all { view.distinctFrom(it) }) return verdict
         views.add(view)
 
@@ -143,7 +119,28 @@ class EvidenceLedger {
         return verdict
     }
 
+    /**
+     * A good crop the classifier could not judge. Its photo may go to the server without a local
+     * vote. A photo the classifier did judge always wins over it.
+     */
+    internal fun observeUnclear(timestampMs: Long, quality: Quality, canStorePhoto: () -> Boolean = { true }): LeafVerdict {
+        if (verdict.serverConfirmed || timestampMs <= lastTimestamp) return verdict
+        lastTimestamp = timestampMs
+        if (quality.usable) keepBetter(timestampMs, quality.weight, canStorePhoto)
+        return verdict
+    }
+
+    /** A photo is encoded again only for a visible gain, not for every slightly sharper frame. */
+    private fun keepBetter(timestampMs: Long, rank: Float, canStorePhoto: () -> Boolean) {
+        val first = verdict.bestTimestampMs == null
+        if ((first || rank >= bestRank + VISIBLE_GAIN) && canStorePhoto()) {
+            bestRank = rank
+            verdict = verdict.copy(bestTimestampMs = timestampMs)
+        }
+    }
+
     private fun acceptable(probabilities: Map<String, Float>): Boolean {
+        if (probabilities.isEmpty()) return false
         if (views.isNotEmpty() && probabilities.keys != verdict.probabilities.keys) return false
         if (probabilities.any { (key, p) -> key.isBlank() || p !in 0f..1f }) return false
         if (abs(probabilities.values.sum() - 1f) > 0.0001f) return false
@@ -155,8 +152,8 @@ class EvidenceLedger {
     private fun stateFor(fused: Map<String, Float>): LeafState {
         val healthy = fused["healthy"] ?: 0f
         val alternative = fused.filterKeys { it != "healthy" }.values.maxOrNull() ?: 0f
-        // Hysteresis applies to the outline, never to the model's winning class.
-        // Leave green immediately on a concerning alternative or a conflicting view.
+        // Hysteresis applies to the local rank, never to the model's winning class.
+        // Leave healthy immediately on a concerning alternative or a conflicting view.
         val greenFloor = if (verdict.state == LeafState.HEALTHY) 0.80f else 0.90f
         val seenFloor = if (verdict.state == LeafState.UNSURE) 0.85f else 0.75f
         val consistent = views.all { (it.probabilities["healthy"] ?: 0f) > 0.5f }
@@ -170,5 +167,15 @@ class EvidenceLedger {
 
     companion object {
         const val MAX_VIEWS = 4
+        private const val CLEAR = 1f
+        private const val VISIBLE_GAIN = 0.1f
+        private val NON_DISEASE = setOf("healthy", "not_a_plant", "unknown")
+
+        /** The strongest disease class of one vote. Used to rank leaves, never shown. */
+        internal fun risk(probabilities: Map<String, Float>): Float {
+            var risk = 0f
+            for ((key, value) in probabilities) if (key !in NON_DISEASE && value > risk) risk = value
+            return risk
+        }
     }
 }

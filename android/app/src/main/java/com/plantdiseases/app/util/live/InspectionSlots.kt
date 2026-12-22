@@ -1,74 +1,43 @@
 package com.plantdiseases.app.util.live
 
+/** One whole leaf of the current image that could be photographed and judged. */
 internal data class InspectionOption(
     val track: LeafTrack,
-    val verdict: LeafVerdict,
-    val region: SampleRegion? = null,
-    val quality: Quality? = null,
-    val attempted: Long? = null,
+    val collected: Boolean = false,
     val locked: Boolean = false,
-    val needsCapture: Boolean = false,
-    val needsCredit: Boolean = false,
+    /** What the last look at this leaf measured, and when that was. */
+    val quality: Quality? = null,
+    val attemptedMs: Long? = null,
 ) {
-    val flagged = verdict.flagged && !verdict.finished
-
-    // Until the first crop, the short side is the best available proxy for usable pixels.
-    val merit = minOf(track.box.width, track.box.height) * (quality?.weight ?: 0.5f)
+    val size get() = minOf(track.box.width, track.box.height)
+    val tooSmall get() = quality?.tooSmall == true
 }
 
-/** Choose from current detections only. Reserve places within the pair before doing any inference. */
+/** Which leaves of one image get a crop, before any of the work is done. */
 internal object InspectionSlots {
     private const val LIMIT = 2
-    private const val RETRY_MS = 600L
+    private const val STILL_LIMIT = 12
+    private const val SMALL_RETRY_MS = 300L
+    private const val IMPROVE_MS = 700L
 
-    fun choose(
-        options: List<InspectionOption>,
-        now: Long,
-        spread: SampleSpread?,
-        sector: Int?,
-    ): List<InspectionOption> {
-        val chosen = ArrayList<InspectionOption>(LIMIT)
-        // A leaf may have finished before sample mode began, or while a
-        // spacing limit was full. Recheck it without reopening the verdict.
-        val pending = options.filter {
-            val sampled = spread?.contains(it.track.id) == true
-            it.needsCapture || it.needsCredit || (!it.verdict.finished && (it.locked || it.flagged || !sampled))
-        }
-        val room = spread?.available(now, sector) ?: LIMIT
-        repeat(LIMIT) {
-            val first = chosen.firstOrNull()
-            val reserved = first?.takeIf {
-                spread != null && !spread.contains(it.track.id) && eligible(it, null, spread)
-            }
-            val free = if (reserved == null) room else room - 1
-            val next = pending.asSequence()
-                .filter { it !== first }
-                .filter { it.locked || it.flagged || (free > 0 && eligible(it, reserved, spread)) }
-                .maxWithOrNull(
-                    compareBy<InspectionOption> { it.locked }
-                        .thenBy { it.flagged }
-                        .thenBy { it.quality?.usable != false || now - (it.attempted ?: 0L) >= RETRY_MS }
-                        .thenBy { priority(it, reserved, spread) }
-                        .thenBy { it.verdict.independentViews }
-                        .thenBy { it.merit }
-                        .thenBy { it.track.score }
-                        .thenByDescending { it.attempted ?: -1L },
-                ) ?: return chosen
-            chosen.add(next)
-        }
-        return chosen
-    }
+    private val order = compareByDescending<InspectionOption> { it.locked }
+        .thenByDescending { it.attemptedMs == null }
+        .thenBy { it.tooSmall }
+        .thenBy { it.attemptedMs ?: 0L }
+        .thenByDescending { it.size }
 
-    private fun eligible(option: InspectionOption, first: InspectionOption?, spread: SampleSpread?): Boolean {
-        val region = option.region ?: return true
-        val reserved = if (region.band != null && first?.region?.band == region.band) 1 else 0
-        return checkNotNull(spread).remaining(region) > reserved
-    }
-
-    private fun priority(option: InspectionOption, first: InspectionOption?, spread: SampleSpread?): Int {
-        val region = option.region ?: return 0
-        if (region.band == null) return 0
-        val reserved = if (first?.region?.band == region.band) 1 else 0
-        return checkNotNull(spread).remaining(region) - reserved
+    fun choose(options: List<InspectionOption>, now: Long, still: Boolean = false): List<InspectionOption> {
+        val (collected, open) = options.partition { it.collected }
+        if (still) return open.sortedWith(order).take(STILL_LIMIT)
+        val chosen = open
+            .filter { it.locked || !it.tooSmall || now - (it.attemptedMs ?: 0L) >= SMALL_RETRY_MS }
+            .sortedWith(order)
+            .take(LIMIT)
+        if (chosen.size == LIMIT) return chosen
+        // A collected leaf may get a better photo, one at a time and never at the cost of a new leaf.
+        val better = collected
+            .filter { now - (it.attemptedMs ?: 0L) >= IMPROVE_MS }
+            .minWithOrNull(compareByDescending<InspectionOption> { it.locked }.thenBy { it.attemptedMs ?: 0L })
+        return if (better == null) chosen else chosen + better
     }
 }

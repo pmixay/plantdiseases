@@ -2,6 +2,7 @@ package com.plantdiseases.app.util.live
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -74,7 +75,6 @@ class EvidenceLedgerTest {
         val confirmed = ledger.confirmServer(diseased = true, submittedTimestampMs = 1L)
         assertEquals(LeafState.DISEASED, confirmed.state)
         assertTrue(confirmed.serverConfirmed)
-        assertTrue(confirmed.finished)
         assertEquals(confirmed, ledger.observe(2, healthy, sharp, false, -1L))
         assertEquals(confirmed, ledger.confirmServer(diseased = false))
     }
@@ -101,7 +101,6 @@ class EvidenceLedgerTest {
             ledger.observe(it.toLong(), disease, sharp, false, pose = LeafPose(it * 20f, 1f))
         }
         assertEquals(4, ledger.verdict.independentViews)
-        assertTrue(ledger.verdict.finished)
         assertEquals(LeafState.UNSURE, ledger.verdict.state)
     }
 
@@ -126,11 +125,47 @@ class EvidenceLedgerTest {
         ledger.observe(4, healthy, sharp.copy(cropShortSidePx = 159), false)
         ledger.observe(5, healthy, sharp.copy(blurVariance = 49.99), false)
         ledger.observe(6, healthy, sharp.copy(exposure = 0.03f), false)
-        ledger.observe(7, healthy, sharp, false, pose = LeafPose(Float.NaN, 1f))
         assertEquals(LeafVerdict(), ledger.verdict)
         val result = ledger.observe(8, healthy, sharp, false, pose = LeafPose(0f, 1f))
         ledger.observe(7, healthy, sharp, false, pose = LeafPose(30f, 1f))
         ledger.observe(9, mapOf("healthy" to 1f), sharp, false, pose = LeafPose(40f, 1f))
         assertEquals(result, ledger.verdict)
+    }
+
+    @Test
+    fun aBrokenPoseCountsAsAMissingOne() {
+        ledger.observe(0, healthy, sharp, false, pose = LeafPose(Float.NaN, 1f))
+        assertEquals(1, ledger.verdict.independentViews)
+        ledger.observe(1, healthy, sharp, false, pose = LeafPose(90f, 1f))
+        assertEquals(1, ledger.verdict.independentViews)
+    }
+
+    @Test
+    fun anUnclearPhotoHasNoVoteAndGivesWayToAClearOne() {
+        val unclear = ledger.observeUnclear(0, sharp)
+        assertEquals(LeafState.SCANNING, unclear.state)
+        assertEquals(0, unclear.independentViews)
+        assertEquals(0L, unclear.bestTimestampMs)
+        ledger.observe(1, healthy, sharp.copy(cropShortSidePx = 160), false)
+        assertEquals(1L, ledger.verdict.bestTimestampMs)
+        assertEquals(1L, ledger.observeUnclear(2, sharp).bestTimestampMs)
+        assertNull(EvidenceLedger().observeUnclear(0, sharp.copy(cropShortSidePx = 159)).bestTimestampMs)
+    }
+
+    @Test
+    fun aPhotoIsReplacedOnlyForAVisibleGainAndOnlyWhenItWasStored() {
+        ledger.observe(0, healthy, sharp.copy(cropShortSidePx = 240), false)
+        ledger.observe(1, healthy, sharp.copy(cropShortSidePx = 250), false) { error("not worth a new photo") }
+        ledger.observe(2, healthy, sharp, false) { false }
+        assertEquals(0L, ledger.verdict.bestTimestampMs)
+        ledger.observe(3, healthy, sharp, false) { true }
+        assertEquals(3L, ledger.verdict.bestTimestampMs)
+    }
+
+    @Test
+    fun riskIsTheStrongestDiseaseClass() {
+        assertEquals(0.05f, EvidenceLedger.risk(healthy), 0f)
+        assertEquals(0f, EvidenceLedger.risk(mapOf("healthy" to 0.2f, "not_a_plant" to 0.5f, "unknown" to 0.3f)), 0f)
+        assertEquals(0f, EvidenceLedger.risk(emptyMap()), 0f)
     }
 }

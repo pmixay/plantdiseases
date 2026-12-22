@@ -30,27 +30,36 @@ data class Quality(val cropShortSidePx: Int, val blurVariance: Double, val expos
 enum class Hint {
     FIND_LEAVES,
     CLOSER,
+    ZOOM_IN,
     HOLD_STILL,
     HOLD_LEAF,
+    HOLD_FOR_PHOTO,
+    TRY_ANGLE,
     FIT_LEAF,
     MORE_LIGHT,
     REDUCE_GLARE,
     KEEP_GOING,
-    SHOW_UNDERSIDE,
-    SHOW_OLDER_LEAVES,
-    SHOW_NEWEST_LEAVES,
-    SHOW_UPPER,
-    SHOW_MIDDLE,
-    SHOW_LOWER,
-    SHOW_LEFT,
-    SHOW_RIGHT,
-    MOVE_AROUND,
     SHOW_MORE,
+    MOVE_AROUND,
+    DONE,
 }
 
-object Guidance {
-    const val MIN_COVERAGE = 0.70f
+/** One leaf in view, as far as it matters for the next instruction. */
+internal data class LeafSight(
+    val id: Int,
+    val size: Float,
+    /** Why the last look could not use this leaf. Null when nothing speaks against it. */
+    val problem: Hint? = null,
+    /** Not cut by the edge of the screen. */
+    val whole: Boolean = true,
+    val collected: Boolean = false,
+    val locked: Boolean = false,
+)
 
+/** One instruction, and the leaf it is about when it is about a single one. */
+internal data class Advice(val hint: Hint, val leafId: Int? = null)
+
+object Guidance {
     /** Mean luma normalized to [0, 1]. Available even before finding the first leaf. */
     fun lightingHint(exposure: Float): Hint? = when {
         !exposure.isFinite() || exposure < 45f / 255f -> Hint.MORE_LIGHT
@@ -58,38 +67,72 @@ object Guidance {
         else -> null
     }
 
-    fun hint(leafCount: Int, quality: Quality? = null, verdict: LeafVerdict? = null, sinceFirstViewMs: Long = 0L): Hint {
-        val problem = quality?.problem
-        if (problem == Hint.MORE_LIGHT || problem == Hint.REDUCE_GLARE) return problem
-        if (leafCount <= 0) return Hint.FIND_LEAVES
-        if (problem != null) return problem
-        if (verdict?.state != LeafState.UNSURE || verdict.finished) return Hint.KEEP_GOING
-
-        val top = verdict.probabilities.entries.sortedByDescending { it.value }.take(2).map { it.key }
+    /**
+     * The single most useful next step. [patient] is false once a problem has lasted for a while:
+     * then the same advice will not help and another way is offered. [held] is the leaf of the
+     * instruction on screen, kept while it still fits so that the mark does not jump around.
+     */
+    internal fun advise(
+        leaves: List<LeafSight>,
+        still: Boolean = false,
+        move: Boolean = false,
+        patient: Boolean = true,
+        zoom: Boolean = true,
+        held: Int? = null,
+    ): Advice {
+        val tapped = leaves.firstOrNull { it.locked && !it.collected }
+        val open = leaves.filter { !it.collected }
+        val whole = open.filter { it.whole }
         return when {
-            "pests" in top -> Hint.SHOW_UNDERSIDE
-            "leaf_scorch_underwatering" in top && "nutrient_deficiency" in top -> Hint.SHOW_OLDER_LEAVES
-            "viral_disease" in top -> Hint.SHOW_NEWEST_LEAVES
-            verdict.independentViews == 1 && sinceFirstViewMs < 1_200L -> Hint.HOLD_LEAF
-            else -> Hint.KEEP_GOING
+            tapped != null -> Advice(
+                if (tapped.whole) insist(tapped.problem ?: Hint.HOLD_LEAF, patient, zoom) else Hint.FIT_LEAF,
+                tapped.id,
+            )
+            leaves.isEmpty() -> Advice(Hint.FIND_LEAVES)
+            move -> Advice(Hint.MOVE_AROUND)
+            still -> Advice(Hint.HOLD_FOR_PHOTO)
+            // A leaf with nothing against it is collected within moments.
+            whole.any { it.problem == null } -> Advice(Hint.KEEP_GOING)
+            whole.isNotEmpty() -> common(whole, patient, zoom, held)
+            leaves.none { it.collected } -> Advice(Hint.FIT_LEAF, (open.firstOrNull { it.id == held } ?: open.maxBy { it.size }).id)
+            else -> Advice(Hint.SHOW_MORE)
         }
     }
 
-    /** Compatibility helper for the leaf ledger and pure callers. */
-    fun shouldStop(leaves: Collection<LeafVerdict>, coverageFraction: Float? = null): Boolean {
-        if (coverageFraction != null && coverageFraction !in MIN_COVERAGE..1f) return false
-        return leaves.isNotEmpty() && leaves.all { it.finished }
+    /** The problem most leaves share, shown on the leaf that is easiest to fix. */
+    private fun common(leaves: List<LeafSight>, patient: Boolean, zoom: Boolean, held: Int?): Advice {
+        val (problem, same) = leaves.groupBy { it.problem ?: Hint.KEEP_GOING }.entries
+            .maxWith(compareBy({ it.value.size }, { group -> group.value.maxOf { it.size } }))
+        val leaf = same.firstOrNull { it.id == held } ?: same.maxBy { it.size }
+        return Advice(insist(problem, patient, zoom), leaf.id)
     }
 
-    /** The caller counts only finished visible leaves or credited, spread samples. */
-    fun shouldStop(finishedLeaves: Int, target: Int, flagged: Int, visible: Boolean): Boolean =
-        visible && target > 0 && finishedLeaves >= target && flagged == 0
+    private fun insist(problem: Hint, patient: Boolean, zoom: Boolean): Hint = when {
+        patient -> problem
+        problem == Hint.HOLD_STILL -> Hint.TRY_ANGLE
+        problem == Hint.CLOSER && zoom -> Hint.ZOOM_IN
+        else -> problem
+    }
+}
 
-    /** Ring progress limits AR. A full sample still waiting on a flag or a visible frame stays below full. */
-    fun progressFraction(finishedLeaves: Int, target: Int, coverageFraction: Float? = null, ready: Boolean = true): Float {
-        if (target <= 0) return 0f
-        val leaves = (finishedLeaves.toFloat() / target).coerceIn(0f, 1f)
-        val coverage = coverageFraction?.let { (it / MIN_COVERAGE).coerceIn(0f, 1f) } ?: 1f
-        return minOf(leaves, coverage, if (ready) 1f else 0.99f)
+/** Keeps an instruction on screen long enough to be read. */
+internal class AdviceHold {
+    private var since = 0L
+    var shown: Advice? = null
+        private set
+
+    /** [now] is the time of the update. An [urgent] change does not wait. */
+    fun next(wanted: Advice, now: Long, urgent: Boolean = false): Advice {
+        val current = shown
+        if (current == wanted) return wanted
+        if (current != null && !urgent && now - since < HOLD_MS) return current
+        // The same words on another leaf are not a new text to read.
+        if (current?.hint != wanted.hint) since = now
+        shown = wanted
+        return wanted
+    }
+
+    companion object {
+        const val HOLD_MS = 1_200L
     }
 }

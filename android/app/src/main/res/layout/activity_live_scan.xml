@@ -1,35 +1,47 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The picture fills the screen and everything else lies on it, so the controls keep their own
+     dark surfaces and white text in both themes. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@android:color/black">
+    android:background="@android:color/black"
+    android:keepScreenOn="true">
 
     <androidx.camera.view.PreviewView
         android:id="@+id/live_preview"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
+    <!-- The AR scene shows and hides this one itself. -->
+    <android.opengl.GLSurfaceView
+        android:id="@+id/live_ar"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
     <com.plantdiseases.app.ui.live.LiveOverlayView
         android:id="@+id/live_overlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:importantForAccessibility="no"
-        android:visibility="gone" />
+        android:importantForAccessibility="no" />
 
-    <LinearLayout
+    <androidx.constraintlayout.widget.ConstraintLayout
         android:id="@+id/live_controls"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:orientation="vertical"
-        android:padding="@dimen/space_lg"
-        android:visibility="gone">
+        android:layout_height="match_parent">
 
         <LinearLayout
-            android:layout_width="match_parent"
+            android:id="@+id/live_top"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_margin="@dimen/space_md"
             android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:orientation="horizontal"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent">
 
             <ImageButton
                 android:id="@+id/live_close"
@@ -40,159 +52,285 @@
                 android:src="@drawable/ic_close"
                 app:tint="@android:color/white" />
 
-            <TextView
-                android:id="@+id/live_title"
+            <Space
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginHorizontal="@dimen/space_sm"
-                android:layout_weight="1"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <LinearLayout
+                android:id="@+id/live_mode"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
                 android:background="@drawable/bg_live_panel"
-                android:gravity="center"
-                android:padding="@dimen/space_sm"
-                android:text="@string/live_scan_open"
-                android:textColor="@android:color/white"
-                android:textSize="@dimen/text_title_sm"
-                android:textStyle="bold" />
+                android:clickable="true"
+                android:focusable="true"
+                android:orientation="horizontal"
+                android:padding="@dimen/space_xs"
+                android:visibility="gone"
+                tools:visibility="visible">
+
+                <TextView
+                    android:id="@+id/live_mode_2d"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/bg_live_segment"
+                    android:gravity="center"
+                    android:importantForAccessibility="no"
+                    android:minWidth="44dp"
+                    android:paddingHorizontal="@dimen/space_sm"
+                    android:text="@string/live_scan_mode_2d"
+                    android:textColor="@color/live_segment_text"
+                    android:textSize="@dimen/text_body_sm"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/live_mode_ar"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/bg_live_segment"
+                    android:gravity="center"
+                    android:importantForAccessibility="no"
+                    android:minWidth="44dp"
+                    android:paddingHorizontal="@dimen/space_sm"
+                    android:text="@string/live_scan_mode_ar"
+                    android:textColor="@color/live_segment_text"
+                    android:textSize="@dimen/text_body_sm"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/live_torch"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="@dimen/space_sm"
+                android:background="@drawable/bg_live_panel"
+                android:contentDescription="@string/live_scan_light_on"
+                android:src="@drawable/ic_flash_off"
+                android:visibility="gone"
+                app:tint="@android:color/white"
+                tools:visibility="visible" />
 
             <ImageButton
                 android:id="@+id/live_info"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
+                android:layout_marginStart="@dimen/space_sm"
                 android:background="@drawable/bg_live_panel"
                 android:contentDescription="@string/live_scan_metrics"
                 android:src="@drawable/ic_info_outline"
+                android:visibility="gone"
                 app:tint="@android:color/white" />
         </LinearLayout>
 
-        <FrameLayout
-            android:id="@+id/live_camera_space"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1">
-
-            <TextView
-                android:id="@+id/live_debug"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginVertical="@dimen/space_md"
-                android:background="@drawable/bg_live_panel"
-                android:fontFamily="monospace"
-                android:padding="@dimen/space_lg"
-                android:textColor="@android:color/white"
-                android:textSize="@dimen/text_caption"
-                android:textStyle="bold"
-                android:visibility="gone" />
-        </FrameLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
+        <TextView
+            android:id="@+id/live_centre"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/space_md"
+            android:layout_marginTop="@dimen/space_sm"
+            android:background="@drawable/bg_live_panel"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:minHeight="48dp"
+            android:paddingHorizontal="@dimen/space_lg"
+            android:paddingVertical="@dimen/space_xs"
+            android:text="@string/live_scan_centre"
+            android:textColor="@android:color/white"
+            android:textSize="@dimen/text_body_sm"
+            android:textStyle="bold"
+            android:visibility="gone"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/live_top" />
+
+        <!-- For admins only -->
+        <LinearLayout
+            android:id="@+id/live_metrics"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/space_md"
+            android:layout_marginTop="@dimen/space_sm"
+            android:layout_marginBottom="@dimen/space_sm"
             android:background="@drawable/bg_live_panel"
             android:orientation="vertical"
-            android:paddingHorizontal="@dimen/space_md"
-            android:paddingVertical="@dimen/space_xs">
+            android:padding="@dimen/space_sm"
+            android:visibility="gone"
+            app:layout_constrainedHeight="true"
+            app:layout_constraintBottom_toTopOf="@id/live_panel"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/live_centre"
+            app:layout_constraintVertical_bias="0"
+            app:layout_goneMarginTop="@dimen/space_sm">
 
-            <ProgressBar
-                android:id="@+id/live_progress"
-                style="?android:attr/progressBarStyleHorizontal"
+            <androidx.core.widget.NestedScrollView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_weight="1">
+
+                <TextView
+                    android:id="@+id/live_debug"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:padding="@dimen/space_sm"
+                    android:textColor="@android:color/white"
+                    android:textSize="@dimen/text_caption"
+                    android:textStyle="bold" />
+            </androidx.core.widget.NestedScrollView>
+
+            <ImageButton
+                android:id="@+id/live_share"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/live_scan_share"
+                android:src="@drawable/ic_share"
+                app:tint="@android:color/white" />
+        </LinearLayout>
+
+        <!-- However large the text is, the upper part of the picture stays free. -->
+        <androidx.constraintlayout.widget.Guideline
+            android:id="@+id/live_half"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            app:layout_constraintGuide_percent="0.42" />
+
+        <!-- Clickable, so that a touch next to its button does not select a leaf behind it. -->
+        <LinearLayout
+            android:id="@+id/live_panel"
+            android:importantForAccessibility="no"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_margin="@dimen/space_md"
+            android:background="@drawable/bg_live_panel"
+            android:clickable="true"
+            android:focusable="false"
+            android:orientation="vertical"
+            android:padding="@dimen/space_md"
+            app:layout_constrainedHeight="true"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="@id/live_half"
+            app:layout_constraintVertical_bias="1"
+            app:layout_constraintWidth_max="560dp">
+
+            <androidx.core.widget.NestedScrollView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:max="100"
-                android:progressTint="#99F6BF" />
+                android:layout_weight="1">
 
-            <TextView
-                android:id="@+id/live_progress_label"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/space_xxs"
-                android:textColor="@android:color/white"
-                android:textSize="@dimen/text_caption"
-                android:textStyle="bold" />
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
 
-            <TextView
-                android:id="@+id/live_direction"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:textColor="#99F6BF"
-                android:textSize="@dimen/text_caption"
-                android:textStyle="bold"
-                android:visibility="gone" />
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:minHeight="40dp"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="6dp">
 
-            <TextView
-                android:id="@+id/live_hint"
+                        <ProgressBar
+                            android:id="@+id/live_busy"
+                            android:layout_width="20dp"
+                            android:layout_height="20dp"
+                            android:layout_marginEnd="@dimen/space_sm"
+                            android:importantForAccessibility="no"
+                            android:indeterminateTint="@color/live_accent" />
+
+                        <TextView
+                            android:id="@+id/live_hint"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:accessibilityLiveRegion="polite"
+                            android:text="@string/live_scan_preparing"
+                            android:textColor="@android:color/white"
+                            android:textSize="@dimen/text_title_sm"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <com.plantdiseases.app.ui.live.LeafSlotsView
+                        android:id="@+id/live_slots"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:accessibilityLiveRegion="polite"
+                        android:importantForAccessibility="yes" />
+
+                    <TextView
+                        android:id="@+id/live_note"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_xxs"
+                        android:paddingHorizontal="6dp"
+                        android:text="@string/live_scan_note"
+                        android:textColor="@android:color/white"
+                        android:textSize="@dimen/text_caption"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </androidx.core.widget.NestedScrollView>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/live_check"
+                style="@style/App.Button.Live"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_xs"
-                android:accessibilityLiveRegion="polite"
-                android:textColor="@android:color/white"
-                android:textSize="@dimen/text_body"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/live_note"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/space_xxs"
-                android:text="@string/live_scan_local"
-                android:textColor="@android:color/white"
-                android:textSize="@dimen/text_caption"
-                android:textStyle="bold" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/live_anchor"
-                style="@style/App.Button.LiveCompact"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:minHeight="48dp"
-                android:text="@string/live_scan_anchor"
-                android:textColor="#10211A"
                 android:visibility="gone"
-                app:backgroundTint="#99F6BF"
-                app:cornerRadius="@dimen/radius_lg" />
+                tools:text="Check 3 leaves"
+                tools:visibility="visible" />
+        </LinearLayout>
+
+        <!-- Instead of the panel, when the scan cannot run -->
+        <androidx.core.widget.NestedScrollView
+            android:id="@+id/live_problem"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_margin="@dimen/space_2xl"
+            android:background="@drawable/bg_live_panel"
+            android:visibility="gone"
+            app:layout_constrainedHeight="true"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/live_top"
+            app:layout_constraintWidth_max="480dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/space_xs"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:orientation="vertical"
+                android:padding="@dimen/space_xl">
 
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/live_action"
-                    style="@style/App.Button.LiveCompact"
-                    android:layout_width="0dp"
+                <TextView
+                    android:id="@+id/live_problem_title"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:minHeight="48dp"
-                    android:textColor="#10211A"
-                    app:backgroundTint="#99F6BF"
-                    app:cornerRadius="@dimen/radius_lg" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/live_mode"
-                    style="@style/App.Button.LiveCompact"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="@dimen/space_sm"
-                    android:layout_weight="1"
-                    android:minHeight="48dp"
-                    android:text="@string/live_scan_use_ar"
+                    android:accessibilityHeading="true"
                     android:textColor="@android:color/white"
-                    android:visibility="gone"
-                    app:backgroundTint="#364D44"
-                    app:cornerRadius="@dimen/radius_lg" />
+                    android:textSize="@dimen/text_title"
+                    android:textStyle="bold" />
 
-                <ImageButton
-                    android:id="@+id/live_share"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:layout_marginStart="@dimen/space_sm"
-                    android:background="@drawable/bg_live_panel"
-                    android:contentDescription="@string/live_scan_share"
-                    android:src="@drawable/ic_share"
-                    android:visibility="gone"
-                    app:tint="@android:color/white" />
+                <TextView
+                    android:id="@+id/live_problem_body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_sm"
+                    android:accessibilityLiveRegion="polite"
+                    android:textColor="@android:color/white"
+                    android:textSize="@dimen/text_body" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/live_problem_action"
+                    style="@style/App.Button.Live"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_lg" />
             </LinearLayout>
-        </LinearLayout>
-    </LinearLayout>
+        </androidx.core.widget.NestedScrollView>
+    </androidx.constraintlayout.widget.ConstraintLayout>
 </FrameLayout>

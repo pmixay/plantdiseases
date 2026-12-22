@@ -1,150 +1,187 @@
 package com.plantdiseases.app.util.live
 
-import android.app.Application
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33], application = Application::class)
 class ScanPlanTest {
     private val plan = ScanPlan()
-    private val spread = SampleSpread()
+
+    private fun see(
+        now: Long,
+        counted: Int,
+        collected: Int,
+        open: Int = counted - collected.coerceAtMost(counted),
+        gained: Boolean = false,
+        direction: Int? = null,
+    ) = plan.update(
+        PlanUpdate(
+            now = now,
+            visible = counted,
+            counted = counted,
+            open = open,
+            collected = collected,
+            gained = gained,
+            direction = direction,
+            ar = direction != null,
+        ),
+    )
 
     @Test
-    fun peakUsesSimultaneousDetectionsAndAgesOut() {
-        repeat(15) { plan.update(it * 100L, 40, 0) }
-        assertEquals(40, plan.estimate)
-        assertEquals(12, plan.target)
-        plan.update(3_399L, 1, 0)
-        assertEquals(40, plan.estimate)
-        plan.update(4_400L, 5, 0)
-        assertEquals(5, plan.estimate)
-        assertEquals(ScanType.SAMPLE, plan.type)
-        assertEquals(12, plan.target)
+    fun theGoalIsWhatWasSeenTogetherUpToEight() {
+        see(0L, 40, 0)
+        assertEquals(8, plan.goal)
+        see(2_999L, 5, 0)
+        assertEquals(8, plan.goal)
+        see(3_000L, 5, 0)
+        assertEquals(5, plan.goal)
+        see(3_100L, 6, 0)
+        assertEquals(6, plan.goal)
     }
 
     @Test
-    fun aSingleSpikeCanRecoverButCloseUpsDoNotUndoSampleProgress() {
-        plan.update(0, 5, 0)
-        assertEquals(5, plan.target)
-        plan.update(100, 12, 0)
-        assertEquals(ScanType.SAMPLE, plan.type)
-        plan.update(200, 13, 0)
-        assertEquals(ScanType.SAMPLE, plan.type)
-        plan.update(3_200, 9, 0)
-        assertEquals(ScanType.SAMPLE, plan.type)
-        plan.update(6_200, 8, 0)
-        assertEquals(ScanType.SAMPLE, plan.type)
-        plan.update(6_300, 14, 0)
-        plan.update(10_000, 2, 1)
-        assertEquals(ScanType.SAMPLE, plan.type)
-    }
-
-    private fun track(id: Int, x: Float, y: Float, world: ArWorldPoint? = null) =
-        LeafTrack(id, Box(x, y, x + 0.1f, y + 0.1f), 1f, 0L, world)
-
-    @Test
-    fun offCentreThirdsAndTimeSpacingPreventOneBurstOrOneBandFinishing() {
-        val tracks = listOf(track(1, 0f, 0.1f), track(2, 0f, 0.2f), track(3, 0f, 0.3f))
-        val regions = spread.regions(tracks, null)
-        assertEquals(listOf(0, 1, 2), tracks.map { regions.getValue(it.id).band })
-        val upper = regions.getValue(1)
-        assertTrue(spread.credit(1, upper, 0))
-        assertFalse(spread.credit(1, upper, 1))
-        assertTrue(spread.credit(2, upper, 100))
-        assertFalse(spread.credit(3, upper, 2_999))
-        assertEquals(1, spread.available(3_000, null))
-        for (id in 3..6) assertTrue(spread.credit(id, upper, id * 3_000L))
-        assertFalse(spread.credit(7, upper, 21_000))
-        assertEquals(6, spread.size)
-        assertTrue(spread.credit(7, regions.getValue(2), 21_000))
-        assertEquals(Hint.SHOW_LOWER, spread.hint(null))
-        for (id in 8..12) assertTrue(spread.credit(id, regions.getValue(3), id * 3_000L))
-        assertFalse(spread.credit(13, regions.getValue(3), 39_000))
-        assertEquals(12, spread.size)
-        assertTrue(spread.contains(12))
+    fun theGoalNeverFallsBelowTheCollectedLeavesAndKeepsAPlaceForAnOpenOne() {
+        see(0L, 5, 5, gained = true)
+        see(9_000L, 1, 5, open = 0)
+        assertEquals(5, plan.goal)
+        see(9_100L, 1, 5, open = 1)
+        assertEquals(6, plan.goal)
+        see(9_200L, 0, 5, open = 0)
+        assertEquals(6, plan.goal)
+        see(12_300L, 0, 5, open = 0)
+        assertEquals(5, plan.goal)
     }
 
     @Test
-    fun aFlatRowUsesHorizontalRegionsAndGuidance() {
-        val row = listOf(track(1, 0.4f, 0.3f), track(2, 0.6f, 0.3f), track(3, 0.8f, 0.3f))
-        val regions = spread.regions(row, null)
-        assertEquals(listOf(0, 1, 2), row.map { regions.getValue(it.id).band })
-        spread.credit(1, regions.getValue(1), 0)
-        spread.credit(2, regions.getValue(2), 0)
-        assertEquals(Hint.SHOW_RIGHT, spread.hint(null))
+    fun nothingEndsWithoutALeafInViewAndOneCollected() {
+        for (time in 0L..30_000L step 100L) see(time, 3, 0)
+        assertFalse(plan.complete)
+        val empty = ScanPlan()
+        for (time in 0L..30_000L step 100L) empty.update(PlanUpdate(time, 0, 0, 0, 2))
+        assertFalse(empty.complete)
     }
 
     @Test
-    fun arUsesWorldHeightAndSixAnglesEvenAcrossBothRings() {
-        val tracks = listOf(
-            track(1, 0f, 0.1f, ArWorldPoint(0f, -0.5f, 0f)),
-            track(2, 0f, 0.2f, ArWorldPoint(0f, 0f, 0f)),
-            track(3, 0f, 0.3f, ArWorldPoint(0f, 0.5f, 0f)),
-        )
-        val regions = spread.regions(tracks, 12)
-        assertEquals(listOf(2, 1, 0), tracks.map { regions.getValue(it.id).band })
-        assertTrue(spread.credit(1, regions.getValue(1), 0))
-        assertTrue(spread.credit(2, regions.getValue(2), 0))
-        assertEquals(Hint.MOVE_AROUND, spread.hint(0))
-        assertEquals(Hint.SHOW_UPPER, spread.hint(1))
-        assertFalse(spread.credit(3, SampleRegion(0, 0), 10_000))
-        for (angle in 1..5) {
-            assertTrue(spread.credit(2 * angle + 1, SampleRegion(0, angle), 10_000))
-            assertTrue(spread.credit(2 * angle + 2, SampleRegion(2, angle + 12), 10_000))
+    fun eightLeavesEndThePassAtOnceAndASmallGoalAfterAMoment() {
+        see(0L, 12, 0)
+        see(100L, 12, 7, gained = true)
+        assertFalse(plan.complete)
+        see(200L, 12, 8, gained = true)
+        assertTrue(plan.complete)
+        val small = ScanPlan()
+        small.update(PlanUpdate(0L, 3, 3, 3, 0))
+        small.update(PlanUpdate(1_000L, 3, 3, 0, 3, gained = true))
+        small.update(PlanUpdate(2_900L, 3, 3, 0, 3))
+        assertFalse(small.complete)
+        small.update(PlanUpdate(3_000L, 3, 3, 0, 3))
+        assertTrue(small.complete)
+    }
+
+    @Test
+    fun oneOrTwoLeavesLeaveTimeToShowTheNextOne() {
+        see(0L, 2, 0)
+        see(1_000L, 2, 2, gained = true)
+        for (time in 1_100L..4_900L step 100L) see(time, 2, 2)
+        assertFalse(plan.complete)
+        see(5_000L, 2, 2)
+        assertTrue(plan.complete)
+    }
+
+    @Test
+    fun aLeafThatAppearsLaterStartsTheQuietTimeAgain() {
+        see(0L, 3, 0)
+        see(100L, 3, 3, gained = true)
+        plan.update(PlanUpdate(1_000L, 4, 3, 0, 3, rest = true, appeared = true))
+        for (time in 1_100L..4_900L step 100L) see(time, 3, 3)
+        assertFalse(plan.complete)
+        see(5_000L, 3, 3)
+        assertTrue(plan.complete)
+    }
+
+    @Test
+    fun anOpenLeafHoldsThePassBackOnlyWhileItIsWorthIt() {
+        see(0L, 4, 0)
+        see(100L, 4, 3, gained = true)
+        for (time in 200L..10_000L step 100L) see(time, 4, 3)
+        assertFalse(plan.complete)
+        see(10_100L, 4, 3)
+        assertTrue(plan.complete)
+    }
+
+    @Test
+    fun aTappedLeafGetsMoreTime() {
+        see(0L, 4, 0)
+        see(100L, 4, 3, gained = true)
+        for (time in 200L..25_000L step 100L) {
+            plan.update(PlanUpdate(time, 4, 4, 1, 3, tapped = true))
         }
-        assertEquals(12, spread.size)
+        assertFalse(plan.complete)
+        plan.update(PlanUpdate(25_100L, 4, 4, 1, 3, tapped = true))
+        assertTrue(plan.complete)
     }
 
     @Test
-    fun arWithoutDepthStillUsesTheCameraSector() {
-        val region = spread.regions(listOf(track(1, 0f, 0f)), 19).getValue(1)
-        assertEquals(SampleRegion(null, 19), region)
-        assertEquals(7, region.angle)
-        assertTrue(spread.credit(1, region, 0))
-        assertEquals(1, spread.available(1, 7))
+    fun aLargePlantInArFillsItsPlacesFromThreeDirections() {
+        see(0L, 12, 0, direction = 0)
+        assertEquals(4, plan.room(0))
+        assertFalse(plan.wantsMove(3))
+        assertTrue(plan.wantsMove(4))
+        see(100L, 12, 4, gained = true, direction = 1)
+        assertEquals(2, plan.room(4))
+        see(200L, 12, 6, gained = true, direction = 1)
+        assertTrue(plan.wantsMove(6))
+        see(300L, 12, 6, direction = 2)
+        assertFalse(plan.wantsMove(6))
+        assertEquals(2, plan.room(6))
+        see(400L, 12, 8, gained = true, direction = 2)
+        assertTrue(plan.complete)
     }
 
     @Test
-    fun creditedLeavesDoNotReserveTheLastPlaceOrStarveUncheckedLeaves() {
-        val region = SampleRegion(0, null)
-        spread.credit(1, region, 0)
-        val seen = InspectionOption(track(1, 0f, 0f), LeafVerdict(LeafState.SEEN, 1), region)
-        val fresh = InspectionOption(track(2, 0.3f, 0f), LeafVerdict(), region)
-        fun choose(first: InspectionOption) =
-            InspectionSlots.choose(listOf(first, fresh), 100L, spread, null).map { it.track.id }
-        assertEquals(listOf(2), choose(seen))
-        assertEquals(listOf(1, 2), choose(seen.copy(locked = true)))
-        assertEquals(listOf(1, 2), choose(seen.copy(verdict = LeafVerdict(LeafState.UNSURE, 1))))
+    fun aPersonWhoCannotWalkAroundIsNotHeldBack() {
+        see(0L, 12, 0, direction = 0)
+        see(100L, 12, 4, gained = true, direction = 0)
+        for (time in 200L..6_000L step 100L) see(time, 12, 4, direction = 0)
+        assertEquals(0, plan.room(4))
+        see(6_100L, 12, 4, direction = 0)
+        assertEquals(4, plan.room(4))
+        see(6_200L, 12, 8, gained = true, direction = 0)
+        assertTrue(plan.complete)
     }
 
     @Test
-    fun slotsFavorFlagsThenMissingRegionsThenSizeAndSharpness() {
-        val upper = SampleRegion(0, null)
-        val lower = SampleRegion(2, null)
-        val sharp = Quality(320, 200.0, 0.5f)
-        val small = track(1, 0f, 0f)
-        val large = small.copy(id = 2, box = Box(0f, 0f, 0.5f, 0.5f))
-        val choices = listOf(
-            InspectionOption(small, LeafVerdict(), upper, sharp),
-            InspectionOption(large, LeafVerdict(), upper, sharp),
-            InspectionOption(small.copy(id = 3), LeafVerdict(), lower, sharp),
-            InspectionOption(large.copy(id = 4), LeafVerdict(), lower, sharp.copy(blurVariance = 1.0), 0L),
-            InspectionOption(large.copy(id = 5), LeafVerdict(LeafState.HEALTHY, 2), lower, sharp),
-        )
-        fun ids(options: List<InspectionOption>) = InspectionSlots.choose(options, 100L, spread, null).map { it.track.id }
-        assertEquals(listOf(2, 3), ids(choices))
-        spread.credit(6, upper, 0)
-        assertEquals(listOf(3), ids(choices))
-        val flag = choices.first().copy(verdict = LeafVerdict(LeafState.UNSURE, 1))
-        assertEquals(listOf(1), ids(choices.drop(1) + flag))
-        spread.credit(7, lower, 0)
-        assertEquals(listOf(1), ids(choices.drop(1) + flag))
-        assertTrue(ids(choices).isEmpty())
+    fun aSmallPlantInArHasNoDirectionRule() {
+        see(0L, 3, 0, direction = 0)
+        assertEquals(8, plan.room(0))
+        see(1_000L, 3, 3, gained = true, direction = 0)
+        see(3_000L, 3, 3, direction = 0)
+        assertTrue(plan.complete)
+    }
+
+    private fun leaf(x: Float, y: Float) = Box(x, y, x + 0.1f, y + 0.1f)
+
+    @Test
+    fun aThirdWithFourPhotosWaitsForTheOthers() {
+        // Five leaves at the top, two at the bottom.
+        val boxes = (1..5).associateWith { leaf(it * 0.12f, 0.1f) } + (6..7).associateWith { leaf(it * 0.1f, 0.8f) }
+        val spread = LeafSpread(boxes, collected = setOf(1, 2, 3), waiting = setOf(4, 5, 6))
+        assertFalse(spread.waits(5))
+        spread.tried(4, collected = true)
+        assertTrue(spread.waits(5))
+        assertFalse(spread.waits(6))
+        // Whatever came of the last leaf below, nobody waits for it any longer.
+        spread.tried(6, collected = false)
+        assertFalse(spread.waits(5))
+    }
+
+    @Test
+    fun thirdsFollowThePlantAndAFlatRowIsSplitFromTheLeft() {
+        val column = mapOf(1 to leaf(0f, 0.1f), 2 to leaf(0f, 0.2f), 3 to leaf(0f, 0.3f))
+        assertEquals(mapOf(1 to 0, 2 to 1, 3 to 2), LeafSpread.split(column))
+        val row = mapOf(1 to leaf(0.4f, 0.3f), 2 to leaf(0.6f, 0.3f), 3 to leaf(0.8f, 0.3f))
+        assertEquals(mapOf(1 to 0, 2 to 1, 3 to 2), LeafSpread.split(row))
+        assertEquals(mapOf(1 to 0), LeafSpread.split(mapOf(1 to leaf(0f, 0f))))
+        assertTrue(LeafSpread.split(emptyMap()).isEmpty())
     }
 }

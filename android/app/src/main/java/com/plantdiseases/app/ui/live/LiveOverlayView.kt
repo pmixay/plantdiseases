@@ -1,342 +1,331 @@
 package com.plantdiseases.app.ui.live
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.RadialGradient
 import android.graphics.RectF
-import android.graphics.Shader
 import android.os.SystemClock
 import android.util.AttributeSet
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewConfiguration
-import android.widget.Toast
 import com.plantdiseases.app.R
 import com.plantdiseases.app.util.live.ArProgress
-import com.plantdiseases.app.util.live.LeafState
+import com.plantdiseases.app.util.live.BoxMotion
 import com.plantdiseases.app.util.live.LiveFrame
-import com.plantdiseases.app.util.live.ScanType
-import com.plantdiseases.app.util.live.SensitivityCell
-import com.plantdiseases.app.util.live.VisibleLeaf
+import com.plantdiseases.app.util.live.ScanPlan
+import kotlin.math.cos
+import kotlin.math.sin
 
-/** Keep the full detection list for camera metering. Limit only the outlines painted in sample mode. */
-internal fun sampleOutlines(leaves: List<VisibleLeaf>, callouts: List<LeafCallout> = emptyList()): List<VisibleLeaf> {
-    val result = ArrayList<VisibleLeaf>(8)
-    leaves.firstOrNull { it.locked }?.let { result.add(it) }
-    for (callout in callouts) if (callout.leaf !in result) result.add(callout.leaf)
-    for (leaf in leaves) {
-        if ((leaf.checking || leaf.flagged) && leaf !in result) result.add(leaf)
-        if (result.size == 8) return result
-    }
-    for (leaf in leaves) {
-        if (leaf.sampled && leaf !in result) result.add(leaf)
-        if (result.size == 8) break
-    }
-    return result
-}
-
-/** The preview fills the shared viewport. The review fits the exact submitted photo inside the panel. */
+/**
+ * Everything drawn on the camera picture: thin outlines, blue for a tapped leaf, check marks on
+ * collected ones and one short label. It has the same bounds as the picture in both modes and asks
+ * where every leaf is on each drawn frame, so outlines move with the camera and not with the
+ * detector. Colours never say anything about a leaf's health.
+ */
 class LiveOverlayView(context: Context, attrs: AttributeSet? = null) : View(context, attrs) {
     private val dp = resources.displayMetrics.density
-    private val marker = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        style = Paint.Style.STROKE
-        strokeWidth = dp * 2.5f
-        strokeCap = Paint.Cap.ROUND
-        setShadowLayer(strokeWidth, 0f, 0f, Color.BLACK)
-    }
-    private val liveMarker = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        style = Paint.Style.STROKE
-        strokeWidth = dp * 1.25f
-        setShadowLayer(dp, 0f, 0f, Color.BLACK)
-    }
-    private val badge = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val photo = Paint(Paint.FILTER_BITMAP_FLAG)
-    private var leaves: List<VisibleLeaf> = emptyList()
-    private var targets: List<VisibleLeaf> = emptyList()
-    private var requested: Int? = null
-    private var tapping = false
-    private var sampling = false
-    private var image: Bitmap? = null
-    private var coverage: ArProgress? = null
-    private var cells: List<SensitivityCell> = emptyList()
-    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        shader = RadialGradient(
-            0f,
-            0f,
-            1f,
-            intArrayOf(0xFFFFF1A2.toInt(), 0xDEFFA42D.toInt(), 0x00FF9721),
-            floatArrayOf(0f, 0.45f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-    }
-    private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = dp * 3f
-        strokeCap = Paint.Cap.ROUND
-    }
-    private val viewport = RectF()
+    private val accent = context.getColor(R.color.live_accent)
+    private val dark = context.getColor(R.color.live_ink)
+    private val blue = context.getColor(R.color.live_tapped)
+
+    /** Under every light line, so that it stays visible on a bright leaf. */
+    private val shade = stroke(3.5f, Color.BLACK)
+    private val line = stroke(1.5f, Color.WHITE)
+    private val tapLine = stroke(3f, blue)
+    private val disc = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val tick = stroke(2.5f, dark)
+    private val arc = stroke(3.5f, Color.WHITE)
+    private val pills = CameraPills(context)
     private val outline = RectF()
-    private val retiredImages = mutableListOf<Bitmap>()
+    private val space = RectF()
+    private val corners = FloatArray(CORNERS * 8)
+    private val leaves = OverlayLeaves()
 
-    private val ring = RectF()
-    private var safeTop = 0
-    private var safeBottom = Int.MAX_VALUE
-    private var selector: LiveCallouts? = null
-    private var pills: CameraPills? = null
-    private var callouts: List<LeafCallout> = emptyList()
-    private var edge: CameraLabel? = null
+    private var motion: () -> BoxMotion = { BoxMotion { it.box } }
+    private var marks: () -> List<Pair<Float, Float>> = { emptyList() }
+    private var onTap: (Int?, Float, Float) -> Unit = { _, _, _ -> }
+    private var onZoom: (Float) -> Unit = {}
 
+    private var live = false
+    private var frozen = false
+    private var goal = 0
+    private var progress: ArProgress? = null
+    private var firstDirection: Int? = null
+
+    /** The last time a leaf was on screen. */
+    private var seenAt = 0L
+
+    /** The tapped leaf. It answers at once, before the worker has seen the tap. */
+    private var tapped: Int? = null
+    private var tapAt = 0L
+    private var tapX = 0f
+    private var tapY = 0f
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private var downX = 0f
+    private var downY = 0f
+    private var tapping = false
+    private val pinch = ScaleGestureDetector(
+        context,
+        object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                onZoom(detector.scaleFactor)
+                return true
+            }
+        },
+    ).apply { isQuickScaleEnabled = false }
+
+    /** [motion] and [marks] are asked on every drawn frame and must not wait for anything. */
+    internal fun connect(
+        motion: () -> BoxMotion,
+        marks: () -> List<Pair<Float, Float>>,
+        onTap: (Int?, Float, Float) -> Unit,
+        onZoom: (Float) -> Unit,
+    ) {
+        this.motion = motion
+        this.marks = marks
+        this.onTap = onTap
+        this.onZoom = onZoom
+    }
+
+    /** The part of the picture between the top bar and the panel, where labels can be read. */
     internal fun setCameraSpace(top: Int, bottom: Int) {
-        safeTop = top
-        safeBottom = bottom
+        space.set(0f, top.toFloat(), width.toFloat(), maxOf(top, bottom).toFloat())
+        space.inset(8 * dp, 8 * dp)
+        val half = minOf(space.width() * 0.32f, space.height() * 0.3f)
+        val arm = half * 0.28f
+        for (corner in 0 until CORNERS) {
+            val sideX = if (corner % 2 == 0) -1 else 1
+            val sideY = if (corner < 2) -1 else 1
+            val x = space.centerX() + sideX * half
+            val y = space.centerY() + sideY * half
+            val at = corner * 8
+            corners[at] = x - sideX * arm
+            corners[at + 1] = y
+            corners[at + 2] = x
+            corners[at + 3] = y
+            corners[at + 4] = x
+            corners[at + 5] = y
+            corners[at + 6] = x
+            corners[at + 7] = y - sideY * arm
+        }
         invalidate()
     }
 
-    /** The overlay and CameraX preview share bounds. AR draws a fitted bitmap in these bounds. */
-    internal fun onCameraTap(running: () -> Boolean, tap: (Int?, Float, Float) -> Unit) {
-        val slop = ViewConfiguration.get(context).scaledTouchSlop
-        var downX = 0f
-        var downY = 0f
-        setOnTouchListener { view, event ->
-            if (!running()) {
-                tapping = false
-                return@setOnTouchListener false
-            }
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = event.x
-                    downY = event.y
-                    tapping = insideCamera(event)
-                }
-                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> tapping = false
-                MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
-                    val dx = event.x - downX
-                    val dy = event.y - downY
-                    if (!insideCamera(event) || dx * dx + dy * dy > slop * slop) tapping = false
-                    if (tapping && event.actionMasked == MotionEvent.ACTION_UP) {
-                        tapping = false
-                        view.performClick()
-                        tap(toggleTarget(event.x, event.y), event.x, event.y)
-                    }
-                }
-            }
-            true
-        }
-    }
-
-    private fun insideCamera(event: MotionEvent) =
-        event.x >= 0f && event.x < width && event.y >= safeTop && event.y < minOf(safeBottom, height)
-
-    /** Hit-test all detections, including those omitted by the eight-outline drawing cap. */
-    internal fun toggleTarget(x: Float, y: Float): Int? {
-        updateViewport(image)
-        val hits = targets.filter {
-            mapLeaf(it)
-            outline.contains(x, y)
-        }
-        val hit = hits.firstOrNull { it.id == requested } ?: hits.minByOrNull { it.box.width * it.box.height }
-        requested = hit?.id?.takeUnless { it == requested }
-        // Give immediate feedback even if a tiled frame is still running on the camera worker.
-        val selected = targets.map { it.copy(locked = it.id == requested) }
-        updateOutlines(selected)
+    internal fun start() {
+        clear()
+        live = true
+        seenAt = SystemClock.uptimeMillis()
         postInvalidateOnAnimation()
-        return requested
     }
 
-    internal fun showLive(frame: LiveFrame?, bitmap: Bitmap? = null, progress: ArProgress? = null) {
-        if (selector == null) selector = LiveCallouts()
-        if (pills == null) pills = CameraPills(resources)
-        val visible = frame?.leaves.orEmpty().filter { it.box.valid }
-        targets = visible
-        if (frame?.justCaptured == true) {
-            performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-            Toast.makeText(context, R.string.live_scan_captured, Toast.LENGTH_SHORT).show()
-        }
-        sampling = frame?.scanType == ScanType.SAMPLE
-        updateViewport(bitmap)
-        updateOutlines(visible)
-        edge = edgeLabel(frame?.hint, progress)
-        display(leaves, bitmap, progress)
+    /** The pass is over. The last picture stays until the next screen opens. */
+    internal fun freeze() {
+        live = false
+        frozen = true
     }
 
-    private fun updateOutlines(visible: List<VisibleLeaf>) {
-        val active = selector ?: return
-        val inView = visible.filter {
-            mapLeaf(it)
-            outline.bottom > safeTop && outline.top < safeBottom
-        }
-        callouts = active.select(inView, sampling, SystemClock.elapsedRealtime())
-        leaves = if (sampling) sampleOutlines(visible, callouts) else visible
-    }
-
-    internal fun show(next: List<VisibleLeaf>, frame: Bitmap? = null, progress: ArProgress? = null) {
+    internal fun clear() {
+        live = false
+        frozen = false
         tapping = false
-        targets = emptyList()
-        requested = null
-        selector = null
-        callouts = emptyList()
-        edge = null
-        display(next.filter { it.box.valid }, frame, progress)
+        tapped = null
+        tapAt = 0L
+        goal = 0
+        progress = null
+        firstDirection = null
+        leaves.clear()
+        invalidate()
     }
 
-    private fun display(next: List<VisibleLeaf>, frame: Bitmap?, progress: ArProgress?) {
-        // A hardware canvas can still be drawing the previous bitmap after an invalidate.
-        image?.takeIf { it !== frame }?.let(retiredImages::add)
-        image = frame
-        coverage = progress
-        cells = emptyList()
-        leaves = next
-        postInvalidateOnAnimation()
-        if (frame == null) post { if (image == null) recycleRetiredImages() }
+    internal fun showLive(frame: LiveFrame) {
+        if (!live) return
+        val now = SystemClock.uptimeMillis()
+        leaves.update(frame.leaves, motion(), now)
+        goal = frame.goal
+        // The worker answers a tap with the next image. Until then its frames still name the old leaf.
+        if (now - tapAt >= TAP_ANSWER_MS) tapped = frame.lockedId
     }
 
-    internal fun highlight(next: List<SensitivityCell>) {
-        cells = next.filter { it.box.valid && it.strength in 0f..1f }
-        postInvalidateOnAnimation()
+    internal fun showDirections(next: ArProgress) {
+        progress = next
+        // A new centre is a new circle, and it starts where the person stands.
+        firstDirection = if (next.needsAnchor) null else firstDirection ?: next.current
     }
 
-    override fun onDetachedFromWindow() {
-        image?.let { bitmap ->
-            if (!bitmap.isRecycled) bitmap.recycle()
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!live) return false
+        pinch.onTouchEvent(event)
+        val dx = event.x - downX
+        val dy = event.y - downY
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.x
+                downY = event.y
+                tapping = true
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> tapping = false
+            MotionEvent.ACTION_MOVE -> if (dx * dx + dy * dy > slop * slop) tapping = false
+            MotionEvent.ACTION_UP -> if (tapping) {
+                tapping = false
+                performClick()
+                tap(event.x, event.y)
+            }
         }
-        image = null
-        recycleRetiredImages()
-        super.onDetachedFromWindow()
+        return true
+    }
+
+    /** A leaf is selected or released. A tap next to all leaves releases too and only sets the focus. */
+    internal fun tap(x: Float, y: Float) {
+        if (width == 0 || height == 0) return
+        val reach = TAP_REACH_DP * dp
+        val hit = leaves.hit(x / width, y / height, reach / width, reach / height, tapped)
+        tapped = hit.takeUnless { it == tapped }
+        tapAt = SystemClock.uptimeMillis()
+        tapX = x
+        tapY = y
+        onTap(tapped, x, y)
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        // Recycle only at the start of a later draw. This gives the hardware
-        // renderer time to finish the draw that used the previous bitmap.
-        recycleRetiredImages()
-        val bitmap = image
-        updateViewport(bitmap)
-        if (bitmap != null) {
-            canvas.drawBitmap(bitmap, null, viewport, photo)
-            if (cells.isNotEmpty()) drawSensitivity(canvas)
+        if (!live && !frozen) return
+        val now = SystemClock.uptimeMillis()
+        if (live) {
+            leaves.prune(now)
+            val current = motion()
+            for (i in 0 until leaves.size) leaves[i].place(current, now)
         }
-        if (coverage?.needsAnchor == true || (leaves.isEmpty() && bitmap == null)) drawReticle(canvas)
-        for (i in leaves.indices) drawLeaf(canvas, leaves[i])
-        val progress = coverage?.takeUnless { it.needsAnchor }
-        if (progress != null) drawCoverage(canvas, progress)
-        if (selector != null) drawCallouts(canvas, if (progress != null) ring else null)
+        if (leaves.size > 0) seenAt = now
+        drawFinder(canvas, now)
+        for (i in 0 until leaves.size) if (leaves[i].inView) drawOutline(canvas, leaves[i], now)
+        for (i in 0 until leaves.size) if (leaves[i].inView && leaves[i].leaf.collected) drawCheck(canvas, leaves[i], now)
+        drawMarks(canvas)
+        drawDirections(canvas)
+        for (i in 0 until leaves.size) if (leaves[i].inView) drawPill(canvas, leaves[i], now)
+        drawTap(canvas, now)
+        if (live) postInvalidateOnAnimation()
     }
 
-    private fun updateViewport(bitmap: Bitmap?) {
-        viewport.set(0f, 0f, width.toFloat(), height.toFloat())
-        if (bitmap != null) {
-            val scale = minOf(viewport.width() / bitmap.width, viewport.height() / bitmap.height)
-            viewport.inset((width - scale * bitmap.width) / 2f, (height - scale * bitmap.height) / 2f)
+    private fun map(item: OverlayLeaf) {
+        val box = item.shown
+        outline.set(box[0] * width, box[1] * height, box[2] * width, box[3] * height)
+    }
+
+    private fun drawOutline(canvas: Canvas, item: OverlayLeaf, now: Long) {
+        map(item)
+        val alpha = item.alpha(now)
+        val radius = minOf(12 * dp, outline.width() / 3, outline.height() / 3)
+        val selected = item.leaf.id == tapped
+        shade.alpha = (alpha * 70).toInt()
+        canvas.drawRoundRect(outline, radius, radius, shade)
+        val paint = if (selected) tapLine else line
+        // A collected leaf is done. Its check mark is enough, so the outline steps back.
+        paint.alpha = (alpha * if (item.leaf.collected && !selected) 120 else 255).toInt()
+        canvas.drawRoundRect(outline, radius, radius, paint)
+    }
+
+    private fun drawCheck(canvas: Canvas, item: OverlayLeaf, now: Long) {
+        map(item)
+        val size = minOf(CHECK_DP * dp, outline.width() / 3, outline.height() / 3)
+        drawCheck(canvas, outline.centerX(), outline.centerY(), size * item.checkScale(now), item.alpha(now))
+    }
+
+    private fun drawCheck(canvas: Canvas, x: Float, y: Float, radius: Float, alpha: Float) {
+        disc.color = Color.WHITE
+        disc.alpha = (alpha * 240).toInt()
+        canvas.drawCircle(x, y, radius, disc)
+        tick.strokeWidth = radius * 0.24f
+        tick.alpha = (alpha * 255).toInt()
+        canvas.drawLine(x - radius * 0.42f, y + radius * 0.04f, x - radius * 0.1f, y + radius * 0.36f, tick)
+        canvas.drawLine(x - radius * 0.1f, y + radius * 0.36f, x + radius * 0.44f, y - radius * 0.3f, tick)
+    }
+
+    /** AR only: the places of collected leaves that have no outline now. */
+    private fun drawMarks(canvas: Canvas) {
+        if (!live || progress == null) return
+        val places = marks()
+        for (i in places.indices) {
+            val place = places[i]
+            drawCheck(canvas, place.first * width, place.second * height, MARK_DP * dp, MARK_ALPHA)
         }
     }
 
-    private fun drawCallouts(canvas: Canvas, coverageRing: RectF?) {
-        val painter = pills ?: return
-        painter.begin(viewport, safeTop, safeBottom, coverageRing)
-        edge?.let { painter.placeEdge(it) }
-        for (i in callouts.indices) {
-            val callout = callouts[i]
-            mapLeaf(callout.leaf)
-            val pill = painter.placeLeaf(callout.label, outline) ?: continue
-            painter.connect(canvas, pill, outline)
-        }
-        painter.draw(canvas)
-    }
-
-    private fun recycleRetiredImages() {
-        for (i in retiredImages.indices) {
-            val bitmap = retiredImages[i]
-            if (!bitmap.isRecycled) bitmap.recycle()
-        }
-        retiredImages.clear()
-    }
-
-    private fun drawSensitivity(canvas: Canvas) {
-        for (i in cells.indices) {
-            val cell = cells[i]
-            val box = cell.box
-            canvas.save()
-            canvas.translate(
-                viewport.left + (box.left + box.right) * viewport.width() * 0.5f,
-                viewport.top + (box.top + box.bottom) * viewport.height() * 0.5f,
-            )
-            canvas.scale(box.width * viewport.width() * 0.65f, box.height * viewport.height() * 0.65f)
-            glow.alpha = (112 + cell.strength * 220).toInt().coerceAtMost(220)
-            canvas.drawCircle(0f, 0f, 1f, glow)
-            canvas.restore()
-        }
-    }
-
-    /** Two rings show the two height bands. The white segment follows the camera. */
-    private fun drawCoverage(canvas: Canvas, progress: ArProgress) {
-        val x = width - 49 * dp
-        val y = 116 * dp
-        ring.set(x - 34 * dp, y - 34 * dp, x + 34 * dp, y + 34 * dp)
-        badge.color = Color.argb(215, 16, 33, 26)
-        canvas.drawCircle(x, y, 34 * dp, badge)
-        val count = progress.total / 2
-        val sweep = 360f / count
-        repeat(progress.total) { i ->
-            arc.color = when (i) {
-                progress.current -> Color.WHITE
-                progress.target -> Color.rgb(255, 202, 106)
-                in progress.covered -> Color.rgb(130, 241, 174)
-                else -> Color.rgb(83, 106, 96)
+    /**
+     * A map of the plant from above. The person starts at the bottom, and the dot walks with them.
+     * Only a large plant needs several directions, so a small one shows no ring.
+     */
+    private fun drawDirections(canvas: Canvas) {
+        val around = progress ?: return
+        val first = firstDirection
+        if (first == null || around.needsAnchor || goal < ScanPlan.MAX_LEAVES) return
+        val radius = RING_DP * dp
+        val x = space.right - radius - 8 * dp
+        val y = space.top + radius + 8 * dp
+        disc.color = dark
+        disc.alpha = 200
+        canvas.drawCircle(x, y, radius + 8 * dp, disc)
+        val sweep = 360f / around.total
+        for (direction in 0 until around.total) {
+            arc.color = when (direction) {
+                in around.covered -> accent
+                around.target -> Color.WHITE
+                else -> FAINT
             }
-            val radius = if (i < count) 19 * dp else 26 * dp
-            canvas.drawArc(x - radius, y - radius, x + radius, y + radius, -90 + i % count * sweep + 6, sweep - 12, false, arc)
+            val start = 90f + (direction - first) * sweep - sweep / 2 + 4f
+            canvas.drawArc(x - radius, y - radius, x + radius, y + radius, start, sweep - 8f, false, arc)
         }
+        val current = around.current ?: return
+        val angle = Math.toRadians(90.0 + (current - first) * sweep)
+        disc.color = Color.WHITE
+        val reach = radius * 0.55f
+        canvas.drawCircle(x + reach * cos(angle).toFloat(), y + reach * sin(angle).toFloat(), 4 * dp, disc)
     }
 
-    private fun mapLeaf(leaf: VisibleLeaf) {
-        val box = leaf.box
-        outline.set(
-            viewport.left + box.left * viewport.width(),
-            viewport.top + box.top * viewport.height(),
-            viewport.left + box.right * viewport.width(),
-            viewport.top + box.bottom * viewport.height(),
-        )
+    private fun drawPill(canvas: Canvas, item: OverlayLeaf, now: Long) {
+        val hint = item.leaf.hint
+        if (hint == null || !item.leaf.primary || !item.present) return
+        map(item)
+        pills.draw(canvas, hint, outline, space, item.alpha(now))
     }
 
-    private fun drawLeaf(canvas: Canvas, leaf: VisibleLeaf) {
-        mapLeaf(leaf)
-        if (selector != null) {
-            liveMarker.color = if (leaf.locked) Color.rgb(98, 220, 255) else Color.WHITE
-            liveMarker.strokeWidth = dp * if (leaf.locked) 3.5f else 1.25f
-            canvas.drawRoundRect(outline, dp * 10, dp * 10, liveMarker)
-            return
-        }
-        marker.color = when (leaf.state) {
-            LeafState.SCANNING -> Color.rgb(190, 203, 198)
-            LeafState.SEEN -> Color.WHITE
-            LeafState.UNSURE -> Color.rgb(255, 202, 106)
-            LeafState.HEALTHY -> Color.rgb(130, 241, 174)
-            LeafState.DISEASED -> Color.rgb(255, 116, 113)
-        }
-        canvas.drawRoundRect(outline, dp * 10, dp * 10, marker)
+    /** Where to hold the plant, only while there is nothing to outline. */
+    private fun drawFinder(canvas: Canvas, now: Long) {
+        val part = ((now - seenAt - FINDER_DELAY_MS) / FINDER_FADE_MS).coerceIn(0f, 1f)
+        if (part == 0f || frozen) return
+        shade.alpha = (part * 70).toInt()
+        canvas.drawLines(corners, shade)
+        line.alpha = (part * 220).toInt()
+        canvas.drawLines(corners, line)
     }
 
-    private fun drawReticle(canvas: Canvas) {
-        marker.color = Color.WHITE
-        val halfSide = minOf(width * 0.34f, height * 0.18f)
-        val length = halfSide * 0.24f
-        canvas.save()
-        canvas.translate(width / 2f, height * (if (coverage == null) 0.42f else 0.5f))
-        if (coverage?.needsAnchor == true) {
-            canvas.drawCircle(0f, 0f, 6 * dp, marker)
-            canvas.drawPoint(0f, 0f, marker)
-        }
-        repeat(4) {
-            canvas.drawLine(-halfSide, -halfSide, -halfSide + length, -halfSide, marker)
-            canvas.drawLine(-halfSide, -halfSide, -halfSide, -halfSide + length, marker)
-            canvas.rotate(90f)
-        }
-        canvas.restore()
+    private fun drawTap(canvas: Canvas, now: Long) {
+        val part = (now - tapAt) / TAP_SHOWN_MS
+        if (tapAt == 0L || part >= 1f) return
+        tapLine.alpha = ((1f - part) * 255).toInt()
+        canvas.drawCircle(tapX, tapY, (34 - 10 * part) * dp, tapLine)
+    }
+
+    private fun stroke(width: Float, ink: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeWidth = width * dp
+        color = ink
+    }
+
+    private companion object {
+        const val CORNERS = 4
+        const val CHECK_DP = 13f
+        const val MARK_DP = 9f
+        const val MARK_ALPHA = 0.75f
+        const val RING_DP = 22f
+        const val FAINT = 0x4DFFFFFF
+        const val TAP_REACH_DP = 14f
+        const val TAP_ANSWER_MS = 800L
+        const val TAP_SHOWN_MS = 350f
+        const val FINDER_DELAY_MS = 500L
+        const val FINDER_FADE_MS = 250f
     }
 }

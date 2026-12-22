@@ -39,10 +39,12 @@ data class LiveSessionReport(
     val completed: Boolean = false,
     @SerialName("ar_sectors") val arSectors: Int? = null,
     @SerialName("peak_memory_mb") val peakMemoryMb: Int? = null,
-    /** False when the pass ended before the plant was fully covered: nothing was sent. */
+    /** False when the pass was closed before it was finished: nothing was sent. */
     val covered: Boolean = false,
     @SerialName("frontier_status") val frontierStatus: String? = null,
-    @SerialName("scan_type") val scanType: ScanType = ScanType.LEAF_BY_LEAF,
+    /** There is one kind of pass now. The value stays for readers of older reports. */
+    @SerialName("scan_type") val scanType: String = "LEAF_BY_LEAF",
+    /** How many leaves the pass waited for at its end. */
     @SerialName("sample_target") val sampleTarget: Int? = null,
     @SerialName("detector_frames") val detectorFrames: Int = 0,
     @SerialName("tiled_frames") val tiledFrames: Int = 0,
