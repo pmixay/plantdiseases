@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.plantdiseases.app.data.local.AppDatabase
 import com.plantdiseases.app.data.model.LiveConfirmation
+import com.plantdiseases.app.data.model.LiveScanRecord
 import com.plantdiseases.app.data.remote.PlantApiClient
 import com.plantdiseases.app.data.repository.LiveScanRepository
 import com.plantdiseases.app.data.repository.LiveScanStore
@@ -194,9 +195,10 @@ class LiveSessionHolderTest {
             holder.leave(session)
             assertSame(session, holder.find(passId))
             holder.close(session)
-            val scan = runBlocking { store.find(passId) }
-            assertEquals("pests", scan?.classKey)
-            assertNull(scan?.speciesScientific)
+            val scan = requireNotNull(runBlocking { store.find(passId) })
+            val leaf = LiveScanRecord.fromJson(scan.resultJson)?.leaves?.single()
+            assertEquals("pests", leaf?.response?.classKey)
+            assertNull(scan.speciesScientific)
         } finally {
             current?.let(holder::close)
             server.shutdown()
