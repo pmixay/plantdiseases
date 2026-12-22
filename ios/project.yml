@@ -36,23 +36,23 @@ targets:
       - path: ../android/app/src/main/assets/privacy_policy.html
         buildPhase: resources
       # The same bundled photos and artwork as the Android guided tour.
-      - path: ../android/app/src/main/res/drawable-nodpi/onboarding_intro_leaf.jpg
+      - path: ../android/app/src/main/res/drawable-nodpi/onboarding_intro_leaf.webp
         buildPhase: resources
-      - path: ../android/app/src/main/res/drawable-nodpi/tour_canopy.jpg
+      - path: ../android/app/src/main/res/drawable-nodpi/tour_canopy.webp
         buildPhase: resources
-      - path: ../android/app/src/main/res/drawable-nodpi/tour_glass.jpg
+      - path: ../android/app/src/main/res/drawable-nodpi/tour_glass.webp
         buildPhase: resources
-      - path: ../android/app/src/main/res/drawable-nodpi/tour_neighbor03.jpg
+      - path: ../android/app/src/main/res/drawable-nodpi/tour_neighbor03.webp
         buildPhase: resources
-      - path: ../android/app/src/main/res/drawable-nodpi/tour_neighbor04.jpg
+      - path: ../android/app/src/main/res/drawable-nodpi/tour_neighbor04.webp
         buildPhase: resources
-      - path: ../android/app/src/main/res/drawable-nodpi/tour_relief.jpg
+      - path: ../android/app/src/main/res/drawable-nodpi/tour_relief.webp
         buildPhase: resources
-      - path: ../android/app/src/main/res/drawable-nodpi/tour_tree.jpg
+      - path: ../android/app/src/main/res/drawable-nodpi/tour_tree.webp
         buildPhase: resources
-      - path: ../android/app/src/main/res/drawable-nodpi/tour_window.jpg
+      - path: ../android/app/src/main/res/drawable-nodpi/tour_window.webp
         buildPhase: resources
-      - path: ../android/app/src/main/res/drawable-nodpi/tour_worry.jpg
+      - path: ../android/app/src/main/res/drawable-nodpi/tour_worry.webp
         buildPhase: resources
     dependencies:
       - package: LiteRT

@@ -316,17 +316,13 @@ android {
         buildConfigField("String", "FCM_PROJECT_ID", "\"${fcmProp("FCM_PROJECT_ID")}\"")
         buildConfigField("String", "FCM_SENDER_ID", "\"${fcmProp("FCM_SENDER_ID")}\"")
 
-        // The Aqua family runs a TFLite model on-device. Limit the bundled
-        // native .so libs to the ABIs real phones use. x86_64 is dropped: it
-        // exists only for emulators/Chromebooks and the LiteRT interpreter lib
-        // for it is ~7.6 MB — on x86_64 the app simply degrades to server
-        // inference (the documented Aqua-absent fallback). armeabi-v7a is now
-        // real: LiteRT shipped no 32-bit lib at 2.1.3, but 2.5.0 (below) does,
-        // so this filter keeps it rather than silently matching nothing.
-        // (The model itself is downloaded from the server into filesDir, not
-        // bundled in the APK — see AquaModelManager.)
+        // 64-bit ARM phones only (owner's decision, 2026-12-22): 32-bit phones
+        // are too slow for on-device models, and Android refuses to install the
+        // APK on them. x86_64 (emulators, Chromebooks) is not packaged either.
+        // The models are not in the APK: the app downloads them from the
+        // server into filesDir (see AquaModelManager).
         ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            abiFilters += "arm64-v8a"
         }
     }
 
@@ -387,6 +383,15 @@ android {
     buildFeatures {
         viewBinding = true
         buildConfig = true
+    }
+
+    packaging {
+        // The APK is downloaded whole, so its file size is what a user waits
+        // for. AGP stores .so files and dex uncompressed for this minSdk;
+        // compressing them more than halves both. The phone unpacks them at
+        // install, so the space the app takes there barely changes.
+        jniLibs.useLegacyPackaging = true
+        dex.useLegacyPackaging = true
     }
 
     lint {
