@@ -21,10 +21,7 @@ import com.plantdiseases.app.auth.AuthRepository
 import com.plantdiseases.app.auth.AuthState
 import com.plantdiseases.app.billing.EntitlementPolicy
 import com.plantdiseases.app.billing.EntitlementRepository
-import com.plantdiseases.app.billing.EntitlementSnapshot
 import com.plantdiseases.app.billing.EntitlementState
-import com.plantdiseases.app.billing.ProPaymentClient
-import com.plantdiseases.app.billing.ProStorePurchase
 import com.plantdiseases.app.billing.ProUi
 import com.plantdiseases.app.billing.SubscriptionCatalog
 import com.plantdiseases.app.billing.SubscriptionPeriod
@@ -51,9 +48,6 @@ class ProActivity : AppCompatActivity() {
 
     @Inject
     lateinit var entitlementRepository: EntitlementRepository
-
-    @Inject
-    lateinit var paymentClient: ProPaymentClient
 
     @Inject
     lateinit var accountApi: AccountApi
@@ -103,7 +97,6 @@ class ProActivity : AppCompatActivity() {
         binding.selectPro.setOnClickListener { selectTier(SubscriptionTier.PRO) }
         binding.btnSubscribe.setOnClickListener { startPurchase(chosenTier) }
         renderEntitlement()
-        binding.btnRestore.setOnClickListener { restorePurchase() }
         binding.btnRefresh.setOnClickListener { refreshEntitlement() }
         binding.btnManageSubscription.setOnClickListener { openSubscriptionManagement() }
 
@@ -335,70 +328,6 @@ class ProActivity : AppCompatActivity() {
         }
     }
 
-    private fun restorePurchase() {
-        if (busy) return
-        val owner = sessionId()
-        if (owner == null) {
-            requestSignIn()
-            return
-        }
-        val snapshot = billingReadySnapshot()
-        if (snapshot == null) {
-            showMessage(R.string.pro_verification_unavailable)
-            return
-        }
-        val allowedProductIds = allowedProductIds(snapshot)
-        if (allowedProductIds.isEmpty()) {
-            showMessage(R.string.pro_verification_unavailable)
-            return
-        }
-        setBusy(true)
-        paymentClient.restore { result ->
-            onUi {
-                if (sessionId() != owner) {
-                    setBusy(false)
-                    return@onUi
-                }
-                result.onSuccess { purchases ->
-                    val candidates = purchases
-                        .filter { it.productId in allowedProductIds }
-                        .sortedByDescending(ProStorePurchase::activeHint)
-                    if (candidates.isEmpty()) {
-                        setBusy(false)
-                        showMessage(R.string.pro_restore_empty)
-                    } else {
-                        verifyRestoredPurchases(owner, candidates)
-                    }
-                }.onFailure {
-                    setBusy(false)
-                    showMessage(R.string.pro_restore_failed)
-                }
-            }
-        }
-    }
-
-    private fun verifyRestoredPurchases(owner: String, purchases: List<ProStorePurchase>) {
-        lifecycleScope.launch {
-            var restored = false
-            for (purchase in purchases) {
-                if (sessionId() != owner) break
-                val snapshot = entitlementRepository.verifyRustorePurchase(
-                    expectedSessionId = owner,
-                    productId = purchase.productId,
-                    purchaseId = purchase.purchaseId,
-                    sandbox = purchase.sandbox,
-                ).getOrNull()
-                if (snapshot != null && EntitlementPolicy.isActivePaid(EntitlementState.Ready(snapshot))) {
-                    restored = true
-                }
-            }
-            setBusy(false)
-            if (sessionId() == owner) {
-                showMessage(if (restored) R.string.pro_restore_success else R.string.pro_restore_failed)
-            }
-        }
-    }
-
     private fun refreshEntitlement(quiet: Boolean = false) {
         if (busy) return
         val owner = sessionId()
@@ -477,7 +406,6 @@ class ProActivity : AppCompatActivity() {
         val tier = currentTier()
         val guest = isGuest()
         val signedIn = authRepository.state.value is AuthState.Authenticated
-        val canRestore = billingReadySnapshot()?.let(::allowedProductIds).orEmpty().isNotEmpty()
 
         binding.btnSubscribe.isVisible = ProUi.PAYMENTS_OPEN
         binding.salesClosed.isVisible = !ProUi.PAYMENTS_OPEN
@@ -485,10 +413,8 @@ class ProActivity : AppCompatActivity() {
         binding.btnSubscribe.setText(
             if (tier == SubscriptionTier.PLUS) R.string.plan_upgrade_to_pro else R.string.pro_subscribe,
         )
-        binding.btnRestore.isEnabled = !busy && signedIn && canRestore
         binding.btnRefresh.isEnabled = !busy && signedIn
-        // Restore and refresh only make sense for an account.
-        binding.btnRestore.isVisible = signedIn && canRestore
+        // Refresh only makes sense for an account.
         binding.btnRefresh.isVisible = !guest
         // Free plan card: a guest signs in here; a member sees it is their plan.
         binding.btnFreeSignIn.isVisible = guest
@@ -519,17 +445,6 @@ class ProActivity : AppCompatActivity() {
         positionIndicator(false)
         renderPrices()
     }
-
-    /** Only a fresh, canonical response may authorize restoration. */
-    private fun billingReadySnapshot(): EntitlementSnapshot? =
-        // Read the repository synchronously at the action boundary. The UI's
-        // collected copy can be one main-loop turn behind a refresh that just
-        // moved Ready to Checking/Unavailable.
-        EntitlementPolicy.rustoreRestoreSnapshotOrNull(entitlementRepository.state.value)
-            ?.takeIf { paymentClient.configuration.isComplete }
-
-    private fun allowedProductIds(snapshot: EntitlementSnapshot): Set<String> =
-        snapshot.rustoreRestoreProducts.toSet().intersect(paymentClient.configuration.productIds.toSet())
 
     /** No account: not signed in, or signed in but still choosing a nickname. */
     private fun isGuest(): Boolean = authRepository.state.value.let {
@@ -580,12 +495,6 @@ class ProActivity : AppCompatActivity() {
         busy = value
         binding.progress.isVisible = value
         updateActions()
-    }
-
-    private fun onUi(block: () -> Unit) {
-        runOnUiThread {
-            if (!isFinishing && !isDestroyed) block()
-        }
     }
 
     companion object {

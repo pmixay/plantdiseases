@@ -1469,7 +1469,6 @@
 <string name="pro_yearly">Yearly</string>
 <string name="pro_subscribe">Continue to payment</string>
 <string name="plan_confirm_payment">%1$s, %2$s\nOne-time payment of %3$s. No automatic renewal.</string>
-<string name="pro_restore">Restore subscription</string>
 <string name="pro_refresh">Refresh plan status</string>
 <string name="pro_manage_subscription">Manage subscription in RuStore</string>
 <string name="pro_manage_unavailable">Couldn\'t open RuStore subscription management. Open RuStore → Profile → Subscriptions.</string>
@@ -1479,9 +1478,6 @@
 <string name="pro_purchase_verified">Your subscription is active. Thank you!</string>
 <string name="pro_purchase_pending">Waiting for payment confirmation. Refresh access when you return.</string>
 <string name="pro_refresh_success">Plan status refreshed.</string>
-<string name="pro_restore_empty">No eligible RuStore subscription was found.</string>
-<string name="pro_restore_failed">Couldn\'t restore the subscription right now.</string>
-<string name="pro_restore_success">Your subscription was restored.</string>
 <string name="pro_renewal_disclosure">Prices are preliminary. Existing RuStore subscriptions keep their terms.</string>
 <string name="pro_locked_badge">Plus</string>
 <string name="pro_lunar_locked_title">Unlock the full month</string>

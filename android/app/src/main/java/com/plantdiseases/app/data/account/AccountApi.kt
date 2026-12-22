@@ -115,13 +115,6 @@ interface AccountApi {
 
     suspend fun currentYooKassaCheckout(accessToken: String): YooKassaCheckout?
 
-    suspend fun verifyRustorePurchase(
-        accessToken: String,
-        productId: String,
-        purchaseId: String,
-        sandbox: Boolean,
-    ): EntitlementsResponse
-
     suspend fun changeNickname(accessToken: String, nickname: String): NicknameResponse
 
     suspend fun deleteAccount(accessToken: String, reauthToken: String): DeletionResponse

@@ -37,25 +37,6 @@ fun sha256(value: String): String =
 val yandexClientId = "2b439944bb4c4e33b85e20290aca6c7f"
 val vkClientId = configuredValue("VKID_CLIENT_ID")
 val vkClientSecret = configuredValue("VKID_CLIENT_SECRET")
-// These are public RuStore Console identifiers, not payment credentials.
-// They remain blank in ordinary builds; protected distribution automation or
-// a developer's local Gradle properties may supply them independently.
-val rustoreConsoleAppId = configuredValue("RUSTORE_CONSOLE_APP_ID")
-val rustoreProMonthlyProductId = configuredValue("RUSTORE_PRO_MONTHLY_PRODUCT_ID")
-val rustoreProYearlyProductId = configuredValue("RUSTORE_PRO_YEARLY_PRODUCT_ID")
-val rustorePlusMonthlyProductId = configuredValue("RUSTORE_PLUS_MONTHLY_PRODUCT_ID")
-val rustorePlusYearlyProductId = configuredValue("RUSTORE_PLUS_YEARLY_PRODUCT_ID")
-val rustoreConsoleAppIdValid = rustoreConsoleAppId.isNotBlank() &&
-    rustoreConsoleAppId.all { it in '0'..'9' } &&
-    rustoreConsoleAppId.any { it in '1'..'9' }
-val rustorePayConfigured = rustoreConsoleAppIdValid &&
-    listOf(
-        rustoreProMonthlyProductId,
-        rustoreProYearlyProductId,
-        rustorePlusMonthlyProductId,
-        rustorePlusYearlyProductId,
-    ).any(String::isNotBlank)
-val rustorePayScheme = "plantdiseases-rustore-pay"
 val subscriptionCatalogFile = rootProject.layout.projectDirectory
     .file("../account-server/app/billing/subscription_catalog.properties")
 val subscriptionCatalog = Properties().apply {
@@ -98,29 +79,6 @@ if (distributionChannel.isNotBlank() && distributionChannel != "production") {
 }
 if (unsignedDistributionBuild && distributionChannel.isBlank()) {
     throw GradleException("ANDROID_DISTRIBUTION_CHANNEL is required for an unsigned distribution build")
-}
-if (distributionChannel == "production") {
-    // RuStore is optional now (it only restores earlier subscriptions), but a
-    // value that is set must be one the account server accepts: a mistyped
-    // product id would hide the Restore button with no error anywhere.
-    val configuredRuStoreProducts = mapOf(
-        "RUSTORE_PRO_MONTHLY_PRODUCT_ID" to (rustoreProMonthlyProductId to "plantdiseases_pro_monthly"),
-        "RUSTORE_PRO_YEARLY_PRODUCT_ID" to (rustoreProYearlyProductId to "plantdiseases_pro_yearly"),
-        "RUSTORE_PLUS_MONTHLY_PRODUCT_ID" to (rustorePlusMonthlyProductId to "plantdiseases_plus_monthly"),
-        "RUSTORE_PLUS_YEARLY_PRODUCT_ID" to (rustorePlusYearlyProductId to "plantdiseases_plus_yearly"),
-    )
-    val mismatchedRuStoreProducts = configuredRuStoreProducts
-        .filterValues { (configured, expected) -> configured.isNotBlank() && configured != expected }
-        .keys
-    if (mismatchedRuStoreProducts.isNotEmpty()) {
-        throw GradleException(
-            "RuStore product IDs must match the account-server allowlist: " +
-                mismatchedRuStoreProducts.joinToString(),
-        )
-    }
-    if (rustoreConsoleAppId.isNotBlank() && !rustoreConsoleAppIdValid) {
-        throw GradleException("RUSTORE_CONSOLE_APP_ID must be a non-zero decimal RuStore application ID")
-    }
 }
 val emailPasswordAuthOverride = when (
     val raw = configuredValue("EMAIL_PASSWORD_AUTH_ENABLED").lowercase()
@@ -246,34 +204,6 @@ android {
         )
         buildConfigField("String", "VKID_CLIENT_ID_SHA256", "\"${sha256(vkClientId)}\"")
         buildConfigField("String", "VKID_CLIENT_SECRET_SHA256", "\"${sha256(vkClientSecret)}\"")
-        fun quotedPublicIdentifier(raw: String): String =
-            "\"${raw.replace("\\", "\\\\").replace("\"", "\\\"")}\""
-        buildConfigField(
-            "String",
-            "RUSTORE_CONSOLE_APP_ID",
-            quotedPublicIdentifier(rustoreConsoleAppId),
-        )
-        buildConfigField(
-            "String",
-            "RUSTORE_PRO_MONTHLY_PRODUCT_ID",
-            quotedPublicIdentifier(rustoreProMonthlyProductId),
-        )
-        buildConfigField(
-            "String",
-            "RUSTORE_PRO_YEARLY_PRODUCT_ID",
-            quotedPublicIdentifier(rustoreProYearlyProductId),
-        )
-        buildConfigField(
-            "String",
-            "RUSTORE_PLUS_MONTHLY_PRODUCT_ID",
-            quotedPublicIdentifier(rustorePlusMonthlyProductId),
-        )
-        buildConfigField(
-            "String",
-            "RUSTORE_PLUS_YEARLY_PRODUCT_ID",
-            quotedPublicIdentifier(rustorePlusYearlyProductId),
-        )
-        buildConfigField("boolean", "RUSTORE_PAY_CONFIGURED", rustorePayConfigured.toString())
         buildConfigField("String", "SUBSCRIPTION_CURRENCY", "\"$subscriptionCurrency\"")
         buildConfigField("int", "SUBSCRIPTION_PLUS_MONTH_MINOR", paidPrice("plus.month").toString())
         buildConfigField("int", "SUBSCRIPTION_PLUS_YEAR_MINOR", paidPrice("plus.year").toString())
@@ -287,12 +217,6 @@ android {
             "VKIDRedirectHost" to "vk.ru",
             "VKIDRedirectScheme" to "vk${vkClientId.ifBlank { "0" }}",
             "VKID_OAUTH_ENABLED" to vkOAuthConfigured.toString(),
-            // A disabled provider must still receive a syntactically valid
-            // manifest value. BuildConfig retains the real blank so the app
-            // can render its explicit "not configured" state.
-            "RUSTORE_CONSOLE_APP_ID" to rustoreConsoleAppId.ifBlank { "0" },
-            "RUSTORE_PAY_ENABLED" to rustorePayConfigured.toString(),
-            "RUSTORE_PAY_SCHEME" to rustorePayScheme,
         )
 
         // Firebase Cloud Messaging client config. These four values are the
@@ -597,9 +521,6 @@ dependencies {
     // appupdate above; RuStore caps this at one launch a day
     // (RuStoreRequestLimitReached) and we throttle further locally.
     implementation("ru.rustore.sdk:review:10.0.0")
-
-    // Optional legacy restore. New checkout and the catalog do not use this SDK.
-    implementation("ru.rustore.sdk:pay:11.1.0")
 
     // Glide for images. On 5.x — the app only uses the plain
     // Glide.with(...).load(...) surface (no @GlideModule / generated GlideApp),

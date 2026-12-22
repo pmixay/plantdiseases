@@ -266,7 +266,7 @@ auto-renewal deletion note follow that flag. Prices have one source, `account-se
 (minor units): the account server charges from it and the Android build compiles it into
 `BuildConfig`, so a price is never written anywhere else. Checkout is a server-owned order
 ledger (`services/yookassa_checkout.py`: one prepaid period per order, no auto-renewal)
-behind a provider protocol; the RuStore Pay SDK only restores earlier subscriptions. The app
+behind a provider protocol; the app has no store payment SDK (RuStore Pay was removed). The app
 API and Community only see an Ed25519 access token (random community actor + nickname),
 verify it locally against the service's JWKS, then confirm the session is still current
 with the account service. Diagnosis and Community reading need no account; Community

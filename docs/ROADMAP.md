@@ -139,8 +139,9 @@ before proposing a lever.
   Merged 2026-12-14 from `feature/yookassa-payment-v2`: checkout moved from the RuStore
   pay sheet to a server-owned order ledger for YooKassa (one prepaid period per order,
   no auto-renewal; migration `0016_yookassa_orders`), prices come from one catalog file
-  shared by the server and the Android build, and the RuStore SDK only restores earlier
-  subscriptions (its validation and callback inbox stay in the code). What exists is the
+  shared by the server and the Android build. The RuStore Pay SDK and its Restore button
+  left the Android app on 2026-12-22 (no RuStore subscription was ever sold); the account
+  server's RuStore validation and callback inbox stay in the code. What exists is the
   ledger and its tests against an injected sandbox provider: the service only starts in
   the `test` environment and the schema accepts sandbox orders only. Opening it needs a
   real provider adapter (HTTP client, keys, webhook address), lifting the sandbox-only
