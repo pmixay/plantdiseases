@@ -89,6 +89,32 @@ class ScanPlanTest {
     }
 
     @Test
+    fun aSecondLeafThatWasOnlyGlimpsedDoesNotHoldThePassForEver() {
+        see(0L, 2, 0)
+        see(1_000L, 2, 1, open = 0, gained = true)
+        for (time in 1_100L..4_900L step 100L) see(time, 1, 1)
+        assertFalse(plan.complete)
+        see(5_000L, 1, 1)
+        assertTrue(plan.complete)
+        // One of the two is in view and cannot be photographed.
+        val stuck = ScanPlan()
+        stuck.update(PlanUpdate(0L, 2, 2, 1, 1, gained = true))
+        for (time in 100L..9_900L step 100L) stuck.update(PlanUpdate(time, 2, 2, 1, 1))
+        assertFalse(stuck.complete)
+        stuck.update(PlanUpdate(10_000L, 2, 2, 1, 1))
+        assertTrue(stuck.complete)
+    }
+
+    @Test
+    fun aNewCentreStartsTheDirectionsAgain() {
+        for (sector in 0..2) see(sector * 100L, 12, 4, direction = sector)
+        assertEquals(4, plan.room(4))
+        plan.update(PlanUpdate(300L, 12, 12, 8, 4, direction = 5, circle = 1, ar = true))
+        assertEquals(0, plan.room(4))
+        assertTrue(plan.wantsMove(4))
+    }
+
+    @Test
     fun aLeafThatAppearsLaterStartsTheQuietTimeAgain() {
         see(0L, 3, 0)
         see(100L, 3, 3, gained = true)

@@ -134,6 +134,9 @@ class LiveScanActivity : AppCompatActivity() {
         askedForCamera = savedInstanceState?.getBoolean(ASKED_FOR_CAMERA) ?: false
         binding = ActivityLiveScanBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        // Two camera surfaces lie behind this window. Without an order the empty one of the 2D camera
+        // can end up on top when Android makes both anew.
+        binding.liveAr.setZOrderMediaOverlay(true)
         setUpWindow()
         camera = LiveScanController(
             activity = this,
@@ -250,9 +253,11 @@ class LiveScanActivity : AppCompatActivity() {
     private fun checkAccess() {
         if (admitted || access?.isActive == true) return
         access = lifecycleScope.launch {
+            auth.restoreIfUnavailable()
             var staff = forum.staffMe().getOrNull()
             if (staff == null) {
                 delay(ACCESS_RETRY_MS)
+                auth.restoreIfUnavailable()
                 staff = forum.staffMe().getOrNull()
             }
             ensureActive()

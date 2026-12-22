@@ -21,6 +21,8 @@ internal data class PlanUpdate(
     val tapped: Boolean = false,
     /** AR only: the direction the camera looks from. */
     val direction: Int? = null,
+    /** Another number means that the directions so far belong to another centre. */
+    val circle: Int = 0,
     val ar: Boolean = false,
 )
 
@@ -43,6 +45,7 @@ internal class ScanPlan {
     private var seenAt: Long? = null
     private var updatedAt: Long? = null
     private var ar = false
+    private var circle = 0
 
     /** The person stays on one side of the plant. Take what this side offers. */
     private var stays = false
@@ -79,6 +82,12 @@ internal class ScanPlan {
         val step = updatedAt?.let { (now - it).coerceIn(0L, MAX_STEP_MS) } ?: 0L
         updatedAt = now
         ar = ar || next.ar
+        if (next.circle != circle) {
+            circle = next.circle
+            directions.clear()
+            stays = false
+            idleMs = 0L
+        }
         val returned = next.visible > 0 && seenAt.let { it == null || now - it >= GONE_MS }
         if (next.visible > 0) {
             idleMs = if (seenAt.let { it != null && now - it >= FORGET_MS }) 0L else idleMs + step
@@ -106,7 +115,7 @@ internal class ScanPlan {
     }
 
     /** A plant with three or more leaves is never judged on one or two of them by itself. */
-    private fun floor() = minOf(most, FEW_LEAVES)
+    private fun floor() = if (most >= FEW_LEAVES) FEW_LEAVES else minOf(most, 1)
 
     private fun done(next: PlanUpdate, progress: Boolean): Boolean {
         val full = next.collected == MAX_LEAVES

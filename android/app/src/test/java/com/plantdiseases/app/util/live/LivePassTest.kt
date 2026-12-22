@@ -59,12 +59,12 @@ class LivePassTest {
     }
     private var photos = 0
 
-    private fun scan() = LivePass { LeafPhoto(byteArrayOf((++photos).toByte()), target) }
+    private fun scan(ar: Boolean = false) = LivePass(ar) { LeafPhoto(byteArrayOf((++photos).toByte()), target) }
 
     private fun LivePass.see(
         time: Long,
         leaves: List<LeafDetection>,
-        shift: FrameShift? = null,
+        shift: FrameShift? = FrameShift(),
         pose: LeafPose? = null,
         still: Boolean = false,
         look: (LeafTrack) -> LeafObservation = { suspected },
@@ -293,11 +293,23 @@ class LivePassTest {
         val one = dense.take(1)
         pass.watch(0L, 200L, one)
         // Away for long enough to lose its track, while the picture stands still.
-        for (time in 300L..4_000L step 100L) pass.see(time, emptyList(), shift = FrameShift())
+        for (time in 300L..4_000L step 100L) pass.see(time, emptyList())
         val back = pass.watch(4_100L, 4_300L, one)
         assertTrue(back.leaves.single().collected)
         assertEquals(1, back.collected.size)
         assertEquals(1, pass.finish(metrics).frames.size)
+    }
+
+    @Test
+    fun aSwingToTheNextLeafDoesNotInheritTheCheckMark() {
+        val one = dense.take(1)
+        pass.watch(0L, 200L, one)
+        // Too fast to be measured, and the next leaf is just as large and in the same place.
+        pass.see(400L, emptyList(), shift = null)
+        val next = pass.see(700L, one, shift = null)
+        assertFalse(next.leaves.single().collected)
+        assertEquals(2, pass.see(800L, one).collected.size)
+        assertEquals(2, pass.finish(metrics).frames.size)
     }
 
     @Test
@@ -325,6 +337,9 @@ class LivePassTest {
     @Test
     fun aLargePlantInArWantsThreeDirections() {
         fun side(sector: Int) = LeafPose(sector * 30f, 1f, cameraSector = sector)
+        val pass = scan(ar = true)
+        // Good looks before tracking starts must not fill all places from one side.
+        assertEquals(4, scan(ar = true).watch(0L, 2_000L, dense).collected.size)
         val front = pass.watch(0L, 2_000L, dense, side(0))
         assertFalse(front.complete)
         assertEquals(4, front.collected.size)
@@ -338,7 +353,7 @@ class LivePassTest {
 
     @Test
     fun aPlantByAWallStillEndsInAr() {
-        val done = pass.watch(0L, 20_000L, dense, LeafPose(0f, 1f, cameraSector = 0))
+        val done = scan(ar = true).watch(0L, 20_000L, dense, LeafPose(0f, 1f, cameraSector = 0))
         assertTrue(done.complete)
         assertEquals(8, done.collected.size)
         assertTrue(done.timestampMs < 10_000L)
@@ -394,7 +409,7 @@ class LivePassTest {
     fun theWidePhotoShowsTheMostLeavesAndCanBeClaimedOnlyOnce() {
         var wide = 0
         fun see(time: Long, leaves: List<LeafDetection>) =
-            pass.observe(LeafUpdate(leaves, time), { suspected }) { byteArrayOf((++wide).toByte()) }
+            pass.observe(LeafUpdate(leaves, time, FrameShift()), { suspected }) { byteArrayOf((++wide).toByte()) }
         see(0L, dense.take(1))
         see(100L, dense.take(1))
         see(200L, dense.take(3))

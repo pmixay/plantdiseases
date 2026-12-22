@@ -58,7 +58,7 @@ class LiveScanRepository @Inject constructor(
             ?: return@withContext Result.failure(IllegalArgumentException("Invalid live pass id"))
         // After a token refresh that failed on the network every call is refused until this. The
         // photos must not wait for a visit to the account screen.
-        if (auth.state.value is AuthState.Unavailable) auth.restore()
+        auth.restoreIfUnavailable()
         auth.authenticatedCall(expectedSessionId) { token ->
             onSent(0f)
             val response = api.httpClient.post("api/live/confirm") {

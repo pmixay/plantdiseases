@@ -222,6 +222,14 @@ internal class LeafTracker(
         for (motion in tracks.values) {
             if (move != null) motion.carried = move.apply(motion.carried ?: motion.track.box) else motion.adrift = true
         }
+        // The camera may have swung to the next leaf. The same place on screen proves nothing then,
+        // and a new leaf must not take over the check mark and the photo of an old one.
+        tracks.values.removeAll {
+            it.adrift &&
+                !it.stableDepth &&
+                it.track.id != locked &&
+                timestampMs - it.track.lastSeenMs > ADRIFT_MS
+        }
         associate(strong, timestampMs, depth)
         associate(weak, timestampMs, depth)
         for (track in unmatched) tracks[track.id] = Motion(track)
@@ -329,6 +337,8 @@ internal class LeafTracker(
 
         /** How long a missed leaf stays on screen. */
         const val HOLD_MS = 600L
+
+        /** How long a missed leaf can still be told by its place when the camera move is unknown. */
         private const val ADRIFT_MS = 250L
         private const val MIN_STEP_MS = 20f
         private const val LOCK_TTL_MS = 1_800L

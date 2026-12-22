@@ -126,6 +126,7 @@ internal class ArScene(
     private var anchor: Anchor? = null
     private var anchorHolds = false
     private var plants = 0
+    private var circles = 0
     private var lastProgress: ArProgress? = null
     private val projection = FloatArray(16)
     private val centring = ArCentring()
@@ -353,6 +354,7 @@ internal class ArScene(
         if (asked) {
             recentreAsked.set(false)
             guide.reset()
+            circles++
         }
     }
 
@@ -392,7 +394,7 @@ internal class ArScene(
         }
         image.use {
             val depth = view?.let { seen -> ArDepthSnapshot.capture(frame, seen) }
-            host.onImage(it, area.rect, area.rotation, now, ArView(guide.pose(plant?.centre, cameraPlace), depth))
+            host.onImage(it, area.rect, area.rotation, now, ArView(guide.pose(plant?.centre, cameraPlace), depth, circles))
         }
         health.imageSettled()
     }

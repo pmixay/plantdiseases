@@ -193,7 +193,7 @@ server only checks a few chosen frames.
   megapixels of it. The detector runs the whole photo and all its parts, one at a
   time between the video images. The boxes are moved to the newest video image
   with the measured camera motion. Without a known motion the photo is
-  dropped. There is no shutter sound, and where the law requires one the app takes no
+  dropped, and after two such photos in a row the pass takes no more. There is no shutter sound, and where the law requires one the app takes no
   photo. A phone that cannot run three camera streams, or fails once, goes on without
   photos for that pass.
 - **Preprocessing parity.** The server letterboxes with Pillow's bilinear resize and
@@ -252,7 +252,9 @@ server only checks a few chosen frames.
   below the usual overlap if the remaining association is unique in both
   directions. Low scores can only maintain tracks. Image tracks expire
   after one second, except that a locked track can recover for up to 1.8 s
-  with a unique strong match and normal predicted overlap. Only fresh
+  with a unique strong match and normal predicted overlap. When the camera
+  move is unknown, a missed track expires after 250 ms, because a quick swing
+  puts the next leaf in the same place. Only fresh
   detections can be inspected, counted or collected. A leaf that an update
   missed stays on screen for up to 600 ms, moved with the camera, or 250 ms
   when the motion is unknown. The detector passes scores
@@ -405,7 +407,8 @@ decides what is wrong with the leaf.
 - **When a pass is sent.** When it is complete (§3.8) or when the person taps
   **Check N leaves**. Both happen with the sentence about the photos and
   PlantNet on screen. Everything else drops the photos: closing, leaving the
-  app, changing the mode or a camera error.
+  app, changing the mode or a camera error. In 2D a camera error is also no
+  first image for ten seconds, or no new one for four.
 
 ### 3.6 Result and help
 

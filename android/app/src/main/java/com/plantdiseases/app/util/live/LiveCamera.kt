@@ -62,6 +62,7 @@ internal class SensorClock {
 /** When the app may take a full-resolution photo by itself. Main thread. */
 internal class StillRule {
     private var askedMs: Long? = null
+    private var unused = 0
 
     /** A photo is being taken or judged. The focus should not move now. */
     var busy = false
@@ -85,11 +86,16 @@ internal class StillRule {
         busy = true
     }
 
-    fun settled() {
+    /** [used] is false for a photo nobody can place: the camera moved unmeasured while it was taken. */
+    fun settled(used: Boolean) {
         busy = false
+        unused = if (used) 0 else unused + 1
+        if (unused >= MAX_UNUSED) off = true
     }
 
     private companion object {
+        /** On this phone it would go on like that, and every photo costs time and heat. */
+        const val MAX_UNUSED = 2
         const val MIN_PAUSE_MS = 1_500L
     }
 }

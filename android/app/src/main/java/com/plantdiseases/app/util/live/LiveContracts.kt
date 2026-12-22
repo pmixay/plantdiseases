@@ -34,6 +34,8 @@ internal class LeafUpdate(
     val shift: FrameShift? = null,
     val depth: ArDepthSnapshot? = null,
     val pose: LeafPose? = null,
+    /** See [ArView.circle]. */
+    val circle: Int = 0,
     /** A full-resolution still: every leaf in it may be inspected, not only the usual one or two. */
     val still: Boolean = false,
 )

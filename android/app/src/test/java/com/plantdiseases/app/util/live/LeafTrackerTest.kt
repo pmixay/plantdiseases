@@ -13,6 +13,9 @@ import org.robolectric.annotation.Config
 class LeafTrackerTest {
     private val tracker = LeafTracker()
 
+    /** The camera was measured and did not move. */
+    private val still = FrameShift()
+
     private fun leaf(left: Float, score: Float = 0.9f) =
         LeafDetection(Box(left, 0.2f, left + 0.25f, 0.5f), score)
 
@@ -47,9 +50,9 @@ class LeafTrackerTest {
     @Test
     fun shortOcclusionRetainsIdentityButNeverShowsGhosts() {
         val id = tracker.update(listOf(leaf(0.2f)), 0).single().id
-        assertTrue(tracker.update(emptyList(), 900).isEmpty())
+        assertTrue(tracker.update(emptyList(), 900, shift = still).isEmpty())
         assertEquals(setOf(id), tracker.activeIds)
-        assertEquals(id, tracker.update(listOf(leaf(0.2f)), 999).single().id)
+        assertEquals(id, tracker.update(listOf(leaf(0.2f)), 999, shift = still).single().id)
         tracker.update(emptyList(), 1_999)
         assertTrue(tracker.activeIds.isEmpty())
         assertTrue(tracker.update(listOf(leaf(0.2f)), 2_000).single().id != id)
@@ -73,16 +76,16 @@ class LeafTrackerTest {
     fun recoveryNeedsOneCompatibleStrongNeighbourAndExpires() {
         fun small(left: Float) = LeafDetection(Box(left, 0.1f, left + 0.1f, 0.2f), 0.9f)
         val id = tracker.update(listOf(small(0.1f)), 0).single().id
-        assertTrue(tracker.update(emptyList(), 300).isEmpty())
-        assertEquals(id, tracker.update(listOf(small(0.18f)), 600).single().id)
+        assertTrue(tracker.update(emptyList(), 300, shift = still).isEmpty())
+        assertEquals(id, tracker.update(listOf(small(0.18f)), 600, shift = still).single().id)
         tracker.reset()
         tracker.update(listOf(small(0.1f)), 0)
-        tracker.update(emptyList(), 300)
-        val ambiguous = tracker.update(listOf(small(0.02f), small(0.18f)), 600)
+        tracker.update(emptyList(), 300, shift = still)
+        val ambiguous = tracker.update(listOf(small(0.02f), small(0.18f)), 600, shift = still)
         assertTrue(ambiguous.none { it.id == id })
         tracker.reset()
         tracker.update(listOf(small(0.1f)), 0)
-        assertTrue(tracker.update(listOf(small(0.18f).copy(score = 0.4f)), 600).isEmpty())
+        assertTrue(tracker.update(listOf(small(0.18f).copy(score = 0.4f)), 600, shift = still).isEmpty())
         assertEquals(id, tracker.update(listOf(small(0.1f)), 1_300, locked = id).single().id)
         assertTrue(tracker.update(listOf(small(0.1f)), 3_100, locked = id).single().id != id)
     }
@@ -114,8 +117,8 @@ class LeafTrackerTest {
     fun anAlreadyMatchedNeighbourCannotBlockUniqueRecovery() {
         fun small(left: Float) = LeafDetection(Box(left, 0.1f, left + 0.1f, 0.2f), 0.9f)
         val first = tracker.update(listOf(small(0.1f), small(0.25f)), 0)
-        tracker.update(emptyList(), 200)
-        val next = tracker.update(listOf(small(0.25f), small(0.175f)), 400)
+        tracker.update(emptyList(), 200, shift = still)
+        val next = tracker.update(listOf(small(0.25f), small(0.175f)), 400, shift = still)
         assertEquals(first.map { it.id }, next.map { it.id })
         assertEquals(small(0.175f).box, next.first().box)
     }
@@ -140,6 +143,18 @@ class LeafTrackerTest {
         val move = FrameShift(dx = 0.4f)
         assertEquals(id, tracker.update(listOf(leaf(0.5f)), 100, shift = move).single().id)
         assertTrue(tracker.update(listOf(leaf(0.1f)), 200).single().id != id)
+    }
+
+    @Test
+    fun aLeafInTheSamePlaceAfterAnUnknownMoveIsAnotherLeaf() {
+        val id = tracker.update(listOf(leaf(0.2f)), 0).single().id
+        assertEquals("a moment is too short to swing away", id, tracker.update(listOf(leaf(0.2f)), 250).single().id)
+        tracker.update(emptyList(), 400)
+        assertTrue(tracker.update(listOf(leaf(0.2f)), 600).single().id != id)
+        tracker.reset()
+        tracker.update(listOf(leaf(0.2f)), 0)
+        tracker.update(emptyList(), 400, locked = 1)
+        assertEquals("a tapped leaf is waited for", 1, tracker.update(listOf(leaf(0.2f)), 600, locked = 1).single().id)
     }
 
     @Test

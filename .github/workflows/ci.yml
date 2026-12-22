@@ -222,6 +222,9 @@ jobs:
         uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6
         with:
           cache-provider: basic
+          # The default lets only main save the cache. Branch builds then started empty, and one
+          # failed plugin download ended them. An entry stays visible to its own branch only.
+          cache-read-only: false
 
       # Robolectric resolves its `android-all-instrumented` jars at TEST
       # RUNTIME through its own Maven resolver, into ~/.m2/repository — not

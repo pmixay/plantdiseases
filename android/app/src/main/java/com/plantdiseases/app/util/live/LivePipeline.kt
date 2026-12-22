@@ -6,7 +6,12 @@ import android.os.SystemClock
 import java.util.concurrent.Executor
 
 /** What AR knows about one camera image: where the phone stood and how far away things were. */
-internal class ArView(val pose: LeafPose?, val depth: ArDepthSnapshot?)
+internal class ArView(
+    val pose: LeafPose?,
+    val depth: ArDepthSnapshot?,
+    /** Goes up when the person sets the plant centre anew, which starts the directions again. */
+    val circle: Int = 0,
+)
 
 /** One update as the tracker and the screen need it. */
 internal class Detected(

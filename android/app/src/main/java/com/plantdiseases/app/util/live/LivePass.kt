@@ -72,7 +72,7 @@ internal class LeafPhoto(val jpeg: ByteArray, val box: Box) {
  * One instance per pass, confined to one worker until [finish]. [photograph] cuts one leaf out of
  * the image being observed. The vote, the box and the photo of a look always share that image.
  */
-internal class LivePass(private val photograph: (Box) -> LeafPhoto?) {
+internal class LivePass(private val ar: Boolean = false, private val photograph: (Box) -> LeafPhoto?) {
     /** [id] is the first track id of the leaf. It names the leaf in the report and in the upload. */
     private class ActiveLeaf(val id: Int) {
         val ledger = EvidenceLedger()
@@ -103,7 +103,6 @@ internal class LivePass(private val photograph: (Box) -> LeafPhoto?) {
     private val histogram = IntArray(EvidenceLedger.MAX_VIEWS + 1)
     private var overview: ByteArray? = null
     private var overviewRank = 0f
-    private var ar = false
     private var appeared = false
     private var finished = false
     private var lockedId: Int? = null
@@ -136,7 +135,6 @@ internal class LivePass(private val photograph: (Box) -> LeafPhoto?) {
         // The worker can deliver one more image before the main thread ends the pass.
         last?.takeIf { it.complete }?.let { return it.copy(newlyCollected = null) }
         val now = update.timestampMs
-        ar = ar || update.pose != null || update.depth != null
         val tracks = track(update)
         val shown = tracks + held(tracks, now)
         val before = collected.size
@@ -145,7 +143,8 @@ internal class LivePass(private val photograph: (Box) -> LeafPhoto?) {
 
         val sights = shown.map { sight(it) }
         val open = sights.filter { it.whole && !it.collected }
-        val counted = shown.count { whole(it.box) && !isNew(it) }
+        // Without the missed ones: a leaf that was lost and found again would count as two.
+        val counted = tracks.count { whole(it.box) && !isNew(it) }
         plan.update(
             PlanUpdate(
                 now = now,
@@ -158,6 +157,7 @@ internal class LivePass(private val photograph: (Box) -> LeafPhoto?) {
                 gained = gained,
                 tapped = sights.any { it.locked && !it.collected },
                 direction = update.pose?.cameraSector,
+                circle = update.circle,
                 ar = ar,
             ),
         )

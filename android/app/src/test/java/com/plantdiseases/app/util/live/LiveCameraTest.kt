@@ -51,11 +51,20 @@ class LiveCameraTest {
         assertFalse(rule.due(ask, true, 0.95f, 0L))
         rule.asked(0L)
         assertFalse("one is on its way", rule.due(ask, true, 0.5f, 5_000L))
-        rule.settled()
+        rule.settled(used = true)
         assertFalse(rule.due(ask, true, 0.5f, 1_499L))
         assertTrue(rule.due(ask, true, 0.5f, 1_500L))
         rule.off = true
         assertFalse(rule.due(ask, true, 0.5f, 9_000L))
+    }
+
+    @Test
+    fun twoPhotosInARowThatCannotBePlacedAreEnough() {
+        val rule = StillRule()
+        for (used in listOf(false, true, false)) rule.settled(used)
+        assertTrue(rule.due(ask, true, null, 0L))
+        rule.settled(used = false)
+        assertFalse(rule.due(ask, true, null, 0L))
     }
 
     @Test

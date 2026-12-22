@@ -153,7 +153,8 @@ class LiveResultActivity : AppCompatActivity() {
     private fun follow(live: LiveResultSession) {
         live.overview?.let { wide ->
             images.overview({ wide }) { bitmap ->
-                live.outlines ?: images.detect(bitmap, live.review.report.inputSize).also { live.outlines = it }
+                val size = live.review.report.inputSize
+                live.outlines ?: size?.let { images.detect(bitmap, it) }.orEmpty().also { live.outlines = it }
             }
         }
         lifecycleScope.launch {

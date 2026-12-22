@@ -85,6 +85,16 @@ class AuthRepository(
     @Volatile
     private var accessToken: String? = null
 
+    private val recovery = Mutex()
+
+    /**
+     * After a token refresh that failed on the network every call is refused without a request. A
+     * screen that tries again calls this first. Callers at the same time share one attempt.
+     */
+    suspend fun restoreIfUnavailable() = recovery.withLock {
+        if (state.value is AuthState.Unavailable) restore()
+    }
+
     @Suppress("ThrowsCount") // cancellation and definitive auth failures must remain distinct
     suspend fun restore() {
         retryLogoutsBeforeRestore()

@@ -78,6 +78,7 @@ class LiveModelRepository @Inject constructor(
      * rest, and what is still downloading then serves the next scan.
      */
     internal suspend fun prepare(context: Context): LiveModels? = withContext(Dispatchers.IO) {
+        auth.restoreIfUnavailable()
         val owner = (auth.state.value as? AuthState.Authenticated)?.session?.sessionId ?: return@withContext null
         val run = join(context.applicationContext, owner)
         run.first.await()

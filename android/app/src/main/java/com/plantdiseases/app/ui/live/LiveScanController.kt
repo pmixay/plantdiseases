@@ -51,6 +51,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
@@ -118,7 +119,10 @@ internal class LiveScanController(
         val next = begin(ar = false, models)
         activity.lifecycleScope.launch {
             releases.toList().awaitAll()
-            if (next === pass) camera.open(images, next)
+            if (next === pass) {
+                camera.open(images, next)
+                next.watchCamera()
+            }
         }
     }
 
@@ -243,6 +247,10 @@ internal class LiveScanController(
         @Volatile
         private var sampledMs = 0L
 
+        /** 2D only. When the newest camera image arrived. */
+        @Volatile
+        private var imageMs: Long? = null
+
         @Volatile
         private var directions: Int? = null
 
@@ -296,11 +304,26 @@ internal class LiveScanController(
             if (ended) work.stop()
         }
 
+        /**
+         * 2D, main thread. The images just stop when another app or an error takes the camera. A
+         * frozen picture with an old hint would look like a scan that finds nothing.
+         */
+        suspend fun watchCamera() {
+            val opened = SystemClock.elapsedRealtime()
+            while (shown) {
+                delay(WATCH_MS)
+                val last = imageMs
+                val limit = if (last == null) OPEN_MS else STALL_MS
+                if (SystemClock.elapsedRealtime() - (last ?: opened) >= limit) return onCameraError()
+            }
+        }
+
         /** 2D, camera thread, for every video image. */
         override fun onImage(image: ImageProxy) {
             val crop = image.cropRect
             if (ended || crop.isEmpty) return
             val now = SystemClock.elapsedRealtime()
+            imageMs = now
             val time = clock.video(image.imageInfo.timestamp, now)
             val rotation = image.imageInfo.rotationDegrees
             val planes = planes(image)
@@ -401,7 +424,7 @@ internal class LiveScanController(
 
         private fun stopStills() {
             stills.off = true
-            stills.settled()
+            stills.settled(used = false)
         }
 
         /** Side thread. Reads the visible part of the photo and scales it for the detector. */
@@ -420,7 +443,7 @@ internal class LiveScanController(
         /** CPU thread. */
         override fun onStill(used: Boolean, askedMs: Long) {
             if (used) meter.stillDone(askedMs, SystemClock.elapsedRealtime())
-            main.execute { stills.settled() }
+            main.execute { stills.settled(used) }
         }
 
         /** CPU thread. The readings behind it are taken on the side thread, some take many milliseconds. */
@@ -524,6 +547,11 @@ internal class LiveScanController(
         const val TAG = "LiveScan"
         const val SAMPLE_MS = 500L
         const val MEMORY_MS = 5_000L
+        const val WATCH_MS = 1_000L
+
+        /** A cold camera can take seconds. Once it runs, a photo in between costs less than one. */
+        const val OPEN_MS = 10_000L
+        const val STALL_MS = 4_000L
 
         /** Preparing and judging one image should leave most of the time between two updates free. */
         const val TARGET_WORK_NANOS = 25_000_000L

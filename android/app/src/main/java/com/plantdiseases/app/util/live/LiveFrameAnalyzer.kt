@@ -40,7 +40,7 @@ internal class LiveFrameAnalyzer(
     }
 
     private var subject: Subject? = null
-    private val pass = LivePass { box -> subject?.let { encodeLeaf(it.image, it.place(box)) } }
+    private val pass = LivePass(ar) { box -> subject?.let { encodeLeaf(it.image, it.place(box)) } }
     private val rule = TileRule()
     private var tiles = LeafTiles(1, 1)
     private var leaves = emptyList<LeafDetection>()
@@ -113,6 +113,7 @@ internal class LiveFrameAnalyzer(
                 shift = lastMs?.let { motion.between(it, now) },
                 depth = update.view?.depth,
                 pose = update.view?.pose,
+                circle = update.view?.circle ?: 0,
             ),
         )
     }
