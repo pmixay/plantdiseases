@@ -70,6 +70,8 @@ internal class ArSurface private constructor(private val view: GLSurfaceView) : 
         fun of(view: GLSurfaceView): ArSurface =
             view.getTag(R.id.ar_surface) as? ArSurface ?: ArSurface(view).also { surface ->
                 view.setTag(R.id.ar_surface, surface)
+                // The factory makes the context, but the config is still picked for this version.
+                view.setEGLContextClientVersion(2)
                 view.setEGLContextFactory(UrgentContext)
                 // Only the flat camera picture is drawn, so no depth buffer.
                 view.setEGLConfigChooser(false)

@@ -405,8 +405,11 @@ internal class ArScene(
         const val MAX_FAILURES = 5
         const val MAX_SPOTS = 8
 
-        /** How old the newest detector result may be to count as leaves in view. */
-        const val FRESH_MS = 700L
+        /**
+         * How old the newest detector image may be to count as leaves in view. Its age includes the
+         * detector's own time, so a slow phone needs more than one update here.
+         */
+        const val FRESH_MS = 1_200L
         const val NEAR_METERS = 0.05f
         const val FAR_METERS = 20f
         const val MOVED_METERS = 0.001f
