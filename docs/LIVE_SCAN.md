@@ -51,8 +51,9 @@ a community admin (§4.1) and allow camera access.
 
 ### Boundaries
 
-AR uses a plant anchor for coverage. On depth-capable frames, the tracker
-also estimates each leaf centre in 3D. A stable centre can help recover the
+AR uses a plant anchor for coverage. Where ARCore follows enough feature
+points on a leaf, the tracker also knows the leaf's place in 3D, which can
+help recover the
 same ID within five seconds. Image tracks expire after one second, or
 1.8 seconds for a locked leaf. Track counts can exceed the number of real
 leaves. The result includes a basic local care plan. Cross-session rescans,
@@ -187,12 +188,21 @@ server only checks a few chosen frames.
   five seconds. Periodic metering then follows the selected leaf, falling
   back to the largest leaf when unlocked. It runs at most every four
   seconds, every eight when steady.
-- **AR camera.** Prefer rear 30 fps configurations with the largest CPU
-  area up to 1920 x 1080 pixels, then the largest GPU texture. Keep the
-  default if none fit. Use AUTO focus and disable light estimation. Depth
-  remains optional. Leave EIS off because the CPU preview, overlay and
-  depth reprojection use rotation and unwarped intrinsics, without the
-  additional per-frame stabilized transforms.
+- **AR camera.** `ui/live/ArScene.kt` draws ARCore's camera texture on a
+  `GLSurfaceView` at the camera's rate, and the render thread never waits for
+  the detector. `Session.update()` runs in BLOCKING mode, so the thread sleeps
+  until the next picture. The detector gets a CPU image only when it asks for
+  one, after the picture is drawn. The image comes with the crop that is on
+  screen and its rotation, both from `Frame.transformCoordinates2d`, so boxes
+  from 0 to 1 cover exactly the camera view.
+  ARCore uses a 640 x 480 image itself, so
+  [that size costs nothing extra](https://developers.google.com/ar/develop/java/machine-learning)
+  and any other size needs one more camera stream. A leaf photo needs 160 px,
+  which is over half of the visible width at 640 x 480 and under a fifth at
+  1920 x 1080 on a tall screen. The app therefore takes the largest rear 30 fps
+  image up to 1920 x 1080, then the smallest texture that fills a full HD
+  screen. Focus is AUTO. Depth, plane finding, light estimation, Instant
+  Placement and stabilization are off because the scan does not use them.
 - **Later.** Retrain the detector on video frames (motion blur, half-visible leaves) as
   its own run, one knob, once the closed test has shown where it fails.
 
@@ -212,16 +222,24 @@ server only checks a few chosen frames.
   detections can be drawn, inspected or counted. The detector passes scores
   of at least 0.35 in this profile. A new track requires 0.50. Track IDs
   are estimates and restart each pass.
-- **AR (phase 3).** When a tracked camera supplies a depth map, the app
-  transforms the upright box centre into CPU image coordinates and samples
-  nine nearby depths. It requires seven valid samples from 0.2 to 3 m
-  and rejects a wide spread. It unprojects the median with the matching
-  intrinsics and camera pose. After two consistent observations, a fresh
-  strong detection can recover the ID within five seconds if the two centres
-  are within 2.5 cm, the original point projects into the central half of the
-  new box and the match is unique in both directions. Weak detections and
-  motion prediction alone cannot restore stale tracks. These thresholds
-  still need device validation, particularly for overlapping leaves.
+- **AR (phase 3).** There is no depth map. ARCore documents that depth adds
+  significant computation on every frame, and the detector needs that time.
+  A leaf gets a place in space from the feature points ARCore follows anyway:
+  at least three in the middle of its box, most of them at the same distance.
+  After two consistent observations, a fresh strong detection can recover the
+  ID within five seconds if the two places are within 2.5 cm, the old one
+  projects into the central half of the new box and the match is unique in
+  both directions. Weak detections and motion prediction alone cannot restore
+  stale tracks. Smooth leaves often have too few points and are then tracked
+  by their boxes only. These thresholds still need device validation,
+  particularly for overlapping leaves.
+- **Boxes and marks between detections (AR).** `util/live/ArLeafMap.kt` moves
+  each box with the newest camera pose on every drawn frame. The distance of a
+  leaf comes from the directions it was seen in once they differ by five
+  degrees, before that from its feature points, then from the plant centre, and
+  0.5 m as a last resort. A collected leaf keeps a check mark at its place. A
+  mark whose distance is only assumed is hidden as soon as the camera has moved
+  far enough for it to be on the wrong leaf.
 - **Measuring continuity.** The debug panel and image-free report show
   `new_ids_per_frame` (all IDs created divided by `detector_frames`, including
   the initial set) and `views_per_track` (five counts for zero through four
@@ -331,9 +349,16 @@ server only checks a few chosen frames.
   - `leaf_scorch_underwatering` against `nutrient_deficiency`: "show the lower, older
     leaves" (deficiency tends to start on old leaves);
   - `viral_disease`: "show the newest leaves".
-- **Coverage (phase 3).** With AR, the space around the plant's anchor is split into
-  sectors (12 around, 2 heights). The direction favours the nearest sector
-  that has yet to contain an observation. No unseen leaves are inferred.
+- **Coverage (phase 3).** AR counts 12 directions around the plant and ignores
+  height. A direction counts while a leaf is in view, the camera is tracked,
+  0.12 to 4 m from the middle of the plant and not right above it. The arrow
+  points to the nearest direction still missing. A large plant needs three.
+- **Plant centre (AR).** It is set without a button after leaves were in view
+  for a second: the middle of the leaves at their median distance, from the
+  leaf places above or a hit test on feature points. If ARCore measures nothing
+  for 2.5 seconds, a usual leaf size gives a rough distance, which a measured
+  one can replace for 10 seconds. The person can set the centre again, which
+  starts the directions again.
 - **Fully covered.** This is the one condition that sends a pass
   (`util/live/LiveCoverage`). Sample mode uses §3.8. In leaf-by-leaf 2D
   a leaf is in view and every leaf in
@@ -621,7 +646,7 @@ Fix the target numbers before the test starts, not after.
 
 Record the build, detector and Aqua versions, AR services version, device and
 conditions with each set of reports. Repeat on an Android 12 phone without AR
-services, a supported phone without depth and a depth-capable phone. Mark
+services and on at least two supported phones, one of them mid-range. Mark
 unsupported combinations explicitly. Keep manual ground truth separate.
 
 | Exercise | Expected result |
@@ -634,8 +659,9 @@ unsupported combinations explicitly. Keep manual ground truth separate.
 | Tap, hold steady, then change distance | Check that focus returns to continuous operation and the lens does not hunt. Verify alignment with stabilization enabled. |
 | Normal and inverted portrait, asymmetric test image | Boxes coincide with the visible leaf in the preview and in the reviewed JPEG. |
 | Restart in AR, decline services, interrupt, return to 2D | A single camera owner, no frozen preview, no evidence from the previous pass. |
-| Set centre, lose tracking, revisit the same angle | Wait for a valid hit. Coverage pauses without tracking and repeated sectors count once. |
-| Move a leaf out of view for two seconds | Depth recovery requires a fresh, unique match. No ghost leaf is displayed. Record ID switches by hand. |
+| Let AR set the centre, set it again by hand, lose tracking, revisit the same angle | The centre appears after about a second of visible leaves. Directions pause without tracking and each counts once. |
+| Walk around a plant in AR with collected leaves | The camera view stays smooth, boxes stay on their leaves between detections, check marks stay in place. |
+| Move a leaf out of view for two seconds | Recovery by its place in space requires a fresh, unique match. No ghost leaf is displayed. Record ID switches by hand. |
 | Overlap two leaves, then isolate one | Multiple Gamma regions stay unresolved. Review shows the exact submitted target. |
 | Stop, review, switch accounts or restart mid-request | No upload before full coverage and no stale result on the new pass. |
 | Optional highlights and species card | Cancelling either action preserves the verdict. Highlights stay inside the photo and never change the guide. |
@@ -652,23 +678,33 @@ These are scope and effort estimates. Device acceptance is still open.
 | 0. Gate and skeleton | The hidden button, `LiveScanActivity` with Preview + ImageAnalysis, the debug overlay, the live routes returning `available: false` | about 1 week |
 | 1. Live leaf finder (2D) | Detector TFLite export (one GPU run), tracker, boxes, quality hints, session report | 4 to 6 weeks |
 | 2. Per-leaf verdicts | Ledger, question-driven hints, `/api/live/confirm` and boxed review are implemented. Collect 300 to 500 labelled passes and fit track calibration. | 6 to 8 weeks, mostly data |
-| 3. AR | Android ARCore plant anchor, coverage arrows and short-term depth matching. Boxes follow current detections. Persistent 3D boxes and cross-session rescans remain open. | 2 to 3 months |
+| 3. AR | Android ARCore camera at full rate, plant anchor, directions, boxes that follow the camera and marks on collected leaves. Cross-session rescans remain open. | 2 to 3 months |
 | 4. Spot-level boxes | Approximate Aqua highlights only. A spot detector and thousands of hand-drawn spot boxes remain open. | 3 to 4 months, mostly labelling |
 
 ### What still needs validation
 
-ARCore is optional. CameraX releases its use cases before the dedicated AR
-camera starts. ARCore owns a session, camera texture and offscreen EGL context.
-It supplies upright CPU images to the same worker as the 2D path. A new
-frame is skipped when the worker is busy. Explicit centre hits use a plane
-or feature point. Tracking loss suspends evidence. The plant anchor is
-discarded when the pass ends. Test on hardware with and without AR services
-and verify pose stability, camera switching and overlay alignment.
+ARCore is optional. CameraX releases its use cases before the AR camera
+starts. One `ArScene` owns the session for one pass: it opens and closes it on
+its own thread, draws on the render thread and reports any failure once, after
+which the scan goes on in 2D. It gives up when no picture arrives within 10
+seconds, when the picture or the detector's images stop for 4 seconds, or when
+tracking has not started 10 seconds after the first picture. Tracking loss
+later in the pass only pauses the directions. The anchor is discarded when the
+pass ends.
 
-The [ARCore depth guide](https://developers.google.com/ar/develop/java/depth/developer-guide)
-describes the conversion from CPU image pixels to depth texture coordinates.
+None of this has been measured on a phone yet. Check:
+
+- the camera view's frame rate while the detector runs on the same GPU, and
+  whether 1920 x 1080 images slow ARCore down;
+- the time from choosing AR to the first picture and to the first box;
+- how often leaves have enough feature points, and how far the automatic
+  centre is from the real middle of the plant;
+- boxes and marks while walking around the plant and while turning the phone;
+- the change to 2D and back, a call or another camera app during AR, and a
+  phone without AR services.
+
 The [camera reference](https://developers.google.com/ar/reference/java/com/google/ar/core/Camera)
-defines the intrinsics and orientation used to project leaf centres.
+defines the display-oriented pose and the projection that place leaves on screen.
 
 The phase 4 preview masks a 3 by 3 grid on a quality-approved crop. Aqua
 must agree with Gamma at a baseline score of at least 0.75. A candidate
@@ -696,7 +732,7 @@ on the reference host. Public capacity and accelerator needs remain open.
 | Tier | Phones | Runs |
 |---|---|---|
 | 2D live (phases 0 to 2) | Android 12+. Include 4 GB devices in testing. | Prefer the authorized 640 px GPU graph and fall back to 320 px on XNNPACK. Measure sustained rate and thermal headroom. |
-| AR (phase 3), Android | ARCore-supported Android 12+ phone with Google Play Services for AR installed or installable. Test 6 GB devices with and without depth. | The same GPU/CPU selection and cache. Compare sustained analysis rate, tracking, focus and depth with the negotiated CPU stream. |
+| AR (phase 3), Android | ARCore-supported Android 12+ phone with Google Play Services for AR installed or installable. Test 6 GB devices. | The same GPU/CPU selection and cache. Compare the camera view's frame rate, sustained analysis rate, tracking and focus with the negotiated CPU stream. |
 
 Check the 300 to 500 MB process memory estimate and watch thermal status
 over repeated completed passes. Neither RAM figure is an app requirement.
@@ -717,9 +753,10 @@ interpreter integration still need device tests.
 | `ui/live/LiveScanActivity.kt`, `LiveScanController.kt`, `res/layout/activity_live_scan.xml` | The live screen |
 | `ui/live/LiveResultActivity.kt`, `util/live/LiveSessionHolder.kt`, `LiveResultModel.kt` | Covered pass handoff, uploads and plant summary |
 | `ui/live/LiveOverlayView.kt` | Upright preview, review, coverage rings and highlights |
-| `ui/live/ArCameraController.kt`, `util/live/ArCoreSessionController.kt` | Optional camera ownership and plant anchor |
-| `util/live/ArCoverage.kt`, `ArScanGuide.kt` | Pose, sector counts and movement hints |
-| `util/live/ArDepthSnapshot.kt` | Depth, leaf centres and reprojection for short rescans |
+| `ui/live/ArScene.kt`, `ArSurface.kt`, `ArHealth.kt`, `util/live/ArCoreSessionController.kt` | The AR pass: session, camera view on the GPU, images for the detector, plant anchor and failure checks |
+| `util/live/ArCameraView.kt`, `ArLeafMap.kt`, `ArCentring.kt`, `ArImageCrop.kt` | Camera poses, boxes and marks in space, automatic plant centre, the on-screen part of the image |
+| `util/live/ArCoverage.kt`, `ArScanGuide.kt` | Directions around the plant and movement hints |
+| `util/live/ArDepthSnapshot.kt` | Leaf places from feature points and reprojection for short rescans |
 | `util/live/LiveFrameAnalyzer.kt`, `LivePass.kt`, `LiveCandidates.kt`, `LiveCoverage.kt` | Frame quality, bounded evidence, the full-coverage rule, review and the pass id |
 | `util/live/LiveConfirmationPolicy.kt`, `LiveSessionReport.kt` | Acceptance checks and image-free report |
 | `util/live/LeafSensitivity.kt` | On-demand approximate highlights |

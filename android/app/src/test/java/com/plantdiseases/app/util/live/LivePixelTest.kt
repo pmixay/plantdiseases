@@ -1,7 +1,6 @@
 package com.plantdiseases.app.util.live
 
 import android.app.Application
-import com.plantdiseases.app.ui.live.ArCameraImageConverter
 import com.plantdiseases.app.util.BlurGate
 import com.plantdiseases.app.util.PilResize
 import java.nio.ByteBuffer
@@ -81,7 +80,7 @@ class LivePixelTest {
         val converter = UprightYuv()
         val y = byteArrayOf(0, 60, 80, 90, 0, 100, 110, 120)
         val colors = IntArray(6) { i ->
-            ArCameraImageConverter.yuvToArgb(y[1 + i + i / 3].toInt(), if (i % 3 == 2) 159 else 90, 141)
+            yuvToArgb(y[1 + i + i / 3].toInt(), if (i % 3 == 2) 159 else 90, 141)
         }
         for ((degrees, order) in rotations) {
             val luma = ByteBuffer.wrap(y)
@@ -95,6 +94,16 @@ class LivePixelTest {
             converter.u.release()
             converter.v.release()
         }
+    }
+
+    private fun yuvToArgb(y: Int, u: Int, v: Int): Int {
+        val c = (y - 16).coerceAtLeast(0)
+        val d = u - 128
+        val e = v - 128
+        val red = ((298 * c + 409 * e + 128) shr 8).coerceIn(0, 255)
+        val green = ((298 * c - 100 * d - 208 * e + 128) shr 8).coerceIn(0, 255)
+        val blue = ((298 * c + 516 * d + 128) shr 8).coerceIn(0, 255)
+        return (0xff shl 24) or (red shl 16) or (green shl 8) or blue
     }
 
     private val rotations = mapOf(
