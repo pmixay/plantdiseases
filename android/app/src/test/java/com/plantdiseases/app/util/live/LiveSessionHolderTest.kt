@@ -17,6 +17,7 @@ import java.time.Duration
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -150,10 +151,12 @@ class LiveSessionHolderTest {
             server.enqueue(json("""{"available":true,"results":[{"scientific_name":"Ficus elastica","score":0.9}]}"""))
             session.resend(live, store, "en")
             assertNull(session.problem)
-            awaitOnMainLooper { session.saved.value == SaveState.SAVED }
+            awaitOnMainLooper { session.species != null && session.stage.value == ReviewStage.DONE }
             assertNull(session.problem)
+            assertEquals(SaveState.SAVED, session.saved.value)
             assertEquals("pests", session.leaves().single().response?.classKey)
             assertEquals("Ficus elastica", session.species?.scientificName)
+            assertEquals("Ficus elastica", runBlocking { store.find(passId) }?.speciesScientific)
             // Nothing more to send once the answers are here.
             session.resend(live, store, "en")
             assertEquals(ReviewStage.DONE, session.stage.value)
@@ -164,6 +167,36 @@ class LiveSessionHolderTest {
                 listOf("/api/live/confirm", "/api/live/confirm", "/api/live/identify"),
                 requests.map { it.path?.substringBefore('?') },
             )
+        } finally {
+            current?.let(holder::close)
+            server.shutdown()
+            db.close()
+        }
+    }
+
+    @Test
+    fun closingThePageWhileTheNameIsLookedUpKeepsTheCheckedLeaves() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        val server = MockWebServer()
+        server.start()
+        try {
+            val live = LiveScanRepository(PlantApiClient(server.url("/").toString()), signedInAuth())
+            val store = LiveScanStore(db.liveScanDao(), File(context.filesDir, "early_save_test"))
+            val session = publish(FakeAccountApi.session().sessionId)
+            val passId = session.review.passId
+            server.enqueue(json("""{"available":true,"results":[$PESTS]}"""))
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            session.start(live, store, "en")
+            awaitOnMainLooper { session.saved.value == SaveState.SAVED }
+            assertEquals(ReviewStage.IDENTIFYING, session.stage.value)
+            // Android taking the page away does not stop the lookup, the person does.
+            holder.leave(session)
+            assertSame(session, holder.find(passId))
+            holder.close(session)
+            val scan = runBlocking { store.find(passId) }
+            assertEquals("pests", scan?.classKey)
+            assertNull(scan?.speciesScientific)
         } finally {
             current?.let(holder::close)
             server.shutdown()

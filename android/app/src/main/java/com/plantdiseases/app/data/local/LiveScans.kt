@@ -76,6 +76,10 @@ interface LiveScanDao {
     @Insert
     suspend fun insert(scan: LiveScanEntity): Long
 
+    /** Changes nothing for a scan that was deleted meanwhile. */
+    @Query("UPDATE live_scans SET species_scientific = :scientific, species_common = :common WHERE pass_id = :passId")
+    suspend fun setSpecies(passId: String, scientific: String?, common: String?)
+
     @Query("DELETE FROM live_scans WHERE pass_id = :passId")
     suspend fun deleteByPassId(passId: String)
 

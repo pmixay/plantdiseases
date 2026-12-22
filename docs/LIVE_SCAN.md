@@ -496,8 +496,9 @@ their count.
   sensitivity to masking. They cannot establish damage location, size or
   severity. Use Previous or Next to move between leaves and Back to return.
 
-**History.** When the check finishes with an answer for at least one leaf,
-the scan is saved on the phone once. `LiveScanStore` writes the overview and
+**History.** As soon as the server has answered for at least one leaf, the
+scan is saved on the phone once. The plant's name is added when its lookup
+ends, so closing the page during the lookup loses only the name. `LiveScanStore` writes the overview and
 the submitted leaf JPEGs to `files/live_scans/<pass ID>/`, then one
 `live_scans` row with the combined summary and a versioned JSON record of
 each leaf's answer, box and order. The image-free session report goes into the

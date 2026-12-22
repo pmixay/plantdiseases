@@ -58,6 +58,11 @@ class LiveScanStore(
             }
         }
 
+    /** The plant's name arrives after the leaves, when the scan is already saved. */
+    suspend fun setSpecies(passId: String, scientific: String?, common: String?) {
+        withContext(Dispatchers.IO) { dao.setSpecies(passId, scientific, common) }
+    }
+
     suspend fun history(): List<LiveScanHistoryItem> = withContext(Dispatchers.IO) {
         dao.getCards().map { card ->
             val leaves = List(card.checked) { leafPhoto(card.passId, it) }

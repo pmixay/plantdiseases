@@ -52,7 +52,7 @@ internal object LiveSessionHolder {
      */
     fun leave(session: LiveResultSession) {
         session.watched = false
-        if (session.saved.value == SaveState.SAVED) close(session)
+        if (session.saved.value == SaveState.SAVED && !session.stage.value.running) close(session)
     }
 }
 
@@ -142,9 +142,14 @@ internal class LiveResultSession(val review: LiveReview, val owner: String) {
         scope.launch {
             problem = check(repository)
             // The plant's name alone is not worth a live scan, so a failed check ends here.
-            if (problem == null) identify(repository, locale)
+            if (problem == null) {
+                stage.value = ReviewStage.IDENTIFYING
+                // The answers are paid for. Closing the page during the lookup must not lose them.
+                if (repository.isCurrent(owner)) save(store)
+                identify(repository, locale)
+                if (repository.isCurrent(owner)) saveSpecies(store)
+            }
             stage.value = ReviewStage.DONE
-            if (repository.isCurrent(owner)) save(store)
             if (!watched) LiveSessionHolder.leave(this@LiveResultSession)
         }
     }
@@ -177,7 +182,6 @@ internal class LiveResultSession(val review: LiveReview, val owner: String) {
 
     private suspend fun identify(repository: LiveScanRepository, locale: String) {
         val wide = overview ?: return
-        stage.value = ReviewStage.IDENTIFYING
         val response = repository.identifyWholePlant(wide, review.passId, locale, owner)
         currentCoroutineContext().ensureActive()
         species = response.getOrNull()?.takeIf { it.available }?.results
@@ -186,11 +190,11 @@ internal class LiveResultSession(val review: LiveReview, val owner: String) {
     }
 
     /**
-     * Runs once, after the check. Everything it needs is read before the first
-     * suspension, and closing the page no longer cancels it from there on.
+     * Runs once, as soon as the leaves are answered. Everything it needs is read before the
+     * first suspension, and closing the page no longer cancels it from there on.
      */
     internal suspend fun save(store: LiveScanStore) {
-        if (stage.value != ReviewStage.DONE || saved.value == SaveState.SAVED) return
+        if (!stage.value.answered || saved.value == SaveState.SAVED) return
         if (responses.values.none { it.available }) return
         val leaves = leaves()
         val photos = review.frames.map { frame -> { frame.jpeg } }
@@ -203,6 +207,14 @@ internal class LiveResultSession(val review: LiveReview, val owner: String) {
         }
         savedAt = now
         saved.value = if (done) SaveState.SAVED else SaveState.FAILED
+    }
+
+    private suspend fun saveSpecies(store: LiveScanStore) {
+        val plant = species ?: return
+        if (saved.value != SaveState.SAVED) return
+        withContext(NonCancellable) {
+            store.setSpecies(review.passId, plant.scientificName, plant.displayCommonName)
+        }
     }
 
     /** Retain rejected answers only after LiveReview validates batch shape and ordering. */
