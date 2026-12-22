@@ -36,6 +36,10 @@ object LiveModelManager {
     private const val CLASSES_FILE = "classes.json"
     private const val PREFS = "plantdiseases_live"
     private const val MAX_MODEL_BYTES = 64L * 1024L * 1024L
+
+    /** Left free beside a new graph, so that a download never takes the phone's last space. */
+    private const val SPARE_BYTES = 32L * 1024L * 1024L
+    private const val STAGING_SUFFIX = ".tmp"
     private val SHA_RE = Regex("^[0-9a-f]{64}$")
     private val SLOT_RE = Regex("^[0-9a-f]{64}-[0-9a-f-]{36}$")
 
@@ -119,6 +123,22 @@ object LiveModelManager {
         }.getOrNull()
     }
 
+    /**
+     * Whether [bytes] more fit on the phone. First drops what an install left behind when the
+     * process died in the middle of it. The lock keeps a running install's own files safe.
+     */
+    @Synchronized
+    fun makeRoom(context: Context, bytes: Long): Boolean {
+        dropLeftovers(bundles(context))
+        return context.filesDir.usableSpace >= bytes + SPARE_BYTES
+    }
+
+    internal fun dropLeftovers(base: File) {
+        base.listFiles().orEmpty()
+            .filter { it.name.startsWith(".") && it.name.endsWith(STAGING_SUFFIX) }
+            .forEach { it.deleteRecursively() }
+    }
+
     /** Install one size-specific model after validating bytes and sidecar. */
     @Synchronized
     fun install(
@@ -151,7 +171,7 @@ object LiveModelManager {
         var activated = false
         return try {
             val base = bundles(context).apply { if (!exists() && !mkdirs()) throw IOException("Cannot create live model directory") }
-            val stagingDir = File(base, ".$slot.tmp")
+            val stagingDir = File(base, ".$slot$STAGING_SUFFIX")
             val publishedDir = File(base, slot)
             staging = stagingDir
             published = publishedDir

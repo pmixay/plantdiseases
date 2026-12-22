@@ -13,7 +13,7 @@ Use an Android 12+ build containing the live screen. This tree reports
 2.0 (versionCode 20), so record the build revision too. Sign in online as
 a community admin (§4.1) and allow camera access.
 
-1. Open the ordinary scan tab. Tap the top-right **Live scan (test)** icon.
+1. Open the ordinary scan tab. Tap the top-right **Live scan** icon.
    The app checks the role again and requests a fresh detector manifest.
    Without a verified 320 px graph the 2D camera offers framing and lighting
    feedback only. With the detector, it checks for an Aqua update before
@@ -46,8 +46,8 @@ a community admin (§4.1) and allow camera access.
 6. On a confirmed diseased leaf, **Show approximate highlights** runs Aqua
    locally. Gold indicates where masking an area changed the class score.
    The highlights cannot establish the location, size or severity of damage.
-   Share the image-free report after the requests finish, before
-   starting again or closing the screen.
+   An admin can share the image-free report from this page, now or
+   later from the gallery.
 
 ### Boundaries
 
@@ -377,18 +377,47 @@ server only checks a few chosen frames.
 
 A covered pass opens `LiveResultActivity` and sends itself. The screen shows
 the batch check, then the species lookup. Both uploads use the same pass ID.
-A live upload is single-use. After a failure, start a new scan. A quota
-denial uses the usual allowance dialog.
+A quota denial uses the usual allowance dialog.
+
+**The wait.** The card names the step that runs: sending, with a bar that
+follows the uploaded bytes, then checking, with a bar that shows no share
+because the server reports none. The photos on trial stay in view. After
+35 seconds the text says that the check takes longer than usual. The screen
+stays on until the answer is there.
+
+**When a check fails.** The server gives one pass id one batch, so the app
+never sends a batch again that the server may have taken. `LiveProblem` names
+the cases and the page offers the best next step for each:
+
+| Case | How the app knows | Next step |
+|---|---|---|
+| Not sent | The connection failed before the last byte went out. The server drops an incomplete batch before it charges. | Send again, same pass id |
+| Server busy | 503, `available: false`, or 429 with `Retry-After`. All come before the charge. | Send again, same pass id |
+| Live scans used up | 402 or 429 with quota headers | Photo scan |
+| Network limit | 429 without quota headers | Photo scan |
+| Already sent | 409 | New scan |
+| No answer | The connection failed after the last byte. The batch may have been charged. | New scan |
+| Failed | Any other refusal or a broken answer | New scan |
+| No photos | The pass kept no leaf photo | New scan |
+
+A failed check asks for no species, since a name alone would cost a live scan.
+A broken answer for one leaf leaves that leaf unresolved and keeps the others.
 
 The page is the regular scan result for several leaves, with the same
 sections in the same order: photo, verdict, diseases found, species, care
 plan, treatment, prevention, checked leaves. The shared pieces live in
 `ui/result/ResultSections.kt`. The bottom bar leads to the next step: the
-plan when there is a verdict, a new scan when there is none. Otherwise New
-scan stays in the header. Share is always there once the check ends, also
-without a verdict and on a reopened scan. It sends the readable result and
-the image-free JSON report, streamed through a private read-only provider. Its unique URI expires on the next share, after a day
-of device uptime or when the process exits, whichever happens first.
+plan when there is a verdict, otherwise the step from the table above. New
+scan stays in the header for those who may scan. Everybody can share the
+readable result as text, also without a verdict and from a reopened scan.
+
+**The report is for admins.** The image-free JSON report goes along only when
+the server has confirmed the admin role to this page (`seesLiveReport`, apart
+from the entry rule `admitsLiveScan`). Without a fresh answer, such as for a
+saved scan opened offline, only the text is shared. The report is streamed
+through a private read-only provider. Its unique URI expires on the next
+share, after a day of device uptime or when the process exits, whichever
+happens first.
 
 The header uses the exact overview JPEG submitted for identification.
 Because the review retains no overview geometry, the phone runs the
@@ -399,7 +428,9 @@ Wikipedia lookup.
 
 The verdict describes a **sample**. Its denominator is the number of
 selected leaf frames (up to eight), even when the camera sampled twelve
-leaves. It shows a share of leaves and no confidence for the plant. Each
+leaves. It shows a share of leaves and no confidence for the plant. With one
+checked leaf it shows the confidence of that leaf. When a disease leads, a
+second line counts the healthy leaves. Each
 target has at most one vote, the answer in its batch slot
 after any Frontier substitution. An answer is **certain** when the review
 policy confirms it (§4.3). An accepted answer about the same leaf with a
@@ -446,8 +477,10 @@ removes the row and its photos. Photo folders without a row are removed at
 app start.
 
 The session holder keeps the pass in memory across rotation. Closing,
-starting again or losing the account session clears it. After process death
-the page reopens from the saved scan, or closes if there is none. Saved live
+starting again or losing the account session clears it. When Android removes
+the page but keeps the process, a running check goes on and saves its result.
+After process death the page reopens from the saved scan. Without one it says
+that the scan cannot be opened and closes. Saved live
 scans stay out of `PlantHealth`, the garden, profile stats, feedback,
 community posts and training data.
 
@@ -475,7 +508,7 @@ and expert roles. Neither grants live access.
 - **View.** In `fragment_camera.xml`, a 48 dp `ImageButton` `btn_live_scan` at the top
   end of the preview, styled like `close_scan` (`bg_camera_pill`, white tint), with a
   new vector `ic_live_scan` and the content description `live_scan_open`
-  ("Live scan (test)" / "Живой скан (тест)"). `android:visibility="gone"` by default.
+  ("Live scan" / "Живой скан"). `android:visibility="gone"` by default.
 - **When it shows.** Only on the scan tab (not `identifyMode`, not a plant-targeted
   scan with `targetPlantId`), for a signed-in account whose `GET
   /api/community/admin/me` answered `available: true` with `isAdmin`
@@ -485,8 +518,9 @@ and expert roles. Neither grants live access.
 - **When it is checked.** While the camera tab is resumed, it observes the
   session and connectivity. On resume or a change of online session, the
   shortcut can reuse a positive answer for that session for up to five
-  minutes. Observed sign-out or offline state clears it. Cache expiry alone
-  does not hide an already visible button.
+  minutes. Observed sign-out or offline state clears it. When the
+  five minutes are over, the button stays visible while the same account is
+  asked again, and goes when the answer is negative or fails.
 - **The screen.** The button opens `ui/live/LiveScanActivity` (`exported="false"`).
   The activity asks `staffMe()` again on start and finishes if the answer is not admin.
 
@@ -578,10 +612,18 @@ checks. Track-level calibration still requires labelled scans.
 - The app checks both manifest entries against both graph digests, then
   verifies the requested graph, sidecar and bundle hashes. It stores them
   under `filesDir/live/` and keeps one previous generation per size. Even
-  a cached detector needs a fresh authorized manifest. The app checks for
-  an Aqua update before opening the camera with the verified detector.
-  In 2D a second authorized sync checks 640 px. If unavailable or from a
-  different release the 320 px CPU graph remains usable.
+  a cached detector needs a fresh authorized manifest.
+- `LiveModelRepository.prepare` asks for the manifest once per scan, for both
+  sizes, while the camera already runs. It returns the sizes that passed. The
+  first ready size counts at once, the other one gets up to ten more seconds.
+  A slower download goes on in the background and serves the next scan. A
+  second caller joins a running preparation of the same account. One size
+  that fails does not take the other with it, and a size the manifest no
+  longer lists is not returned.
+- The Aqua check runs beside it. The scan waits for it only when the phone
+  has no Aqua yet.
+- Before a download the app removes leftovers of interrupted ones and checks
+  for free space: the size of the graph plus 32 MB.
 
 ### 4.5 What ships in the build
 
@@ -602,7 +644,7 @@ checks. Track-level calibration still requires labelled scans.
   in the app's private storage (§3.6). They never enter the shared photo
   library or a new upload, and the backup rules exclude them like regular
   scans. The user can delete one scan or clear the history.
-- After the batch, unless access was denied, the app sends the available
+- After a batch that was answered, the app sends the available
   wide photo through the PlantNet proxy, also
   without a separate question. The screen says so while scanning
   (`live_scan_local`). PlantNet receives only the metadata-free JPEG, the
@@ -621,7 +663,7 @@ checks. Track-level calibration still requires labelled scans.
   every observation. After 4,096 observations per stage, p90 uses a uniform
   reservoir of 4,096 values. The report excludes images, world positions,
   account IDs and locations. PSS is sampled every five seconds and can miss
-  shorter peaks. The live screen shares the report from memory (§3.6).
+  shorter peaks. Only an admin can share it (§3.6).
   The image-free report fields also include `convert_*`, `detect_inference_*`,
   `detect_frame_*`, `decode_nms_*`, `tracker_*`, `aqua_crop_*`,
   `aqua_inference_*`, `aqua_frame_*` and `jpeg_*` mean/p90 pairs,
@@ -751,8 +793,9 @@ interpreter integration still need device tests.
 |---|---|
 | `ui/camera/CameraFragment.kt`, `ui/live/LiveScanGate.kt`, `res/layout/fragment_camera.xml` | The hidden button and the admin check |
 | `ui/live/LiveScanActivity.kt`, `LiveScanController.kt`, `res/layout/activity_live_scan.xml` | The live screen |
-| `ui/live/LiveResultActivity.kt`, `util/live/LiveSessionHolder.kt`, `LiveResultModel.kt` | Covered pass handoff, uploads and plant summary |
-| `ui/live/LiveOverlayView.kt` | Upright preview, review, coverage rings and highlights |
+| `ui/live/LiveResultActivity.kt`, `util/live/LiveSessionHolder.kt`, `LiveProblem.kt`, `LiveResultModel.kt` | Covered pass handoff, uploads, failures and plant summary |
+| `ui/live/LeafPhotoView.kt`, `LiveResultImages.kt` | Result photos with leaf outlines and highlights |
+| `ui/live/LiveOverlayView.kt` | Outlines over the camera preview and coverage rings |
 | `ui/live/ArScene.kt`, `ArSurface.kt`, `ArHealth.kt`, `util/live/ArCoreSessionController.kt` | The AR pass: session, camera view on the GPU, images for the detector, plant anchor and failure checks |
 | `util/live/ArCameraView.kt`, `ArLeafMap.kt`, `ArCentring.kt`, `ArImageCrop.kt` | Camera poses, boxes and marks in space, automatic plant centre, the on-screen part of the image |
 | `util/live/ArCoverage.kt`, `ArScanGuide.kt` | Directions around the plant and movement hints |

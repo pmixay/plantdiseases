@@ -22,6 +22,7 @@ import com.plantdiseases.app.data.repository.LiveScanHistoryItem
 import com.plantdiseases.app.databinding.ItemGalleryLiveScanBinding
 import com.plantdiseases.app.databinding.ItemGalleryScanBinding
 import com.plantdiseases.app.ui.live.leafShare
+import com.plantdiseases.app.ui.live.unresolvedLeaves
 import com.plantdiseases.app.util.DiseaseLabels
 import com.plantdiseases.app.util.ImageUtils
 import com.plantdiseases.app.util.LocaleHelper
@@ -127,8 +128,7 @@ class GalleryAdapter(
         val count = when {
             card.isDiseased -> leafShare(context, card.affected, card.checked)
             card.isHealthy -> leafShare(context, card.healthy, card.checked)
-            card.unresolved == 1 -> context.getString(R.string.live_scan_one_unresolved)
-            else -> context.getString(R.string.live_scan_unresolved_count, card.unresolved)
+            else -> unresolvedLeaves(context, card.unresolved)
         }
         val date = ImageUtils.formatRelativeDate(context, card.timestamp)
         liveTitle.text = title

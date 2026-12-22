@@ -67,6 +67,30 @@ class LiveScanGateTest {
     }
 
     @Test
+    fun theButtonStaysWhileAnAdmittedAccountIsAskedAgain() = runTest {
+        gate.refresh(button, "first") { Result.success(admin) }
+        now = 300_000
+        gate.refresh(button, "first") {
+            assertThat(button.visibility).isEqualTo(View.VISIBLE)
+            Result.failure(IllegalStateException())
+        }
+        assertThat(button.visibility).isEqualTo(View.GONE)
+        gate.refresh(button, "second") {
+            assertThat(button.visibility).isEqualTo(View.GONE)
+            Result.success(admin)
+        }
+        assertThat(button.visibility).isEqualTo(View.VISIBLE)
+    }
+
+    @Test
+    fun onlyAFreshAdminAnswerAllowsTheReport() {
+        assertThat(admin.seesLiveReport()).isTrue()
+        assertThat(admin.copy(available = false).seesLiveReport()).isFalse()
+        assertThat(StaffMe(true, listOf(StaffRole("moderator"))).seesLiveReport()).isFalse()
+        assertThat((null as StaffMe?).seesLiveReport()).isFalse()
+    }
+
+    @Test
     fun aCancelledLookupCannotRevealTheButtonOrWarmTheCache() = runTest {
         val started = CompletableDeferred<Unit>()
         val pending = launch {

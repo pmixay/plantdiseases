@@ -38,6 +38,23 @@ class LiveModelManagerTest {
     }
 
     @Test
+    fun leftoversOfAnInterruptedInstallAreDroppedAndPublishedModelsStay() {
+        val base = Files.createTempDirectory("live-slot-test").toFile()
+        try {
+            val slot = "a".repeat(64) + "-" + UUID.randomUUID()
+            val published = File(base, slot).apply { check(mkdir()) }
+            val leftover = File(base, ".$slot.tmp").apply { check(mkdir()) }
+            File(leftover, "detector_640.tflite").writeBytes(byteArrayOf(1))
+            LiveModelManager.dropLeftovers(base)
+            assertFalse(leftover.exists())
+            assertTrue(published.isDirectory)
+            LiveModelManager.dropLeftovers(File(base, "missing"))
+        } finally {
+            base.deleteRecursively()
+        }
+    }
+
+    @Test
     fun installedSidecarBindingsMustMatchTheActivePointer() {
         val bundle = LiveModelManager.InstalledBundle(
             inputSize = 320,

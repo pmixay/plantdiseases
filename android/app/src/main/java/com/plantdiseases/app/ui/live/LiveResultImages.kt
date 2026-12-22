@@ -2,13 +2,9 @@ package com.plantdiseases.app.ui.live
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.view.Gravity
-import android.widget.FrameLayout
 import android.widget.ImageView
-import androidx.core.view.doOnLayout
 import androidx.core.view.isInvisible
 import androidx.core.view.isVisible
-import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.lifecycleScope
 import com.plantdiseases.app.R
 import com.plantdiseases.app.data.model.AnalysisResponse
@@ -16,14 +12,12 @@ import com.plantdiseases.app.databinding.LiveResultPageBinding
 import com.plantdiseases.app.util.live.Box
 import com.plantdiseases.app.util.live.LeafDetector
 import com.plantdiseases.app.util.live.LeafSensitivity
-import com.plantdiseases.app.util.live.LeafState
 import com.plantdiseases.app.util.live.LiveLeafRow
 import com.plantdiseases.app.util.live.LivePhoto
-import com.plantdiseases.app.util.live.SensitivityCell
-import com.plantdiseases.app.util.live.VisibleLeaf
-import kotlin.math.ceil
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -35,98 +29,57 @@ internal class LiveResultImages(
 ) {
     private val context = activity.applicationContext
     private val scope = activity.lifecycleScope
-    private var display: Job? = null
+    private var display: Deferred<Bitmap?>? = null
     private var sensitivity: Job? = null
+
+    /** By leaf index. The waiting photos, the leaf list and the findings show the same pictures. */
+    private val thumbnails = mutableMapOf<Int, Deferred<Bitmap?>>()
+
+    /** The wide photo. [find] looks for its leaves, which get neutral outlines. */
+    fun overview(photo: LivePhoto, find: suspend (Bitmap) -> List<Box>) {
+        scope.launch {
+            val bitmap = show(plant, photo, null) ?: return@launch
+            val boxes = find(bitmap)
+            if (boxes.isNotEmpty()) plant.photo.outline(boxes.map { LeafOutline(it) })
+        }
+    }
 
     /**
      * The review keeps the wide photo without its geometry, so its outlines come from a
-     * fresh detection on that photo. [detectorSize] is null for a saved scan: photo only.
+     * fresh detection on that photo. Empty when the detector cannot run.
      */
-    fun overview(photo: LivePhoto, detectorSize: Int?) {
-        scope.launch {
-            val bitmap = show(plant, photo, emptyList(), null) ?: return@launch
-            if (detectorSize == null) return@launch
-            val boxes = withContext(inferenceWorker) {
-                // A worker owns a separate bitmap since detaching the view recycles its image.
-                val copy = photo()?.let { decode(it) } ?: return@withContext emptyList<VisibleLeaf>()
-                try {
-                    detect(copy, detectorSize)
-                } finally {
-                    copy.recycle()
-                }
+    suspend fun detect(bitmap: Bitmap, detectorSize: Int): List<Box> = withContext(inferenceWorker) {
+        runCatching {
+            val detector = LeafDetector.create(context, detectorSize) ?: return@runCatching emptyList<Box>()
+            try {
+                detector.detect(bitmap).map { it.box }
+            } finally {
+                detector.close()
             }
-            if (!bitmap.isRecycled) plant.photo.show(boxes, bitmap)
-        }
+        }.getOrDefault(emptyList())
     }
 
     /** Without a wide photo the leading leaf stands in for the plant. */
     fun cover(photo: LivePhoto, box: Box, row: LiveLeafRow) {
-        scope.launch { show(plant, photo, outline(box, row), box) }
+        scope.launch {
+            if (show(plant, photo, box) != null) plant.photo.outline(listOf(LeafOutline(box, row.state)))
+        }
     }
 
-    private fun detect(bitmap: Bitmap, size: Int): List<VisibleLeaf> = runCatching {
-        val detector = LeafDetector.create(context, size) ?: return@runCatching emptyList<VisibleLeaf>()
-        try {
-            detector.detect(bitmap).mapIndexed { index, detection ->
-                VisibleLeaf(index, detection.box, LeafState.SEEN)
-            }
-        } finally {
-            detector.close()
-        }
-    }.getOrDefault(emptyList())
-
-    private fun outline(box: Box, row: LiveLeafRow) = listOf(VisibleLeaf(row.id, box, row.state))
-
-    private suspend fun show(
-        page: LiveResultPageBinding,
-        photo: LivePhoto,
-        outlines: List<VisibleLeaf>,
-        focus: Box?,
-    ): Bitmap? {
+    private suspend fun show(page: LiveResultPageBinding, photo: LivePhoto, focus: Box?): Bitmap? {
         val bitmap = withContext(Dispatchers.IO) { photo()?.let { decode(it) } }
         page.photoPlaceholder.isVisible = bitmap == null
         page.photo.isInvisible = bitmap == null
-        if (bitmap != null) {
-            page.photo.fill(bitmap, focus)
-            page.photo.show(outlines, bitmap)
-        }
+        page.photo.show(bitmap, focus)
         return bitmap
     }
 
-    /**
-     * Crops like ImageView's centerCrop, as the regular photo does, keeping [focus] in view.
-     * The overlay fits a frame inside its own bounds, so it takes the size of the scaled frame.
-     */
-    private fun LiveOverlayView.fill(bitmap: Bitmap, focus: Box?) {
-        val frame = parent as FrameLayout
-        val imageWidth = bitmap.width.toFloat()
-        val imageHeight = bitmap.height.toFloat()
-        frame.doOnLayout {
-            // Layout parameters set during a layout pass would be ignored until the next one.
-            frame.post {
-                val scale = maxOf(frame.width / imageWidth, frame.height / imageHeight)
-                val fullWidth = ceil(imageWidth * scale).toInt()
-                val fullHeight = ceil(imageHeight * scale).toInt()
-                updateLayoutParams<FrameLayout.LayoutParams> {
-                    width = fullWidth
-                    height = fullHeight
-                    gravity = Gravity.TOP or Gravity.START
-                }
-                translationX = offset(frame.width, fullWidth, focus?.centerX)
-                translationY = offset(frame.height, fullHeight, focus?.centerY)
-            }
+    /** The leaf itself, cut from its photo. The placeholder stays when the photo is gone. */
+    fun thumbnail(view: ImageView, index: Int, photo: LivePhoto, box: Box) {
+        val picture = thumbnails.getOrPut(index) {
+            scope.async(Dispatchers.IO) { photo()?.let { decode(it, 2) }?.let { crop(it, box) } }
         }
-    }
-
-    private fun offset(visible: Int, full: Int, center: Float?): Float =
-        (visible / 2f - full * (center ?: 0.5f)).coerceIn(minOf(0f, (visible - full).toFloat()), 0f)
-
-    /** A row's thumbnail shows the leaf itself. The placeholder stays when the photo is gone. */
-    fun thumbnail(view: ImageView, photo: LivePhoto, box: Box) {
-        scope.launch {
-            val bitmap = withContext(Dispatchers.IO) { photo()?.let { decode(it, 2) }?.let { crop(it, box) } }
-            if (bitmap != null) view.setImageBitmap(bitmap)
-        }
+        scope.launch { picture.await()?.let(view::setImageBitmap) }
     }
 
     private fun crop(bitmap: Bitmap, box: Box): Bitmap {
@@ -141,7 +94,7 @@ internal class LiveResultImages(
 
     private fun decode(bytes: ByteArray, sample: Int = 1): Bitmap? =
         try {
-            // LiveFrameAnalyzer already caps the long side at 1024 px.
+            // The scan already caps the long side of every photo at 1024 px.
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
         } catch (_: OutOfMemoryError) {
             null
@@ -150,7 +103,7 @@ internal class LiveResultImages(
     fun reset() {
         display?.cancel()
         sensitivity?.cancel()
-        leaf.photo.show(emptyList())
+        leaf.photo.show(null)
         leaf.photo.isInvisible = true
         leaf.photoPlaceholder.isVisible = false
         explain("")
@@ -168,16 +121,21 @@ internal class LiveResultImages(
         reset()
         val answer = row.answer?.takeIf { row.certain && !it.isHealthy }
         leaf.explain.isVisible = answer != null
-        display = scope.launch {
-            if (show(leaf, photo, outline(box, row), box) == null) {
-                leaf.explain.isVisible = false
-                leaf.photoLabel.isVisible = false
+        val shown = scope.async {
+            show(leaf, photo, box).also { bitmap ->
+                if (bitmap != null) {
+                    leaf.photo.outline(listOf(LeafOutline(box, row.state)))
+                } else {
+                    leaf.explain.isVisible = false
+                    leaf.photoLabel.isVisible = false
+                }
             }
         }
-        if (answer != null) bindExplain(photo, box, answer)
+        display = shown
+        if (answer != null) bindExplain(shown, box, answer)
     }
 
-    private fun bindExplain(photo: LivePhoto, box: Box, answer: AnalysisResponse) {
+    private fun bindExplain(photo: Deferred<Bitmap?>, box: Box, answer: AnalysisResponse) {
         var shown = false
         leaf.explain.setOnClickListener {
             if (shown) {
@@ -190,14 +148,9 @@ internal class LiveResultImages(
             explain(leaf.root.context.getString(R.string.live_scan_explaining))
             leaf.explain.isEnabled = false
             sensitivity = scope.launch {
-                display?.join()
+                val bitmap = photo.await() ?: return@launch
                 val cells = withContext(inferenceWorker) {
-                    val bitmap = photo()?.let { decode(it) } ?: return@withContext emptyList<SensitivityCell>()
-                    try {
-                        LeafSensitivity.analyze(context, bitmap, box, answer) { isActive }
-                    } finally {
-                        bitmap.recycle()
-                    }
+                    LeafSensitivity.analyze(context, bitmap, box, answer) { isActive }
                 }
                 shown = cells.isNotEmpty()
                 leaf.explain.isVisible = shown

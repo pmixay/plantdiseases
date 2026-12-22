@@ -6,10 +6,17 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.plantdiseases.app.data.local.AppDatabase
 import com.plantdiseases.app.data.model.LiveConfirmation
+import com.plantdiseases.app.data.remote.PlantApiClient
+import com.plantdiseases.app.data.repository.LiveScanRepository
 import com.plantdiseases.app.data.repository.LiveScanStore
+import com.plantdiseases.app.testutil.FakeAccountApi
+import com.plantdiseases.app.testutil.awaitOnMainLooper
+import com.plantdiseases.app.testutil.signedInAuth
 import java.io.File
 import java.time.Duration
 import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -29,14 +36,14 @@ class LiveSessionHolderTest {
     private val holder = LiveSessionHolder
     private var current: LiveResultSession? = null
 
-    private fun publish(): LiveResultSession {
+    private fun publish(owner: String = "owner"): LiveResultSession {
         val candidates = LiveCandidates()
         val ledger = EvidenceLedger()
         ledger.observe(123L, mapOf("healthy" to 0.1f, "pests" to 0.9f), Quality(320, 200.0, 0.5f), false)
         candidates.offer(42, ledger, 123L, resultBox, byteArrayOf(7))
         val report = LiveSessionReport("test", 500L, 3, 5.0, 0, covered = true)
         val review = LiveReview(report, candidates, byteArrayOf(1, 2))
-        holder.publish(review, "owner")
+        holder.publish(review, owner)
         return requireNotNull(holder.find(review.passId)).also { current = it }
     }
 
@@ -110,12 +117,98 @@ class LiveSessionHolderTest {
                 session.save(store)
                 session.save(store)
                 assertEquals(SaveState.SAVED, session.saved.value)
+                assertEquals(store.history().single().card.timestamp, session.savedAt)
                 assertEquals("pests", store.history().single().card.classKey)
                 assertArrayEquals(byteArrayOf(7), store.leafPhoto(session.review.passId, 0).readBytes())
             }
         } finally {
             db.close()
         }
+    }
+
+    @Test
+    fun aRefusedBatchGoesOutAgainUnderTheSamePassIdAndOnlyThenAsksForTheName() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        val server = MockWebServer()
+        server.start()
+        try {
+            val live = LiveScanRepository(PlantApiClient(server.url("/").toString()), signedInAuth())
+            val store = LiveScanStore(db.liveScanDao(), File(context.filesDir, "resend_test"))
+            val session = publish(FakeAccountApi.session().sessionId)
+            val passId = session.review.passId
+            server.enqueue(MockResponse().setResponseCode(503).setBody("{}"))
+            session.start(live, store, "en")
+            assertEquals(ReviewStage.SENDING, session.stage.value)
+            awaitOnMainLooper { session.stage.value == ReviewStage.DONE }
+            assertEquals(LiveProblem.BUSY, session.problem)
+            assertEquals(SaveState.NONE, session.saved.value)
+            // A name alone would cost a live scan.
+            assertEquals(1, server.requestCount)
+
+            server.enqueue(json("""{"available":true,"results":[$PESTS]}"""))
+            server.enqueue(json("""{"available":true,"results":[{"scientific_name":"Ficus elastica","score":0.9}]}"""))
+            session.resend(live, store, "en")
+            assertNull(session.problem)
+            awaitOnMainLooper { session.saved.value == SaveState.SAVED }
+            assertNull(session.problem)
+            assertEquals("pests", session.leaves().single().response?.classKey)
+            assertEquals("Ficus elastica", session.species?.scientificName)
+            // Nothing more to send once the answers are here.
+            session.resend(live, store, "en")
+            assertEquals(ReviewStage.DONE, session.stage.value)
+            assertEquals(3, server.requestCount)
+            val requests = List(3) { server.takeRequest() }
+            assertEquals(listOf(passId), requests.map { it.getHeader("X-Idempotency-Key") }.distinct())
+            assertEquals(
+                listOf("/api/live/confirm", "/api/live/confirm", "/api/live/identify"),
+                requests.map { it.path?.substringBefore('?') },
+            )
+        } finally {
+            current?.let(holder::close)
+            server.shutdown()
+            db.close()
+        }
+    }
+
+    private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
+
+    @Test
+    fun aPassThatMayHaveBeenChargedIsNeverSentAgain() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        val server = MockWebServer()
+        server.start()
+        try {
+            val live = LiveScanRepository(PlantApiClient(server.url("/").toString()), signedInAuth())
+            val store = LiveScanStore(db.liveScanDao(), File(context.filesDir, "charged_test"))
+            val session = publish(FakeAccountApi.session().sessionId)
+            server.enqueue(MockResponse().setResponseCode(500).setBody("{}"))
+            session.start(live, store, "en")
+            awaitOnMainLooper { session.stage.value == ReviewStage.DONE }
+            assertEquals(LiveProblem.FAILED, session.problem)
+            session.resend(live, store, "en")
+            assertEquals(ReviewStage.DONE, session.stage.value)
+            assertEquals(1, server.requestCount)
+        } finally {
+            current?.let(holder::close)
+            server.shutdown()
+            db.close()
+        }
+    }
+
+    @Test
+    fun aPageTakenAwayKeepsAnOpenPassAndLetsGoOfASavedOne() {
+        val session = publish()
+        session.stage.value = ReviewStage.CHECKING
+        holder.leave(session)
+        assertFalse(session.watched)
+        assertSame(session, holder.find(session.review.passId))
+        session.stage.value = ReviewStage.DONE
+        session.saved.value = SaveState.SAVED
+        holder.leave(session)
+        assertNull(holder.find(session.review.passId))
+        assertEquals(ReviewStage.CLOSED, session.stage.value)
     }
 
     @Test
@@ -131,17 +224,26 @@ class LiveSessionHolderTest {
         assertEquals(UnresolvedReason.ABSTAINED, rejected.reason)
         val partial = publish()
         partial.review.begin()
-        partial.merge(LiveConfirmation(true, listOf(frontier, frontier)))
-        assertTrue(partial.failed)
+        assertFalse(partial.merge(LiveConfirmation(true, listOf(frontier, frontier))))
         assertNull(partial.leaves().map { it.row() }.single().family)
         val accepted = publish()
         accepted.review.begin()
-        accepted.merge(LiveConfirmation(true, listOf(frontier)))
-        accepted.merge(LiveConfirmation(true, listOf(liveAnswer("healthy"))))
-        assertFalse(accepted.failed)
+        assertTrue(accepted.merge(LiveConfirmation(true, listOf(frontier))))
+        assertFalse(accepted.merge(LiveConfirmation(true, listOf(liveAnswer("healthy")))))
         assertEquals(frontier, accepted.leaves().map { it.row() }.single().answer)
         holder.close(accepted)
         assertNull(accepted.review.answer(42))
         assertTrue(accepted.leaves().map { it.row() }.isEmpty())
+    }
+
+    private companion object {
+        const val PESTS = """
+            {"class_name":"pests","disease_name":"Pests","confidence":0.9,
+             "all_probs":{"gray_mold_botrytis":0,"healthy":0.1,"leaf_scorch_underwatering":0,
+              "leaf_spot":0,"not_a_plant":0,"nutrient_deficiency":0,"pests":0.9,
+              "powdery_mildew":0,"viral_disease":0},
+             "top_k":[{"class":"pests","confidence":0.9},{"class":"healthy","confidence":0.1}],
+             "abstained":false,"verdict_status":"accepted"}
+        """
     }
 }

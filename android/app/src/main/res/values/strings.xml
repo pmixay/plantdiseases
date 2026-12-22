@@ -155,8 +155,8 @@
     <string name="tab_guide">Guide</string>
 
     <!-- Camera -->
-    <string name="live_scan_open">Live scan (test)</string>
-    <string name="live_scan_plant_wait">Checking the species…</string>
+    <string name="live_scan_open">Live scan</string>
+    <string name="live_scan_plant_wait">Looking up the plant\'s name…</string>
     <string name="live_scan_plant_failed">Species unavailable</string>
     <string name="live_scan_loading">Checking the detector…</string>
     <string name="live_scan_local">Photos stay on this phone until the scan goal is met. Then selected photos go to our server for checking and one wide photo goes through it to PlantNet to name the plant, without asking again.</string>
@@ -209,7 +209,7 @@
     <string name="live_scan_show_more">Bring more leaves back into view</string>
     <string name="live_scan_find_leaves">Move closer or point at one leaf</string>
     <string name="live_scan_empty">No frames captured</string>
-    <string name="live_scan_no_selection">No frames selected for confirmation. Try a closer view in good light.</string>
+    <string name="live_scan_no_selection">None of the leaf photos was clear enough to send, so nothing was used up. Come closer to the leaves in good light.</string>
     <string name="live_scan_interrupted">Scan interrupted</string>
     <string name="live_scan_incomplete">Scan stopped early. Nothing was sent.</string>
     <string name="live_scan_gap_none">No leaves are in view.</string>
@@ -217,7 +217,6 @@
     <string name="live_scan_gap_sectors">Angles around the plant: %1$d of the %2$d needed.</string>
     <string name="live_scan_leaf">Leaf %1$d, %2$s</string>
     <string name="live_scan_unconfirmed">The result could not be matched to this leaf alone.</string>
-    <string name="live_scan_sending">Sending selected photos…</string>
     <string name="live_scan_failed">The leaf check failed. Start a new scan to try again.</string>
     <string name="live_scan_debug">%1$.1f fps, %2$.2f ms per frame\nHeat level %3$d of 6\nLeaves in view: %4$d</string>
     <string name="live_scan_ar_ready">AR is available</string>
@@ -259,7 +258,7 @@
     <string name="live_scan_ready">Centre the plant in the frame</string>
     <string name="live_scan_dark">Move into better light</string>
     <string name="live_scan_bright">Avoid direct glare</string>
-    <string name="live_scan_done">Test finished</string>
+    <string name="live_scan_done">Scan finished</string>
     <string name="live_scan_badge">Live scan</string>
     <string name="live_scan_card_label">Live scan: %1$s, %2$s, %3$s</string>
     <string name="live_scan_checking_label">Checking</string>
@@ -280,12 +279,10 @@
     <string name="live_scan_save_error">Could not save this scan to your history</string>
     <string name="live_scan_open_error">Could not open this scan</string>
     <string name="live_scan_basic_plan">Basic care based on the main finding</string>
-    <string name="live_scan_checking_leaves">Sending and checking %1$d leaves…</string>
     <string name="live_scan_diseases_found">Diseases found</string>
     <string name="live_scan_checked_leaves">Checked leaves</string>
     <string name="live_scan_could_not_judge">Could not judge</string>
     <string name="live_scan_result_uncertain">Too few clear results</string>
-    <string name="live_scan_unresolved_count">Could not judge %1$d leaves.</string>
     <string name="live_scan_leaf_confidence">%1$d%% confidence, %2$s</string>
     <string name="live_scan_unknown_reason">No usable answer from the server.</string>
     <string name="live_scan_warning">The server flagged this result as uncertain.</string>
@@ -297,8 +294,41 @@
     <string name="live_scan_previous">Previous leaf</string>
     <string name="live_scan_next">Next leaf</string>
     <string name="live_scan_back">Back to plant result</string>
-    <string name="live_scan_one_unresolved">Could not judge one leaf.</string>
-    <string name="live_scan_checking_one">Sending and checking one leaf…</string>
+    <string name="live_scan_all_healthy">All checked leaves look healthy</string>
+    <string name="live_scan_one_healthy">The leaf looks healthy</string>
+    <string name="live_scan_possible_problems">Possible problems</string>
+    <string name="live_scan_retake_plant">For a clearer answer, scan the plant again up close and in good light.</string>
+    <plurals name="live_scan_unresolved">
+        <item quantity="one">Could not judge %1$d leaf.</item>
+        <item quantity="other">Could not judge %1$d leaves.</item>
+    </plurals>
+    <plurals name="live_scan_sending_photos">
+        <item quantity="one">Sending %1$d photo</item>
+        <item quantity="other">Sending %1$d photos</item>
+    </plurals>
+    <plurals name="live_scan_checking_photos">
+        <item quantity="one">The server is checking %1$d leaf</item>
+        <item quantity="other">The server is checking %1$d leaves</item>
+    </plurals>
+    <string name="live_scan_sending_next">Keep the app open. The server checks the leaves next.</string>
+    <string name="live_scan_checking_time">This usually takes less than half a minute. Keep the app open.</string>
+    <string name="live_scan_checking_long">This is taking longer than usual. The server has the photos, and the answer will appear here.</string>
+    <string name="live_scan_waiting_photos">Leaf photos</string>
+    <string name="live_scan_send_again">Send again</string>
+    <string name="live_scan_photo_scan">Photo scan</string>
+    <string name="live_scan_no_photos_title">No clear leaf photos</string>
+    <string name="live_scan_not_sent_title">The photos were not sent</string>
+    <string name="live_scan_not_sent">Check the internet connection and send them again. This scan has not been used up.</string>
+    <string name="live_scan_busy_title">The server is busy</string>
+    <string name="live_scan_busy">It did not take the photos, and this scan has not been used up. Send them again in a few seconds.</string>
+    <string name="live_scan_network_limit_title">Too many live scans today</string>
+    <string name="live_scan_network_limit">Your network has reached its live scan limit for today. Photo scans still work.</string>
+    <string name="live_scan_already_used_title">This scan was already sent</string>
+    <string name="live_scan_already_used">The server checks the photos of one scan only once. Start a new scan.</string>
+    <string name="live_scan_no_answer_title">No answer from the server</string>
+    <string name="live_scan_no_answer">The photos were sent, but the connection broke before the answer came. This scan may count toward your daily limit.</string>
+    <string name="live_scan_check_failed_title">The check failed</string>
+    <string name="live_scan_check_failed">The server could not check these photos. This scan may count toward your daily limit.</string>
     <string name="take_photo">Take Photo</string>
     <string name="gallery">Gallery</string>
     <string name="flash">Flash</string>

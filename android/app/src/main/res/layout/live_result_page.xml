@@ -37,8 +37,7 @@
                     android:src="@drawable/ic_plant_placeholder"
                     android:visibility="gone" />
 
-                <!-- Sized in code to crop like the regular photo, so the outlines stay on the leaves. -->
-                <com.plantdiseases.app.ui.live.LiveOverlayView
+                <com.plantdiseases.app.ui.live.LeafPhotoView
                     android:id="@+id/photo"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
@@ -69,6 +68,51 @@
         <include
             android:id="@+id/status"
             layout="@layout/live_result_status" />
+
+        <!-- The photos the server is looking at, in place of the sections it will fill. -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/waiting_card"
+            style="@style/App.GlassCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_md"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/live_scan_waiting_photos"
+                    android:textAppearance="@style/TextAppearance.App.Title" />
+
+                <com.facebook.shimmer.ShimmerFrameLayout
+                    android:id="@+id/waiting_shimmer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_sm"
+                    android:importantForAccessibility="noHideDescendants"
+                    app:shimmer_auto_start="false"
+                    app:shimmer_base_alpha="0.6"
+                    app:shimmer_colored="false"
+                    app:shimmer_duration="1800"
+                    app:shimmer_highlight_alpha="1">
+
+                    <!-- Rows of four, so that one leaf is not stretched across the card. -->
+                    <LinearLayout
+                        android:id="@+id/waiting_photos"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+
+                </com.facebook.shimmer.ShimmerFrameLayout>
+
+            </LinearLayout>
+
+        </com.google.android.material.card.MaterialCardView>
 
         <com.facebook.shimmer.ShimmerFrameLayout
             android:id="@+id/skeleton"
@@ -197,6 +241,7 @@
                 android:orientation="vertical">
 
                 <TextView
+                    android:id="@+id/diseases_title"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="@string/live_scan_diseases_found"

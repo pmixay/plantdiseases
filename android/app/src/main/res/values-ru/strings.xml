@@ -162,8 +162,8 @@
     <string name="tab_guide">Справка</string>
 
     <!-- Camera -->
-    <string name="live_scan_open">Живой скан (тест)</string>
-    <string name="live_scan_plant_wait">Определяем вид…</string>
+    <string name="live_scan_open">Живой скан</string>
+    <string name="live_scan_plant_wait">Определяем название растения…</string>
     <string name="live_scan_plant_failed">Вид определить не удалось</string>
     <string name="live_scan_loading">Проверяем модель…</string>
     <string name="live_scan_local">Снимки остаются на телефоне до выполнения цели сканирования. Затем выбранные снимки уходят на наш сервер для проверки, а один общий снимок через него в PlantNet для определения растения без отдельного запроса.</string>
@@ -216,7 +216,7 @@
     <string name="live_scan_show_more">Верните в кадр больше листьев</string>
     <string name="live_scan_find_leaves">Поднесите камеру ближе или наведите её на лист</string>
     <string name="live_scan_empty">Нет кадров</string>
-    <string name="live_scan_no_selection">Нет кадров для проверки. Снимите лист поближе при хорошем освещении.</string>
+    <string name="live_scan_no_selection">Ни один снимок листа не получился достаточно чётким для отправки, поэтому ничего не списано. Подойдите ближе к листьям при хорошем освещении.</string>
     <string name="live_scan_interrupted">Сканирование прервано</string>
     <string name="live_scan_incomplete">Сканирование остановлено досрочно. Ничего не отправлено.</string>
     <string name="live_scan_gap_none">В кадре нет листьев.</string>
@@ -224,7 +224,6 @@
     <string name="live_scan_gap_sectors">Ракурсов вокруг растения: %1$d из %2$d нужных.</string>
     <string name="live_scan_leaf">Лист %1$d, %2$s</string>
     <string name="live_scan_unconfirmed">Не удалось связать результат только с этим листом.</string>
-    <string name="live_scan_sending">Отправляем выбранные снимки…</string>
     <string name="live_scan_failed">Не удалось проверить листья. Начните новый скан, чтобы повторить проверку.</string>
     <string name="live_scan_debug">%1$.1f кадр/с, %2$.2f мс на кадр\nНагрев %3$d из 6\nЛистьев в кадре: %4$d</string>
     <string name="live_scan_ar_ready">Доступен режим AR</string>
@@ -266,7 +265,7 @@
     <string name="live_scan_ready">Поместите растение в центр кадра</string>
     <string name="live_scan_dark">Добавьте света</string>
     <string name="live_scan_bright">Уберите блики</string>
-    <string name="live_scan_done">Тест завершён</string>
+    <string name="live_scan_done">Скан завершён</string>
     <string name="live_scan_badge">Живой скан</string>
     <string name="live_scan_card_label">Живой скан: %1$s, %2$s, %3$s</string>
     <string name="live_scan_checking_label">Проверяем</string>
@@ -289,12 +288,10 @@
     <string name="live_scan_save_error">Не удалось сохранить скан в историю</string>
     <string name="live_scan_open_error">Не удалось открыть этот скан</string>
     <string name="live_scan_basic_plan">Базовый уход по основному результату</string>
-    <string name="live_scan_checking_leaves">Отправляем и проверяем снимки листьев (%1$d)…</string>
     <string name="live_scan_diseases_found">Найденные заболевания</string>
     <string name="live_scan_checked_leaves">Проверенные листья</string>
     <string name="live_scan_could_not_judge">Не удалось оценить</string>
     <string name="live_scan_result_uncertain">Недостаточно данных для вывода</string>
-    <string name="live_scan_unresolved_count">Не удалось оценить %1$d из выборки.</string>
     <string name="live_scan_leaf_confidence">Уверенность %1$d%%, %2$s</string>
     <string name="live_scan_unknown_reason">Сервер не дал ответа для этого листа.</string>
     <string name="live_scan_warning">Сервер отметил этот результат как сомнительный.</string>
@@ -306,8 +303,47 @@
     <string name="live_scan_previous">Предыдущий лист</string>
     <string name="live_scan_next">Следующий лист</string>
     <string name="live_scan_back">К результату растения</string>
-    <string name="live_scan_one_unresolved">Не удалось оценить один лист.</string>
-    <string name="live_scan_checking_one">Отправляем и проверяем снимок листа…</string>
+    <string name="live_scan_all_healthy">Все проверенные листья выглядят здоровыми</string>
+    <string name="live_scan_one_healthy">Лист выглядит здоровым</string>
+    <string name="live_scan_possible_problems">Возможные проблемы</string>
+    <string name="live_scan_retake_plant">Для более точного ответа отсканируйте растение ещё раз крупным планом при хорошем освещении.</string>
+    <plurals name="live_scan_unresolved">
+        <item quantity="one">Не удалось оценить %1$d лист.</item>
+        <item quantity="few">Не удалось оценить %1$d листа.</item>
+        <item quantity="many">Не удалось оценить %1$d листьев.</item>
+        <item quantity="other">Не удалось оценить %1$d листа.</item>
+    </plurals>
+    <plurals name="live_scan_sending_photos">
+        <item quantity="one">Отправляем %1$d снимок</item>
+        <item quantity="few">Отправляем %1$d снимка</item>
+        <item quantity="many">Отправляем %1$d снимков</item>
+        <item quantity="other">Отправляем %1$d снимка</item>
+    </plurals>
+    <plurals name="live_scan_checking_photos">
+        <item quantity="one">Сервер проверяет %1$d лист</item>
+        <item quantity="few">Сервер проверяет %1$d листа</item>
+        <item quantity="many">Сервер проверяет %1$d листьев</item>
+        <item quantity="other">Сервер проверяет %1$d листа</item>
+    </plurals>
+    <string name="live_scan_sending_next">Не закрывайте приложение. Затем сервер проверит листья.</string>
+    <string name="live_scan_checking_time">Обычно это занимает меньше полуминуты. Не закрывайте приложение.</string>
+    <string name="live_scan_checking_long">Проверка идёт дольше обычного. Снимки уже на сервере, ответ появится здесь.</string>
+    <string name="live_scan_waiting_photos">Снимки листьев</string>
+    <string name="live_scan_send_again">Отправить ещё раз</string>
+    <string name="live_scan_photo_scan">Скан по фото</string>
+    <string name="live_scan_no_photos_title">Нет чётких снимков листьев</string>
+    <string name="live_scan_not_sent_title">Снимки не отправлены</string>
+    <string name="live_scan_not_sent">Проверьте подключение к интернету и отправьте их ещё раз. Этот скан не списан.</string>
+    <string name="live_scan_busy_title">Сервер занят</string>
+    <string name="live_scan_busy">Он не принял снимки, и этот скан не списан. Отправьте их ещё раз через несколько секунд.</string>
+    <string name="live_scan_network_limit_title">Слишком много живых сканов за день</string>
+    <string name="live_scan_network_limit">Лимит живых сканов для вашей сети на сегодня исчерпан. Сканы по фото работают.</string>
+    <string name="live_scan_already_used_title">Этот скан уже отправлен</string>
+    <string name="live_scan_already_used">Сервер проверяет снимки одного скана только один раз. Начните новый скан.</string>
+    <string name="live_scan_no_answer_title">Сервер не ответил</string>
+    <string name="live_scan_no_answer">Снимки отправлены, но связь прервалась до получения ответа. Этот скан может быть учтён в дневном лимите.</string>
+    <string name="live_scan_check_failed_title">Проверка не удалась</string>
+    <string name="live_scan_check_failed">Сервер не смог проверить эти снимки. Этот скан может быть учтён в дневном лимите.</string>
     <string name="take_photo">Сфотографировать</string>
     <string name="gallery">Галерея</string>
     <string name="flash">Вспышка</string>

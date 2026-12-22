@@ -2,8 +2,12 @@ package com.plantdiseases.app.data.repository
 
 import android.content.Context
 import com.plantdiseases.app.auth.AuthRepository
+import com.plantdiseases.app.auth.AuthState
+import com.plantdiseases.app.data.account.AccountApiException
 import com.plantdiseases.app.data.model.LiveManifest
+import com.plantdiseases.app.data.model.LiveModelGraph
 import com.plantdiseases.app.data.remote.PlantApiClient
+import com.plantdiseases.app.util.AquaModelManager
 import com.plantdiseases.app.util.live.LiveModelManager
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -18,49 +22,137 @@ import io.ktor.utils.io.jvm.javaio.toInputStream
 import java.io.InputStream
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
-/** A cached graph can be used only after a fresh, authorized manifest check. */
+/** Input sizes whose graph passed this scan's manifest check, ready for `LeafDetector.create`. */
+internal data class LiveModels(val sizes: Set<Int>)
+
+/**
+ * Gets the live models ready while the camera starts. A cached graph can be used only after a
+ * fresh, authorised manifest check, so every scan asks once, for both sizes.
+ *
+ * The work belongs to this object and not to the screen. A download goes on when the screen is
+ * rotated or closed, and a second caller joins it instead of starting over.
+ */
 @Singleton
 class LiveModelRepository @Inject constructor(
     private val api: PlantApiClient,
-    auth: AuthRepository,
+    private val auth: AuthRepository,
+    private val scans: ScanRepository,
 ) {
-    private val calls = AppApiCalls(auth)
-    private val lock = Mutex()
+    private class Preparation(val owner: String) {
+        /** Done with the first usable graph, or when there will be none. */
+        val first = CompletableDeferred<Unit>()
 
-    suspend fun sync(context: Context, inputSize: Int = 320): Result<Boolean> = withContext(Dispatchers.IO) {
-        lock.withLock {
-            calls.authenticatedAppCall { token ->
-                val manifest = api.httpClient.get("api/live/manifest") { bearer(token) }.protectedBody<LiveManifest>()
-                val model = manifest.modelFor(inputSize) ?: return@authenticatedAppCall false
-                val installed = LiveModelManager.verifiedBundle(context, inputSize)
-                if (
-                    installed?.bundleSha256 == model.bundleSha256 &&
-                    installed.modelSha256 == model.sha256 &&
-                    installed.classesSha256 == model.classesSha256 &&
-                    installed.version == manifest.version &&
-                    installed.modelFile.length() == model.sizeBytes
-                ) {
-                    return@authenticatedAppCall true
-                }
-                download(token, inputSize, model.sizeBytes) { body ->
-                    LiveModelManager.install(
-                        context,
-                        inputSize,
-                        body,
-                        model.sha256,
-                        model.classesSha256,
-                        model.bundleSha256,
-                        manifest.version,
-                        model.classes,
-                    )
-                }
+        @Volatile
+        var sizes: Set<Int> = emptySet()
+
+        var work: List<Job> = emptyList()
+
+        fun ready(size: Int) {
+            sizes = sizes + size
+            first.complete(Unit)
+        }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Runs of two accounts must not write the same files at once. */
+    private val files = Mutex()
+    private var current: Preparation? = null
+
+    /**
+     * The graphs this scan may open, or null when the account has no access or nothing is usable.
+     * Never call it before showing the camera. With one graph ready it waits only a little for the
+     * rest, and what is still downloading then serves the next scan.
+     */
+    internal suspend fun prepare(context: Context): LiveModels? = withContext(Dispatchers.IO) {
+        val owner = (auth.state.value as? AuthState.Authenticated)?.session?.sessionId ?: return@withContext null
+        val run = join(context.applicationContext, owner)
+        run.first.await()
+        withTimeoutOrNull(REST_WAIT_MS) { run.work.joinAll() }
+        run.sizes.takeIf { it.isNotEmpty() }?.let(::LiveModels)
+    }
+
+    @Synchronized
+    private fun join(context: Context, owner: String): Preparation {
+        current?.takeIf { it.owner == owner && it.work.any(Job::isActive) }?.let { return it }
+        val run = Preparation(owner)
+        val graphs = scope.launch {
+            try {
+                files.withLock { checkGraphs(context, run) }
+            } finally {
+                run.first.complete(Unit)
             }
         }
+        val classifier = scope.launch { scans.syncAquaModel(context) }
+        // An installed leaf classifier is good enough for this scan, and its update serves the next
+        // one. Without any classifier no leaf can be collected, so only then is it worth waiting for.
+        run.work = if (AquaModelManager.isInstalled(context)) listOf(graphs) else listOf(graphs, classifier)
+        current = run
+        return run
+    }
+
+    private suspend fun checkGraphs(context: Context, run: Preparation) {
+        auth.authenticatedCall(run.owner) { token ->
+            val manifest = api.httpClient.get("api/live/manifest") { bearer(token) }.protectedBody<LiveManifest>()
+            val graphs = SIZES.mapNotNull { size -> manifest.modelFor(size)?.let { size to it } }
+            val (ready, missing) = graphs.partition { (size, graph) -> isCurrent(context, size, graph, manifest.version) }
+            ready.forEach { (size, _) -> run.ready(size) }
+            for ((size, graph) in missing) {
+                if (fetch(context, token, size, graph, manifest.version)) run.ready(size)
+            }
+        }
+    }
+
+    private fun isCurrent(context: Context, size: Int, graph: LiveModelGraph, version: String): Boolean {
+        val installed = LiveModelManager.verifiedBundle(context, size) ?: return false
+        return installed.bundleSha256 == graph.bundleSha256 &&
+            installed.modelSha256 == graph.sha256 &&
+            installed.classesSha256 == graph.classesSha256 &&
+            installed.version == version &&
+            installed.modelFile.length() == graph.sizeBytes
+    }
+
+    /** A failed size must not take the other one with it. Only an expired token goes back for a refresh. */
+    private suspend fun fetch(
+        context: Context,
+        token: String,
+        size: Int,
+        graph: LiveModelGraph,
+        version: String,
+    ): Boolean = try {
+        // On a full phone the same megabytes would otherwise be downloaded and dropped at every start.
+        LiveModelManager.makeRoom(context, graph.sizeBytes) &&
+            download(token, size, graph.sizeBytes) { body ->
+                LiveModelManager.install(
+                    context,
+                    size,
+                    body,
+                    graph.sha256,
+                    graph.classesSha256,
+                    graph.bundleSha256,
+                    version,
+                    graph.classes,
+                )
+            }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: AccountApiException) {
+        throw error
+    } catch (_: Exception) {
+        false
     }
 
     /** Keep the wire size comparable to the verified graph length even behind gzip middleware. */
@@ -82,5 +174,11 @@ class LiveModelRepository @Inject constructor(
             return@execute false
         }
         response.bodyAsChannel().toInputStream().use(install)
+    }
+
+    private companion object {
+        // The small graph is enough to start a scan on any phone, so it is fetched first.
+        val SIZES = listOf(320, 640)
+        const val REST_WAIT_MS = 10_000L
     }
 }

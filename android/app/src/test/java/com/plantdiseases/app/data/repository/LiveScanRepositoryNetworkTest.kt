@@ -2,6 +2,7 @@ package com.plantdiseases.app.data.repository
 
 import com.google.common.truth.Truth.assertThat
 import com.plantdiseases.app.auth.AuthRepository
+import com.plantdiseases.app.auth.AuthState
 import com.plantdiseases.app.auth.AuthenticationRequiredException
 import com.plantdiseases.app.auth.InstallationIdProvider
 import com.plantdiseases.app.auth.RefreshTokenVault
@@ -9,12 +10,15 @@ import com.plantdiseases.app.data.account.AuthProvider
 import com.plantdiseases.app.data.remote.PlantApiClient
 import com.plantdiseases.app.data.remote.RetryInterceptor
 import com.plantdiseases.app.testutil.FakeAccountApi
+import com.plantdiseases.app.testutil.FakeScanDao
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
+import java.io.IOException
+import java.util.Collections
 import java.util.UUID
 
 /** Real Ktor requests against a local server for the two uploads of a pass and graph downloads. */
@@ -58,7 +62,7 @@ class LiveScanRepositoryNetworkTest {
 
     @Test
     fun liveGraphPreservesManifestLengthAndRejectsMismatchedDownloads() {
-        val graphs = LiveModelRepository(client, authRepository)
+        val graphs = LiveModelRepository(client, authRepository, ScanRepository(FakeScanDao(), client))
         val bytes = "graph".repeat(300)
         val length = bytes.length.toLong()
         server.enqueue(MockResponse().setHeader("Content-Type", "application/octet-stream").setBody(bytes))
@@ -197,8 +201,14 @@ class LiveScanRepositoryNetworkTest {
         )
         val live = LiveScanRepository(client, authRepository)
         val frames = listOf("first-frame".encodeToByteArray(), "second-frame".encodeToByteArray())
-        val result = runBlocking { live.confirm(frames, passId).getOrThrow() }
+        val sent = Collections.synchronizedList(mutableListOf<Float>())
+        val result = runBlocking { live.confirm(frames, passId) { sent += it }.getOrThrow() }
         assertThat(result.results).hasSize(2)
+        // The refused attempt does not count as sent, and the second one starts at zero.
+        assertThat(sent.first()).isEqualTo(0f)
+        assertThat(sent.last()).isEqualTo(1f)
+        assertThat(sent.lastIndexOf(0f)).isGreaterThan(sent.indexOf(1f))
+        assertThat(sent.all { it in 0f..1f }).isTrue()
         val first = server.takeRequest()
         val retry = server.takeRequest()
         assertThat(first.path).isEqualTo("/api/live/confirm")
@@ -213,6 +223,54 @@ class LiveScanRepositoryNetworkTest {
             assertThat(body.indexOf("second-frame")).isGreaterThan(body.indexOf("first-frame"))
             assertThat(body).doesNotContain("training_consent")
         }
+    }
+
+    @Test
+    fun oneBrokenAnswerLeavesTheOtherLeavesOfThePass() {
+        server.enqueue(
+            MockResponse().setHeader("Content-Type", "application/json")
+                .setBody("""{"available":true,"results":[${validAnalysisBody()},{}]}"""),
+        )
+        val live = LiveScanRepository(client, authRepository)
+        val result = runBlocking { live.confirm(listOf(sanitizedBytes, sanitizedBytes), passId).getOrThrow() }
+        assertThat(result.results.map { it.available }).containsExactly(true, false).inOrder()
+        assertThat(result.results.first().classKey).isEqualTo("leaf_spot")
+    }
+
+    @Test
+    fun aLostTokenRefreshKeepsThePassAndTheNextAttemptRestoresTheAccount() {
+        val live = LiveScanRepository(client, authRepository)
+        val session = FakeAccountApi.session().sessionId
+        val sent = Collections.synchronizedList(mutableListOf<Float>())
+        accountApi.onRefresh = { throw IOException("No network") }
+        server.enqueue(MockResponse().setResponseCode(401).setBody("{}"))
+        val lost = runBlocking { live.confirm(listOf(sanitizedBytes), passId, session) { sent += it } }
+        assertThat(lost.isFailure).isTrue()
+        assertThat(sent.last()).isEqualTo(0f)
+        assertThat(authRepository.state.value).isInstanceOf(AuthState.Unavailable::class.java)
+        assertThat(live.isCurrent(session)).isTrue()
+        assertThat(live.isCurrent("previous-session")).isFalse()
+
+        accountApi.onRefresh = {}
+        accountApi.refreshResult = FakeAccountApi.authenticated("access-2", "refresh-2")
+        server.enqueue(
+            MockResponse().setHeader("Content-Type", "application/json")
+                .setBody("""{"available":true,"results":[${validAnalysisBody()}]}"""),
+        )
+        assertThat(runBlocking { live.confirm(listOf(sanitizedBytes), passId, session) }.isSuccess).isTrue()
+        server.takeRequest()
+        assertThat(server.takeRequest().getHeader("Authorization")).isEqualTo("Bearer access-2")
+    }
+
+    @Test
+    fun aBurstLimitIsNotADailyLimit() {
+        val live = LiveScanRepository(client, authRepository)
+        server.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "2").setBody("{}"))
+        val burst = runBlocking { live.confirm(listOf(sanitizedBytes), passId) }.exceptionOrNull()
+        assertThat(burst).isInstanceOf(RateLimitException::class.java)
+        server.enqueue(MockResponse().setResponseCode(429).setBody("{}"))
+        val daily = runBlocking { live.confirm(listOf(sanitizedBytes), passId) }.exceptionOrNull()
+        assertThat((daily as CommunityRequestException).statusCode).isEqualTo(429)
     }
 
     @Test

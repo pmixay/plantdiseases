@@ -26,7 +26,7 @@ internal object LeafSensitivity {
     private const val MIN_DROP = 0.08f
     private const val NOISE_MARGIN = 0.05f
 
-    /** Run on a worker with a private decoded copy of the selected frame. Caller owns [frame]. */
+    /** Run on a worker. It only reads [frame], which the page may be drawing. */
     fun analyze(
         context: Context,
         frame: Bitmap,

@@ -8,6 +8,8 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -20,16 +22,21 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.plantdiseases.app.MainActivity
 import com.plantdiseases.app.R
 import com.plantdiseases.app.auth.AuthRepository
+import com.plantdiseases.app.auth.AuthState
 import com.plantdiseases.app.data.GuideDataProvider
 import com.plantdiseases.app.data.local.LiveScanEntity
 import com.plantdiseases.app.data.model.AnalysisResponse
+import com.plantdiseases.app.data.model.StaffMe
+import com.plantdiseases.app.data.repository.ForumRepository
 import com.plantdiseases.app.data.repository.LiveScanRepository
 import com.plantdiseases.app.data.repository.LiveScanStore
 import com.plantdiseases.app.databinding.ActivityLiveResultBinding
 import com.plantdiseases.app.databinding.LiveResultPageBinding
 import com.plantdiseases.app.databinding.LiveResultRowBinding
+import com.plantdiseases.app.databinding.LiveResultWaitingPhotoBinding
 import com.plantdiseases.app.ui.common.MeteredAccessUi
 import com.plantdiseases.app.ui.garden.PhotoViewerActivity
 import com.plantdiseases.app.ui.result.DiseaseAppearanceDialog
@@ -38,6 +45,7 @@ import com.plantdiseases.app.ui.symptom.SymptomCheckerActivity
 import com.plantdiseases.app.util.Haptics
 import com.plantdiseases.app.util.ImageUtils
 import com.plantdiseases.app.util.LocaleHelper
+import com.plantdiseases.app.util.live.LiveProblem
 import com.plantdiseases.app.util.live.LiveResultData
 import com.plantdiseases.app.util.live.LiveResultSession
 import com.plantdiseases.app.util.live.LiveSessionHolder
@@ -51,8 +59,13 @@ import com.plantdiseases.app.util.live.toResultData
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The result of one live scan: the page of a photo scan, for several leaves.
@@ -68,6 +81,8 @@ class LiveResultActivity : AppCompatActivity() {
     @Inject lateinit var store: LiveScanStore
 
     @Inject lateinit var auth: AuthRepository
+
+    @Inject lateinit var forum: ForumRepository
 
     private lateinit var binding: ActivityLiveResultBinding
     private lateinit var images: LiveResultImages
@@ -86,6 +101,10 @@ class LiveResultActivity : AppCompatActivity() {
     private var limit: AlertDialog? = null
     private var closing = false
 
+    /** What the server just said about the signed-in account. Null for a guest, offline and until then. */
+    private var role: StaffMe? = null
+    private var sharing: Job? = null
+
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(LocaleHelper.applyLocale(newBase))
     }
@@ -94,6 +113,7 @@ class LiveResultActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         passId = intent.getStringExtra(PASS_ID).orEmpty()
         val live = LiveSessionHolder.find(passId)
+        live?.watched = true
         session = live
         if (live != null && !ownsSession(live)) {
             close(false)
@@ -109,6 +129,7 @@ class LiveResultActivity : AppCompatActivity() {
         selected = savedInstanceState?.getInt(LEAF_INDEX, -1) ?: -1
         bindActions()
         if (live != null) follow(live) else openSaved()
+        followRole()
     }
 
     private fun applyInsets() {
@@ -130,15 +151,25 @@ class LiveResultActivity : AppCompatActivity() {
     }
 
     private fun follow(live: LiveResultSession) {
-        live.overview?.let { wide -> images.overview({ wide }, live.review.report.inputSize) }
+        live.overview?.let { wide ->
+            images.overview({ wide }) { bitmap ->
+                live.outlines ?: images.detect(bitmap, live.review.report.inputSize).also { live.outlines = it }
+            }
+        }
         lifecycleScope.launch {
             auth.state.collect { if (!ownsSession(live)) close(false) }
         }
+        live.start(liveScans, store, LocaleHelper.getSavedLanguage(this))
         lifecycleScope.launch {
             live.stage.collect { stage ->
                 if (!closing && !isFinishing) {
                     if (stage == ReviewStage.CLOSED) finish() else render(live, stage)
                 }
+            }
+        }
+        lifecycleScope.launch {
+            live.sent.collect { share ->
+                if (!live.stage.value.answered) binding.plantPage.status.measureBar.progress = (share * 100).toInt()
             }
         }
         lifecycleScope.launch {
@@ -149,7 +180,20 @@ class LiveResultActivity : AppCompatActivity() {
                 live.stage.collect { if (it == ReviewStage.DONE) showLimit() }
             }
         }
-        live.start(liveScans, store, LocaleHelper.getSavedLanguage(this))
+    }
+
+    /** Asks for the role once per page and account. A sign-out takes it away at once. */
+    private fun followRole() {
+        lifecycleScope.launch {
+            auth.state
+                .map { (it as? AuthState.Authenticated)?.session?.sessionId }
+                .distinctUntilChanged()
+                .collectLatest { account ->
+                    role = null
+                    if (account != null) role = forum.staffMe().getOrNull()
+                    if (data != null || session?.stage?.value?.answered == true) showChrome()
+                }
+        }
     }
 
     private fun openSaved() {
@@ -159,7 +203,8 @@ class LiveResultActivity : AppCompatActivity() {
             val saved = store.find(passId)
             val stored = withContext(Dispatchers.Default) { saved?.toResultData(store) }
             if (saved == null || stored == null) {
-                if (saved != null) toast(R.string.live_scan_open_error)
+                // Also a check that ended with the app's process: its photos were only in memory.
+                toast(R.string.live_scan_open_error)
                 finish()
                 return@launch
             }
@@ -171,7 +216,7 @@ class LiveResultActivity : AppCompatActivity() {
         species = saved.species()
         val wide = store.overviewPhoto(passId)
         val hasOverview = withContext(Dispatchers.IO) { wide.isFile }
-        if (hasOverview) images.overview(wide.asLivePhoto(), null)
+        if (hasOverview) images.overview(wide.asLivePhoto()) { emptyList() }
         binding.plantPage.status.root.isVisible = true
         showResult(stored, hasOverview)
         markSaved(saved.timestamp)
@@ -223,10 +268,7 @@ class LiveResultActivity : AppCompatActivity() {
         if (selected < 0) requestClose(false) else showPlant()
     }
 
-    private fun checkRunning(): Boolean {
-        val stage = session?.stage?.value
-        return stage != null && stage != ReviewStage.DONE
-    }
+    private fun checkRunning() = session?.stage?.value?.running == true
 
     private fun requestClose(restart: Boolean) {
         if (!canInteract() || dialog?.isShowing == true) return
@@ -234,7 +276,7 @@ class LiveResultActivity : AppCompatActivity() {
             close(restart)
             return
         }
-        dialog = AlertDialog.Builder(this)
+        dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.live_scan_check_in_progress_title)
             .setMessage(R.string.live_scan_check_in_progress_body)
             .setNegativeButton(R.string.live_scan_keep_checking, null)
@@ -256,46 +298,59 @@ class LiveResultActivity : AppCompatActivity() {
     }
 
     private fun render(live: LiveResultSession, stage: ReviewStage) {
-        val done = stage == ReviewStage.DONE
-        val checked = done || stage == ReviewStage.IDENTIFYING
-        val frames = live.review.frames
+        val page = binding.plantPage
+        val problem = live.problem
+        // The person watches and does not touch the phone, and Android may stop an app in the background.
+        binding.root.keepScreenOn = stage.running
+        // "The check is still running" must not outlive the check.
+        if (!stage.running) dialog?.dismiss()
         species = live.species?.let { LiveSpecies(it.scientificName, it.displayCommonName) }
-        if (!checked) {
-            watchedCheck = true
-            content.checking(
-                binding.plantPage,
-                when {
-                    stage == ReviewStage.SENDING -> getString(R.string.live_scan_sending)
-                    frames.size == 1 -> getString(R.string.live_scan_checking_one)
-                    else -> getString(R.string.live_scan_checking_leaves, frames.size)
-                },
-            )
-            return
-        }
-        val denial = live.denial
         when {
-            data != null -> Unit
-            frames.isEmpty() -> showFailure(getString(R.string.live_scan_no_selection))
-            denial != null && live.failed ->
-                showFailure(MeteredAccessUi.body(this, denial), getString(MeteredAccessUi.title(denial)))
-            live.failed -> showFailure(getString(R.string.live_scan_failed))
-            else -> showResult(
-                LiveResultData(live.leaves(), frames.map { frame -> { frame.jpeg } }),
+            !stage.answered -> {
+                watchedCheck = true
+                page.photoCard.isVisible = live.overview != null
+                showWaitingPhotos(live)
+                content.checking(page, stage, live.review.frames.size)
+            }
+            problem != null -> {
+                page.photoCard.isVisible = live.overview != null
+                showWaitingPhotos(live)
+                showFailure(live, problem)
+            }
+            data == null -> showResult(
+                LiveResultData(live.leaves(), live.review.frames.map { frame -> { frame.jpeg } }),
                 live.overview != null,
             )
         }
-        showSpecies(searching = !done)
+        if (data != null) showSpecies(searching = stage != ReviewStage.DONE)
         showChrome()
     }
 
-    private fun showFailure(body: String, title: String = getString(R.string.live_scan_could_not_judge)) {
-        content.failed(binding.plantPage, title, body)
-        binding.plantPage.photoCard.isVisible = session?.overview != null
+    private fun showWaitingPhotos(live: LiveResultSession) {
+        val container = binding.plantPage.waitingPhotos
+        if (container.childCount > 0) return
+        live.review.frames.withIndex().chunked(WAITING_COLUMNS).forEach { frames ->
+            val row = LinearLayout(this).apply { weightSum = WAITING_COLUMNS.toFloat() }
+            container.addView(row, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            for ((index, frame) in frames) {
+                val photo = LiveResultWaitingPhotoBinding.inflate(layoutInflater, row, false).root
+                row.addView(photo)
+                images.thumbnail(photo, index, { frame.jpeg }, frame.box)
+            }
+        }
+    }
+
+    private fun showFailure(live: LiveResultSession, problem: LiveProblem) {
+        val denial = live.denial
+        val title = denial?.let { getString(MeteredAccessUi.title(it)) } ?: content.problemTitle(problem)
+        val body = denial?.let { MeteredAccessUi.body(this, it) } ?: content.problemBody(problem)
+        content.failed(binding.plantPage, problem, title, body)
     }
 
     private fun showResult(result: LiveResultData, hasOverview: Boolean) {
         data = result
         val page = binding.plantPage
+        page.photoCard.isVisible = true
         content.plant(page, result.combined)
         page.status.summary.isVisible = false
         val main = result.combined.main
@@ -330,7 +385,7 @@ class LiveResultActivity : AppCompatActivity() {
     private fun addRow(container: LinearLayout, index: Int, result: LiveResultData): LiveResultRowBinding {
         val item = LiveResultRowBinding.inflate(layoutInflater, container, false)
         container.addView(item.root)
-        images.thumbnail(item.thumbnail, result.photos[index], result.leaves[index].box)
+        images.thumbnail(item.thumbnail, index, result.photos[index], result.leaves[index].box)
         return item
     }
 
@@ -376,6 +431,7 @@ class LiveResultActivity : AppCompatActivity() {
         val result = data
         val leaf = selected >= 0
         val main = result?.combined?.main
+        val answered = session?.stage?.value?.answered != false
         binding.toolbar.title = if (leaf && result != null) {
             getString(R.string.live_scan_leaf_position, selected + 1, result.rows.size)
         } else {
@@ -385,11 +441,12 @@ class LiveResultActivity : AppCompatActivity() {
         binding.toolbar.setNavigationIcon(if (back) R.drawable.ic_back else R.drawable.ic_close)
         binding.toolbar.setNavigationContentDescription(if (leaf) R.string.live_scan_back else R.string.close)
         binding.toolbar.menu.findItem(R.id.action_delete).isVisible = savedAt != null && !leaf
-        // Without a verdict the bottom bar already offers the new scan.
-        binding.newScan.isVisible = main != null || leaf
+        // Without a verdict the bottom bar already offers the new scan, unless it sends the photos again.
+        val otherStep = main != null || leaf || session?.problem?.canResend == true
+        binding.newScan.isVisible = answered && otherStep && mayScanLive()
         binding.leafActions.isVisible = leaf
         binding.plantActions.isVisible = !leaf
-        binding.bottomBar.isVisible = true
+        binding.bottomBar.isVisible = answered
         placeBottomInset()
         if (leaf) {
             binding.previousLeaf.isVisible = selected > 0
@@ -398,26 +455,51 @@ class LiveResultActivity : AppCompatActivity() {
         } else {
             bindNextStep(main)
             binding.showLeaves.isVisible = !result?.rows.isNullOrEmpty()
-            binding.share.isVisible = !checkRunning() && (session != null || result != null)
-            binding.share.contentDescription = getString(R.string.share)
+            // A failed check has nothing to read, only the report of the pass.
+            binding.share.isVisible = !checkRunning() && (result != null || (session != null && role.seesLiveReport()))
         }
         updateSticky()
     }
 
+    /** A pass in memory was started by somebody who may scan. A saved one opens for everybody. */
+    private fun mayScanLive() = session != null || role.admitsLiveScan()
+
     private fun bindNextStep(main: AnalysisResponse?) {
-        val button = binding.nextStep
-        if (main == null) {
-            button.setText(R.string.live_scan_new_scan)
-            button.setIconResource(R.drawable.ic_scan)
-            button.setOnClickListener { requestClose(true) }
-            return
+        val problem = session?.problem
+        when {
+            main != null -> nextStep(
+                if (main.isHealthy) R.string.care_plan_title else R.string.cure_plan_title,
+                if (main.isHealthy) R.drawable.ic_care else R.drawable.ic_treatment,
+            ) {
+                binding.plantPage.plan.expand()
+                scrollTo(binding.plantPage.plan)
+            }
+            problem?.canResend == true -> nextStep(R.string.live_scan_send_again, R.drawable.ic_send) { resend() }
+            // Another live scan today would end the same way.
+            problem == LiveProblem.LIMIT || problem == LiveProblem.NETWORK_LIMIT || !mayScanLive() ->
+                nextStep(R.string.live_scan_photo_scan, R.drawable.ic_scan) { openPhotoScan() }
+            else -> nextStep(R.string.live_scan_new_scan, R.drawable.ic_live_scan) { requestClose(true) }
         }
-        button.setText(if (main.isHealthy) R.string.care_plan_title else R.string.cure_plan_title)
-        button.setIconResource(if (main.isHealthy) R.drawable.ic_care else R.drawable.ic_treatment)
-        button.setOnClickListener {
-            binding.plantPage.plan.expand()
-            scrollTo(binding.plantPage.plan)
-        }
+    }
+
+    private fun nextStep(@StringRes label: Int, @DrawableRes icon: Int, action: () -> Unit) {
+        binding.nextStep.setText(label)
+        binding.nextStep.setIconResource(icon)
+        binding.nextStep.setOnClickListener { action() }
+    }
+
+    private fun resend() {
+        if (canInteract()) session?.resend(liveScans, store, LocaleHelper.getSavedLanguage(this))
+    }
+
+    private fun openPhotoScan() {
+        if (!canInteract()) return
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(MainActivity.EXTRA_OPEN_SCANNER, true),
+        )
+        close(false)
     }
 
     private fun scrollTo(view: View) {
@@ -460,7 +542,7 @@ class LiveResultActivity : AppCompatActivity() {
         when (state) {
             SaveState.NONE -> Unit
             SaveState.SAVED -> {
-                markSaved(System.currentTimeMillis())
+                markSaved(live.savedAt)
                 showChrome()
             }
             SaveState.FAILED -> if (!live.saveErrorShown) {
@@ -517,23 +599,36 @@ class LiveResultActivity : AppCompatActivity() {
     }
 
     private fun share() {
-        if (!canInteract()) return
+        if (!canInteract() || sharing?.isActive == true) return
         val text = data?.let { content.shareText(it, species) }
-        val live = session
-        if (live != null) {
-            shareLiveReport(live.review.report, text) { canInteract() && !checkRunning() }
-            return
-        }
-        lifecycleScope.launch {
-            val report = store.reportFile(passId)
-            // Scans saved by the first builds have no report.
-            val kept = withContext(Dispatchers.IO) { report.isFile }
+        sharing = lifecycleScope.launch {
+            val report = if (askRole().seesLiveReport()) reportSource() else null
             when {
-                !canInteract() -> Unit
-                kept -> shareLiveReport(report::readBytes, text) { canInteract() }
+                !canInteract() || checkRunning() -> Unit
+                report != null -> shareLiveReport(report, text) { canInteract() && !checkRunning() }.join()
                 text != null -> shareLiveText(text)
             }
         }
+    }
+
+    /** The role known to this page, or one more short try for an answer that is late or got lost. */
+    private suspend fun askRole(): StaffMe? {
+        if (role == null) {
+            val account = auth.state.value
+            val answer = withTimeoutOrNull(ROLE_WAIT_MS) { forum.staffMe().getOrNull() }
+            if (role == null && auth.state.value == account) role = answer
+        }
+        return role
+    }
+
+    /** Null for the scans saved by the first builds. */
+    private suspend fun reportSource(): (() -> ByteArray)? {
+        session?.let { live ->
+            val report = live.review.report
+            return { report.toJson().encodeToByteArray() }
+        }
+        val file = store.reportFile(passId)
+        return if (withContext(Dispatchers.IO) { file.isFile }) file::readBytes else null
     }
 
     private fun toast(message: Int) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
@@ -565,7 +660,10 @@ class LiveResultActivity : AppCompatActivity() {
     override fun onDestroy() {
         dialog?.dismiss()
         if (::images.isInitialized) images.reset()
-        if (isFinishing || !isChangingConfigurations) session?.let(LiveSessionHolder::close)
+        when {
+            isFinishing -> session?.let(LiveSessionHolder::close)
+            !isChangingConfigurations -> session?.let(LiveSessionHolder::leave)
+        }
         super.onDestroy()
     }
 
@@ -573,6 +671,8 @@ class LiveResultActivity : AppCompatActivity() {
         private const val PASS_ID = "live_pass"
         private const val LEAF_INDEX = "selected_leaf"
         private const val APPEARANCE_TAG = "disease_appearance"
+        private const val WAITING_COLUMNS = 4
+        private const val ROLE_WAIT_MS = 2_000L
 
         /** Opens the pass in memory, or the saved scan with this id. */
         internal fun intent(context: Context, passId: String): Intent =
