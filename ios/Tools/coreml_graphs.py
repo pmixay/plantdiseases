@@ -248,7 +248,7 @@ def convert(name, source, classes, lite, work):
         trace, convert_to="mlprogram", minimum_deployment_target=ct.target.iOS18,
         compute_precision=ct.precision.FLOAT16, skip_model_load=True,
         inputs=[ct.ImageType(name="image", shape=example.shape, scale=1/255, color_layout=ct.colorlayout.RGB)],
-        outputs=[ct.TensorType(name=key, dtype=np.float32) for key in names],
+        outputs=[ct.TensorType(name=key, dtype=np.float16) for key in names],
     )
     # Linux can inspect the serialized interface even though it cannot predict.
     spec = program.get_spec()
@@ -262,6 +262,6 @@ def convert(name, source, classes, lite, work):
     for output, key, shape in zip(spec.description.output, names, shapes, strict=True):
         array = output.type.multiArrayType
         if (output.name != key or tuple(array.shape) != shape
-                or array.dataType != ct.proto.FeatureTypes_pb2.ArrayFeatureType.FLOAT32):
+                or array.dataType != ct.proto.FeatureTypes_pb2.ArrayFeatureType.FLOAT16):
             raise ValueError(f"unexpected Core ML output for {key}")
     program.save(str(work / f"{name}.mlpackage"))

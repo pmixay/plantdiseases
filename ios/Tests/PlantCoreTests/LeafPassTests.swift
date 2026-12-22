@@ -1,0 +1,278 @@
+import XCTest
+@testable import PlantCore
+
+final class LeafPassTests: XCTestCase {
+  private let dense: [LiveBox] = (0..<12).map { i in
+    let x: Float = 0.05 + Float(i % 4) * 0.22
+    let y: Float = 0.08 + Float(i / 4) * 0.3
+    return LiveBox(left: x, top: y, right: x + 0.14, bottom: y + 0.2, score: 1)
+  }
+  private let target = LiveBox(left: 0.1, top: 0.1, right: 0.9, bottom: 0.9, score: 1)
+  private func look(_ side: Int = 240, healthy: Float = 0, variance: Double = 200,
+                    light: Float = 0.5, unclear: Bool = false) -> LeafLook {
+    LeafLook(quality: LeafQuality(side: side, variance: variance, exposure: light),
+             probabilities: ["healthy": healthy, "pests": 1 - healthy], abstained: unclear)
+  }
+  @discardableResult private func see(_ pass: LeafPass, _ now: Int, _ boxes: [LiveBox],
+                                     still: Bool = false, direction: Float? = nil, fail: Bool = false,
+                                     inspect: ((Int) -> LeafLook)? = nil) -> LeafSnapshot {
+    let tracks = pass.begin(boxes, at: now, shift: LeafShift(), still: still)
+    let looks = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, inspect?($0.id) ?? look()) })
+    return pass.finish(looks, pose: direction.map { LeafPose(angle: $0, distance: 1) }, centred: true,
+                       photo: { id, _ in
+      fail ? nil : LeafPhoto(id: id, time: now, target: self.target, jpeg: Data([UInt8(id)]))
+    }, wide: { Data([UInt8(boxes.count)]) })
+  }
+
+  func testGoalCountsTogetherAgesOutAndKeepsRoom() {
+    var p = LeafPlan()
+    p.update(now: 0, visible: 40, counted: 40, open: 40, collected: 0)
+    p.update(now: 2999, visible: 5, counted: 5, open: 5, collected: 0)
+    XCTAssertEqual(p.goal, 8)
+    p.update(now: 3000, visible: 5, counted: 5, open: 5, collected: 0)
+    XCTAssertEqual(p.goal, 5)
+    p.update(now: 9100, visible: 1, counted: 1, open: 1, collected: 5)
+    XCTAssertEqual(p.goal, 6)
+    p.update(now: 12300, visible: 0, counted: 0, open: 0, collected: 5)
+    XCTAssertEqual(p.goal, 5)
+    XCTAssertFalse(p.complete)
+  }
+
+  func testQuietTimeRestartsAndTappedLeafGetsMoreTime() {
+    var p = LeafPlan()
+    p.update(now: 0, visible: 3, counted: 3, open: 3, collected: 0)
+    p.update(now: 100, visible: 3, counted: 3, open: 0, collected: 3, gained: true)
+    p.update(now: 1000, visible: 4, counted: 3, open: 0, collected: 3, rest: true, appeared: true)
+    for t in stride(from: 1100, through: 4900, by: 100) {
+      p.update(now: t, visible: 3, counted: 3, open: 0, collected: 3)
+    }
+    XCTAssertFalse(p.complete)
+    p.update(now: 5000, visible: 3, counted: 3, open: 0, collected: 3)
+    XCTAssertTrue(p.complete)
+    for tapped in [false, true] {
+      p = LeafPlan()
+      let end = tapped ? 25100 : 10100
+      for t in stride(from: 100, through: end, by: 100) {
+        p.update(now: t, visible: 4, counted: 4, open: 1, collected: 3, gained: t == 100, tapped: tapped)
+        XCTAssertEqual(p.complete, t == end)
+      }
+    }
+  }
+
+  func testTwoLeavesAllowFourQuietSecondsButThreeCanSettleEarlier() {
+    for count in [2,3] {
+      var plan = LeafPlan()
+      plan.update(now: 0, visible: count, counted: count, open: count, collected: 0)
+      let end = count == 2 ? 5000 : 3000
+      for time in stride(from: 1000, through: end, by: 100) {
+        plan.update(now: time, visible: count, counted: count, open: 0, collected: count, gained: time == 1000)
+        XCTAssertEqual(plan.complete, time == end)
+      }
+    }
+  }
+
+  func testOneGoodLookSmallGoalAndLateFrame() {
+    let p = LeafPass(), one = [dense[0]]
+    XCTAssertTrue(see(p, 0, one).photos.isEmpty)
+    XCTAssertEqual(see(p, 100, one).photos.count, 1)
+    for t in stride(from: 200, through: 4000, by: 100) { XCTAssertFalse(see(p, t, one).complete) }
+    XCTAssertTrue(see(p, 4100, one).complete)
+    XCTAssertEqual(see(p, 4200, dense).photos.count, 1)
+    XCTAssertEqual(p.overview, Data([1]))
+    XCTAssertEqual(p.collected.first?.rank, .suspicious)
+  }
+
+  func testDensePlantSendsEightIncludingHealthy() {
+    let p = LeafPass()
+    for t in stride(from: 0, through: 400, by: 100) {
+      let state = see(p, t, dense) { _ in self.look(healthy: 1) }
+      XCTAssertEqual(state.photos.count, t / 50)
+      XCTAssertEqual(state.complete, t == 400)
+    }
+    XCTAssertEqual(p.snapshot.goal, 8)
+    XCTAssertEqual(Set(p.selected.map(\.jpeg)).count, 8)
+    XCTAssertTrue(p.collected.allSatisfy { $0.rank == .seen })
+    XCTAssertEqual(p.total, 12)
+  }
+
+  func testThirdsSplitFromTopOrLeftAndGiveWay() {
+    let tracks = dense.enumerated().map { LeafTrack(id: $0.offset, box: $0.element, seen: 1) }
+    var spread = LeafSpread(tracks, collected: [0,1,2], waiting: [3,4])
+    spread.tried(3, collected: true)
+    XCTAssertTrue(spread.waits(0))
+    XCTAssertFalse(spread.waits(4))
+    spread.tried(4, collected: false)
+    XCTAssertFalse(spread.waits(0))
+    let flat = LeafSpread(Array(tracks.prefix(4)), collected: [], waiting: [])
+    XCTAssertEqual(flat.thirds[0], 0)
+    XCTAssertEqual(flat.thirds[3], 2)
+    XCTAssertEqual(spread.thirds[7], 1)
+    XCTAssertEqual(spread.thirds[11], 2)
+  }
+
+  func testTappedGoesFirstReservesSlotAndRemainsFirstOnRelease() {
+    let p = LeafPass()
+    see(p, 0, dense)
+    p.tap(6)
+    var order = [Int]()
+    for t in stride(from: 100, through: 1200, by: 100) {
+      see(p, t, dense) { id in
+        order.append(id)
+        return self.look(id == 6 ? 120 : 240)
+      }
+    }
+    XCTAssertEqual(order.first, 6)
+    XCTAssertEqual(p.selected.count, 7)
+    XCTAssertFalse(p.snapshot.complete)
+    see(p, 1300, dense) { id in self.look(healthy: id == 6 ? 1 : 0) }
+    XCTAssertEqual(p.selected.first?.id, 6)
+    p.tap(6)
+    XCTAssertNil(p.locked)
+    XCTAssertEqual(p.selected.first?.id, 6)
+    XCTAssertTrue(p.snapshot.complete)
+  }
+
+  func testRefusalNeedsTwoGoodLooksAndClearPhotoReplacesUnclear() {
+    let p = LeafPass(), one = [dense[0]]
+    see(p, 0, one)
+    see(p, 100, one) { _ in self.look(unclear: true) }
+    XCTAssertTrue(p.selected.isEmpty)
+    see(p, 200, one) { _ in self.look(unclear: true) }
+    XCTAssertEqual(p.collected.first?.views, 0)
+    see(p, 1000, one)
+    XCTAssertEqual(p.selected.first?.time, 1000)
+    XCTAssertEqual(p.collected.first?.views, 1)
+    see(p, 1800, one) { _ in self.look(180) }
+    XCTAssertEqual(p.selected.first?.time, 1000)
+  }
+
+  func testFailureLeavesNoVoteAndReturningLeafCannotFillTwoSlots() {
+    let p = LeafPass(), one = [dense[0]]
+    see(p, 0, one)
+    see(p, 100, one, fail: true)
+    XCTAssertTrue(p.selected.isEmpty)
+    see(p, 200, one)
+    see(p, 1400, [])
+    see(p, 1500, one)
+    XCTAssertEqual(p.selected.count, 1)
+    XCTAssertTrue(p.snapshot.leaves.first?.collected == true)
+    XCTAssertEqual(p.total, 2)
+  }
+
+  func testClippingLightingAndSharpnessFloors() {
+    XCTAssertEqual(look(120, variance: 0, light: 0).quality.problem, .dark)
+    XCTAssertEqual(look(120, variance: 0).quality.problem, .closer)
+    XCTAssertEqual(look(160, variance: 49).quality.problem, .steady)
+    XCTAssertEqual(look(light: 1).quality.problem, .glare)
+    for light: Float in [45 / Float(255), 225 / Float(255)] {
+      XCTAssertNil(look(160, variance: 50, light: light).quality.problem)
+    }
+    let p = LeafPass()
+    let clipped = LiveBox(left: 0, top: 0.3, right: 0.6, bottom: 0.8, score: 1)
+    for t in stride(from: 0, through: 2000, by: 100) { see(p, t, [clipped]) }
+    XCTAssertEqual(p.snapshot.advice.hint, .fit)
+    XCTAssertTrue(p.selected.isEmpty)
+    XCTAssertFalse(p.snapshot.complete)
+  }
+
+  func testTwoOfManyCannotFinishAndSmallLeafRetriesSlowly() {
+    let p = LeafPass()
+    var attempts = [Int]()
+    for t in stride(from: 0, through: 30000, by: 100) {
+      see(p, t, Array(dense.prefix(5))) { id in
+        if id == 4 { attempts.append(t) }
+        return self.look(id > 2 ? 120 : 200)
+      }
+    }
+    XCTAssertFalse(p.snapshot.complete)
+    XCTAssertEqual(p.selected.count, 2)
+    XCTAssertEqual(p.snapshot.advice.hint, .zoom)
+    XCTAssertTrue(zip(attempts, attempts.dropFirst()).allSatisfy { $1 - $0 >= 300 })
+  }
+
+  func testStillCanCollectEightAndTwoEmptyStillsStopRequests() {
+    for succeeds in [true, false] {
+      let p = LeafPass()
+      for t in stride(from: 0, through: 700, by: 100) {
+        see(p, t, dense) { _ in self.look(120) }
+      }
+      XCTAssertTrue(p.snapshot.wantsStill)
+      var count = 0
+      see(p, 800, dense, still: true) { _ in
+        count += 1
+        return self.look(succeeds ? 240 : 100)
+      }
+      XCTAssertEqual(count, 12)
+      if succeeds {
+        XCTAssertEqual(p.selected.count, 8)
+        XCTAssertTrue(p.snapshot.complete)
+      } else {
+        see(p, 900, dense, still: true) { _ in self.look(100) }
+        for t in stride(from: 1000, through: 1800, by: 100) {
+          see(p, t, dense) { _ in self.look(100) }
+        }
+        XCTAssertFalse(p.snapshot.wantsStill)
+      }
+    }
+  }
+
+  func testARGatesLargePlantByDirectionAndReleasesAtWall() {
+    for wall in [false, true] {
+      let p = LeafPass(ar: true)
+      for t in stride(from: 0, through: 600, by: 100) { see(p, t, dense, direction: 0) }
+      XCTAssertEqual(p.selected.count, 4)
+      if wall {
+        for t in stride(from: 700, through: 6500, by: 100) { see(p, t, dense, direction: 0) }
+      } else {
+        see(p, 700, dense, direction: 30)
+        see(p, 800, dense, direction: 30)
+        XCTAssertEqual(p.selected.count, 6)
+        see(p, 900, dense, direction: 60)
+        see(p, 1000, dense, direction: 60)
+        XCTAssertEqual(p.snapshot.directions.covered.count, 3)
+      }
+      XCTAssertTrue(p.snapshot.complete)
+    }
+    let p = LeafPass(ar: true)
+    for t in stride(from: 0, through: 4100, by: 100) { see(p, t, [dense[0]], direction: 0) }
+    XCTAssertTrue(p.snapshot.complete)
+  }
+
+  func testDirectionsHeightRangeAndHysteresis() {
+    var ring = LeafDirections()
+    for (point, expected) in [(LeafPoint(0.01,0,-1),0), (LeafPoint(1,0,0.01),3),
+                              (LeafPoint(-0.01,0,1),6), (LeafPoint(-0.01,0,-1),11)] {
+      ring.observe(LeafPose.from(.zero, camera: point), visible: true)
+      XCTAssertEqual(ring.current, expected)
+    }
+    for p: LeafPoint in [.zero, .init(0,0,-0.05), .init(0.15,1,0), .init(0,0,-5), .init(.nan,0,-1)] {
+      XCTAssertNil(LeafPose.from(.zero, camera: p))
+    }
+    ring = LeafDirections()
+    ring.observe(LeafPose(angle: 20, distance: 1), visible: true)
+    XCTAssertEqual(ring.target, 1)
+    ring.observe(LeafPose(angle: 10, distance: 1), visible: true)
+    XCTAssertEqual(ring.target, 1)
+    ring.observe(LeafPose(angle: 345, distance: 1), visible: true)
+    XCTAssertEqual(ring.target, 10)
+    for i in 0..<12 { ring.observe(LeafPose(angle: Float(i * 30), distance: 1), visible: true) }
+    XCTAssertNil(ring.target)
+    XCTAssertEqual(ring.covered.count, 12)
+  }
+
+  func testHintPriorityHoldAndAlternateAdvice() {
+    var hold = LeafAdviceHold()
+    let first = LeafAdvice(hint: .closer, id: 2), second = LeafAdvice(hint: .steady, id: 1)
+    XCTAssertEqual(hold.next(first, at: 0), first)
+    XCTAssertEqual(hold.next(second, at: 1199), first)
+    XCTAssertEqual(hold.next(second, at: 1200), second)
+    XCTAssertEqual(hold.next(first, at: 1201, urgent: true), first)
+    func sight(_ id: Int, _ problem: LeafHint, tap: Bool = false) -> LeafSight {
+      LeafSight(track: LeafTrack(id: id, box: dense[id], seen: 0), collected: false, locked: tap, problem: problem)
+    }
+    let leaves = [sight(1,.steady), sight(2,.closer), sight(3,.closer)]
+    XCTAssertEqual(LeafAdvice.choose(leaves, still: false, move: false, patient: true, zoom: true, held: 2), first)
+    XCTAssertEqual(LeafAdvice.choose([sight(0,.steady,tap: true)], still: true, move: true,
+                                     patient: false, zoom: true, held: nil).hint, .angle)
+  }
+}

@@ -77,7 +77,7 @@ struct LiveRow {
   }
 }
 
-struct LiveBox: Equatable {
+struct LiveBox: Equatable, Codable {
   let left, top, right, bottom, score: Float
 
   func iou(_ other: LiveBox) -> Float {

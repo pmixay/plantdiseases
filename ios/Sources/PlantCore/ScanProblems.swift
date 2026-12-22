@@ -6,7 +6,7 @@ import Foundation
 
 /// The daily allowances the server meters (the app only shows them).
 enum MeteredFeature: Equatable {
-  case analysis, frontier, identify, chat, carePlan, other
+  case analysis, frontier, identify, chat, carePlan, live, other
 }
 
 /// What the app says when a metered feature is refused. The title names the allowance that
@@ -82,6 +82,7 @@ struct MeteredRefusal: Equatable {
     case .carePlan:
       return ScanText(
         "New care plans used up for today", "Новые планы ухода на сегодня закончились")
+    case .live: return ScanText("Live scans used up for today", "Живые сканы на сегодня закончились")
     case .other: return ScanText("Daily limit reached", "Дневной лимит исчерпан")
     }
   }

@@ -23,6 +23,7 @@ final class Store: ObservableObject {
     didSet { if !demo { UserDefaults.standard.set(russian, forKey: "ru") } }
   }
   let root: URL
+  lazy var leafArchive = LeafArchive(root: demo ? root.appendingPathComponent(UUID().uuidString) : root)
   let demo: Bool
   /// A UI test asked for the first-launch pages, which demo mode otherwise skips.
   let demoIntro: Bool

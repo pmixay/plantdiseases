@@ -18,10 +18,58 @@ It talks to the production services (`https://pdis.arbuz.lol/api/` and the accou
 service under `/id/v1/`). The owner has run it on a physical iPhone: see "Checked on a
 device" below for the earlier device run and the remaining checks.
 
-The live plant-recognition closed test is Android-only. This iPhone app does not
-show the admin live-scan shortcut, download a live detector, or send live-scan
-confirmation or identification requests, and its plans screen leaves the live-scan
-allowance out.
+## Live scan
+
+On the Scan tab the live button appears only after the signed-in member's
+`community/admin/me` response says that roles are available and include admin.
+Entering or restarting checks again. The server authorizes the models and each
+upload. Metrics and the image-free JSON attachment have separate admin checks.
+A guest can read, share as text or delete a saved result on this phone.
+
+Point the camera at the leaves. Tap a leaf to prioritise it and tap again to
+release. Pinch to zoom in 2D. Each filled slot represents a retained leaf photo.
+A steady phone can take a higher-resolution still when at least three leaves
+are too small. On supported phones AR starts a new pass, sets the centre from
+the leaves and records directions around the plant. Resetting the centre
+preserves the collected photos. If tracking fails, the screen restarts in 2D.
+
+Closing while collecting discards the pass. It finishes automatically or with
+Check leaves. The server receives up to eight metadata-free crops in one
+`live/confirm` request, then one available overview through `live/identify`
+for PlantNet, both carrying the same operation UUID. Only authentication
+refresh can repeat a request. Closing after submission can still cost the
+live scan. Only attributable, accepted server answers supply diagnoses.
+The sample fraction counts submitted leaves, including unresolved ones.
+My scans interleaves live and ordinary results. The live archive in private
+Application Support is excluded from backup. No saved result is resubmitted.
+
+### Inference and verification
+
+The 2D preview uses AVFoundation. ARSCNView draws the ARKit background.
+The display link follows motion independently of inference. Only the newest
+waiting camera buffer is retained. The next full-image Metal resize can
+overlap a prediction. A normal detector update runs at most one extra tile.
+At nominal thermal state the requested interval is 33 ms on a Neural Engine
+configuration measured at 15 ms or faster, otherwise 66 ms. Fair and serious
+states slow the worker. Critical heat suspends inference.
+
+Before Core ML distribution, a missing pack endpoint or an unavailable
+pack selects the authorized LiteRT detector and the verified local Aqua
+installation. If Aqua was removed, install it from Profile first. The
+[private worker](../docs/LIVE_DETECTOR_EXPORT.md) must use the matching
+`Tools/coreml_graphs.py` for both models. The runtime requires Float16
+outputs backed by IOSurfaces. The independent probe files remain Float32.
+The plan in the admin report estimates placement. Check actual device
+execution with Core ML Instruments.
+
+Run `swift test --package-path ios` on macOS, then the release build and
+`ios/simulator.sh` on a Mac. The DEBUG UI flow uses `-UITest -LiveAdmin`
+and existing guide artwork without a camera or network. Test role loss,
+camera denial and Settings return, macro switching, light and focus, still
+capture failure, overlay alignment, AR with and without LiDAR, heat, memory
+and interrupted uploads on a signed iPhone. Check the fallback first, then
+the matching private Core ML pack. Verify costs with a single pass and
+confirm that opening history issues no live analysis requests.
 
 ## Layout
 

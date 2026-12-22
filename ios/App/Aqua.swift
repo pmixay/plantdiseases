@@ -202,3 +202,18 @@ enum Aqua {
     return try AquaVerdict.diagnosis(logits: logits, profile: profile).validated()
   }
 }
+
+extension Aqua {
+  /// Use the same verified installation as ordinary photos. The live CPU runner locks
+  /// LiteRT tensors directly because Interpreter.copy and output(at:) materialise Data.
+  static func liveClassifier() throws -> any LeafClassifying {
+    guard let folder = active else { throw APIError.unavailable }
+    let manifest = try Data(contentsOf: folder.appendingPathComponent(manifestName))
+    guard let release = try AquaRelease.parse(manifest), release.bundleSha == folder.lastPathComponent
+    else { throw APIError.invalid }
+    try verify(release)
+    let bytes = try Data(contentsOf: folder.appendingPathComponent(modelName), options: .mappedIfSafe)
+    guard sha256(bytes) == release.modelSha else { throw APIError.invalid }
+    return try LiveAquaCPU(bytes: bytes, profile: release.profile)
+  }
+}

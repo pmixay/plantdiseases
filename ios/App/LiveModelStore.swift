@@ -4,7 +4,8 @@ import Foundation
 struct LiveModels {
   let version: String
   let detector: any LeafDetecting
-  let aqua: AquaCoreML?
+  let aqua: any LeafClassifying
+  let iou: Float
 }
 
 /// Call once per authorized pass and discard the returned actors when that pass
@@ -18,7 +19,9 @@ actor LiveModelStore {
   private init() {}
 
   func open() async throws -> LiveModels? {
-    guard !busy else { throw LiveSkip.busy }
+    // A replacement session may arrive while a cancelled model load unwinds.
+    while busy { try await Task.sleep(for: .milliseconds(50)) }
+    try Task.checkCancellation()
     busy = true
     defer { busy = false }
     let live = try await API.send(API.request("live/manifest"))
@@ -61,7 +64,8 @@ actor LiveModelStore {
     let runner = try LeafDetectorLiteRT(data: data, release: release)
     try Task.checkCancellation()
     if downloaded { try data.write(to: file, options: [.atomic, protection]) }
-    return LiveModels(version: release.version, detector: runner, aqua: nil)
+    return LiveModels(version: release.version, detector: runner, aqua: try Aqua.liveClassifier(),
+                      iou: release.thresholds.iou)
   }
 
   private func prepare(_ location: URL) throws {
@@ -156,6 +160,6 @@ actor LiveModelStore {
     try await aqua.open()
     return LiveModels(version: release.version,
                       detector: LeafDetectorCoreML(program: detector, thresholds: release.thresholds),
-                      aqua: AquaCoreML(program: aqua, profile: profile))
+                      aqua: AquaCoreML(program: aqua, profile: profile), iou: release.thresholds.iou)
   }
 }

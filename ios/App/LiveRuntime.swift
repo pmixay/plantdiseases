@@ -9,9 +9,9 @@ struct LiveTiming {
 
   static var now: Double { Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000 }
 
-  static var minimumSpacingMS: Int {
+  static func minimumSpacingMS(_ backend: LiveBackend) -> Int {
     switch ProcessInfo.processInfo.thermalState {
-    case .nominal: return 66
+    case .nominal: return backend.name == "neural" && backend.warmMS <= 15 ? 33 : 66
     case .fair: return 100
     case .serious: return 125
     case .critical: return 200
@@ -51,30 +51,6 @@ private enum LiveTarget: String, CaseIterable {
   }
 }
 
-private struct LiveOutput {
-  let name: String
-  let shape: [Int]
-  let stride: Int
-
-  func read(_ result: MLFeatureProvider, _ body: (UnsafeBufferPointer<Float>) throws -> Void) throws {
-    guard let array = result.featureValue(for: name)?.multiArrayValue, array.dataType == .float32,
-      array.shape.count == shape.count else { throw APIError.invalid }
-    let dimensions = array.shape
-    // Never index padded storage as a packed output. Backings are allocated contiguous.
-    var step = 1
-    let strides = array.strides
-    for i in shape.indices.reversed() {
-      guard dimensions[i].intValue == shape[i], shape[i] == 1 || strides[i].intValue == step
-      else { throw APIError.invalid }
-      step *= shape[i]
-    }
-    try array.withUnsafeBufferPointer(ofType: Float.self) { values in
-      guard values.count >= step else { throw APIError.invalid }
-      try body(values)
-    }
-  }
-}
-
 /// One program, one pixel buffer, one set of client-owned output backings.
 /// Owned by a single actor, which drops overlapping requests even across awaits.
 final class LiveProgram {
@@ -110,7 +86,7 @@ final class LiveProgram {
     }
     var storage = [String: Any]()
     for output in outputs {
-      storage[output.name] = try MLMultiArray(shape: output.shape.map { NSNumber(value: $0) }, dataType: .float32)
+      storage[output.name] = try output.backing()
     }
     options.outputBackings = storage
   }
@@ -150,7 +126,7 @@ final class LiveProgram {
     else { throw APIError.invalid }
     for output in outputs {
       guard let spec = description.outputDescriptionsByName[output.name]?.multiArrayConstraint,
-        spec.shape.map(\.intValue) == output.shape, spec.dataType == .float32 else { throw APIError.invalid }
+        spec.shape.map(\.intValue) == output.shape, spec.dataType == .float16 else { throw APIError.invalid }
     }
     let plan = await placement(config)
     if target == .neural && !plan.isEmpty && plan["ane"] == nil { throw APIError.unavailable }
@@ -262,10 +238,16 @@ final class LiveProgram {
     while let active = model {
       try Task.checkCancellation()
       let start = LiveTiming.now
-      try pixels.render(frame, geometry)
+      let provider: MLDictionaryFeatureProvider
+      if let prepared = frame.prepared {
+        provider = try MLDictionaryFeatureProvider(dictionary: ["image": MLFeatureValue(pixelBuffer: prepared)])
+      } else {
+        try await pixels.render(frame, geometry)
+        provider = input
+      }
       let ready = LiveTiming.now
       do {
-        let result = try await active.prediction(from: input, options: options)
+        let result = try await active.prediction(from: provider, options: options)
         let done = LiveTiming.now
         let value = try decode(result)
         return LiveSample(value: value, timing: LiveTiming(
@@ -303,7 +285,11 @@ actor LeafDetectorCoreML: LeafDetecting {
   }
 }
 
-actor AquaCoreML {
+protocol LeafClassifying: Actor {
+  func classify(_ frame: LiveFrame, region: LiveRegion) async throws -> LiveSample<Diagnosis>
+}
+
+actor AquaCoreML: LeafClassifying {
   private let program: LiveProgram
   private let profile: AquaProfile
   private var logits: [Float]
@@ -318,7 +304,6 @@ actor AquaCoreML {
 
   func classify(_ frame: LiveFrame, region: LiveRegion) async throws -> LiveSample<Diagnosis> {
     guard !busy else { throw LiveSkip.busy }
-    guard ProcessInfo.processInfo.thermalState != .serious else { throw LiveSkip.hot }
     busy = true
     defer { busy = false }
     let geometry = try frame.geometry(region: region, aqua: profile)

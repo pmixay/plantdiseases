@@ -1,5 +1,6 @@
 #if SWIFT_PACKAGE
   import CoreVideo
+  import CoreML
   import Foundation
   import Metal
   import XCTest
@@ -40,31 +41,54 @@
       return [p[2], p[1], p[0]]
     }
 
-    func testRotationTilePaddingAndFullRange() throws {
+    func testHalfOutputsReadPaddedRowsAndChannels() throws {
+      for shape in [[1, 5, 20, 20], [1, 5, 40, 40], [1, 5, 80, 80], [1, 9]] {
+        let output = LiveOutput(name: "scores", shape: shape, stride: 0)
+        let array = try output.backing()
+        let pixel = try XCTUnwrap(array.pixelBuffer)
+        XCTAssertNotNil(CVPixelBufferGetIOSurface(pixel))
+        XCTAssertEqual(CVPixelBufferGetPixelFormatType(pixel), kCVPixelFormatType_OneComponent16Half)
+        let width = CVPixelBufferGetWidth(pixel), height = CVPixelBufferGetHeight(pixel)
+        XCTAssertEqual(width * height, shape.reduce(1, *))
+        XCTAssertEqual(CVPixelBufferLockBaseAddress(pixel, []), kCVReturnSuccess)
+        let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pixel))
+        for y in 0..<height {
+          let row = base.advanced(by: y * CVPixelBufferGetBytesPerRow(pixel)).assumingMemoryBound(to: Float16.self)
+          for x in 0..<width { row[x] = Float16((y * width + x) % 997) }
+        }
+        CVPixelBufferUnlockBaseAddress(pixel, [])
+        let provider = try MLDictionaryFeatureProvider(dictionary: ["scores": MLFeatureValue(multiArray: array)])
+        try output.read(provider) { values in
+          for i in 0..<(width * height) { XCTAssertEqual(values[i], Float(i % 997)) }
+        }
+      }
+    }
+
+    func testRotationTilePaddingAndFullRange() async throws {
       guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device") }
       let pixels = try LivePixels(side: 640)
       let source = try image(width: 8, height: 4)
       let frame = LiveFrame(buffer: source, rotation: .clockwise)
-      try pixels.render(frame, frame.geometry(region: nil))
+      try await pixels.render(frame, frame.geometry(region: nil))
       XCTAssertNotNil(CVPixelBufferGetIOSurface(pixels.image))
       XCTAssertEqual(try rgb(pixels.image, 159, 0), [114, 114, 114])
       XCTAssertEqual(try rgb(pixels.image, 160, 0), [110, 110, 110])
       XCTAssertEqual(try rgb(pixels.image, 479, 639), [87, 87, 87])
       let tile = LiveRegion(x: 1, y: 2, width: 2, height: 2)
-      try pixels.render(frame, frame.geometry(region: tile))
+      try await pixels.render(frame, frame.geometry(region: tile))
       XCTAssertEqual(try rgb(pixels.image, 0, 0), [102, 102, 102])
       let colour = try image(width: 8, height: 4, red: 178)
       let upright = LiveFrame(buffer: colour, rotation: .upright)
       let geometry = try upright.geometry(region: nil)
-      try pixels.render(upright, geometry)
+      try await pixels.render(upright, geometry)
       XCTAssertEqual(try rgb(pixels.image, 0, 160), [150, 44, 80])
       CVBufferSetAttachment(colour, kCVImageBufferYCbCrMatrixKey,
                             kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
-      try pixels.render(upright, geometry)
+      try await pixels.render(upright, geometry)
       XCTAssertEqual(try rgb(pixels.image, 0, 160), [159, 57, 80])
     }
 
-    func testAquaVerticalFirstAndCentreCrop() throws {
+    func testAquaVerticalFirstAndCentreCrop() async throws {
       guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device") }
       let classes: [String: Any] = [
         "model_family": "aqua", "model_version": "v", "class_names": Diagnosis.labels,
@@ -78,7 +102,7 @@
       let pixels = try LivePixels(side: 224)
       let geometry = try frame.geometry(region: nil, aqua: profile)
       XCTAssertTrue(geometry.verticalFirst)
-      try pixels.render(frame, geometry)
+      try await pixels.render(frame, geometry)
       var source = [UInt8]()
       for y in 0..<800 {
         for x in 0..<320 {

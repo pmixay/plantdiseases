@@ -9,6 +9,7 @@ import Metal
 struct LiveFrame {
   let buffer: CVPixelBuffer
   let rotation: LiveRotation
+  var prepared: CVPixelBuffer?
 
   func geometry(region: LiveRegion?, aqua: AquaProfile? = nil) throws -> LiveGeometry {
     let swap = rotation == .clockwise || rotation == .counterclockwise
@@ -79,7 +80,7 @@ final class LivePixels {
     return view
   }
 
-  func render(_ frame: LiveFrame, _ geometry: LiveGeometry) throws {
+  func render(_ frame: LiveFrame, _ geometry: LiveGeometry) async throws {
     let source = frame.buffer
     guard CVPixelBufferGetPixelFormatType(source) == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
       geometry.side == side,
@@ -124,9 +125,11 @@ final class LivePixels {
                               threadsPerThreadgroup: MTLSize(width: 16, height: 8, depth: 1))
       encoder.endEncoding()
     }
-    command.commit()
-    command.waitUntilCompleted()
-    guard command.status == .completed else { throw APIError.unavailable }
+    let completed = await withCheckedContinuation { continuation in
+      command.addCompletedHandler { buffer in continuation.resume(returning: buffer.status == .completed) }
+      command.commit()
+    }
+    guard completed else { throw APIError.unavailable }
   }
 
   func probe() throws {
