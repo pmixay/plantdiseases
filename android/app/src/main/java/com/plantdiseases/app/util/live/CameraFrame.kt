@@ -269,7 +269,9 @@ internal object Bt601 {
  * The visible part of a full-resolution still, decoded once and still turned as the sensor saw it.
  * It is used on one thread at a time and must be closed, because it holds tens of megabytes.
  */
-internal class StillImage(private val bitmap: Bitmap, private val rotation: Int) : LiveImage, AutoCloseable {
+internal class StillImage(private val bitmap: Bitmap, private val rotation: Int) :
+    LiveImage,
+    AutoCloseable {
     private val sideways get() = rotation == 90 || rotation == 270
     override val width get() = if (sideways) bitmap.height else bitmap.width
     override val height get() = if (sideways) bitmap.width else bitmap.height

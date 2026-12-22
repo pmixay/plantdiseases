@@ -65,7 +65,8 @@ internal class ArScene(
     view: GLSurfaceView,
     private val session: ArCoreSessionController,
     private val host: Host,
-) : BoxMotion, AutoCloseable {
+) : BoxMotion,
+    AutoCloseable {
     interface Host {
         /** Render thread, once per camera frame. */
         fun wantsFrame(nowMs: Long): Boolean

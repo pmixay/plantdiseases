@@ -212,7 +212,10 @@ internal class LiveScanController(
         for (thread in listOf(images, cpu, gpu, side)) thread.shutdown()
     }
 
-    private inner class Pass(val ar: Boolean) : LiveFrameAnalyzer.Listener, PlantCamera.Listener, ArScene.Host {
+    private inner class Pass(val ar: Boolean) :
+        LiveFrameAnalyzer.Listener,
+        PlantCamera.Listener,
+        ArScene.Host {
         val metering = LeafMetering()
         val movement = CameraMotion()
 

@@ -160,10 +160,11 @@ internal class LeafSpread(boxes: Map<Int, Box>, collected: Set<Int>, waiting: Se
     /** This leaf should let the other thirds go first. */
     fun waits(id: Int): Boolean {
         val own = thirds.getValue(id)
-        return taken[own] >= MAX_PER_THIRD && open.any { other ->
+        val othersWait = open.any { other ->
             val third = thirds.getValue(other)
             third != own && taken[third] < MAX_PER_THIRD
         }
+        return othersWait && taken[own] >= MAX_PER_THIRD
     }
 
     /** The leaf had its turn. */
