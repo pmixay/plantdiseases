@@ -17,8 +17,8 @@ import SwiftUI
 /// is used once and dropped.
 final class CoarseLocator: NSObject, CLLocationManagerDelegate {
   private let manager = CLLocationManager()
-  private var waiting: CheckedContinuation<CLLocation?, Never>?
-  private var asking: CheckedContinuation<Bool, Never>?
+  private var waiting = [CheckedContinuation<CLLocation?, Never>]()
+  var authorizationChanged: (() -> Void)?
 
   override init() {
     super.init()
@@ -26,70 +26,47 @@ final class CoarseLocator: NSObject, CLLocationManagerDelegate {
     manager.desiredAccuracy = kCLLocationAccuracyReduced
   }
 
-  /// Whether the person allowed location for this app.
-  static var authorized: Bool {
-    switch CLLocationManager().authorizationStatus {
-    case .authorizedWhenInUse, .authorizedAlways: return true
-    default: return false
+  var access: CommunityLocationAccess {
+    switch manager.authorizationStatus {
+    case .authorizedWhenInUse, .authorizedAlways: return .allowed
+    case .notDetermined: return .undecided
+    case .restricted: return .restricted
+    // Core Location also reports denied when Location Services are off globally.
+    default: return .denied
     }
   }
 
-  /// Shows the system prompt when the person has not answered yet. True when location is
-  /// allowed.
-  @MainActor
-  func authorize() async -> Bool {
-    switch manager.authorizationStatus {
-    case .authorizedWhenInUse, .authorizedAlways: return true
-    case .notDetermined:
-      guard asking == nil else { return false }
-      return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-        asking = continuation
-        manager.requestWhenInUseAuthorization()
-      }
-    default: return false
-    }
+  func requestAccess() {
+    if access == .undecided { manager.requestWhenInUseAuthorization() }
   }
 
   /// Nil when the person declines, location is off or the fix fails.
   @MainActor
-  func locate() async -> CoarseLocation? {
+  func locate(lookupPlace: Bool = true) async -> CoarseLocation? {
     guard let place = await current() else { return nil }
-    var country: String?
-    var city: String?
-    if let mark = try? await CLGeocoder().reverseGeocodeLocation(place).first {
-      country = mark.isoCountryCode
-      city = mark.locality
+    var area = CoarseLocation(lat: place.coordinate.latitude, lon: place.coordinate.longitude)
+    if lookupPlace {
+      let rounded = CLLocation(latitude: area.lat, longitude: area.lon)
+      if let mark = try? await CLGeocoder().reverseGeocodeLocation(rounded).first {
+        area.country = mark.isoCountryCode.flatMap(CoarseLocation.cleanCountry)
+        area.city = mark.locality.flatMap(CoarseLocation.cleanCity)
+      }
     }
-    return CoarseLocation(
-      lat: place.coordinate.latitude, lon: place.coordinate.longitude,
-      country: country, city: city)
+    return area
   }
 
   @MainActor
   private func current() async -> CLLocation? {
-    guard waiting == nil else { return nil }
-    return await withCheckedContinuation { (continuation: CheckedContinuation<CLLocation?, Never>) in
-      waiting = continuation
-      switch manager.authorizationStatus {
-      case .notDetermined: manager.requestWhenInUseAuthorization()
-      case .authorizedWhenInUse, .authorizedAlways: manager.requestLocation()
-      default: finish(nil)
-      }
+    guard access == .allowed else { return nil }
+    return await withCheckedContinuation { continuation in
+      waiting.append(continuation)
+      if waiting.count == 1 { manager.requestLocation() }
     }
   }
 
   func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-    let status = manager.authorizationStatus
-    if status != .notDetermined, let asking {
-      self.asking = nil
-      asking.resume(returning: status == .authorizedWhenInUse || status == .authorizedAlways)
-    }
-    guard waiting != nil else { return }
-    switch status {
-    case .notDetermined: return
-    case .authorizedWhenInUse, .authorizedAlways: manager.requestLocation()
-    default: finish(nil)
-    }
+    authorizationChanged?()
+    if access != .allowed { finish(nil) }
   }
 
   func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
@@ -101,9 +78,9 @@ final class CoarseLocator: NSObject, CLLocationManagerDelegate {
   }
 
   private func finish(_ location: CLLocation?) {
-    let continuation = waiting
-    waiting = nil
-    continuation?.resume(returning: location)
+    let pending = waiting
+    waiting.removeAll()
+    for continuation in pending { continuation.resume(returning: location) }
   }
 }
 
@@ -170,6 +147,7 @@ final class CommunityMapModel: ObservableObject {
   @Published private(set) var markers = false
   @Published private(set) var loading = false
   @Published private(set) var hint: CommunityMapHint?
+  @Published private(set) var failure: ForumRefusal?
   private var generation = 0
 
   func load(_ query: MapQuery) async {
@@ -177,28 +155,31 @@ final class CommunityMapModel: ObservableObject {
     let mine = generation
     loading = true
     defer { if mine == generation { loading = false } }
-    if query.markers {
-      let page: CommunityScans? = try? await API.fetch(CommunityAPI.map(query.box))
-      guard mine == generation, !Task.isCancelled else { return }
-      scans = page?.items ?? []
-      heat = nil
-      markers = true
-      if page?.truncated == true {
-        hint = .truncated
+    failure = nil
+    do {
+      if query.markers {
+        let page: CommunityScans = try await API.fetch(CommunityAPI.map(query.box))
+        guard mine == generation, !Task.isCancelled else { return }
+        scans = page.items
+        heat = nil
+        markers = true
+        hint = page.truncated == true ? .truncated : (scans.isEmpty ? .empty : nil)
       } else {
-        hint = scans.isEmpty ? .empty : nil
+        let grid: CommunityHeatmap = try await API.fetch(CommunityAPI.heatmap(query.box))
+        guard mine == generation, !Task.isCancelled else { return }
+        heat = grid
+        scans = []
+        markers = false
+        hint = grid.cells.isEmpty ? .empty : .zoomIn
       }
-    } else {
-      let grid: CommunityHeatmap? = try? await API.fetch(CommunityAPI.heatmap(query.box))
+    } catch {
       guard mine == generation, !Task.isCancelled else { return }
-      heat = grid
       scans = []
-      markers = false
-      hint = (grid?.cells.isEmpty ?? true) ? .empty : .zoomIn
+      heat = nil
+      hint = nil
+      failure = ForumRefusal(error)
     }
   }
-
-  func stop() { loading = false }
 
   func clusters(_ query: MapQuery, size: CGSize) -> [ScanCluster] {
     let groups = MapClusters.group(
@@ -232,76 +213,30 @@ final class CommunityMapModel: ObservableObject {
 struct CommunityMapView: View {
   @EnvironmentObject var s: Store
   @Environment(\.dismiss) private var dismiss
-  @StateObject private var model = CommunityMapModel()
   @ObservedObject private var membership = ShareMembership.shared
-  @ObservedObject private var network = CommunityMapNetwork.shared
-  @State private var locator = CoarseLocator()
-  /// Android opens on zoom 4 over (20, 0).
-  @State private var position = MapCameraPosition.region(
-    MKCoordinateRegion(
-      center: CLLocationCoordinate2D(latitude: 20, longitude: 0),
-      span: MKCoordinateSpan(latitudeDelta: 40, longitudeDelta: 36)))
-  @State private var query: MapQuery?
-  @State private var group: CommunityMapGroup?
-  @State private var photo: ShareSimilarPhoto?
-  @State private var size = CGSize.zero
-  @State private var asking = false
-  @State private var opened = false
   @State private var rules = false
   @State private var leaving = false
   @State private var note: String?
+  @State private var revision = 0
 
   var body: some View {
-    GeometryReader { proxy in
-      map
-        .onAppear { size = proxy.size }
-        .onChange(of: proxy.size) { _, new in size = new }
-    }
-    .ignoresSafeArea(edges: .bottom)
-    .safeAreaInset(edge: .top, spacing: 0) {
-      if !network.online { OfflineNotice() }
-    }
-    .overlay(alignment: .top) { hint }
-    .overlay(alignment: .topTrailing) { progress }
-    .floatingButton(
-      icon: "ic_my_location", accessibilityLabel: s.r("community_map_near_me"),
-      identifier: "mapNearMe"
-    ) {
-      Task { await nearMe() }
-    }
-    .pageTitle(s.r("community_map_title"))
-    .toolbar { toolbar }
-    .task(id: query) {
-      guard let query, !s.demo else { return }
-      try? await Task.sleep(nanoseconds: 400_000_000)
-      guard !Task.isCancelled else { return }
-      // Offline, every pan would queue a request that cannot succeed: the strip says why.
-      guard network.online else {
-        model.stop()
-        return
-      }
-      await model.load(query)
-    }
-    .onChange(of: network.online) { _, online in
-      if online, let current = query { Task { await model.load(current) } }
-    }
-    .onAppear(perform: open)
-    .shareJoinDialog(asking: $asking) { joined in
-      if joined { Task { await center() } } else { dismiss() }
-    }
-    .modifier(
-      ShareSafetyDialogs(rules: $rules, leaving: $leaving, note: $note) {
-        if !membership.sharing { dismiss() } else if let current = query {
-          Task { await model.load(current) }
+    Group {
+      if membership.isMember {
+        MemberMap(revision: revision)
+      } else {
+        ScrollView {
+          ShareJoinDialog { dismiss() }.padding(Space.gutter)
         }
       }
+    }
+    .pageTitle(s.r("community_map_title"))
+    .onAppear { membership.refresh() }
+    .toolbar { toolbar }
+    .modifier(
+      ShareSafetyDialogs(rules: $rules, leaving: $leaving, note: $note) {
+        if !membership.sharing { dismiss() } else { revision += 1 }
+      }
     )
-    .sheet(item: $group) { group in
-      CommunityMapGroupSheet(items: group.items)
-    }
-    .fullScreenCover(item: $photo) { item in
-      CommunityPhotoViewer(urls: [item.url], start: 0)
-    }
     .snackbar($note)
   }
 
@@ -322,9 +257,77 @@ struct CommunityMapView: View {
         } label: {
           Image(systemName: "ellipsis").foregroundStyle(tone("toolbar_title"))
         }
+        .accessibilityLabel(Text(s.r("nearby_action_disable")))
         .accessibilityIdentifier("mapMenu")
       }
     }
+  }
+}
+
+private struct MemberMap: View {
+  let revision: Int
+  @EnvironmentObject var s: Store
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @StateObject private var model = CommunityMapModel()
+  @ObservedObject private var membership = ShareMembership.shared
+  @ObservedObject private var network = CommunityMapNetwork.shared
+  @State private var centeredRequest: Int?
+  /// Load even if the first camera callback waits for a gesture and the fix fails.
+  private static let initial = MKCoordinateRegion(
+    center: CLLocationCoordinate2D(latitude: 20, longitude: 0),
+    span: MKCoordinateSpan(latitudeDelta: 40, longitudeDelta: 36))
+  @State private var position = MapCameraPosition.region(MemberMap.initial)
+  @State private var query: MapQuery? = MapQuery(MemberMap.initial)
+  @State private var group: CommunityMapGroup?
+  @State private var photo: ShareSimilarPhoto?
+  @State private var size = CGSize.zero
+  @State private var retry = 0
+  @State private var centerRequest = 0
+  @State private var note: String?
+
+  var body: some View {
+    GeometryReader { proxy in
+      map
+        .onAppear { size = proxy.size }
+        .onChange(of: proxy.size) { _, new in size = new }
+    }
+    .overlay(alignment: .top) {
+      if !network.online {
+        OfflineNotice()
+      } else if let failure = model.failure {
+        ErrorNotice(text: s.forumError(failure)) { retry += 1 }
+          .padding(Space.sm)
+      }
+    }
+    .overlay(alignment: .top) { hint }
+    .overlay(alignment: .topTrailing) { progress }
+    .floatingButton(
+      icon: "ic_my_location", accessibilityLabel: s.r("community_map_near_me"),
+      identifier: "mapNearMe"
+    ) {
+      centerRequest += 1
+    }
+    .task(id: centerRequest) { await center() }
+    .task(id: MapLoad(query: query, online: network.online, retry: retry, revision: revision)) {
+      guard let query, network.online, !s.demo else { return }
+      try? await Task.sleep(nanoseconds: 400_000_000)
+      guard !Task.isCancelled, membership.isMember else { return }
+      await model.load(query)
+    }
+    .sheet(item: $group) { group in
+      CommunityMapGroupSheet(items: group.items)
+    }
+    .fullScreenCover(item: $photo) { item in
+      CommunityPhotoViewer(urls: [item.url], start: 0)
+    }
+    .snackbar($note)
+  }
+
+  private struct MapLoad: Equatable {
+    let query: MapQuery?
+    let online: Bool
+    let retry: Int
+    let revision: Int
   }
 
   private var map: some View {
@@ -337,8 +340,10 @@ struct CommunityMapView: View {
               tap(cluster.items)
             } label: {
               CommunityMapPin(items: cluster.items)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text(s.r("community_map_group_title", cluster.items.count)))
           }
         }
       } else {
@@ -364,7 +369,7 @@ struct CommunityMapView: View {
 
   /// `tv_map_hint` on `bg_species_chip`: a chip over the map, so a glass capsule.
   @ViewBuilder private var hint: some View {
-    if let text = hintText, !model.loading {
+    if let text = hintText, !model.loading, network.online, model.failure == nil {
       Text(text)
         .appFont(.bodySmall).foregroundStyle(ink)
         .padding(.horizontal, Space.md).padding(.vertical, Space.sm)
@@ -391,39 +396,33 @@ struct CommunityMapView: View {
     }
   }
 
-  private func open() {
-    guard !opened else { return }
-    opened = true
-    membership.refresh()
-    if membership.isMember {
-      Task { await center() }
-    } else {
-      asking = true
-    }
-  }
-
   /// A lone scan opens its photo; a group lists its scans.
   private func tap(_ items: [CommunityScanItem]) {
     if items.count == 1 {
-      guard let url = CommunityAPI.thumbURL(items[0].thumb_path) else { return }
+      guard let url = CommunityAPI.thumbURL(items[0].thumb_path) else {
+        note = s.r("forum_scan_unavailable")
+        return
+      }
       photo = ShareSimilarPhoto(url: url)
     } else {
       group = CommunityMapGroup(items: items)
     }
   }
 
-  private func nearMe() async {
-    guard await locator.authorize() else {
-      note = s.r("community_join_needs_location")
+  /// A failed fix leaves a usable world map. No geocoder is needed to centre it.
+  private func center() async {
+    guard !s.demo, membership.isMember else { return }
+    guard centeredRequest != centerRequest else { return }
+    let here = await membership.locate(lookupPlace: false)
+    guard !Task.isCancelled else { return }
+    centeredRequest = centerRequest
+    guard let here else {
+      membership.refresh()
+      note = s.t("Location unavailable. Move the map or try Near me again.",
+        "Местоположение недоступно. Переместите карту или нажмите «Рядом со мной» ещё раз.")
       return
     }
-    await center()
-  }
-
-  /// Centres on the coarse position at about Android's zoom 11, where single scans show.
-  private func center() async {
-    guard !s.demo, let here = await locator.locate() else { return }
-    withAnimation {
+    withAnimation(reduceMotion ? nil : .default) {
       position = .region(
         MKCoordinateRegion(
           center: CLLocationCoordinate2D(latitude: here.lat, longitude: here.lon),
@@ -571,6 +570,8 @@ struct NearbyScanRow: View {
           .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
       }
       .buttonStyle(.plain)
+      .disabled(CommunityAPI.thumbURL(item.thumb_path) == nil)
+      .accessibilityLabel(Text(s.t(ForumLabels.condition(item.disease))))
       .padding(.top, Space.sm)
       Rectangle().fill(tone("surface_variant")).frame(height: 1)
         .padding(.top, Space.md)

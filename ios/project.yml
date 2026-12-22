@@ -14,15 +14,17 @@ settings:
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1"
     GENERATE_INFOPLIST_FILE: YES
-    MARKETING_VERSION: "0.2"
-    CURRENT_PROJECT_VERSION: 2
+    MARKETING_VERSION: "2.0"
+    CURRENT_PROJECT_VERSION: 20
 targets:
   PlantDiseases:
     type: application
     platform: iOS
     sources:
       - path: App
-        excludes: [Resources]
+        excludes: [Resources, PrivacyInfo.xcprivacy]
+      - path: App/PrivacyInfo.xcprivacy
+        buildPhase: resources
       - path: App/Resources/tour_morning.m4a
         buildPhase: resources
       - Sources/PlantCore
@@ -55,6 +57,10 @@ targets:
     dependencies:
       - package: LiteRT
         product: TensorFlowLite
+      - package: LiteRT
+        product: LiteRT
+      - package: LiteRT
+        product: LiteRtMetalAccelerator
       - sdk: libc++.tbd
       - sdk: Accelerate.framework
     postBuildScripts:
@@ -91,13 +97,9 @@ targets:
         # and Swift symbols generated for them could collide with the system's.
         ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS: NO
         ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: NO
+        INFOPLIST_FILE: Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: PlantDiseases
-        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
-        INFOPLIST_KEY_NSCameraUsageDescription: Photograph a leaf to check its condition.
-        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: Shows shared scans near you on the community map.
-        INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
-        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_UIRequiresFullScreen: YES
   PlantUITests:
     type: bundle.ui-testing

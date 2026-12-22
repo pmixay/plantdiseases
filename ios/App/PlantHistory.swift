@@ -51,7 +51,9 @@ struct PlantHistorySection: View {
       PlantJournalEditor(edit: entry) { text in
         if s.update({ $0.updateJournal(entry.id, of: plant.id, text: text) }) {
           message = s.r("entry_updated")
+          return true
         }
+        return false
       }
     }
     .alert(

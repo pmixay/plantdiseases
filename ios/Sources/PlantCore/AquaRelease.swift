@@ -188,9 +188,9 @@ struct AquaProfile: Equatable {
   /// the conditions the model knows (Android's `AquaOodGate.rejects`).
   func outOfDistribution(_ logits: [Float]) -> Bool {
     guard let floor = oodFloor else { return false }
-    let scored = logits.indices.filter { $0 != oodExcluded }.map { logits[$0] }
-    guard let best = scored.max() else { return false }
-    return best < floor
+    var best: Float?
+    for i in logits.indices where i != oodExcluded { best = max(best ?? logits[i], logits[i]) }
+    return best.map { $0 < floor } ?? false
   }
 }
 
@@ -208,10 +208,15 @@ enum AquaVerdict {
     guard logits.count == profile.classNames.count, let best = logits.max(),
       logits.allSatisfy({ $0.isFinite })
     else { throw APIError.invalid }
-    let weights = logits.map { exp($0 - best) }
-    let sum = weights.reduce(0, +)
-    let probs = Dictionary(
-      uniqueKeysWithValues: zip(profile.classNames, weights.map { $0 / sum }))
+    // Live inference reuses the logits buffer. Build only the escaping result.
+    var probs = [String: Float](minimumCapacity: logits.count)
+    var sum: Float = 0
+    for i in logits.indices {
+      let weight = exp(logits[i] - best)
+      sum += weight
+      probs[profile.classNames[i]] = weight
+    }
+    for key in profile.classNames { probs[key] = probs[key]! / sum }
     let top = profile.classNames.sorted { probs[$0]! > probs[$1]! }.prefix(3).map {
       Diagnosis.Candidate(class: $0, confidence: probs[$0]!)
     }

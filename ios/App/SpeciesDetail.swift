@@ -11,6 +11,8 @@ struct SpeciesDetail: View {
   var common: String? = nil
   @State private var info: SpeciesInfo?
   @State private var infoDone = false
+  @State private var partialFailure = false
+  @State private var retry = 0
   @State private var savedOnly = false
   @State private var profile: SpeciesProfile?
   @State private var profileDone = false
@@ -50,6 +52,10 @@ struct SpeciesDetail: View {
         hero
         VStack(alignment: .leading, spacing: Space.md) {
           summary
+          if partialFailure {
+            ErrorNotice(text: s.t("Some plant details couldn’t load.",
+              "Не удалось загрузить часть сведений о растении.")) { retry += 1 }
+          }
           aboutSection
           careCard
           if let care { feedingSection(care) }
@@ -69,7 +75,7 @@ struct SpeciesDetail: View {
     .fullScreenCover(item: $viewer) { start in
       CommunityPhotoViewer(urls: start.urls, start: start.index)
     }
-    .task(id: name + s.locale) { await load() }
+    .task(id: name + s.locale + String(retry)) { await load() }
   }
 
   // MARK: header
@@ -90,6 +96,8 @@ struct SpeciesDetail: View {
         .frame(height: 220).frame(maxWidth: .infinity).clipped()
       }
       .buttonStyle(.plain)
+      .disabled(photos.isEmpty)
+      .accessibilityLabel(Text(s.r("photo_viewer_indicator", 1, photos.count)))
       .accessibilityHidden(photos.isEmpty)
       if photos.count > 1 {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -101,6 +109,7 @@ struct SpeciesDetail: View {
                 RemotePhoto(url: url, corner: Radius.small).frame(width: 120, height: 120)
               }
               .buttonStyle(.plain)
+              .accessibilityLabel(Text(s.r("photo_viewer_indicator", index + 2, photos.count)))
             }
           }
           .padding(.horizontal, Space.gutter)
@@ -148,7 +157,7 @@ struct SpeciesDetail: View {
               Icon(extractOpen ? "ic_chevron_up" : "ic_chevron_down", size: 18)
             }
             .foregroundStyle(tone("primary"))
-            .frame(minHeight: 40)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
@@ -158,7 +167,7 @@ struct SpeciesDetail: View {
             if let page = info?.page_url, let url = URL(string: page) {
               Link(destination: url) {
                 Text(s.r("identify_wikipedia")).appFont(.bodyMedium)
-                  .foregroundStyle(tone("primary")).frame(minHeight: 40)
+                  .foregroundStyle(tone("primary")).frame(minHeight: 44)
               }
             }
             Spacer()
@@ -166,7 +175,7 @@ struct SpeciesDetail: View {
               attribution = true
             } label: {
               Icon("ic_info_outline", size: 20).foregroundStyle(mutedInk)
-                .frame(width: 40, height: 40)
+                .frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text(s.r("wikipedia_attribution_title")))
@@ -589,6 +598,7 @@ struct SpeciesDetail: View {
                   .frame(width: 120, alignment: .leading)
                 }
                 .buttonStyle(.plain)
+                .disabled(item.thumb == nil)
               }
             }
           }
@@ -601,6 +611,7 @@ struct SpeciesDetail: View {
   // MARK: data
 
   private func load() async {
+    partialFailure = false
     let key = SpeciesCache.key(scientific, s.locale)
     if let cached = SpeciesCache.info[key] {
       info = cached
@@ -627,6 +638,8 @@ struct SpeciesDetail: View {
     async let careDone: Void = loadCare()
     let (i, p, d, c) = await (loadedInfo, loadedProfile, loadedDiseases, loadedCommunity)
     _ = await careDone
+    guard !Task.isCancelled else { return }
+    partialFailure = i == nil || p == nil || d == nil || c == nil
     if let i {
       if i.hasContent {
         info = i

@@ -283,6 +283,7 @@ services:
       # Models: one notebook bundle, mounted read-only (PROD_MODELS_DIR).
       MODELS_DIR: /app/models
       AQUA_STATIC_DIR: /app/models/aqua
+      LIVE_COREML_DIR: ${LIVE_COREML_DIR:+/app/live-coreml}
       LIVE_STATIC_DIR: /app/models/live
       # Frontier reads its own bundle from frontier/ inside PROD_MODELS_DIR
       # (FRONTIER_MODELS_DIR defaults to /app/models/frontier). Off unless the env
@@ -366,6 +367,12 @@ services:
         host_ip: 127.0.0.1
         protocol: tcp
     volumes:
+      # Optional read-only sibling. Blank reuses the already mounted model tree,
+      # with the server setting disabled. Never add files to the release bundle.
+      - type: bind
+        source: ${LIVE_COREML_DIR:-${PROD_MODELS_DIR}}
+        target: /app/live-coreml
+        read_only: true
       - type: bind
         source: ${PROD_MODELS_DIR:?Set the absolute host directory containing the model bundle}
         target: /app/models

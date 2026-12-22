@@ -207,10 +207,11 @@ final class Session: ObservableObject {
   }
 
   /// Loads the plan and today's quotas. Failures keep the last known values.
-  func loadEntitlements() async {
-    guard let engine, signedIn, let loaded = try? await engine.entitlements() else { return }
+  @discardableResult func loadEntitlements() async -> Bool {
+    guard let engine, signedIn, let loaded = try? await engine.entitlements() else { return false }
     entitlements = loaded
     tier = Tier(rawValue: loaded.tier.rawValue) ?? .free
+    return true
   }
 
   // MARK: Community profile photo (app API; `API.send` adds the token)
@@ -242,8 +243,12 @@ final class Session: ObservableObject {
   }
 
   func signInWithYandex() async throws {
+    #if DEBUG
     let token = try await YandexWebSignIn.token()
     try await core().exchangeYandex(token)
+    #else
+    throw AccountError.unavailable
+    #endif
   }
 
   func reauthenticateWithYandex() async throws -> String {

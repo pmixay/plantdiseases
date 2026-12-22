@@ -125,3 +125,101 @@ nothing. It also accepts NHWC ONNX inputs and rows already in `[1,N,5]` or
   --version 2.7.7 \
   --converter-python /scratch/live-export-env/bin/python
 ```
+
+## Optional iPhone pack from an existing combined release
+
+Run this on a **private Linux x86-64 Colab worker** with CPython 3.12 and
+a checkout containing both `server/tools/` and `ios/Tools/`. Keep the
+extracted release and output outside the checkout. The script creates and
+removes its own environment. It needs network access for Python packages.
+Use an unused output path. Never upload the result to GitHub or app CI.
+
+```bash
+bash server/tools/coreml_worker.sh \
+  --bundle /content/private/release \
+  --output-dir /content/private/iphone-pack
+```
+
+This is the whole job to queue. It first checks the notebook bundle.
+The default inputs are its `detector.onnx`, `aqua/aqua_student.onnx`,
+sidecars and released LiteRT graphs. When the live sidecar selects
+`dense`, add `--detector-onnx /content/private/selected_640.onnx` from
+that run or `--checkpoint /content/private/selected.pt`. Only use a trusted
+checkpoint. Ultralytics reads a temporary copy and exports static opset 13.
+A dense pack cannot be recovered from a release that has only the stage 1
+ONNX and no retained dense source. Never substitute the other detector.
+
+The pins are PyTorch CPU 2.7.0, torchvision 0.22.0, coremltools 9.0,
+NumPy 2.1.3, protobuf 5.29.6, ONNX 1.22.0, ONNX Runtime 1.30.0,
+ai-edge-litert 2.2.0 and Ultralytics 8.3.161. The converter in
+`ios/Tools/coreml_graphs.py` replays the ONNX operators and initializers
+in PyTorch. It stops on unsupported operators or ambiguous heads.
+Aqua uses opset 18, fixing the export's batch axis at one. Both programs
+take RGB images, scale by 1/255 and apply their sidecar normalization.
+Each ML Program targets iOS 18 with FP16 compute and Float32 outputs.
+
+The detector retains the three spatial grids at strides 8, 16 and 32.
+Four channel softmaxes and fixed 1x1 projections integrate the 16 DFL bins.
+The outputs `p8`, `p16` and `p32` have shape [1,5,H,W] with left, top,
+right and bottom distances in cell units and one sigmoid score. This
+avoids a dynamic anchor grid, gather and cross-scale flattening, and exports
+42,000 floats instead of 546,000 raw logits. PlantCore restores cell
+centres in row-major order, projects into the upright frame, then applies
+the sidecar score, IoU and cap (defaults 0.35, 0.5 and 32). Aqua returns
+`logits` in sidecar order. No graph performs NMS.
+
+### Verification and handoff
+
+For each model expect four lines with trace and LiteRT maximum errors and
+zero detector threshold crossings. Three seeded random probes and a generated
+RGB pattern compare the actual traced module and released LiteRT graph with
+the original ORT output. Every value must be finite and within
+`0.01 + 0.01 * abs(reference)`. The final `Verified` line reports the version,
+length and SHA-256. Repeat the check after transferring the two files.
+
+```bash
+python3 server/tools/export_coreml_live.py --verify-only \
+  --bundle /content/private/release \
+  --output-dir /content/private/iphone-pack
+```
+
+Verification needs only Python's standard library. The directory contains
+`manifest.json` and `live.pack`. The latter concatenates the ten members in
+`bundle.COREML_MEMBERS` order with no archive headers, compression or padding.
+Lengths and SHA-256 cover each member and the complete blob. The limits are
+32 MiB total, 16 MiB per binary, 64 KiB per JSON member and 16 KiB for the
+outer manifest. The header includes the bundle ID, version, both detector
+LiteRT digests, the server and selected detector ONNX digests, Aqua ONNX
+and LiteRT digests, both sidecar digests and the probe contract. Keep the
+manifest and pack together on trusted storage. These hashes detect damage
+and release mix-ups. They do not authenticate an untrusted publisher.
+
+Linux cannot run the ML Programs. At load the phone generates `xy-v1`
+(R,G,B = 17x+3y, x²+5y, xy+7 modulo 256) at each input size. It checks all
+8,400 decoded rows and every Aqua logit against the packed little-endian
+Float32 ORT results. Allow 2 px plus 1% for position and extent, 0.01
+absolute for scores with identical threshold decisions, and 0.05 plus 1%
+for logits. These FP16 limits are acceptance criteria to validate on a
+device. Do not loosen a failed probe to deploy. Check class order, OOD
+refusals, colour, leaf boxes and latency on representative consented
+captures before using live verdicts. The regular photo path stays on LiteRT.
+
+### Deployment by the operator
+
+1. Deploy the updated app API image and compose configuration. Keep
+   `PROD_MODELS_DIR` unchanged. The new distribution is off by default.
+2. Place the verified two-file directory in a separate immutable host
+   directory readable by the app service. Set `LIVE_COREML_DIR` to that
+   absolute host path in the deployment configuration. Recreate only
+   `prod-app-api` using the normal deployment procedure. Compose mounts the
+   directory read-only at `/app/live-coreml`. Never replace files in place.
+3. With an admin session check `GET /api/live/coreml/manifest` and
+   `GET /api/live/coreml/pack`. Compare the downloaded length and SHA-256
+   with the verified output. Both require the existing admin role. A
+   missing, invalid or mismatched pack returns HTTP 200 with
+   `{"available":false}`. The Android endpoints continue to serve their own
+   manifest and files. Verify a cold install, cached load, interrupted
+   update, rejected probe and sign-out on an iPhone.
+4. To withdraw, clear `LIVE_COREML_DIR` and recreate the app service. The
+   next authorized pass removes the compiled pair and uses the authorized
+   640 LiteRT detector. A release change requires a newly verified pack.

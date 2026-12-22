@@ -17,6 +17,10 @@ struct DoctorView: View {
   @State private var draft = ""
   @State private var sending = false
   @State private var tick = 0
+  @State private var note: String?
+  @State private var confirmAI = false
+  @State private var agreed = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @FocusState private var typing: Bool
 
   init(scan: Scan) { self.scan = scan }
@@ -44,10 +48,10 @@ struct DoctorView: View {
           }
           .scrollDismissesKeyboard(.interactively)
           .onChange(of: transcript.entries.count) {
-            withAnimation { proxy.scrollTo(transcript.entries.count - 1, anchor: .bottom) }
+            withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(transcript.entries.count - 1, anchor: .bottom) }
           }
           .onChange(of: sending) {
-            if sending { withAnimation { proxy.scrollTo("thinking", anchor: .bottom) } }
+            if sending { withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo("thinking", anchor: .bottom) } }
           }
           .onAppear {
             if !transcript.entries.isEmpty {
@@ -62,7 +66,20 @@ struct DoctorView: View {
       .background(tone("surface_container_low").ignoresSafeArea())
       .toolbar(.hidden, for: .navigationBar)
       .bottomBar { inputBar }
-      .task {
+      .snackbar($note)
+      .alert(s.r("doctor_title"), isPresented: $confirmAI) {
+        Button(s.r("cancel"), role: .cancel) {}
+        Button(s.r("doctor_send")) {
+          agreed = true
+          send()
+        }
+      } message: {
+        Text(s.t(
+          "Send this conversation to OpenAI through PlantDiseases? Your questions, recent messages and plant diagnosis are shared for advice. Leave out personal details.",
+          "Отправить переписку в OpenAI через PlantDiseases? Для совета передаются ваши вопросы, недавние сообщения и диагноз растения. Не указывайте личные данные."))
+      }
+      .task(id: reduceMotion) {
+        guard !reduceMotion else { return }
         while !Task.isCancelled {
           try? await Task.sleep(for: .seconds(3.5))
           if draft.isEmpty { withAnimation(.easeInOut(duration: 0.25)) { tick += 1 } }
@@ -196,7 +213,7 @@ struct DoctorView: View {
       .clipped()
       Button(action: send) {
         Icon("ic_arrow_up", size: 20).foregroundStyle(tone("on_primary"))
-          .frame(width: 40, height: 40)
+          .frame(width: 44, height: 44)
           .background(tone("primary"), in: Circle())
       }
       .buttonStyle(.plain)
@@ -233,11 +250,13 @@ struct DoctorView: View {
       try JSONEncoder().encode(transcript).write(
         to: file, options: [.atomic, .completeFileProtection])
     } catch {
-      // The conversation stays on screen; only its copy for the next opening is lost.
+      note = s.t("Could not save this conversation on your phone.",
+        "Не удалось сохранить переписку на телефоне.")
     }
   }
 
   private func clear() {
+    agreed = false
     transcript.clear()
     sending = false
     persist()
@@ -246,6 +265,10 @@ struct DoctorView: View {
   private func send() {
     guard let text = DoctorChat.prepared(draft), !sending else { return }
     guard !s.demo else { return }
+    guard agreed else {
+      confirmAI = true
+      return
+    }
     draft = ""
     transcript.add("user", text)
     persist()
@@ -263,6 +286,8 @@ struct DoctorView: View {
           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         {
           answer = text
+        } else if reply.reason == "no_api_key" {
+          answer = failureText(.noKey)
         } else if let fallback = reply.fallback,
           !fallback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         {
@@ -293,7 +318,7 @@ struct DoctorView: View {
     switch failure {
     case .turnCap: return s.r("chat_err_turn_cap")
     case .tokenCap: return s.r("chat_err_token_cap")
-    case .noKey: return s.r("chat_err_no_api_key")
+    case .noKey: return s.r("chat_err_unavailable")
     case .rejected: return s.r("chat_err_message_rejected")
     case .noReply: return s.r("chat_err_no_reply")
     case .unavailable: return s.r("chat_err_unavailable")

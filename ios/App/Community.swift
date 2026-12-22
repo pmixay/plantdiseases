@@ -11,6 +11,7 @@ final class CommunityFeedModel: ObservableObject {
   @Published private(set) var loaded = false
   @Published private(set) var failure: ForumRefusal?
   @Published private(set) var spaces = [ForumSpace]()
+  @Published private(set) var spacesFailure: ForumRefusal?
   @Published private(set) var followed = Set<String>()
   @Published private(set) var following = false
   /// A moderator's decision to show once (`CommunityFragment.showNewDecision`).
@@ -45,6 +46,7 @@ final class CommunityFeedModel: ObservableObject {
 
   func loadMore(blocked: Set<String>) async {
     guard let next = cursor, !loading else { return }
+    failure = nil
     let mine = generation
     loading = true
     defer { if mine == generation { loading = false } }
@@ -54,20 +56,24 @@ final class CommunityFeedModel: ObservableObject {
       posts = ForumList.merge(posts, page.items, blocked: blocked)
       cursor = page.next_cursor
     } catch {
-      // The rows already shown stay; the next scroll to the end tries again.
+      if mine == generation, !Self.cancelled(error) { failure = ForumRefusal(error) }
     }
   }
 
   func loadSpaces(signedIn: Bool) async {
-    if spaces.isEmpty, let reply: ForumSpaces = try? await API.fetch(CommunityAPI.spaces()) {
-      spaces = reply.items
-    }
-    guard signedIn else {
-      followed = []
-      return
-    }
-    if let reply: ForumFollowedSpaces = try? await API.fetch(CommunityAPI.followedSpaces()) {
-      followed = Set(reply.items)
+    spacesFailure = nil
+    if !signedIn { followed = [] }
+    do {
+      if spaces.isEmpty {
+        let reply: ForumSpaces = try await API.fetch(CommunityAPI.spaces())
+        spaces = reply.items
+      }
+      if signedIn {
+        let reply: ForumFollowedSpaces = try await API.fetch(CommunityAPI.followedSpaces())
+        if !Task.isCancelled { followed = Set(reply.items) }
+      }
+    } catch {
+      if !Self.cancelled(error) { spacesFailure = ForumRefusal(error) }
     }
   }
 
@@ -93,7 +99,10 @@ final class CommunityFeedModel: ObservableObject {
     defer { following = false }
     do {
       let reply: ForumSpaceFollowReply = try await API.fetch(try CommunityAPI.follow(slug, next))
-      if reply.following != next { followed = before }
+      guard reply.following == next else {
+        followed = before
+        return ForumRefusal(APIError.invalid)
+      }
       if filter.tab == .following { await reload(blocked: blocked) }
       return nil
     } catch {
@@ -203,6 +212,8 @@ struct Community: View {
   @State private var showFilters = false
   @State private var composing = false
   @State private var showRules = false
+  @State private var contact = false
+  @Environment(\.openURL) private var openURL
   @State private var searching = false
   @State private var staff: ModerationStaff?
 
@@ -216,6 +227,11 @@ struct Community: View {
         header
         searchRow
         activeFilters
+        if let failure = model.spacesFailure, model.failure == nil {
+          ErrorNotice(text: s.forumError(failure)) {
+            Task { await model.loadSpaces(signedIn: session.signedIn) }
+          }.padding(Space.gutter)
+        }
         feed
       }
       .padding(.bottom, 96)
@@ -245,6 +261,20 @@ struct Community: View {
       }
     }
     .forumDestinations()
+    .alert(s.r("community_contact_moderation"), isPresented: $contact) {
+      Button(s.t("Write email", "Написать письмо")) {
+        guard let url = URL(string: s.r("community_moderation_url")) else {
+          note = s.r("community_safety_error")
+          return
+        }
+        openURL(url) { accepted in
+          if !accepted { s.message = s.moderationAddress }
+        }
+      }
+      Button(s.r("close"), role: .cancel) {}
+    } message: {
+      Text(s.moderationAddress)
+    }
     .navigationDestination(item: $route) { ForumRouteView(route: $0) }
     .navigationDestination(isPresented: $showRules) { CommunityRulesView() }
     .navigationDestination(isPresented: $searching) { ForumSearchView() }
@@ -332,6 +362,7 @@ struct Community: View {
       } label: {
         MenuLabel(s.r("community_map_title"), icon: "ic_world_map")
       }
+      Button(s.r("community_contact_moderation")) { contact = true }
       if session.signedIn {
         Button {
           route = .blocks
@@ -341,7 +372,7 @@ struct Community: View {
       }
     } label: {
       Icon("ic_more_horiz", size: 24).foregroundStyle(ink)
-        .frame(width: 40, height: 40)
+        .frame(width: 44, height: 44)
         .contentShape(Rectangle())
     }
     .accessibilityLabel(Text(s.r("forum_more")))
@@ -352,17 +383,17 @@ struct Community: View {
 
   /// The search bar that opens the search screen, and the Filters chip beside it.
   private var searchRow: some View {
-    HStack(spacing: Space.sm) {
+    AdaptiveRow {
       Button {
         searching = true
       } label: {
         HStack(spacing: 10) {
           Icon("ic_search", size: 20).foregroundStyle(tone("on_surface_secondary"))
-          Text(s.r("forum_search")).appFont(.body).foregroundStyle(ink).lineLimit(1)
+          Text(s.r("forum_search")).appFont(.body).foregroundStyle(ink)
           Spacer(minLength: 0)
         }
         .padding(.horizontal, Space.lg)
-        .frame(height: 44)
+        .frame(minHeight: 44)
         .background(tone("surface_container"), in: Capsule())
         .contentShape(Capsule())
       }
@@ -374,10 +405,10 @@ struct Community: View {
         HStack(spacing: Space.sm) {
           Icon("ic_sort", size: 18).foregroundStyle(tone("primary"))
           Text(filtersTitle).appFont(size: TextSize.body, weight: .medium)
-            .foregroundStyle(ink).lineLimit(1)
+            .foregroundStyle(ink)
         }
         .padding(.horizontal, 14)
-        .frame(height: 44)
+        .frame(minHeight: 44)
         .background(tone("surface_container"), in: Capsule())
         .contentShape(Capsule())
       }
@@ -479,6 +510,10 @@ struct Community: View {
       }
       if model.loading {
         ProgressView().frame(maxWidth: .infinity).padding(.vertical, Space.lg)
+      } else if let failure = model.failure {
+        ErrorNotice(text: s.forumError(failure)) {
+          Task { await model.loadMore(blocked: blocks.authors) }
+        }.padding(Space.gutter)
       }
     }
   }
@@ -524,14 +559,15 @@ struct ForumInputChip: View {
       Button(action: open) {
         HStack(spacing: Space.sm) {
           if let icon { ForumSpaceIcon(icon: icon).foregroundStyle(tone("primary")) }
-          Text(text).appFont(.bodyMedium).foregroundStyle(tone("primary_dark")).lineLimit(1)
+          Text(text).appFont(.bodyMedium).foregroundStyle(tone("primary_dark"))
         }
+        .frame(minHeight: 44)
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
       Button(action: remove) {
         Icon("ic_close", size: 18).foregroundStyle(tone("primary_dark"))
-          .frame(width: 24, height: 32)
+          .frame(width: 44, height: 44)
           .contentShape(Rectangle())
       }
       .buttonStyle(.plain)

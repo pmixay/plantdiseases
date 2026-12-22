@@ -287,8 +287,8 @@ struct ForumTagPill: View {
   }
 }
 
-/// Android's `Forum.Action`: an icon and a count, 13pt, at least 36 high. A guest's
-/// locked actions use the one grey, `guest_locked`.
+/// Android's `Forum.Action`: an icon and a count with a 44pt touch target.
+/// Only the icon changes tint for guests.
 struct ForumActionLabel: View {
   let icon: String
   let text: String
@@ -303,12 +303,12 @@ struct ForumActionLabel: View {
       }
     }
     .padding(.leading, Space.xs).padding(.trailing, Space.sm)
-    .frame(minHeight: 36)
+    .frame(minWidth: 44, minHeight: 44)
     .contentShape(Rectangle())
   }
 }
 
-/// The tonal 36-high button of a card or a thread header (`TonalButton.Icon`, 13pt,
+/// The tonal button of a card or a thread header (`TonalButton.Icon`, 13pt,
 /// a 16pt icon): Help on a feed card, Edit on one's own post.
 struct ForumTonalButton: View {
   let text: String
@@ -319,12 +319,11 @@ struct ForumTonalButton: View {
   var body: some View {
     Button(action: action) {
       HStack(spacing: Space.sm) {
-        Icon(icon, size: 16)
-        Text(text).appFont(size: TextSize.bodySmall, weight: .medium).lineLimit(1)
+        Icon(icon, size: 16).foregroundStyle(locked ? tone("guest_locked") : ink)
+        Text(text).appFont(size: TextSize.bodySmall, weight: .medium).foregroundStyle(ink)
       }
-      .foregroundStyle(locked ? tone("guest_locked") : tone("on_surface"))
       .padding(.horizontal, 14)
-      .frame(height: 36)
+      .frame(minHeight: 44)
       .background(tone("primary_light"), in: Capsule())
       .contentShape(Capsule())
     }
@@ -357,11 +356,11 @@ struct ForumChoiceChip<Leading: View>: View {
     Button(action: action) {
       HStack(spacing: Space.sm) {
         leading.foregroundStyle(tone("primary"))
-        Text(text).appFont(.bodyMedium).lineLimit(1)
+        Text(text).appFont(.bodyMedium)
           .foregroundStyle(selected ? tone("primary") : tone("on_surface"))
       }
       .padding(.horizontal, Space.md)
-      .frame(minHeight: 32)
+      .frame(minHeight: 44)
       .background(selected ? tone("primary_light") : tone("surface"), in: shape)
       .overlay(
         shape.strokeBorder(
@@ -497,6 +496,8 @@ struct CommunityPhotoViewer: View {
 }
 
 struct ZoomablePhoto: View {
+  @EnvironmentObject var s: Store
+  @State private var retry = 0
   let url: URL
   @State private var scale: CGFloat = 1
   @State private var base: CGFloat = 1
@@ -507,12 +508,14 @@ struct ZoomablePhoto: View {
     AsyncImage(url: url) { phase in
       if let image = phase.image {
         image.resizable().scaledToFit()
+          .accessibilityLabel(Text(s.r("forum_photo_description")))
       } else if phase.error != nil {
-        Icon("ic_image", size: 48).foregroundStyle(tone("forum_on_photo"))
+        ErrorNotice(text: s.r("image_load_error")) { retry += 1 }.padding(Space.lg)
       } else {
         ProgressView().tint(tone("forum_on_photo"))
       }
     }
+    .id(retry)
     .scaleEffect(scale)
     .offset(offset)
     .gesture(zoom)

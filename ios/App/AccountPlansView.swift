@@ -85,7 +85,7 @@ struct PlansView: View {
     }
     .pageTitle(s.r("compare_title"))
     .snackbar($notice)
-    .task { await session.loadEntitlements() }
+    .task { _ = await session.loadEntitlements() }
   }
 
   /// `ProActivity.renderEntitlement`: the paid plan with its end date, or what is known.
@@ -176,8 +176,8 @@ struct PlansView: View {
   private func refresh() {
     refreshing = true
     Task {
-      await session.loadEntitlements()
-      notice = session.entitlements == nil ? s.r("pro_verification_unavailable") : s.r("pro_refresh_success")
+      let refreshed = await session.loadEntitlements()
+      notice = !refreshed ? s.r("pro_verification_unavailable") : s.r("pro_refresh_success")
       refreshing = false
     }
   }

@@ -12,6 +12,8 @@ pytestmark = pytest.mark.parametrize(
     "method,path",
     [
         ("GET", "/api/live/manifest"),
+        ("GET", "/api/live/coreml/manifest"),
+        ("GET", "/api/live/coreml/pack"),
         ("GET", "/api/live/model"),
         ("POST", "/api/live/confirm"),
         ("POST", "/api/live/identify"),
@@ -108,7 +110,7 @@ def test_admin_gets_explicit_unavailability(client, staff, method, path):
     operation = main.app.openapi()["paths"][path][method.lower()]
     assert operation["security"] == [{"HTTPBearer": []}]
     assert ("requestBody" in operation) == (method == "POST")
-    if path == "/api/live/model":
+    if path in ("/api/live/model", "/api/live/coreml/pack"):
         assert set(operation["responses"]["200"]["content"]) == {"application/json", "application/octet-stream"}
     if method == "POST":
         assert "409" in operation["responses"]

@@ -20,8 +20,7 @@ enum AppButtonKind {
 }
 
 /// Android's button shape (24 corners), height (48, or 52 for the danger pair), padding
-/// (`space_2xl`) and label (14 medium). Disabled buttons use the one disabled ink,
-/// `guest_locked`, as Android's `frontier_recheck_ink` does.
+/// (`space_2xl`) and label (14 medium). Disabled buttons keep their label contrast.
 struct AppButtonStyle: ButtonStyle {
   var kind: AppButtonKind = .filled
   var fullWidth: Bool = false
@@ -31,7 +30,7 @@ struct AppButtonStyle: ButtonStyle {
     let shape = RoundedRectangle(cornerRadius: Radius.button, style: .continuous)
     return configuration.label
       .appFont(.bodyMedium)
-      .lineLimit(2)
+      .fixedSize(horizontal: false, vertical: true)
       .multilineTextAlignment(.center)
       .foregroundStyle(label)
       .padding(.horizontal, kind == .text ? Space.md : Space.xl2)
@@ -44,13 +43,13 @@ struct AppButtonStyle: ButtonStyle {
   private var height: CGFloat {
     switch kind {
     case .dangerOutlined, .dangerFilled: return 52
-    case .text: return 40
+    case .text: return 44
     default: return 48
     }
   }
 
   private var label: Color {
-    guard enabled else { return tone("guest_locked") }
+    guard enabled else { return ink }
     switch kind {
     case .filled: return tone("on_primary")
     case .tonal: return ink
@@ -134,7 +133,7 @@ struct CountBadge: View {
   let count: Int
   var body: some View {
     Text(count > 99 ? "99+" : "\(count)")
-      .appFont(size: 9, weight: .medium)
+      .appFont(.caption)
       .foregroundStyle(Color.white)
       .padding(.horizontal, 3)
       .frame(minWidth: 16, minHeight: 16)
@@ -174,11 +173,11 @@ struct FilterChip: View {
         } else if let icon {
           Icon(icon, size: 18)
         }
-        Text(text).appFont(.bodyMedium).lineLimit(1)
+        Text(text).appFont(.bodyMedium)
       }
       .foregroundStyle(selected ? tone("primary") : ink)
       .padding(.horizontal, Space.md)
-      .frame(minHeight: 32)
+      .frame(minWidth: 44, minHeight: 44)
       .background(selected ? tone("primary_light") : tone("surface"), in: shape)
       .overlay(shape.strokeBorder(selected ? Color.clear : tone("card_stroke"), lineWidth: Stroke.hairline))
       .contentShape(shape)
@@ -206,10 +205,10 @@ struct AssistChip: View {
     Button(action: action) {
       HStack(spacing: Space.sm) {
         if let icon { Icon(icon, size: 18).foregroundStyle(tone("primary")) }
-        Text(text).appFont(.bodyMedium).foregroundStyle(ink).lineLimit(1)
+        Text(text).appFont(.bodyMedium).foregroundStyle(ink)
       }
       .padding(.horizontal, Space.md)
-      .frame(minHeight: 32)
+      .frame(minWidth: 44, minHeight: 44)
       .background(tone("surface"), in: shape)
       .overlay(shape.strokeBorder(tone("card_stroke"), lineWidth: Stroke.hairline))
       .contentShape(shape)
@@ -232,10 +231,14 @@ struct OutlinedField: View {
   var multiline: Bool = false
   var surface: Color = tone("background")
   var identifier: String? = nil
+  @Environment(\.dynamicTypeSize) private var typeSize
   @FocusState private var focused: Bool
 
   var body: some View {
     VStack(alignment: .leading, spacing: Space.xs) {
+      if typeSize.isAccessibilitySize {
+        Text(label).appFont(.caption).foregroundStyle(labelInk).accessibilityHidden(true)
+      }
       input
         .appFont(.body)
         .foregroundStyle(ink)
@@ -249,10 +252,12 @@ struct OutlinedField: View {
             .strokeBorder(outline, lineWidth: focused || error != nil ? Stroke.focus : Stroke.hairline)
         )
         .overlay(alignment: .topLeading) {
-          Text(label).appFont(.caption).foregroundStyle(labelInk)
-            .padding(.horizontal, Space.xs).background(surface)
-            .offset(x: Space.md, y: -8)
-            .accessibilityHidden(true)
+          if !typeSize.isAccessibilitySize {
+            Text(label).appFont(.caption).foregroundStyle(labelInk)
+              .padding(.horizontal, Space.xs).background(surface)
+              .offset(x: Space.md, y: -8)
+              .accessibilityHidden(true)
+          }
         }
         .padding(.top, 8)
       footer
@@ -319,6 +324,7 @@ struct SearchField: View {
           text = ""
         } label: {
           Icon("ic_close", size: 18).foregroundStyle(mutedInk)
+            .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(s.r("close")))
@@ -350,7 +356,7 @@ struct SegmentedChoice<Value: Hashable>: View {
   var look: SegmentLook = .segmented
 
   var body: some View {
-    HStack(spacing: 0) {
+    AdaptiveRow(spacing: 0) {
       ForEach(options, id: \.self) { option in
         segment(option)
       }
@@ -366,10 +372,10 @@ struct SegmentedChoice<Value: Hashable>: View {
     } label: {
       HStack(spacing: Space.sm) {
         if let name = icon?(option) { Icon(name, size: 20) }
-        Text(label(option)).appFont(.bodyMedium).lineLimit(1)
+        Text(label(option)).appFont(.bodyMedium)
       }
       .foregroundStyle(chosen && look == .segmented ? tone("on_primary") : ink)
-      .frame(maxWidth: .infinity, minHeight: 40)
+      .frame(maxWidth: .infinity, minHeight: 44)
       .background(chosenFill(chosen))
       .contentShape(Rectangle())
     }
@@ -434,7 +440,7 @@ struct StepperRow: View {
   let text: (Int) -> String
 
   var body: some View {
-    HStack(spacing: Space.md) {
+    AdaptiveRow(spacing: Space.md) {
       Text(title).appFont(.title).foregroundStyle(ink)
         .frame(maxWidth: .infinity, alignment: .leading)
       round(symbol: "minus", enabled: value - step >= range.lowerBound) { value -= step }
@@ -459,7 +465,7 @@ struct StepperRow: View {
     Button(action: run) {
       Image(systemName: symbol).font(.system(size: 14, weight: .semibold))
         .foregroundStyle(enabled ? tone("primary") : tone("guest_locked"))
-        .frame(width: 36, height: 36)
+        .frame(width: 44, height: 44)
         .overlay(Circle().strokeBorder(tone("card_stroke"), lineWidth: Stroke.hairline))
         .contentShape(Circle())
     }
@@ -488,13 +494,19 @@ struct ChipFlow: Layout {
     for row in arrange(width: bounds.width, subviews: subviews) {
       var x = bounds.minX
       for index in row.items {
-        let size = subviews[index].sizeThatFits(.unspecified)
+        let size = measure(subviews[index], width: bounds.width)
         subviews[index].place(
           at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: ProposedViewSize(size))
         x += size.width + spacing
       }
       y += row.height + lineSpacing
     }
+  }
+
+  private func measure(_ item: LayoutSubview, width: CGFloat) -> CGSize {
+    let ideal = item.sizeThatFits(.unspecified)
+    guard ideal.width > width else { return ideal }
+    return item.sizeThatFits(ProposedViewSize(width: width, height: nil))
   }
 
   private struct Row {
@@ -507,7 +519,7 @@ struct ChipFlow: Layout {
     var rows = [Row]()
     var current = Row()
     for index in subviews.indices {
-      let size = subviews[index].sizeThatFits(.unspecified)
+      let size = measure(subviews[index], width: width)
       let next = current.items.isEmpty ? size.width : current.width + spacing + size.width
       if !current.items.isEmpty && next > width {
         rows.append(current)

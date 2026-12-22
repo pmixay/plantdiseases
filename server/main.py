@@ -335,6 +335,7 @@ AQUA_STATIC_DIR = Path(config.get_str(
 # band from a verified bundle and is intentionally absent in development.
 # ``routes_live`` reports ``available:false`` until both detector sizes and the
 # sidecar are present and internally valid.
+LIVE_COREML_DIR = config.get_str("LIVE_COREML_DIR", "")
 LIVE_STATIC_DIR = Path(config.get_str(
     "LIVE_STATIC_DIR", str(Path(__file__).resolve().parent / "static" / "live")))
 

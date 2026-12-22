@@ -36,7 +36,7 @@ final class ForumSearchModel: ObservableObject {
     generation += 1
     let mine = generation
     searching = true
-    if !more { failure = nil }
+    failure = nil
     do {
       let page: ForumFeed = try await API.fetch(
         CommunityAPI.search(search, cursor: more ? cursor : nil))
@@ -46,10 +46,8 @@ final class ForumSearchModel: ObservableObject {
       if let words = page.terms { terms = words }
     } catch {
       guard mine == generation, !CommunityFeedModel.cancelled(error) else { return }
-      if !more {
-        results = []
-        failure = ForumRefusal(error)
-      }
+      if !more { results = [] }
+      failure = ForumRefusal(error)
     }
     searching = false
     searched = true
@@ -153,7 +151,7 @@ struct ForumSearchView: View {
           model.search.species = nil
         } label: {
           Icon("ic_close", size: 20).foregroundStyle(tone("on_surface_secondary"))
-            .frame(width: 32, height: 32)
+            .frame(width: 44, height: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -161,7 +159,7 @@ struct ForumSearchView: View {
       }
     }
     .padding(.leading, Space.lg).padding(.trailing, Space.sm)
-    .frame(height: 48)
+    .frame(minHeight: 48)
     .background(tone("surface_container"), in: Capsule())
     .padding(.horizontal, Space.gutter).padding(.top, Space.sm)
   }
@@ -251,6 +249,11 @@ struct ForumSearchView: View {
         .onAppear {
           if index >= found.count - 3 { Task { await model.run(blocked: blocks.authors, more: true) } }
         }
+      }
+      if let failure = model.failure {
+        ErrorNotice(text: s.forumError(failure)) {
+          Task { await model.run(blocked: blocks.authors, more: true) }
+        }.padding(Space.gutter)
       }
     }
   }

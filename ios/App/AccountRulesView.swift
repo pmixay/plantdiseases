@@ -70,7 +70,7 @@ struct LegalLanguageChip: View {
     Button(action: action) {
       Text(text).appFont(size: TextSize.body, weight: .bold).foregroundStyle(ink)
         .padding(.horizontal, Space.md)
-        .frame(minHeight: 32)
+        .frame(minWidth: 44, minHeight: 44)
         .background(selected ? tone("primary_light") : tone("surface"), in: shape)
         .overlay(shape.strokeBorder(selected ? Color.clear : tone("card_stroke"), lineWidth: Stroke.hairline))
         .contentShape(shape)

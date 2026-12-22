@@ -212,7 +212,7 @@ struct PlantDetail: View {
 
   /// A logged action: the journal entry, then for watering and feeding the schedule moves on
   /// and the snackbar says when the next reminder comes.
-  private func logged(_ kind: PlantJournalKind, _ text: String) {
+  private func logged(_ kind: PlantJournalKind, _ text: String) -> Bool {
     var interval: Int?
     let ok = s.update { garden in
       garden.addJournal(kind, text: text, to: plantID)
@@ -227,11 +227,12 @@ struct PlantDetail: View {
       default: break
       }
     }
-    guard ok else { return }
+    guard ok else { return false }
     if let interval {
       s.scheduleCare(plantID)
       message = s.rq("care_reminder_rescheduled", interval)
     }
+    return true
   }
 
   private func clearCover(_ plant: Plant) {
@@ -245,7 +246,10 @@ struct PlantDetail: View {
   private func saveCover(_ item: PhotosPickerItem) async {
     guard let data = try? await item.loadTransferable(type: Data.self),
       let image = UIImage(data: data), let jpeg = image.jpegData(compressionQuality: 0.85)
-    else { return }
+    else {
+      message = s.r("image_load_error")
+      return
+    }
     let name = "cover-" + UUID().uuidString + ".jpg"
     do {
       try jpeg.write(to: s.gardenFile(name), options: .atomic)

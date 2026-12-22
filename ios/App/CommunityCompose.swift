@@ -28,6 +28,7 @@ final class ForumComposerModel: ObservableObject {
   @Published private(set) var uploading = 0
   @Published private(set) var publishing = false
   @Published private(set) var spaces = [ForumSpace]()
+  @Published private(set) var spacesFailure: ForumRefusal?
   @Published private(set) var similar = [ForumPost]()
   /// The scan's photo, which stays first and cannot be removed.
   @Published private(set) var scanMedia: String?
@@ -66,10 +67,18 @@ final class ForumComposerModel: ObservableObject {
 
   func start(demo: Bool) async {
     guard !demo else { return }
-    if let reply: ForumSpaces = try? await API.fetch(CommunityAPI.spaces()) {
-      spaces = reply.items
-    }
+    await loadSpaces()
     if case .scan(let scan) = mode, draft.scanToken == nil { await attach(scan) }
+  }
+
+  func loadSpaces() async {
+    spacesFailure = nil
+    do {
+      let reply: ForumSpaces = try await API.fetch(CommunityAPI.spaces())
+      spaces = reply.items
+    } catch {
+      if !Task.isCancelled { spacesFailure = ForumRefusal(error) }
+    }
   }
 
   /// Uploads the analysed photo with its token, so the post can show the verdict.
@@ -225,6 +234,10 @@ struct ForumComposer: View {
           icon: "ic_leaf",
           text: s.r("forum_field_space", s.forumSpace(model.draft.space, model.spaces))
         ) { pickingSpace = true }
+        .disabled(model.spaces.isEmpty)
+        if let failure = model.spacesFailure {
+          ErrorNotice(text: s.forumError(failure)) { Task { await model.loadSpaces() } }
+        }
         pickerRow(icon: "ic_first_aid", text: s.r("forum_field_condition", conditionLabel)) {
           pickingCondition = true
         }
@@ -279,7 +292,10 @@ struct ForumComposer: View {
     .task(id: model.draft.title) { if !s.demo { await model.suggest() } }
     .onChange(of: picked) { _, items in load(items) }
     .onChange(of: model.refusal) { _, refusal in
-      if let refusal { note = s.forumProblem(refusal) }
+      if let refusal {
+        note = s.forumProblem(refusal)
+        model.refusal = nil
+      }
     }
     .navigationDestination(item: $route) { ForumRouteView(route: $0) }
     .interactiveDismissDisabled(model.publishing)
@@ -474,7 +490,11 @@ struct ForumComposer: View {
     picked = []
     Task {
       for item in items {
-        if let data = try? await item.loadTransferable(type: Data.self) { await model.add(data) }
+        guard let data = try? await item.loadTransferable(type: Data.self) else {
+          note = s.r("image_load_error")
+          continue
+        }
+        await model.add(data)
       }
     }
   }

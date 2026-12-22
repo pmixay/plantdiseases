@@ -235,7 +235,7 @@ struct LunarMonthGrid: View {
         .rotationEffect(.degrees(n < 0 ? 180 : 0))
         .foregroundStyle(mutedInk)
         .opacity(enabled ? 1 : 0.28)
-        .frame(width: 32, height: 32)
+        .frame(width: 44, height: 44)
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)

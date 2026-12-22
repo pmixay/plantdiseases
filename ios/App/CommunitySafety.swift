@@ -5,6 +5,10 @@ import SwiftUI
 // `ScanCommunitySafety`), the blocked-authors list, and the answers to the member's posts.
 
 extension Store {
+  var moderationAddress: String {
+    r("community_moderation_url").replacingOccurrences(of: "mailto:", with: "")
+  }
+
   /// Android's `ForumUi.errorMessage`: one sentence for any failure of a community call.
   func moderationErrorText(_ error: Error) -> String {
     if error is URLError { return r("forum_error_offline") }
@@ -118,7 +122,7 @@ struct ShareSafetyDialogs: ViewModifier {
       return
     }
     openURL(url) { accepted in
-      if !accepted { note = s.r("community_safety_error") }
+      if !accepted { s.message = s.moderationAddress }
     }
   }
 
@@ -249,6 +253,7 @@ final class CommunityActivity: ObservableObject {
 
   @Published private(set) var items = [ForumActivityItem]()
   @Published private(set) var unread = 0
+  @Published private(set) var failure: ForumRefusal?
   private var ledger: ActivityLedger
   private let demo: Bool
   private static let storeKey = "community.activity"
@@ -271,6 +276,7 @@ final class CommunityActivity: ObservableObject {
 
   /// Asks the server for new activity. A guest has none.
   func refresh(signedIn: Bool = true) async {
+    failure = nil
     guard !demo, signedIn else {
       items = []
       unread = 0
@@ -281,10 +287,11 @@ final class CommunityActivity: ObservableObject {
       items = reply.items
       count()
     } catch APIError.signInRequired {
+      failure = ForumRefusal(APIError.signInRequired)
       items = []
       unread = 0
     } catch {
-      // Offline or refused: the last count stays until the next refresh.
+      if !Task.isCancelled { failure = ForumRefusal(error) }
     }
   }
 
@@ -320,7 +327,11 @@ struct ForumActivityView: View {
   var body: some View {
     ScrollView {
       LazyVStack(spacing: 0) {
-        if activity.items.isEmpty {
+        if let failure = activity.failure {
+          ErrorNotice(text: s.forumError(failure)) {
+            Task { await activity.refresh(signedIn: session.signedIn) }
+          }.padding(Space.gutter)
+        } else if activity.items.isEmpty {
           Text(s.r("notifications_empty")).appFont(.body).foregroundStyle(ink)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)

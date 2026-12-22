@@ -75,9 +75,6 @@ struct DoctorChat: Equatable {
       return russian
         ? "Дневной лимит вопросов врачу растений исчерпан. Попробуйте завтра."
         : "The daily limit of plant doctor questions is used up. Try again tomorrow."
-    case "no_api_key":
-      return russian
-        ? "ИИ-врач растений не настроен на сервере." : "The AI plant doctor is not set up on the server."
     case "session_turn_cap", "session_token_cap":
       return russian
         ? "Этот разговор стал слишком длинным. Начните новый." : "This conversation got too long. Start a new one."

@@ -87,7 +87,7 @@ struct ReminderScheduleSheet: View {
             header(plant)
             Text(s.r("reminder_subtitle")).appFont(.bodySmall).foregroundStyle(ink)
               .padding(.horizontal, Space.xl).padding(.top, Space.md).padding(.bottom, Space.xxs)
-            ReminderList(plant: binding(plant), saved: { text in message = text })
+            ReminderList(plant: plant, write: write, saved: { text in message = text })
               .padding(.horizontal, Space.lg).padding(.top, Space.sm)
           }
         }
@@ -98,6 +98,7 @@ struct ReminderScheduleSheet: View {
     .background(tone("background"))
     .presentationDetents([.medium, .large])
     .presentationDragIndicator(.visible)
+    .sheetMessages()
     .snackbar($message)
   }
 
@@ -116,17 +117,12 @@ struct ReminderScheduleSheet: View {
     .padding(.top, Space.sm)
   }
 
-  /// The plant in the store: a change replaces it and schedules its notifications again.
-  private func binding(_ current: Plant) -> Binding<Plant> {
-    Binding(
-      get: { s.garden.plant(plantID) ?? current },
-      set: { next in
-        if s.update({ garden in
-          if let i = garden.plants.firstIndex(where: { $0.id == plantID }) { garden.plants[i] = next }
-        }) {
-          s.scheduleCare(plantID)
-        }
-      })
+  private func write(_ next: Plant) -> Bool {
+    guard s.update({ garden in
+      if let i = garden.plants.firstIndex(where: { $0.id == plantID }) { garden.plants[i] = next }
+    }) else { return false }
+    s.scheduleCare(plantID)
+    return true
   }
 }
 
@@ -134,7 +130,8 @@ struct ReminderScheduleSheet: View {
 /// `saved` gets Android's confirmation ("Reminder saved", "Reminder deleted").
 struct ReminderList: View {
   @EnvironmentObject var s: Store
-  @Binding var plant: Plant
+  let plant: Plant
+  let write: (Plant) -> Bool
   let saved: (String) -> Void
   @State private var editing: ReminderEditTarget?
 
@@ -147,7 +144,11 @@ struct ReminderList: View {
             row: row,
             enabled: Binding(
               get: { row.enabled },
-              set: { on in plant.setReminder(row.source, enabled: on) }),
+              set: { on in
+                var next = plant
+                next.setReminder(row.source, enabled: on)
+                _ = write(next)
+              }),
             open: { editing = ReminderEditTarget(row: row) })
         }
       }
@@ -171,8 +172,11 @@ struct ReminderList: View {
         description: target.row.flatMap { reminderNote($0) },
         label: { key in s.careReminderName(key) },
         save: { draft in
-          plant.save(draft, editing: target.row?.source)
+          var next = plant
+          next.save(draft, editing: target.row?.source)
+          guard write(next) else { return false }
           saved(s.r("reminder_saved"))
+          return true
         },
         delete: deleteAction(target.row))
     }
@@ -183,11 +187,14 @@ struct ReminderList: View {
     return plant.reminders?.first { $0.id == id }?.note
   }
 
-  private func deleteAction(_ row: ReminderRow?) -> (() -> Void)? {
+  private func deleteAction(_ row: ReminderRow?) -> (() -> Bool)? {
     guard let row, !row.isPlantCare else { return nil }
     return {
-      plant.deleteReminder(row.source)
+      var next = plant
+      next.deleteReminder(row.source)
+      guard write(next) else { return false }
       saved(s.r("reminder_deleted"))
+      return true
     }
   }
 }

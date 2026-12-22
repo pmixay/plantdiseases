@@ -29,7 +29,7 @@ struct Onboarding: View {
 
 /// The privacy page (`activity_onboarding.xml`): the leaf badge, the title, the rows on
 /// how photos are handled, the privacy policy link, the agreement line and "Agree and
-/// start". Android's model-training row is left out: this app sends no photo for training.
+/// start". The feedback sheet separately discloses correction uploads for training.
 struct OnboardingDisclosure: View {
   @EnvironmentObject var s: Store
   let finish: () -> Void
@@ -44,8 +44,21 @@ struct OnboardingDisclosure: View {
           row(title: s.r("onboarding_secure_title"), text: s.r("onboarding_secure_body")) {
             Icon("ic_shield_check", size: 24)
           }
-          row(title: s.r("onboarding_anonymous_title"), text: s.r("onboarding_anonymous_body")) {
+          row(
+            title: s.t("Online scans", "Онлайн-сканы"),
+            text: s.t(
+              "Online scans send a plant photo to PlantDiseases. Pl@ntNet may receive it to identify the species. Signed-in requests use your account for daily limits. Offline scans stay on your phone.",
+              "Для онлайн-скана фото растения отправляется в PlantDiseases. Сервис Pl@ntNet может получить его для определения вида. После входа дневные лимиты учитываются по аккаунту. Офлайн-сканы остаются на телефоне.")
+          ) {
             Icon("ic_lock", size: 24)
+          }
+          row(
+            title: s.t("Plant care", "Уход за растениями"),
+            text: s.t(
+              "For care advice and species information, PlantDiseases may send the species and diagnosis to OpenAI. Leave personal information out of plant names and questions.",
+              "Для советов по уходу и сведений о растении PlantDiseases может отправить название вида и диагноз в OpenAI. Не указывайте личные данные в названиях растений и вопросах.")
+          ) {
+            Icon("ic_leaf", size: 24)
           }
         }
         .padding(.top, Space.xl3)
@@ -59,7 +72,10 @@ struct OnboardingDisclosure: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("privacyPolicy")
         .padding(.top, Space.lg)
-        Text(s.r("onboarding_agree_note")).appFont(size: TextSize.bodySmall, weight: .bold)
+        Text(s.t(
+          "By starting, you agree to the uses described above when you choose these features.",
+          "Начиная работу, вы соглашаетесь с описанной выше обработкой данных при использовании этих функций."))
+          .appFont(size: TextSize.bodySmall, weight: .bold)
           .foregroundStyle(ink).multilineTextAlignment(.center)
           .padding(.top, Space.md)
       }

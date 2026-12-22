@@ -54,6 +54,9 @@ struct EmailAuthView: View {
       if busy { ProgressView().progressViewStyle(.linear).tint(tone("primary")) }
     }
     .snackbar($notice)
+    .onChange(of: banner) { _, problem in
+      if let problem { notice = problem }
+    }
     .onChange(of: session.phase) { _, phase in
       guard closesWhenDone else { return }
       switch phase {
@@ -406,10 +409,14 @@ struct AccountOutlinedField: View {
   /// The colour behind the field, so the label's cut-out matches (a card by default).
   var surface: Color = tone("surface_container_low")
   var identifier: String? = nil
+  @Environment(\.dynamicTypeSize) private var typeSize
   @FocusState private var focused: Bool
 
   var body: some View {
     VStack(alignment: .leading, spacing: Space.xs) {
+      if typeSize.isAccessibilitySize {
+        Text(label).appFont(.caption).foregroundStyle(labelInk).accessibilityHidden(true)
+      }
       field
         .foregroundStyle(ink)
         .textContentType(content)
@@ -426,10 +433,12 @@ struct AccountOutlinedField: View {
             .strokeBorder(outline, lineWidth: focused || error != nil ? Stroke.focus : Stroke.hairline)
         )
         .overlay(alignment: .topLeading) {
-          Text(label).appFont(.caption).foregroundStyle(labelInk)
-            .padding(.horizontal, Space.xs).background(surface)
-            .offset(x: Space.md, y: -8)
-            .accessibilityHidden(true)
+          if !typeSize.isAccessibilitySize {
+            Text(label).appFont(.caption).foregroundStyle(labelInk)
+              .padding(.horizontal, Space.xs).background(surface)
+              .offset(x: Space.md, y: -8)
+              .accessibilityHidden(true)
+          }
         }
         .padding(.top, 8)
       if let error {
@@ -495,8 +504,6 @@ struct AccountErrorBanner: View {
 /// `App.Button.Yandex`: Yandex ID's own button look, black with white 16 medium text, a
 /// pill 56 high, the multi-colour `ic_yandex_id` at 26 before the label.
 struct AccountYandexButtonStyle: ButtonStyle {
-  @Environment(\.isEnabled) private var enabled: Bool
-
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .appFont(size: TextSize.titleSmall, weight: .medium)
@@ -507,7 +514,6 @@ struct AccountYandexButtonStyle: ButtonStyle {
         configuration.isPressed ? tone("yandex_button_ripple") : tone("yandex_button_background"),
         in: Capsule()
       )
-      .opacity(enabled ? 1 : 0.5)
       .contentShape(Capsule())
   }
 }
@@ -515,12 +521,10 @@ struct AccountYandexButtonStyle: ButtonStyle {
 /// `App.Button.ProviderOutlined`: a `surface` pill 56 high with the `card_stroke` outline,
 /// the label and its 22 icon in ink (sign in with email).
 struct AccountProviderButtonStyle: ButtonStyle {
-  @Environment(\.isEnabled) private var enabled: Bool
-
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .appFont(size: TextSize.titleSmall, weight: .medium)
-      .foregroundStyle(enabled ? ink : tone("guest_locked"))
+      .foregroundStyle(ink)
       .padding(.horizontal, Space.lg)
       .frame(maxWidth: .infinity, minHeight: 56)
       .background(

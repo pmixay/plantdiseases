@@ -806,3 +806,99 @@ def verify_bundle(model_dir: Path) -> VerifiedBundle:
         manifest_sha256=_sha256_file(manifest_path),
         serving_contract_sha256=hashlib.sha256(_canonical_json(contract)).hexdigest(),
     )
+
+
+# A separate, optional iPhone distribution. No general archive reader: the blob
+# is the concatenation of exactly these members, in this order, without padding.
+COREML_MEMBERS = (
+    "release.json", "aqua.json", "detector.f32", "aqua.f32",
+    *(f"{model}.mlpackage/{path}"
+      for model in ("detector", "aqua")
+      for path in ("Manifest.json", "Data/com.apple.CoreML/model.mlmodel",
+                   "Data/com.apple.CoreML/weights/weight.bin")),
+)
+COREML_LIMIT = 32 * 1024 * 1024
+COREML_PROBE = {
+    "pattern": "xy-v1", "pixel_atol": 2, "rtol": 0.01,
+    "score_atol": 0.01, "logit_atol": 0.05,
+}
+
+
+def coreml_release(bound: dict, live_onnx: str) -> dict:
+    roles = ("detector", "aqua_onnx", "aqua_classifier", "aqua_classes",
+             "live_detector_320", "live_detector_640", "live_classes")
+    sources = {key: bound["artifacts"][key]["sha256"] for key in roles}
+    if not _SHA256_RE.fullmatch(live_onnx):
+        raise BundleLoadError("Invalid Core ML detector provenance")
+    return {
+        "available": True, "schema": 1, "version": bound["model_version"],
+        "bundle_id": bound["bundle_id"], "sources": {**sources, "live_onnx": live_onnx},
+        "probe": COREML_PROBE,
+    }
+
+
+def _package_paths(raw: bytes) -> None:
+    meta = json.loads(raw)
+    items = meta["itemInfoEntries"]
+    model = "com.apple.CoreML/model.mlmodel"
+    if (len(items) != 2 or items[meta["rootModelIdentifier"]]["path"] != model
+            or {item["path"] for item in items.values()} != {model, "com.apple.CoreML/weights"}):
+        raise BundleLoadError("Unexpected Core ML package layout")
+
+
+def verify_coreml_pack(directory: Path, bound: dict, live: Path) -> dict:
+    """Verify against the startup bundle and the Android files served right now."""
+    manifest = directory / "manifest.json"
+    blob = directory / "live.pack"
+    if (directory.is_symlink() or manifest.is_symlink() or blob.is_symlink()
+            or not manifest.is_file() or not blob.is_file() or manifest.stat().st_size > 16384):
+        raise BundleLoadError("Invalid Core ML directory")
+    payload = _strict_json(manifest)
+    header = coreml_release(bound, payload["sources"]["live_onnx"])
+    entries = payload["members"]
+    length = blob.stat().st_size
+    if (not 0 < length <= COREML_LIMIT or not isinstance(entries, list)
+            or len(entries) != len(COREML_MEMBERS)):
+        raise BundleLoadError("Invalid Core ML pack size")
+    profile = verify_live_profile(live, bound=bound)
+    for size, slot in profile["models"].items():
+        if slot["sha256"] != header["sources"][f"live_detector_{size}"]:
+            raise BundleLoadError("Core ML detector release mismatch")
+    whole = hashlib.sha256()
+    checked = []
+    logits = 0
+    with blob.open("rb") as stream:
+        for path, entry in zip(COREML_MEMBERS, entries, strict=True):
+            count = entry["size_bytes"]
+            limit = 65536 if path.endswith(".json") else 16 * 1024 * 1024
+            if type(count) is not int or not 0 < count <= limit:
+                raise BundleLoadError("Invalid Core ML member size")
+            part = hashlib.sha256()
+            remaining = count
+            while remaining:
+                chunk = stream.read(min(remaining, 1 << 20))
+                if not chunk:
+                    raise BundleLoadError("Truncated Core ML member")
+                remaining -= len(chunk)
+                part.update(chunk)
+                whole.update(chunk)
+            checked.append({"path": path, "size_bytes": count, "sha256": part.hexdigest()})
+            if path == "release.json" and chunk != _canonical_json(header):
+                raise BundleLoadError("Stale Core ML release")
+            if path == "aqua.json":
+                aqua = json.loads(chunk)
+                if (part.hexdigest() != header["sources"]["aqua_classes"]
+                        or aqua["model_version"] != header["version"] or aqua["model_family"] != "aqua"
+                        or aqua["training"]["img_size"] != 224 or not isinstance(aqua["class_names"], list)):
+                    raise BundleLoadError("Core ML Aqua release mismatch")
+                logits = len(aqua["class_names"])
+            if path.endswith("Manifest.json"):
+                _package_paths(chunk)
+            if path.endswith(".f32") and count != 4 * (42000 if path == "detector.f32" else logits):
+                raise BundleLoadError("Invalid Core ML probe dimensions")
+        if stream.read(1):
+            raise BundleLoadError("Trailing Core ML data")
+    expected = {**header, "members": checked, "size_bytes": length, "sha256": whole.hexdigest()}
+    if _canonical_json(expected) != _canonical_json(payload):
+        raise BundleLoadError("Invalid Core ML manifest or bytes")
+    return expected

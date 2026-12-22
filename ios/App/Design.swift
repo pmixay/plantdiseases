@@ -51,7 +51,7 @@ import UIKit
 //
 // PAGES (DesignSurfaces.swift, glass parts here)
 //  PageHeader(title, subtitle:) { actions }  the plain tab header (Home, Community tabs).
-//  HeaderIconButton(icon:label:badge:)       a 40pt header action (the Home bell).
+//  HeaderIconButton(icon:label:badge:)       a 44pt header action (the Home bell).
 //  .pushedPage()          a pushed screen with its own bar content: hides the tab bar.
 //  .tabPage()             tab root: page background, no navigation bar (PageHeader instead).
 //  .pageTitle(title)      pushed screen: navigation bar title in Toolbar type and page ink.
@@ -109,29 +109,57 @@ import UIKit
 //  BundledPhoto(name:), RemotePhoto(url:corner:), PhotoPlaceholder(): ic_plant_placeholder.
 //  Avatar(name:url:size:) Forum.Avatar monogram or photo; no name: the ic_profile placeholder.
 
-/// Liquid Glass behind a floating control group. A material stands in before iOS 26.
+/// Preserve the children and their focus when larger type needs a column.
+struct AdaptiveRow<Content: View>: View {
+  @Environment(\.dynamicTypeSize) private var size
+  var spacing: CGFloat = Space.sm
+  @ViewBuilder var content: Content
+
+  var body: some View {
+    let layout = size.isAccessibilitySize
+      ? AnyLayout(VStackLayout(spacing: spacing))
+      : AnyLayout(HStackLayout(spacing: spacing))
+    layout { content }
+  }
+}
+
+/// Floating surfaces have opaque, high-contrast backgrounds with Reduce Transparency.
+private struct GlassSurface: ViewModifier {
+  @Environment(\.accessibilityReduceTransparency) private var opaque
+  let corner: CGFloat?
+  let tint: Color?
+  let interactive: Bool
+
+  func body(content: Content) -> some View {
+    if let corner {
+      let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+      if opaque {
+        content.background(tone("surface"), in: shape)
+      } else if #available(iOS 26.0, *) {
+        content.glassEffect(Glass.regular.tint(tint).interactive(interactive), in: shape)
+      } else {
+        content.background(.regularMaterial, in: shape)
+      }
+    } else if opaque {
+      // Only the camera's white controls request a tinted capsule.
+      content.background(tint == nil ? tone("surface") : Color.black, in: Capsule())
+    } else if #available(iOS 26.0, *) {
+      content.glassEffect(Glass.regular.tint(tint).interactive(interactive), in: .capsule)
+    } else {
+      content.background(.regularMaterial, in: Capsule())
+    }
+  }
+}
+
 extension View {
-  @ViewBuilder
   func glass(corner: CGFloat = Radius.lg, tint: Color? = nil, interactive: Bool = false)
     -> some View
   {
-    if #available(iOS 26.0, *) {
-      glassEffect(
-        Glass.regular.tint(tint).interactive(interactive), in: .rect(cornerRadius: corner))
-    } else {
-      background(
-        .regularMaterial, in: RoundedRectangle(cornerRadius: corner, style: .continuous))
-    }
+    modifier(GlassSurface(corner: corner, tint: tint, interactive: interactive))
   }
 
-  /// Liquid Glass in a capsule: chips, badges over a photo, floating round buttons.
-  @ViewBuilder
   func glassCapsule(tint: Color? = nil, interactive: Bool = false) -> some View {
-    if #available(iOS 26.0, *) {
-      glassEffect(Glass.regular.tint(tint).interactive(interactive), in: .capsule)
-    } else {
-      background(.regularMaterial, in: Capsule())
-    }
+    modifier(GlassSurface(corner: nil, tint: tint, interactive: interactive))
   }
 
   /// The glass button of a floating control: glass on iOS 26 and later, bordered before.
@@ -238,15 +266,20 @@ struct GlassGroup<Content: View>: View {
 /// grouped so they sample the page together: there is no second glass surface behind
 /// them. Before iOS 26 a material bar carries them.
 struct ActionBar<Content: View>: View {
+  @Environment(\.accessibilityReduceTransparency) private var opaque
   @ViewBuilder var content: Content
   var body: some View {
-    if #available(iOS 26.0, *) {
+    if opaque {
+      AdaptiveRow(spacing: 10) { content }
+        .padding(10).frame(maxWidth: .infinity)
+        .background(tone("surface"))
+    } else if #available(iOS 26.0, *) {
       GlassEffectContainer(spacing: 10) {
-        HStack(spacing: 10) { content }
+        AdaptiveRow(spacing: 10) { content }
       }
       .padding(.horizontal, Space.lg).padding(.vertical, Space.sm)
     } else {
-      HStack(spacing: 10) { content }
+      AdaptiveRow(spacing: 10) { content }
         .padding(10).frame(maxWidth: .infinity)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
         .padding(.horizontal, Space.lg).padding(.bottom, 6)
@@ -313,9 +346,12 @@ struct PhotoChip: View {
 }
 
 private struct PhotoChipGlass: ViewModifier {
+  @Environment(\.accessibilityReduceTransparency) private var opaque
   let fill: Color
   func body(content: Content) -> some View {
-    if #available(iOS 26.0, *) {
+    if opaque {
+      content.background(fill, in: Capsule()).background(Color.black, in: Capsule())
+    } else if #available(iOS 26.0, *) {
       content.glassEffect(Glass.regular.tint(fill), in: .capsule)
     } else {
       content.background(fill, in: Capsule())
@@ -327,6 +363,7 @@ private struct PhotoChipGlass: ViewModifier {
 /// ink, read out by VoiceOver when it appears.
 private struct SnackbarModifier: ViewModifier {
   @Binding var message: String?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let seconds: Double
 
   func body(content: Content) -> some View {
@@ -345,10 +382,39 @@ private struct SnackbarModifier: ViewModifier {
             .task(id: text) {
               UIAccessibility.post(notification: .announcement, argument: text)
               try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-              if message == text { message = nil }
+              if !Task.isCancelled, message == text { message = nil }
             }
         }
       }
-      .animation(.easeOut(duration: 0.2), value: message)
+      .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: message)
   }
+}
+
+/// The app alert cannot present through a sheet. The frontmost editor owns messages
+/// until it closes, including failed writes where the editor must stay open.
+private struct SheetMessages: ViewModifier {
+  @EnvironmentObject private var s: Store
+  @State private var id = UUID()
+
+  func body(content: Content) -> some View {
+    content
+      .onAppear {
+        if !s.messageHosts.contains(id) { s.messageHosts.append(id) }
+      }
+      .onDisappear { s.messageHosts.removeAll { $0 == id } }
+      .alert(
+        s.r("app_name"),
+        isPresented: Binding(
+          get: { s.messageHosts.last == id && s.message != nil },
+          set: { if !$0 && s.messageHosts.last == id { s.message = nil } })
+      ) {
+        Button("OK") { s.message = nil }
+      } message: {
+        Text(s.message ?? "")
+      }
+  }
+}
+
+extension View {
+  func sheetMessages() -> some View { modifier(SheetMessages()) }
 }

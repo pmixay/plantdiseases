@@ -127,7 +127,7 @@ struct CareMonthGrid: View {
       Icon("ic_chevron_down", size: 24)
         .rotationEffect(.degrees(step < 0 ? 90 : -90))
         .foregroundStyle(mutedInk)
-        .frame(width: 40, height: 40)
+        .frame(width: 44, height: 44)
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)

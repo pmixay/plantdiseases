@@ -71,4 +71,35 @@ def register(router: APIRouter, m) -> None:
             headers={"Cache-Control": "no-cache"},
         )
 
+    def coreml_manifest() -> dict:
+        verified = getattr(m.pipeline, "verified_bundle", None)
+        if not m.LIVE_COREML_DIR or not verified:
+            return {"available": False}
+        try:
+            return bundle.verify_coreml_pack(Path(m.LIVE_COREML_DIR), verified.manifest, m.LIVE_STATIC_DIR)
+        except (bundle.BundleLoadError, OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
+            return {"available": False}
+
+    @router.get("/live/coreml/manifest", dependencies=guarded)
+    async def live_coreml_manifest():
+        """Describe the release-bound iPhone pack, or return available=false."""
+        return JSONResponse(await asyncio.to_thread(coreml_manifest), headers={"Cache-Control": "no-store"})
+
+    @router.get(
+        "/live/coreml/pack", dependencies=guarded,
+        responses={200: {
+            "description": "Ordered Core ML members or JSON with available=false.",
+            "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
+        }},
+    )
+    async def live_coreml_pack():
+        """Download the verified iPhone pack for this live detector release."""
+        payload = await asyncio.to_thread(coreml_manifest)
+        if not payload["available"]:
+            return _unavailable()
+        return FileResponse(
+            Path(m.LIVE_COREML_DIR) / "live.pack", media_type="application/octet-stream",
+            filename="live.pack", headers={"Cache-Control": "no-store"},
+        )
+
     confirmation.register(router, m, current_manifest)

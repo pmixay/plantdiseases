@@ -267,6 +267,10 @@ struct ForumThreadView: View {
     if let post = model.post {
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 0) {
+          if let failure = model.failure {
+            ErrorNotice(text: s.forumError(failure)) { Task { await model.load() } }
+              .padding(Space.gutter)
+          }
           ForumPostHeader(
             post: post, spaces: spaces, guest: !session.signedIn, like: like,
             edit: { composer = .edit(post) }, open: { route = $0 })
@@ -424,7 +428,10 @@ struct ForumThreadView: View {
     picked = []
     Task {
       for item in items {
-        guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
+        guard let data = try? await item.loadTransferable(type: Data.self) else {
+          note = s.r("image_load_error")
+          continue
+        }
         if let refusal = await bar.add(data) { note = s.forumProblem(refusal) }
       }
     }
@@ -588,7 +595,7 @@ struct ForumPostHeader: View {
   private func link(_ text: String, _ action: @escaping () -> Void) -> some View {
     Button(action: action) {
       Text(text).appFont(size: TextSize.body, weight: .medium).foregroundStyle(tone("primary"))
-        .frame(minHeight: 36, alignment: .leading)
+        .frame(minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
@@ -602,7 +609,7 @@ struct ForumPostHeader: View {
       Button(action: like) {
         ForumActionLabel(
           icon: liked ? "ic_heart_filled" : "ic_heart", text: String(post.like_count ?? 0),
-          iconTint: likeInk, textTint: likeInk)
+          iconTint: likeInk, textTint: guest ? ink : likeInk)
       }
       .buttonStyle(.plain)
       .allowsHitTesting(!post.mine)
@@ -611,7 +618,7 @@ struct ForumPostHeader: View {
       ForumActionLabel(
         icon: "ic_comment", text: String(post.answer_count ?? 0),
         iconTint: guest ? tone("guest_locked") : tone("on_surface_secondary"),
-        textTint: guest ? tone("guest_locked") : tone("on_surface"))
+        textTint: ink)
       Spacer(minLength: 0)
       if post.mine && post.postKind != "tip" {
         ForumTonalButton(text: s.r("forum_post_edit"), icon: "ic_note_pencil", action: edit)
@@ -793,7 +800,7 @@ struct ForumAnswerRow: View {
     let state = answer.reactionState
     let liked = state.mine == "like"
     let notHelpful = state.mine == "not_helpful"
-    return HStack(spacing: Space.xs) {
+    return AdaptiveRow(spacing: Space.xs) {
       Button {
         act(.like)
       } label: {
@@ -819,7 +826,7 @@ struct ForumAnswerRow: View {
           ForumActionLabel(
             icon: "ic_reply", text: s.r("forum_reply"),
             iconTint: guest ? tone("guest_locked") : tone("on_surface_secondary"),
-            textTint: guest ? tone("guest_locked") : tone("on_surface"))
+            textTint: ink)
         }
         .buttonStyle(.plain)
       }
@@ -835,7 +842,7 @@ struct ForumAnswerRow: View {
           }
           .foregroundStyle(tone("primary"))
           .padding(.horizontal, Space.sm)
-          .frame(minHeight: 36)
+          .frame(minHeight: 44)
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -850,7 +857,7 @@ struct ForumAnswerRow: View {
   {
     let color: Color = guest ? tone("guest_locked") : (active ? activeInk : tone("on_surface"))
     return ForumActionLabel(
-      icon: icon, text: count > 0 ? String(count) : "", iconTint: color, textTint: color)
+      icon: icon, text: count > 0 ? String(count) : "", iconTint: color, textTint: guest ? ink : color)
   }
 
   /// One's own answer: delete. Another member's (not PlantVision's): report and block.
@@ -866,7 +873,7 @@ struct ForumAnswerRow: View {
         }
       } label: {
         Icon("ic_more_horiz", size: 20).foregroundStyle(tone("on_surface_secondary"))
-          .frame(width: 32, height: 32)
+          .frame(width: 44, height: 44)
           .contentShape(Rectangle())
       }
       .accessibilityLabel(Text(s.r("forum_more")))
@@ -882,6 +889,7 @@ struct ForumAnswerRow: View {
 /// them to sign in (`PostDetailActivity.applyGuestState`).
 struct ForumAnswerBar: View {
   @EnvironmentObject var s: Store
+  @Environment(\.dynamicTypeSize) private var typeSize
   @ObservedObject var model: ForumAnswerBarModel
   let guest: Bool
   @Binding var picked: [PhotosPickerItem]
@@ -902,7 +910,7 @@ struct ForumAnswerBar: View {
             model.reply(to: nil, name: nil)
           } label: {
             Icon("ic_close", size: 18).foregroundStyle(tone("on_surface_secondary"))
-              .frame(width: 32, height: 32).contentShape(Rectangle())
+              .frame(width: 44, height: 44).contentShape(Rectangle())
           }
           .buttonStyle(.plain)
           .accessibilityLabel(Text(s.r("forum_cancel_reply")))
@@ -935,6 +943,7 @@ struct ForumAnswerBar: View {
         }
         .buttonStyle(.plain)
       }
+      if typeSize.isAccessibilitySize { field }
       row
     }
     .padding(.horizontal, Space.md).padding(.vertical, Space.sm)
@@ -969,7 +978,7 @@ struct ForumAnswerBar: View {
           .accessibilityLabel(Text(s.r("forum_add_diagnosis")))
           .accessibilityIdentifier("forumAnswerDiagnosis")
       }
-      field
+      if !typeSize.isAccessibilitySize { field } else { Spacer() }
       Button(action: guest ? signIn : send) {
         Group {
           if model.sending {
@@ -993,7 +1002,7 @@ struct ForumAnswerBar: View {
       Button(action: signIn) {
         HStack(spacing: Space.sm) {
           Icon("ic_lock", size: 16)
-          Text(s.r("forum_answer_hint_guest")).appFont(.body).lineLimit(1)
+          Text(s.r("forum_answer_hint_guest")).appFont(.body).foregroundStyle(ink)
           Spacer(minLength: 0)
         }
         .foregroundStyle(tone("guest_locked"))
@@ -1009,7 +1018,8 @@ struct ForumAnswerBar: View {
         "", text: $model.draft.body,
         prompt: Text(s.r("forum_answer_hint")).foregroundStyle(ink), axis: .vertical
       )
-      .lineLimit(1...5)
+      .lineLimit(1...(typeSize.isAccessibilitySize ? 2 : 5))
+      .accessibilityLabel(Text(s.r("forum_answer_hint")))
       .focused(typing)
       .appFont(.body).foregroundStyle(ink)
       .padding(.horizontal, Space.lg).padding(.vertical, 11)
@@ -1024,7 +1034,7 @@ struct ForumAnswerBar: View {
   /// A tool of the bar: the muted icon ink for a member, `guest_locked` for a guest.
   private func tool(_ icon: String) -> some View {
     Icon(icon, size: 22).foregroundStyle(guest ? tone("guest_locked") : tone("on_surface_secondary"))
-      .frame(width: 36, height: 44)
+      .frame(width: 44, height: 44)
       .contentShape(Rectangle())
   }
 }

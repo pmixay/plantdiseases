@@ -6,6 +6,7 @@ final class Store: ObservableObject {
   @Published var garden = Garden()
   @Published var tab = 0
   @Published var message: String?
+  @Published var messageHosts = [UUID]()
   @Published var selected: Scan?
   /// The plant whose page asked for a new scan: the next accepted result joins it.
   var scanTarget: UUID?
@@ -79,18 +80,22 @@ final class Store: ObservableObject {
     // A scan started from a plant page joins that plant, as Android's does.
     if let target = scanTarget, result.canAssign, garden.plant(target) != nil {
       scan.plantID = target
-      scanTarget = nil
     }
     try jpeg.write(to: photo(scan), options: [.atomic, .completeFileProtection])
     guard update({ $0.scans.insert(scan, at: 0) }) else {
       try? FileManager.default.removeItem(at: photo(scan))
-      return
+      // Stop runScan before it can mistake the previous selection for a new scan.
+      throw GardenSaveFailure()
     }
+    if scan.plantID != nil { scanTarget = nil }
     selected = scan
     newResult = true
   }
 
+  struct GardenSaveFailure: Error {}
+
   func report(_ error: Error) {
+    if error is GardenSaveFailure { return } // update already supplied the reason.
     // A used-up daily allowance has its own dialog (Android's MeteredAccessUi).
     if showLimit(error) { return }
     switch error {
@@ -138,12 +143,13 @@ struct PlantApp: App {
   @StateObject private var session = Session()
   /// The first-launch pages were finished (Android's `onboarding_done`).
   @AppStorage("introSeen") private var introSeen = false
+  @AppStorage("iphoneOnlineServicesExplained") private var servicesExplained = false
   /// Demo mode keeps nothing between launches: its first-launch pages end here.
   @State private var demoIntroDone = false
   var body: some Scene {
     WindowGroup {
       Group {
-        if s.demo ? s.demoIntro && !demoIntroDone : !introSeen {
+        if s.demo ? s.demoIntro && !demoIntroDone : (!introSeen || !servicesExplained) {
           Onboarding {
             if s.demo {
               demoIntroDone = true
@@ -151,7 +157,8 @@ struct PlantApp: App {
             }
             // A new install is offered an account next, as Android opens its account
             // screen after onboarding.
-            UserDefaults.standard.set(true, forKey: RootTabs.offerAccountKey)
+            if !introSeen { UserDefaults.standard.set(true, forKey: RootTabs.offerAccountKey) }
+            servicesExplained = true
             introSeen = true
           }
         } else {
@@ -165,7 +172,9 @@ struct PlantApp: App {
       .inkSectionTitles()
       .alert(
         s.r("app_name"),
-        isPresented: Binding(get: { s.message != nil }, set: { if !$0 { s.message = nil } })
+        isPresented: Binding(
+          get: { s.messageHosts.isEmpty && s.message != nil },
+          set: { if !$0 && s.messageHosts.isEmpty { s.message = nil } })
       ) {
         Button("OK") { s.message = nil }
       } message: {
@@ -219,6 +228,7 @@ struct RootTabs: View {
     .task(id: session.signedIn) { await refreshActivity() }
     .onChange(of: phase) { _, now in
       guard now == .active else { return }
+      ShareMembership.shared.refresh()
       Task { await refreshActivity() }
     }
     .onChange(of: s.tab) { _, tab in
@@ -227,7 +237,7 @@ struct RootTabs: View {
       if tab != 2 { s.scanTarget = nil }
     }
     .sheet(item: $s.selected) { scan in
-      NavigationStack { ResultView(scan: scan) }.signInGate()
+      NavigationStack { ResultView(scan: scan) }.signInGate().sheetMessages()
     }
     .signInGate()
   }
