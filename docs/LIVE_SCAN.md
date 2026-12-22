@@ -86,33 +86,45 @@ The phone alone never shows red.
 
 ### Speed triage and sustained path
 
-The earlier GPU path ran the full frame and four corners on each update.
-Detector time includes resize, packing, transfer, inference, readback,
-decode and NMS. The same worker also tracks leaves, checks crops, runs
-Aqua, encodes candidate JPEGs on demand and samples PSS. The main thread
-draws the overlay.
+One worker used to do everything for one image: convert 1920 x 1440 pixels to
+RGB, turn them, run up to five detector inputs, track, judge and photograph.
+Only then could it take the next image. The path now works like this:
 
-| Stage before the speed change | A56 estimate | Reason |
-|---|---:|---|
-| CameraX RGBA conversion and rotation | 8–18 ms | 1920x1440 stream, CPU upright copy |
-| Detector input preparation | 20–35 ms | five resize/letterbox and float packs |
-| Detector inference and readback | 250–290 ms | five serial 640 GPU runs, no cache on first start |
-| Decode and NMS | 3–8 ms | Kotlin output scan per region |
-| Tracker and crop quality | 1–5 ms | box association and downscale |
-| Aqua | 2–12 ms | up to two synchronous crops |
-| JPEG, overlay, PSS and bookkeeping | 2–12 ms | JPEG only on a candidate, PSS every five seconds |
+| Thread | Work for one image |
+|---|---|
+| Camera | Measures the camera motion on every image. When the pipeline wants the image, copies its visible YUV planes into a reused buffer and gives the image back. In AR the ARCore render thread does the copy and nothing else. |
+| CPU | Scales the detector input straight from the YUV planes. Tracks, judges and photographs the leaves of the image that the detector has just finished. |
+| Detector | Runs the model, reads the result back, decodes it and applies NMS. |
+| Side | Full-resolution photos, memory and heat readings. |
 
-The worker skips frames when busy. Every detector update includes the
-whole image. The GPU uses the verified 640 px graph, FP16, high priority
-and a serialized program cache in the app no-backup directory. XNNPACK
-uses 320 px in 2D and 640 px in AR, with one to four threads. The thread
-rule reserves a core when at least three are available.
+`util/live/LivePipeline.kt` connects them. While the detector runs one image, the
+next is prepared. At most one image waits for each step and a newer one replaces
+it. A prepared image older than 120 ms is replaced as well. The boxes, votes and
+photos of one update always come from the same image. Nothing allocates a full-size
+picture. The pass keeps three plane copies and two input buffers.
 
-CameraX starts updates at least 66 ms apart. AR polls at a nominal 100 ms
-interval. Both modes use a minimum spacing of 125 ms at thermal headroom
-0.85 and 200 ms at 0.95. At 0.95 the number of full-frame-only updates
-between tile runs doubles. These are scheduling rules. Measure sustained
-rates on the test phone using the session report.
+The screen does not wait for the detector. `util/live/CameraMotion.kt` measures how
+the picture moves from image to image, and every box follows that move until the
+next update.
+
+The shortest time between two updates depends on the heat:
+
+| Thermal headroom | 2D | AR |
+|---|---:|---:|
+| below 0.85, or unknown | 66 ms | 100 ms |
+| from 0.85 | 125 ms | 160 ms |
+| from 0.95 | 200 ms | 250 ms |
+
+AR asks for less because the camera view, the overlay and the detector share one
+GPU. In both modes the detector runs with low GPU priority, so that the short
+drawing work goes first. The preview and the box motion keep their full rate at
+any heat. These are scheduling rules, not measured rates. Read `updates_per_second`,
+`camera_fps`, `latency_mean_ms` and `first_box_ms` in the session report of the phone.
+
+ART compiles the pixel loops ahead of time from `src/main/baseline-prof.txt`. After a
+sideloaded install the profile only takes effect once Android has optimised the
+app in the background, usually at night on the charger. Until then the first scan
+runs slower.
 
 Timed on 4 CPU cores with ONNX Runtime and the 2.7.6 bundle (ledger #32), 2026-12-18:
 
@@ -133,8 +145,8 @@ server only checks a few chosen frames.
 
 | Loop | Speed | Where | Job |
 |---|---|---|---|
-| Tracking | each analysed detector frame | phone | Box matching, with optional ARCore pose and depth |
-| Finding | up to 15 per second | phone | Leaf detector, track IDs, sampled crop quality |
+| Following | every camera image | phone | Moves the boxes with the camera: image motion in 2D, the ARCore pose in AR |
+| Finding | up to 15 per second in 2D, 10 in AR | phone | Leaf detector, box matching, track IDs, sampled crop quality |
 | Judging | up to two tracks per analysed frame | phone | Aqua on usable crops, a per-track verdict built from distinct views |
 | Confirming | up to eight frames per scan | server | The served Gamma pipeline on selected full frames once the plant is covered, then Frontier on at most two of them |
 
@@ -143,47 +155,72 @@ server only checks a few chosen frames.
 - **Model.** The notebook's optional live profile takes the current YOLOv8n
   checkpoint and stages fixed 320 and 640 px graphs. The converter must pass
   parity against each original ONNX source. See [the export procedure](LIVE_DETECTOR_EXPORT.md).
-  Android runs LiteRT 2.5.0 CompiledModel. The 2D path verifies 320 px for
-  CPU fallback and requests the matching authorized 640 px graph for
-  acceleration. AR uses 640 px on every backend. Aqua always runs on
-  the CPU with XNNPACK. It is too small to gain from the GPU, which the detector uses.
-- **Backend selection.** Try the LiteRT GPU delegate, then CPU (XNNPACK, up to
-  four cores). No NPU or vendor dispatch plugin ships here. A
-  non-CPU candidate must report full non-CPU acceleration. On first load
-  compare every synthetic-input score with the same graph on CPU (absolute
+  Android runs LiteRT 2.5.0 CompiledModel. Both camera modes use the 640 px graph
+  on the GPU when it is fast enough and the matching 320 px graph otherwise.
+  Every scan needs a fresh authorised manifest before a graph may run. Aqua always
+  runs on the CPU with XNNPACK. It is too small to gain from the GPU, which the
+  detector uses.
+- **Backend selection.** Try 640 px on the LiteRT GPU delegate, then 320 px on the
+  GPU, then the CPU (XNNPACK, up to four cores). No NPU or vendor dispatch
+  plugin ships here. A GPU candidate must report full non-CPU acceleration. On first
+  load compare every synthetic-input score with the same graph on CPU (absolute
   difference at most 0.01 for FP16 rounding). After sidecar filtering and
   NMS, require equal counts and one-to-one matches at IoU 0.95 or better.
   Cache by device build, graph SHA-256 and backend. A changed sidecar
   invalidates a pass. A failure disables that backend for this graph and
-  build, retrying the whole frame on the next backend.
-- **Small leaves.** Run the full frame on every detector update, using the
-  same verified graph for both quick updates and tile sweeps. Start with a
-  sweep to size the plant. On GPU add four corners with 20% overlap
-  on each axis every fifth update. Refresh sooner if 700 ms have passed
-  and at least two full-frame-only updates have run. On CPU add one corner
-  in rotation every other update. Quick frames never advance that rotation.
-  Each run uses the sidecar score, NMS IoU and maximum count. Ignore
-  unconfirmed inner-edge fragments. Prefer complete boxes and allow two
-  different tiles to corroborate a fragment above the NMS IoU. Merge in
-  upright coordinates with that IoU and cap the result at 64 boxes for
-  tracking and drawing. Only detections from the current frame count.
+  build, retrying the whole image on the next backend. A failed CPU is tried
+  again in the next scan, because nothing is behind it.
+  Each start runs the GPU graph three times before the first image. When the
+  better of the last two runs takes more than 100 ms, the 640 px graph is given
+  up for the 320 px one and tried again after 24 hours (`gpu_slow_640` in the
+  report). The open graph is kept while the screen is open, so a restart only
+  checks the manifest and the files.
+- **Small leaves.** Run the whole image on every update. Add one part of it when that
+  can help: no leaf yet, a leaf smaller than 12% of the long side, or at least six
+  leaves. A phone held upright shows a tall picture, which is cut into two halves.
+  Any other shape has four corners. Parts overlap by 20% and take turns. They run
+  on every update, on every second one while no leaf is found or when one run takes
+  more than 75 ms, and on every eighth when all leaves are large. At headroom 0.85 it
+  is every third update and at 0.95 every sixth, or 12th and 24th for large
+  leaves only. Each run uses the sidecar score, NMS IoU and maximum count.
+  A box cut by the inner edge of a part is dropped, because the whole image shows
+  that leaf complete. Merge in upright coordinates with the same IoU and cap the
+  result at 64 boxes.
+- **Full-resolution photos (2D).** When the pass asks for it, because several leaves are too
+  small in the video, the app takes one photo in memory. The phone must have been
+  steady for a quarter of a second, below headroom 0.95, with no other photo on its
+  way and 1.5 s after the last one. Only the visible part is decoded, at most ten
+  megapixels of it. The detector runs the whole photo and all its parts, one at a
+  time between the video images. The boxes are moved to the newest video image
+  with the measured camera motion. Without a known motion the photo is
+  dropped. There is no shutter sound, and where the law requires one the app takes no
+  photo. A phone that cannot run three camera streams, or fails once, goes on without
+  photos for that pass.
 - **Preprocessing parity.** The server letterboxes with Pillow's bilinear resize and
   grey 114 padding (`server/detector.py: letterbox`). The phone does the same with
   `util/PilResize.kt`, which already matches Pillow byte for byte, and gets its own
-  parity test (as `PilResizeTest` does for Aqua). The Aqua audit of 2026-12-18 showed
+  parity test (as `PilResizeTest` does for Aqua). In live images brightness and colour
+  are scaled with that same filter in their own resolutions, and only finished pixels
+  become RGB (limited-range BT.601, as before). `CameraFrameTest` compares the
+  detector input with the earlier path, which converted the full image first. The
+  difference must stay below one grey level on average and nine anywhere. The Aqua audit of 2026-12-18 showed
   what a near-miss resize costs: top-1 changed on 3 to 4 of 20 photos.
-- **Camera frames.** CameraX `ImageAnalysis` with `OUTPUT_IMAGE_FORMAT_RGBA_8888` and
-  `STRATEGY_KEEP_ONLY_LATEST`, rotated by `imageInfo.rotationDegrees`, bound next to
-  `Preview`. Both prefer 4:3 at 1920 x 1440 with lower sizes preferred on
-  fallback. Before viewport cropping this gives a tile about 1067 x 800
-  source pixels for a 640 px input. Avoid still-photo resolutions and
-  cap analysis at 15 Hz to bound conversion and resize work. Crop
-  to the shared viewport before rotation. Request preview stabilization
-  where supported. CameraX continuous AF resumes after two seconds of
+- **Camera frames.** CameraX `ImageAnalysis` with `YUV_420_888` and
+  `STRATEGY_KEEP_ONLY_LATEST`, bound next to `Preview` and, where the phone allows
+  three streams, `ImageCapture`. The first two prefer 4:3 at 1920 x 1440 with lower
+  sizes preferred on fallback, photos at most 3264 x 2448. All streams share one viewport,
+  so normalised boxes cover exactly the camera view. Preview stabilization is
+  off: it delays the picture, moves it away from the analysed image and rules
+  out photos on many phones. CameraX continuous AF resumes after two seconds of
   AF/AE metering. A tap meters the preview point and takes priority for
-  five seconds. Periodic metering then follows the selected leaf, falling
-  back to the largest leaf when unlocked. It runs at most every four
-  seconds, every eight when steady.
+  five seconds. Periodic metering then follows the selected leaf, or the largest
+  one that is not collected. It runs at most every four seconds, every eight when
+  steady, and not while a photo is taken.
+- **Camera motion.** Each image is averaged to a grey grid of 96 cells on the long
+  side. Shift, zoom and brightness against a key image are found with
+  Lucas-Kanade from coarse to fine, after a small search for fast moves. A plain wall,
+  stripes, a blurred swing or a new scene give no motion instead of a guess. Then
+  a box stays where it was until the next update.
 - **AR camera.** `ui/live/ArScene.kt` draws ARCore's camera texture on a
   `GLSurfaceView` at the camera's rate, and the render thread never waits for
   the detector. `Session.update()` runs in BLOCKING mode, so the thread sleeps
@@ -204,7 +241,8 @@ server only checks a few chosen frames.
 
 ### 3.2 Tracker
 
-- **2D (phases 1 and 2).** Before IoU matching, similarly sized boxes on
+- **2D (phases 1 and 2).** Before IoU matching, every box moves with the measured camera
+  motion since the last update. When that is unknown, similarly sized boxes on
   adjacent updates vote for a common translation in bins of 1/32 of the
   image per axis. The leading bin must be unique and supported by at least
   two pairs and one fifth of the smaller set. Carry even missed boxes by
@@ -215,7 +253,9 @@ server only checks a few chosen frames.
   directions. Low scores can only maintain tracks. Image tracks expire
   after one second, except that a locked track can recover for up to 1.8 s
   with a unique strong match and normal predicted overlap. Only fresh
-  detections can be drawn, inspected or counted. The detector passes scores
+  detections can be inspected, counted or collected. A leaf that an update
+  missed stays on screen for up to 600 ms, moved with the camera, or 250 ms
+  when the motion is unknown. The detector passes scores
   of at least 0.35 in this profile. A new track requires 0.50. Track IDs
   are estimates and restart each pass.
 - **AR (phase 3).** There is no depth map. ARCore documents that depth adds
@@ -240,11 +280,18 @@ server only checks a few chosen frames.
   `new_ids_per_frame` (all IDs created divided by `detector_frames`, including
   the initial set) and `views_per_track` (five counts for zero through four
   accepted independent views, including expired tracks). Changes in the
-  number of real leaves visible also affect this rate. `detector_ms` now
+  number of real leaves visible also affect this rate. `detector_ms`
   averages complete detector updates of both kinds. Compare `full_only_ms`
   with `tiled_ms` and `tiled_frames`. Across all detector updates,
-  `prepare_ms` covers resize and input packing and `runner_ms` covers
+  `prepare_ms` covers scaling and input packing and `runner_ms` covers
   synchronous transfer, inference, readback and output validation.
+  `convert_mean_ms` is now the time to copy the camera planes.
+- **Measuring speed.** The report also holds `camera_fps`, `ar_render_fps`,
+  `updates_per_second`, `latency_mean_ms` (camera image to its boxes),
+  `wait_mean_ms` (prepared image to detector), `judge_mean_ms`, `motion_mean_ms`,
+  the number, size and time of full-resolution photos, and the times from
+  the start of the pass to the first image, the ready models, the first box
+  and the first collected leaf.
 
 ### 3.3 Judging: one good look per leaf
 
@@ -684,8 +731,8 @@ unsupported combinations explicitly. Keep manual ground truth separate.
 | Missing graph, bad checksum, unavailable Aqua | Framing only for a bad detector. Usable boxes without health votes for a missing classifier. |
 | Camera permission denied and later granted | No camera starts before permission. The same screen can retry. |
 | Cold load, cached load and failed backend | Check the selected graph, delegate, probe latency and fallback on the next pass. |
-| Whole plant, then close-up | Check tile boundaries, missed leaves, duplicate IDs and CPU round-robin visibility against hand counts. |
-| Tap, hold steady, then change distance | Check that focus returns to continuous operation and the lens does not hunt. Verify alignment with stabilization enabled. |
+| Whole plant, then close-up | Check tile boundaries, missed leaves and duplicate IDs against hand counts. |
+| Tap, hold steady, then change distance | Check that focus returns to continuous operation and the lens does not hunt. Verify that boxes stay on their leaves while the phone moves. |
 | Normal and inverted portrait, asymmetric test image | Boxes coincide with the visible leaf in the preview and in the reviewed JPEG. |
 | Restart in AR, decline services, interrupt, return to 2D | A single camera owner, no frozen preview, no evidence from the previous pass. |
 | Let AR set the centre, set it again by hand, lose tracking, revisit the same angle | The centre appears after about a second of visible leaves. Directions pause without tracking and each counts once. |
@@ -791,7 +838,9 @@ interpreter integration still need device tests.
 | `util/live/LiveConfirmationPolicy.kt`, `LiveSessionReport.kt` | Acceptance checks and image-free report |
 | `util/live/LeafSensitivity.kt` | On-demand approximate highlights |
 | `util/live/LeafDetector.kt`, `DetectorRuntime.kt`, `LeafTiles.kt` | LiteRT backend checks, tiled detection, letterbox through `PilResize` |
-| `util/live/LiveCamera.kt` | Stream ranking, metering and upright pixel conversion |
+| `ui/live/PlantCamera.kt` | CameraX streams, focus, torch and zoom in 2D |
+| `util/live/LivePipeline.kt`, `CameraFrame.kt`, `CameraMotion.kt` | Threads and order of the work, YUV copies and scaling, box motion |
+| `util/live/LiveCamera.kt`, `Speed.kt`, `PassMeter.kt` | Metering, camera clock, photo rule, pace and timings |
 | `util/live/LeafTracker.kt`, `EvidenceLedger.kt`, `Guidance.kt` | Tracking, fusion, hints (pure Kotlin) |
 | `util/live/LiveModelManager.kt` | Installation, SHA-256 checks and storage |
 | `data/repository/LiveModelRepository.kt`, `LiveScanRepository.kt` | Manifest, model, confirmation and optional identification |

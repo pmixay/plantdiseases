@@ -30,9 +30,9 @@ object PilResize {
     }
 
     // Resample.c: PRECISION_BITS = 32 - 8 - 2.
-    private const val PRECISION_BITS = 22
+    internal const val PRECISION_BITS = 22
     private const val ONE = 1 shl PRECISION_BITS
-    private const val HALF = 1 shl (PRECISION_BITS - 1)
+    internal const val HALF = 1 shl (PRECISION_BITS - 1)
     private const val CLIP_MAX = ONE shl 8
     private const val CHANNEL_MAX = 255
     private const val CHANNEL_MASK = 0xFF
@@ -98,81 +98,7 @@ object PilResize {
         }
     }
 
-    /**
-     * Fixed-geometry live path. One plan per frame or tile size, owned by the inference worker.
-     * Read a strided region directly and return borrowed storage valid until the next call.
-     * Keep the same pass order, including the byte rounding between passes.
-     */
-    internal class Plan(
-        private val width: Int,
-        private val height: Int,
-        private val outWidth: Int,
-        private val outHeight: Int,
-    ) {
-        private val horizontal = if (width == outWidth) null else Kernel.of(width, outWidth)
-        private val vertical = if (height == outHeight) null else Kernel.of(height, outHeight)
-        private val verticalFirst = height > outHeight && height - outHeight > (width - outWidth) * 2
-        private val intermediate = when {
-            horizontal == null || vertical == null -> IntArray(0)
-            verticalFirst -> IntArray(width * outHeight)
-            else -> IntArray(outWidth * height)
-        }
-        private val output = IntArray(outWidth * outHeight)
-        private val columns = if (verticalFirst) width else outWidth
-        private val red = IntArray(columns)
-        private val green = IntArray(columns)
-        private val blue = IntArray(columns)
-
-        fun resize(source: IntArray, stride: Int, start: Int): IntArray {
-            require(stride >= width && start >= 0 && start + (height - 1) * stride + width <= source.size)
-            when {
-                horizontal == null && vertical == null -> {
-                    for (y in 0 until height) {
-                        System.arraycopy(source, start + y * stride, output, y * width, width)
-                    }
-                }
-                horizontal == null -> filterColumns(source, stride, start, output)
-                vertical == null -> filterRows(source, stride, start, height, output)
-                verticalFirst -> {
-                    filterColumns(source, stride, start, intermediate)
-                    filterRows(intermediate, width, 0, outHeight, output)
-                }
-                else -> {
-                    filterRows(source, stride, start, height, intermediate)
-                    filterColumns(intermediate, outWidth, 0, output)
-                }
-            }
-            return output
-        }
-
-        private fun filterRows(source: IntArray, stride: Int, start: Int, rows: Int, into: IntArray) {
-            val kernel = checkNotNull(horizontal)
-            for (y in 0 until rows) horizontalRow(source, kernel, into, y * outWidth, start + y * stride)
-        }
-
-        private fun filterColumns(source: IntArray, stride: Int, start: Int, into: IntArray) {
-            val kernel = checkNotNull(vertical)
-            for (y in 0 until outHeight) {
-                val first = start + kernel.bounds[2 * y] * stride
-                red.fill(HALF)
-                green.fill(HALF)
-                blue.fill(HALF)
-                for (tap in 0 until kernel.bounds[2 * y + 1]) {
-                    val weight = kernel.weights[y * kernel.size + tap]
-                    val row = first + tap * stride
-                    for (x in 0 until columns) {
-                        val pixel = source[row + x]
-                        red[x] += ((pixel shr RED_SHIFT) and CHANNEL_MASK) * weight
-                        green[x] += ((pixel shr GREEN_SHIFT) and CHANNEL_MASK) * weight
-                        blue[x] += (pixel and CHANNEL_MASK) * weight
-                    }
-                }
-                for (x in 0 until columns) into[y * columns + x] = pack(red[x], green[x], blue[x])
-            }
-        }
-    }
-
-    private fun horizontalRow(row: IntArray, kernel: Kernel, out: IntArray, offset: Int, start: Int = 0) {
+    private fun horizontalRow(row: IntArray, kernel: Kernel, out: IntArray, offset: Int) {
         for (xx in 0 until kernel.outSize) {
             val min = kernel.bounds[xx * 2]
             val taps = kernel.bounds[xx * 2 + 1]
@@ -181,7 +107,7 @@ object PilResize {
             var g = HALF
             var b = HALF
             for (x in 0 until taps) {
-                val pixel = row[start + min + x]
+                val pixel = row[min + x]
                 val weight = kernel.weights[base + x]
                 r += ((pixel shr RED_SHIFT) and CHANNEL_MASK) * weight
                 g += ((pixel shr GREEN_SHIFT) and CHANNEL_MASK) * weight
@@ -231,41 +157,65 @@ object PilResize {
         else -> sum shr PRECISION_BITS
     }
 
-    /** Resample.c `precompute_coeffs` + `normalize_coeffs_8bpc` for the bilinear filter. */
-    private class Kernel(val outSize: Int, val size: Int, val bounds: IntArray, val weights: IntArray) {
-        companion object {
-            fun of(inSize: Int, outSize: Int): Kernel {
-                val scale = inSize.toDouble() / outSize
-                val filterScale = maxOf(scale, 1.0)
-                // The bilinear filter's support is 1.0, widened when shrinking.
-                val support = filterScale
-                val size = ceil(support).toInt() * 2 + 1
-                val bounds = IntArray(outSize * 2)
-                val weights = IntArray(outSize * size)
-                val k = DoubleArray(size)
-                val ss = 1.0 / filterScale
-                for (xx in 0 until outSize) {
-                    val center = (xx + 0.5) * scale
-                    // C casts truncate toward zero, as Kotlin's toInt() does.
-                    val min = (center - support + 0.5).toInt().coerceAtLeast(0)
-                    val taps = (center + support + 0.5).toInt().coerceAtMost(inSize) - min
-                    var total = 0.0
-                    for (x in 0 until taps) {
-                        val t = abs((x + min - center + 0.5) * ss)
-                        val w = if (t < 1.0) 1.0 - t else 0.0
-                        k[x] = w
-                        total += w
-                    }
-                    for (x in 0 until taps) {
-                        val normalized = if (total != 0.0) k[x] / total else k[x]
-                        // Bilinear weights are never negative: round half up.
-                        weights[xx * size + x] = (0.5 + normalized * ONE).toInt()
-                    }
-                    bounds[xx * 2] = min
-                    bounds[xx * 2 + 1] = taps
+    /**
+     * Resample.c `precompute_coeffs` + `normalize_coeffs_8bpc` for the bilinear filter. [fit] reuses
+     * the arrays, so the live scan can cut a different region out of every image without allocating.
+     */
+    internal class Kernel {
+        var outSize = 0
+            private set
+
+        /** Room for the weights of one output pixel. */
+        var size = 0
+            private set
+
+        /** The first source pixel and the number of source pixels of each output pixel. */
+        var bounds = IntArray(0)
+            private set
+        var weights = IntArray(0)
+            private set
+        private var k = DoubleArray(0)
+
+        /**
+         * Scales the part of the axis between [from] and [to] to [outSize] pixels, like Pillow's
+         * `box` argument. Only source pixels from [low] until [high] are read.
+         */
+        fun fit(from: Double, to: Double, low: Int, high: Int, outSize: Int) {
+            val scale = (to - from) / outSize
+            val filterScale = maxOf(scale, 1.0)
+            // The bilinear filter's support is 1.0, widened when shrinking.
+            val support = filterScale
+            val taps = ceil(support).toInt() * 2 + 1
+            this.outSize = outSize
+            size = taps
+            if (bounds.size < outSize * 2) bounds = IntArray(outSize * 2)
+            if (weights.size < outSize * taps) weights = IntArray(outSize * taps)
+            if (k.size < taps) k = DoubleArray(taps)
+            val ss = 1.0 / filterScale
+            for (xx in 0 until outSize) {
+                val center = from + (xx + 0.5) * scale
+                // C casts truncate toward zero, as Kotlin's toInt() does.
+                val min = (center - support + 0.5).toInt().coerceAtLeast(low)
+                val count = (center + support + 0.5).toInt().coerceAtMost(high) - min
+                var total = 0.0
+                for (x in 0 until count) {
+                    val t = abs((x + min - center + 0.5) * ss)
+                    val w = if (t < 1.0) 1.0 - t else 0.0
+                    k[x] = w
+                    total += w
                 }
-                return Kernel(outSize, size, bounds, weights)
+                for (x in 0 until count) {
+                    val normalized = if (total != 0.0) k[x] / total else k[x]
+                    // Bilinear weights are never negative: round half up.
+                    weights[xx * taps + x] = (0.5 + normalized * ONE).toInt()
+                }
+                bounds[xx * 2] = min
+                bounds[xx * 2 + 1] = count
             }
+        }
+
+        companion object {
+            fun of(inSize: Int, outSize: Int) = Kernel().apply { fit(0.0, inSize.toDouble(), 0, inSize, outSize) }
         }
     }
 }

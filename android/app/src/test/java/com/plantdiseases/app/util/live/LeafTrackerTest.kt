@@ -133,4 +133,60 @@ class LeafTrackerTest {
         assertTrue(tracker.update(listOf(leaf(0.1f)), 100).isEmpty())
         assertTrue(tracker.activeIds.isEmpty())
     }
+
+    @Test
+    fun aMeasuredMoveKeepsALoneLeafThatJumpedOverItsOwnWidth() {
+        val id = tracker.update(listOf(leaf(0.1f)), 0).single().id
+        val move = FrameShift(dx = 0.4f)
+        assertEquals(id, tracker.update(listOf(leaf(0.5f)), 100, shift = move).single().id)
+        assertTrue(tracker.update(listOf(leaf(0.1f)), 200).single().id != id)
+    }
+
+    @Test
+    fun aMissedLeafMovesWithTheCameraForAMomentAndNeverCountsAsSeen() {
+        val id = tracker.update(listOf(leaf(0.1f)), 0).single().id
+        assertTrue(tracker.held(0).isEmpty())
+        assertTrue(tracker.update(emptyList(), 200, shift = FrameShift(dx = 0.1f)).isEmpty())
+        assertTrue(tracker.update(emptyList(), 400, shift = FrameShift(dx = 0.1f)).isEmpty())
+        val held = tracker.held(400).single()
+        assertEquals(id, held.id)
+        assertEquals(0L, held.lastSeenMs)
+        assertEquals(0.3f, held.box.left, 0.0001f)
+        assertEquals(id, tracker.update(listOf(leaf(0.3f)), 500, shift = FrameShift()).single().id)
+        assertTrue(tracker.held(500).isEmpty())
+        tracker.update(emptyList(), 1_000, shift = FrameShift())
+        assertEquals(1, tracker.held(1_000).size)
+        tracker.update(emptyList(), 1_150, shift = FrameShift())
+        assertTrue(tracker.held(1_150).isEmpty())
+    }
+
+    @Test
+    fun aLeafThatLeftTheViewOrLostTheCameraIsNotHeld() {
+        tracker.update(listOf(leaf(0.1f)), 0)
+        tracker.update(emptyList(), 100, shift = FrameShift(dx = -0.3f))
+        assertTrue(tracker.held(100).isEmpty())
+        tracker.reset()
+        tracker.update(listOf(leaf(0.1f)), 0)
+        tracker.update(emptyList(), 200)
+        assertEquals(1, tracker.held(200).size)
+        tracker.update(emptyList(), 300)
+        assertTrue(tracker.held(300).isEmpty())
+    }
+
+    @Test
+    fun aStillRightBehindTheVideoKeepsIdsAndDoesNotInventASpeed() {
+        val id = tracker.update(listOf(leaf(0.2f)), 0).single().id
+        assertEquals(id, tracker.update(listOf(leaf(0.21f)), 1, shift = FrameShift()).single().id)
+        tracker.update(emptyList(), 100)
+        assertEquals(0.21f, tracker.held(100).single().box.left, 0.0001f)
+        assertEquals(id, tracker.update(listOf(leaf(0.21f)), 150).single().id)
+    }
+
+    @Test
+    fun onlyTheVisiblePartOfABoxCounts() {
+        val box = Box(-0.1f, 0.2f, 0.3f, 0.6f)
+        assertEquals(Box(0f, 0.2f, 0.3f, 0.6f), box.inView(0.7f))
+        assertEquals(null, box.inView(0.8f))
+        assertEquals(null, Box(1.1f, 0.2f, 1.3f, 0.6f).inView(0f))
+    }
 }

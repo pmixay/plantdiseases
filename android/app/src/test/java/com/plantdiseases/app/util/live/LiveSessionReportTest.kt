@@ -63,6 +63,10 @@ class LiveSessionReportTest {
                 "aqua_inference_mean_ms", "aqua_inference_p90_ms", "aqua_frame_mean_ms", "aqua_frame_p90_ms",
                 "jpeg_mean_ms", "jpeg_p90_ms", "detector_accelerator", "aqua_accelerator", "fallback_reason",
                 "xnnpack_threads", "thermal_start", "thermal_end",
+                "camera_fps", "ar_render_fps", "updates_per_second", "image_size", "prepare_p90_ms", "wait_mean_ms",
+                "judge_mean_ms", "judge_p90_ms", "latency_mean_ms", "latency_p90_ms", "motion_mean_ms", "motion_p90_ms",
+                "stills", "stills_used", "still_mean_ms", "still_size",
+                "first_image_ms", "models_ready_ms", "first_box_ms", "first_leaf_ms",
             ),
             json.keys,
         )

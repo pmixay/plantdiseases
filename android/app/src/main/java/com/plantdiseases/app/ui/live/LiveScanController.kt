@@ -1,467 +1,538 @@
 package com.plantdiseases.app.ui.live
 
-import android.graphics.Bitmap
+import android.app.ActivityManager
+import android.graphics.Rect
+import android.media.Image
+import android.opengl.GLSurfaceView
 import android.os.Build
 import android.os.Debug
-import android.os.PowerManager
 import android.os.PerformanceHintManager
+import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
-import android.util.Size
-import androidx.camera.core.Camera
-import androidx.camera.core.FocusMeteringAction
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.ImageAnalysis
+import android.util.Log
+import androidx.activity.ComponentActivity
 import androidx.camera.core.ImageProxy
-import androidx.camera.core.Preview
-import androidx.camera.core.UseCaseGroup
-import androidx.camera.core.resolutionselector.AspectRatioStrategy
-import androidx.camera.core.resolutionselector.ResolutionSelector
-import androidx.camera.core.resolutionselector.ResolutionStrategy
-import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
-import androidx.core.view.doOnLayout
+import androidx.lifecycle.lifecycleScope
 import com.plantdiseases.app.data.model.CANONICAL_ANALYSIS_CLASS_KEYS
+import com.plantdiseases.app.data.repository.LiveModels
 import com.plantdiseases.app.util.AquaClassifier
+import com.plantdiseases.app.util.AquaModelManager
 import com.plantdiseases.app.util.live.ArCoreSessionController
 import com.plantdiseases.app.util.live.ArProgress
-import com.plantdiseases.app.util.live.ArScanGuide
+import com.plantdiseases.app.util.live.ArView
+import com.plantdiseases.app.util.live.BoxMotion
+import com.plantdiseases.app.util.live.CameraMotion
+import com.plantdiseases.app.util.live.CpuThreadRule
+import com.plantdiseases.app.util.live.DetectorStill
 import com.plantdiseases.app.util.live.Guidance
 import com.plantdiseases.app.util.live.Hint
 import com.plantdiseases.app.util.live.LeafDetector
+import com.plantdiseases.app.util.live.LeafMetering
 import com.plantdiseases.app.util.live.LiveCandidates
 import com.plantdiseases.app.util.live.LiveFrame
-import com.plantdiseases.app.util.live.LiveFrameGate
 import com.plantdiseases.app.util.live.LiveFrameAnalyzer
+import com.plantdiseases.app.util.live.LivePipeline
 import com.plantdiseases.app.util.live.LiveReview
 import com.plantdiseases.app.util.live.LiveSessionReport
+import com.plantdiseases.app.util.live.PassMeter
+import com.plantdiseases.app.util.live.SensorClock
+import com.plantdiseases.app.util.live.StillImage
+import com.plantdiseases.app.util.live.StillRule
 import com.plantdiseases.app.util.live.ThermalSampler
-import com.plantdiseases.app.util.live.TimingSamples
-import com.plantdiseases.app.util.live.CpuThreadRule
-import com.plantdiseases.app.util.live.LeafMetering
-import com.plantdiseases.app.util.live.UprightRgba
-import java.util.concurrent.Executors
+import com.plantdiseases.app.util.live.YuvPlane
+import com.plantdiseases.app.util.live.YuvPlanes
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 
-/** The camera, interpreters and in-memory evidence belong to one foreground pass. */
+/**
+ * One scan at a time, in 2D or in AR: the camera, the detector and the evidence in memory. The
+ * camera opens at once and the detector joins when its models are ready. The open models outlive a
+ * pass, so a restart in the same screen does not load them again.
+ *
+ * Every function belongs to the main thread, and so does every callback.
+ */
 internal class LiveScanController(
-    private val activity: LiveScanActivity,
-    private val previewView: PreviewView,
-    private val onArFrame: (LiveFrame?, Bitmap, ArProgress) -> Unit,
+    private val activity: ComponentActivity,
+    previewView: PreviewView,
     private val onFrame: (LiveFrame) -> Unit,
     private val onSample: (Sample) -> Unit,
+    private val onAr: (ArProgress) -> Unit,
     private val onError: () -> Unit,
 ) {
+    enum class Models {
+        LOADING,
+        READY,
+
+        /** Not allowed, or nothing runs on this phone. In 2D the camera goes on without leaves. */
+        NONE,
+    }
+
     data class Sample(
         val metrics: LiveSessionReport,
         val visible: Int,
         val hint: Hint?,
         val judging: Boolean,
+        val models: Models,
     )
 
-    private val worker = Executors.newSingleThreadExecutor()
     private val main = ContextCompat.getMainExecutor(activity)
-    private var arCamera: ArCameraController? = null
-    private var releasingAr: Deferred<Unit>? = null
-    private var provider: ProcessCameraProvider? = null
-    private var boundCamera: Camera? = null
-    private var metering = LeafMetering()
-    private var preview: Preview? = null
-    private var analysis: ImageAnalysis? = null
-    private var analyzer: PassAnalyzer? = null
-    val running get() = analyzer != null
+    private val images = worker("live-camera")
+    private val cpu = worker("live-cpu")
+    private val gpu = worker("live-detector")
 
-    @Volatile
+    /** For what may take its time: photos, memory and heat readings. */
+    private val side = worker("live-side")
+    private val camera = PlantCamera(activity, previewView)
+    private val power = activity.getSystemService(PowerManager::class.java)
+
+    /** Only used on the detector thread. */
+    private var detector: LeafDetector? = null
+
+    /** Only used on the CPU thread. */
+    private var classifier: AquaClassifier? = null
+    private var classifierSource: String? = null
+
+    /** An AR scene frees the camera a moment after it is closed, and scenes can follow each other faster. */
+    private val releases = mutableListOf<Deferred<Unit>>()
+    private var pass: Pass? = null
     private var generation = 0
 
-    /** Never rely on model download latency for releasing the previous camera. */
-    suspend fun awaitCameraRelease() {
-        releasingAr?.await()
-    }
+    /** Moves the boxes of the running pass, and of the last one while its picture is still shown. */
+    var motion: BoxMotion = BoxMotion { it.box }
+        private set
 
-    /** A null input size means the authorized manifest was missing or the install failed. */
-    suspend fun start(inputSize: Int?) {
-        val session = ++generation
-        val large = inputSize == 320 && activity.liveModels.sync(activity.applicationContext, 640).getOrDefault(false)
-        if (session != generation) return
-        metering = LeafMetering()
-        previewView.doOnLayout {
-            if (generation != session) return@doOnLayout
-            val future = ProcessCameraProvider.getInstance(activity)
-            future.addListener({
-                if (generation != session) return@addListener
-                try {
-                    val camera = future.get()
-                    provider = camera
-                    val back = CameraSelector.DEFAULT_BACK_CAMERA.filter(camera.availableCameraInfos).first()
-                    val stabilize = Preview.getPreviewCapabilities(back).isStabilizationSupported
-                    val pass = PassAnalyzer(session, inputSize, verifiedLarge = large)
-                    analyzer = pass
-                    try {
-                        bind(camera, pass, stabilize)
-                    } catch (error: IllegalArgumentException) {
-                        if (!stabilize) throw error
-                        // Some stream combinations disallow stabilization even on capable devices.
-                        analysis?.clearAnalyzer()
-                        preview?.let { camera.unbind(it) }
-                        analysis?.let { camera.unbind(it) }
-                        bind(camera, pass, false)
-                    }
-                } catch (_: Exception) {
-                    onError()
-                }
-            }, main)
+    /** Known when the first image has arrived. ARCore keeps the light to itself. */
+    val hasTorch get() = camera.hasTorch
+
+    fun start(models: Deferred<LiveModels?>) {
+        val next = begin(ar = false, models)
+        activity.lifecycleScope.launch {
+            releases.toList().awaitAll()
+            if (next === pass) camera.open(images, next)
         }
     }
 
-    private fun bind(provider: ProcessCameraProvider, pass: PassAnalyzer, stabilize: Boolean) {
-        val resolution = ResolutionSelector.Builder()
-            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
-            .setResolutionStrategy(
-                ResolutionStrategy(Size(1920, 1440), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER),
-            )
-            .build()
-        val stream = Preview.Builder()
-            .setResolutionSelector(resolution)
-            .apply { if (stabilize) setPreviewStabilizationEnabled(true) }
-            .build()
-        preview = stream
-        stream.setSurfaceProvider(previewView.surfaceProvider)
-        val frames = ImageAnalysis.Builder()
-            .setResolutionSelector(resolution)
-            .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
-            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-            .build()
-        analysis = frames
-        frames.setAnalyzer(worker, pass)
-        val group = UseCaseGroup.Builder()
-            .setViewPort(checkNotNull(previewView.viewPort))
-            .addUseCase(stream)
-            .addUseCase(frames)
-            .build()
-        boundCamera = provider.bindToLifecycle(activity, CameraSelector.DEFAULT_BACK_CAMERA, group)
-        // CameraX continuous-picture AF is the repeating mode. Do not pin a Camera2 override:
-        // it would also override the temporary AUTO mode needed by startFocusAndMetering.
-        boundCamera?.cameraControl?.cancelFocusAndMetering()
+    /** ARCore is the sole camera owner. Its scene draws the camera view and hands images over. */
+    fun startAr(models: Deferred<LiveModels?>, core: ArCoreSessionController, view: GLSurfaceView) {
+        val next = begin(ar = true, models)
+        val scene = ArScene(activity, view, core, next)
+        next.scene = scene
+        releases.removeAll { it.isCompleted }
+        releases += scene.released
+        motion = scene
+        scene.start()
     }
 
+    private fun begin(ar: Boolean, models: Deferred<LiveModels?>): Pass {
+        if (pass != null) stop()
+        generation++
+        val next = Pass(ar)
+        pass = next
+        motion = next.movement
+        activity.lifecycleScope.launch {
+            val allowed = try {
+                models.await()
+            } catch (_: CancellationException) {
+                // The check was given up. This screen may still be open.
+                ensureActive()
+                null
+            } catch (_: Exception) {
+                null
+            }
+            if (next === pass) next.load(allowed?.sizes.orEmpty())
+        }
+        return next
+    }
+
+    /** [x] and [y] are pixels in the camera view. A null [id] releases the leaf. */
     fun tap(id: Int?, x: Float, y: Float) {
-        val pass = analyzer ?: return
-        worker.execute { pass.lock(id) }
-        if (boundCamera != null) {
-            metering.tapped(SystemClock.elapsedRealtime())
-            focus(x, y)
+        val current = pass ?: return
+        cpu.execute { current.lock(id) }
+        if (!current.ar) {
+            current.metering.tapped(SystemClock.elapsedRealtime())
+            camera.focus(x, y)
         }
     }
 
-    private fun focus(x: Float, y: Float) {
-        val camera = boundCamera ?: return
-        val point = previewView.meteringPointFactory.createPoint(x, y)
-        val flags = FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
-        val action = FocusMeteringAction.Builder(point, flags)
-            .setAutoCancelDuration(2, TimeUnit.SECONDS)
-            .build()
-        if (camera.cameraInfo.isFocusMeteringSupported(action)) camera.cameraControl.startFocusAndMetering(action)
+    /** AR only: takes what is in view now as the centre of the plant. */
+    fun recentre() {
+        pass?.scene?.recentre()
     }
 
-    private fun showFrame(frame: LiveFrame) {
-        if (frame.lockedId == null || frame.leaves.any { it.locked }) {
-            metering.target(frame.leaves, SystemClock.elapsedRealtime())?.let {
-                focus(it.centerX * previewView.width, it.centerY * previewView.height)
-            }
-        }
-        onFrame(frame)
+    /** AR only: where the collected leaves are in the view, 0 to 1. For onDraw. */
+    fun marks(): List<Pair<Float, Float>> = pass?.scene?.marks().orEmpty()
+
+    fun torch(on: Boolean) = camera.torch(on)
+
+    fun zoomBy(factor: Float) = camera.zoomBy(factor)
+
+    /** Ends the pass with what it has collected. The review may be sent. */
+    fun finish(onComplete: (LiveReview?) -> Unit) = stop { review ->
+        review?.markCovered()
+        onComplete(review)
     }
 
-    /** ARCore is the sole camera owner. Only one bitmap may be waiting for inference. */
-    fun startAr(inputSize: Int, core: ArCoreSessionController, width: Int, height: Int, rotation: Int) {
-        val session = ++generation
-        val pass = PassAnalyzer(session, inputSize, ArScanGuide())
-        analyzer = pass
-        val busy = AtomicBoolean()
-        val attempt = AtomicBoolean()
-        val source = ArCameraController(core, { frame ->
-            if (frame.anchorRequested) attempt.set(true)
-            if (session != generation || !busy.compareAndSet(false, true)) {
-                frame.bitmap.recycle()
-            } else {
-                // Serialize submission with stop/release on the main thread.
-                main.execute {
-                    if (session != generation) {
-                        frame.bitmap.recycle()
-                    } else {
-                        worker.execute {
-                            try {
-                                pass.analyzeAr(frame, attempt.getAndSet(false))
-                            } finally {
-                                busy.set(false)
-                            }
-                        }
-                    }
-                }
-            }
-        }, { main.execute { if (session == generation) onError() } }, {
-            session == generation && !busy.get() && pass.gate.ready(SystemClock.elapsedRealtime())
-        })
-        arCamera = source
-        if (!source.start(width, height, rotation) && session == generation) onError()
-    }
-
-    fun requestAnchor() {
-        arCamera?.requestAnchor()
-    }
-
-    fun resizeAr(width: Int, height: Int, rotation: Int) {
-        if (width > 0 && height > 0) arCamera?.setViewport(width, height, rotation)
-    }
-
-    /** Serialize finalization and close behind any in-flight classify call. */
+    /** Ends the pass. Without [onComplete] everything it collected is dropped. */
     fun stop(onComplete: ((LiveReview?) -> Unit)? = null) {
         val stopped = ++generation
-        arCamera?.let {
-            releasingAr = it.released
-            it.close()
-        }
-        arCamera = null
-        boundCamera = null
-        analysis?.clearAnalyzer()
-        preview?.let { provider?.unbind(it) }
-        analysis?.let { provider?.unbind(it) }
-        analysis = null
-        preview = null
-        provider = null
-        val pass = analyzer
-        analyzer = null
-        worker.execute {
-            val review = try {
-                if (onComplete != null && generation == stopped) pass?.finish() else null
-            } finally {
-                pass?.close()
-            }
+        val last = pass
+        pass = null
+        camera.close()
+        last?.end()
+        // Behind an update that is still being judged.
+        cpu.execute {
+            val review = last?.close(keep = onComplete != null)
             if (onComplete != null) {
-                main.execute {
-                    if (generation == stopped) onComplete(review) else review?.clear()
-                }
+                main.execute { if (generation == stopped) onComplete(review) else review?.clear() }
             }
         }
     }
 
     fun release() {
         stop()
-        worker.shutdown()
+        gpu.execute {
+            detector?.close()
+            detector = null
+        }
+        cpu.execute {
+            classifier?.close()
+            classifier = null
+        }
+        // Queued work still runs, and anything later is dropped.
+        for (thread in listOf(images, cpu, gpu, side)) thread.shutdown()
     }
 
-    private inner class PassAnalyzer(
-        private val session: Int,
-        private val inputSize: Int?,
-        private val guide: ArScanGuide? = null,
-        private val verifiedLarge: Boolean = false,
-    ) : ImageAnalysis.Analyzer {
-        val gate = LiveFrameGate(ar = guide != null)
-        private val power = activity.getSystemService(PowerManager::class.java)
-        private val rgba = UprightRgba()
-        private var upright: Bitmap? = null
-        private var detector: LeafDetector? = null
-        private var aqua: AquaClassifier? = null
-        private var processor: LiveFrameAnalyzer? = null
-        private var started = 0L
-        private var last = 0L
-        private var lastUpdate = 0L
-        private var count = 0
-        private var totalNs = 0L
-        private var sectors: Int? = null
+    private inner class Pass(val ar: Boolean) : LiveFrameAnalyzer.Listener, PlantCamera.Listener, ArScene.Host {
+        val metering = LeafMetering()
+        val movement = CameraMotion()
+
+        @Volatile
+        var scene: ArScene? = null
+        private val meter = PassMeter(SystemClock.elapsedRealtime())
+        private val clock = SensorClock()
+        private val stills = StillRule()
+
+        @Volatile
+        private var ended = false
+
+        @Volatile
+        private var models = Models.LOADING
+
+        @Volatile
+        private var analyzer: LiveFrameAnalyzer? = null
+
+        @Volatile
+        private var pipeline: LivePipeline? = null
+
+        @Volatile
+        private var headroom: Float? = null
+
+        @Volatile
+        private var sampledMs = 0L
+
+        @Volatile
+        private var directions: Int? = null
+
+        @Volatile
         private var peakPssMb: Int? = null
-        private var lastMemoryCheck = 0L
-        private val convertTiming = TimingSamples()
-        private var hintSession: PerformanceHintManager.Session? = null
-        private val thermal = ThermalSampler {
-            if (Build.VERSION.SDK_INT >= 30) runCatching { power?.getThermalHeadroom(10) }.getOrNull() else null
-        }
+
+        // The side thread only.
+        private var measuredMs = 0L
+        private val thermal = ThermalSampler { runCatching { power?.getThermalHeadroom(10) }.getOrNull() }
+
+        // The CPU thread only.
+        private var hints: PerformanceHintManager.Session? = null
+
+        /** Whether results of this pass may still reach the screen. Main thread. */
+        private val shown get() = this === pass
 
         fun lock(id: Int?) {
-            if (session == generation) processor?.lock(id)
+            if (!ended) analyzer?.lock(id)
         }
 
-        /** Runs on the analysis worker, so the hint session tracks the thread doing the work. */
-        private fun loadModels() {
-            if (Build.VERSION.SDK_INT >= 31) {
-                hintSession = runCatching {
-                    activity.getSystemService(PerformanceHintManager::class.java)
-                        ?.createHintSession(intArrayOf(Process.myTid()), 100_000_000L)
-                }.getOrNull()
-            }
-            val size = inputSize ?: return
-            val leaf = LeafDetector.create(activity.applicationContext, size, verifiedLarge) ?: return
-            detector = leaf
-            val installed = AquaClassifier.create(activity.applicationContext)
-            if (installed?.classNames?.toSet() == CANONICAL_ANALYSIS_CLASS_KEYS) {
-                aqua = installed
-            } else {
-                installed?.close()
-            }
-            processor = LiveFrameAnalyzer(leaf, aqua)
-        }
-
-        override fun analyze(image: ImageProxy) {
-            try {
-                if (session != generation || image.cropRect.isEmpty) return
-                val now = SystemClock.elapsedRealtime()
-                if (!gate.ready(now)) return
-                val headroom = thermal.at(now)
-                if (count == 0) {
-                    loadModels()
-                    started = now
-                }
-                val begin = SystemClock.elapsedRealtimeNanos()
-                val luma = meanLuma(image)
-                val frame = processor?.let { analyzer ->
-                    val conversionStart = SystemClock.elapsedRealtimeNanos()
-                    val crop = image.cropRect
-                    val plane = image.planes.first()
-                    val rotation = image.imageInfo.rotationDegrees
-                    check(plane.pixelStride == 4)
-                    val pixels = rgba.convert(plane.buffer, plane.rowStride, crop.left, crop.top, crop.width(), crop.height(), rotation)
-                    val swap = rotation == 90 || rotation == 270
-                    val width = if (swap) crop.height() else crop.width()
-                    val height = if (swap) crop.width() else crop.height()
-                    val old = upright
-                    val bitmap = if (old == null || old.width != width || old.height != height) {
-                        old?.recycle()
-                        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { upright = it }
-                    } else {
-                        old
-                    }
-                    bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
-                    convertTiming.addNanos(SystemClock.elapsedRealtimeNanos() - conversionStart)
-                    analyzer.analyze(bitmap, now, pixels = pixels, thermalHeadroom = headroom)
-                }
-                gate.recorded(now, headroom, frame, null)
-                record(now, begin, luma, frame)
-                if (frame != null) main.execute { if (session == generation) showFrame(frame) }
-            } catch (_: Exception) {
-                // A failed first frame still has count == 0. Do not reopen
-                // its models while the main thread is handling the error.
-                gate.stop()
-                main.execute { if (session == generation) onError() }
-            } finally {
-                image.close()
+        /** The manifest allowed these graphs just now. Both models open while the camera already runs. */
+        fun load(sizes: Set<Int>) {
+            cpu.execute { if (!ended && sizes.isNotEmpty()) runCatching { openClassifier() } }
+            gpu.execute {
+                if (ended) return@execute
+                val opened = runCatching { LeafDetector.create(activity.applicationContext, sizes, detector) }.getOrNull()
+                detector = opened
+                val thread = Process.myTid()
+                cpu.execute { if (!ended) connect(opened, thread) }
             }
         }
 
-        fun analyzeAr(source: ArCameraFrame, attempted: Boolean) {
-            val bitmap = source.bitmap
-            if (session != generation) {
-                bitmap.recycle()
+        private fun connect(opened: LeafDetector?, detectorThread: Int) {
+            if (opened == null) {
+                models = Models.NONE
+                // An AR view without leaves says nothing that the 2D camera cannot say better.
+                if (ar) onCameraError() else sample(null)
                 return
             }
-            try {
-                val now = source.timestampMs
-                if (count == 0) {
-                    loadModels()
-                    started = now
+            val next = LiveFrameAnalyzer(opened, classifier, movement, this, ar) { headroom }
+            val threads = intArrayOf(Process.myTid(), detectorThread)
+            hints = runCatching {
+                activity.getSystemService(PerformanceHintManager::class.java)?.createHintSession(threads, TARGET_WORK_NANOS)
+            }.getOrNull()
+            analyzer = next
+            models = Models.READY
+            meter.ready(SystemClock.elapsedRealtime())
+            val work = LivePipeline(cpu, gpu, next, ar, { headroom })
+            pipeline = work
+            // The pass may have ended a moment ago, before there was a pipeline to stop.
+            if (ended) work.stop()
+        }
+
+        /** 2D, camera thread, for every video image. */
+        override fun onImage(image: ImageProxy) {
+            val crop = image.cropRect
+            if (ended || crop.isEmpty) return
+            val now = SystemClock.elapsedRealtime()
+            val time = clock.video(image.imageInfo.timestamp, now)
+            val rotation = image.imageInfo.rotationDegrees
+            val planes = planes(image)
+            val start = SystemClock.elapsedRealtimeNanos()
+            movement.track(planes.y, crop.left, crop.top, crop.width(), crop.height(), rotation, time)
+            meter.motion.addNanos(SystemClock.elapsedRealtimeNanos() - start)
+            meter.image(now)
+            val work = pipeline
+            if (work == null) {
+                if (now - sampledMs >= SAMPLE_MS) {
+                    sampledMs = now
+                    cpu.execute { if (!ended) sample(null) }
                 }
-                val begin = SystemClock.elapsedRealtimeNanos()
-                val ar = checkNotNull(guide)
-                val pose = ar.pose(source.anchor, source.cameraPosition)
-                val headroom = thermal.at(now)
-                val frame = pose?.let { processor?.analyze(bitmap, now, it, source.depth, source.pixels, headroom) }
-                val progress = ar.observe(source.anchor, source.cameraPosition, attempted, !frame?.leaves.isNullOrEmpty())
-                gate.recorded(now, headroom, frame, progress)
-                sectors = progress.covered.size
-                record(now, begin, meanLuma(bitmap, source.pixels), frame)
-                main.execute {
-                    if (session == generation) onArFrame(frame, bitmap, progress) else bitmap.recycle()
-                }
-            } catch (_: Exception) {
-                gate.stop()
-                bitmap.recycle()
-                main.execute { if (session == generation) onError() }
+            } else if (work.wantsFrame(now)) {
+                size(crop, rotation)
+                work.offer(planes, crop, rotation, time)
             }
         }
 
-        private fun record(now: Long, begin: Long, luma: Int, frame: LiveFrame?) {
-            val spent = SystemClock.elapsedRealtimeNanos() - begin
-            totalNs += spent
-            if (Build.VERSION.SDK_INT >= 31 && spent > 0L) runCatching { hintSession?.reportActualWorkDuration(spent) }
-            count++
-            last = now
-            if (count == 1 || now - lastMemoryCheck >= 5_000) {
-                lastMemoryCheck = now
-                val pss = Debug.getPss() / 1024
-                if (pss > 0) peakPssMb = maxOf(peakPssMb ?: 0, pss.toInt())
-            }
-            if (count == 1 || now - lastUpdate >= 500) {
-                lastUpdate = now
-                val hint = Guidance.lightingHint(luma / 255f) ?: frame?.hint
-                val sample = Sample(processor?.snapshot(metrics()) ?: metrics(), frame?.leaves?.size ?: 0, hint, processor?.hasAqua == true)
-                main.execute { if (session == generation) onSample(sample) }
+        private fun size(crop: Rect, rotation: Int) =
+            if (rotation % 180 == 0) meter.size(crop.width(), crop.height()) else meter.size(crop.height(), crop.width())
+
+        /** AR, render thread, once per camera image. */
+        override fun wantsFrame(nowMs: Long): Boolean {
+            meter.image(nowMs)
+            return pipeline?.wantsFrame(nowMs) == true
+        }
+
+        /** AR, render thread. */
+        override fun onImage(image: Image, crop: Rect, rotation: Int, timestampMs: Long, view: ArView) {
+            size(crop, rotation)
+            pipeline?.offer(image, crop, rotation, timestampMs, view)
+        }
+
+        override fun onProgress(progress: ArProgress) {
+            directions = progress.covered.size
+            main.execute { if (shown) onAr(progress) }
+        }
+
+        override fun onError(error: ArCameraError) {
+            Log.w(TAG, "AR ended: $error")
+            onCameraError()
+        }
+
+        override fun onFailed(error: Throwable) {
+            Log.w(TAG, "The scan failed", error)
+            onCameraError()
+        }
+
+        override fun onCameraError() = main.execute { if (shown) this@LiveScanController.onError() }
+
+        /** CPU thread. */
+        override fun onUpdate(frame: LiveFrame, still: Boolean, workNs: Long) {
+            val now = SystemClock.elapsedRealtime()
+            meter.update(now, frame, still)
+            if (!still && workNs > 0) runCatching { hints?.reportActualWorkDuration(workNs) }
+            main.execute { if (shown) show(frame) }
+            if (now - sampledMs >= SAMPLE_MS) {
+                sampledMs = now
+                sample(frame)
             }
         }
 
-        private fun metrics() = LiveSessionReport(
-            deviceModel = Build.MODEL,
-            elapsedMs = last - started,
-            frames = count,
-            meanAnalysisMs = totalNs / 1e6 / count.coerceAtLeast(1),
-            thermalStatus = power?.currentThermalStatus ?: 0,
-            inputSize = detector?.inputSize,
-            modelVersion = detector?.modelVersion,
-            arSectors = sectors,
-            peakMemoryMb = peakPssMb,
-            convertMeanMs = convertTiming.aggregate().meanMs,
-            convertP90Ms = convertTiming.aggregate().p90Ms,
-            thermalStart = thermal.first,
-            thermalEnd = thermal.latest,
-            xnnpackThreads = CpuThreadRule.choose(Runtime.getRuntime().availableProcessors()),
+        private fun show(frame: LiveFrame) {
+            scene?.onFrame(frame)
+            if (!ar) {
+                focus(frame)
+                takeStill(frame)
+            }
+            onFrame(frame)
+        }
+
+        private fun focus(frame: LiveFrame) {
+            val waiting = frame.lockedId != null && frame.leaves.none { it.locked }
+            if (waiting || stills.busy) return
+            metering.target(frame.leaves, SystemClock.elapsedRealtime())?.let { camera.focus(it) }
+        }
+
+        /** Several leaves are too small in the video. One full-resolution photo may show them all. */
+        private fun takeStill(frame: LiveFrame) {
+            val now = SystemClock.elapsedRealtime()
+            val work = pipeline
+            if (work == null || !camera.canTakePhoto || !stills.due(frame, movement.steady(now), headroom, now)) return
+            if (lowMemory()) {
+                stills.off = true
+                return
+            }
+            stills.asked(now)
+            meter.stillAsked()
+            camera.takePhoto(side) { image ->
+                // Also when the memory is too short for one more picture.
+                val job = runCatching { image?.use { decode(it, now) } }
+                    .onFailure { Log.w(TAG, "Still not usable", it) }
+                    .getOrNull()
+                if (job != null) work.offer(job) else main.execute { stopStills() }
+            }
+        }
+
+        private fun stopStills() {
+            stills.off = true
+            stills.settled()
+        }
+
+        /** Side thread. Reads the visible part of the photo and scales it for the detector. */
+        private fun decode(image: ImageProxy, askedMs: Long): LivePipeline.StillJob? {
+            val time = clock.photo(image.imageInfo.timestamp, askedMs, SystemClock.elapsedRealtime())
+            val graph = analyzer?.config
+            if (ended || time == null || graph == null) return null
+            val buffer = image.planes[0].buffer
+            val jpeg = ByteArray(buffer.remaining())
+            buffer.get(jpeg)
+            val picture = StillImage.decode(jpeg, image.cropRect, image.imageInfo.rotationDegrees) ?: return null
+            meter.stillTaken(picture.width, picture.height)
+            return LivePipeline.StillJob(picture, time, askedMs, DetectorStill.of(picture, graph))
+        }
+
+        /** CPU thread. */
+        override fun onStill(used: Boolean, askedMs: Long) {
+            if (used) meter.stillDone(askedMs, SystemClock.elapsedRealtime())
+            main.execute { stills.settled() }
+        }
+
+        /** CPU thread. The readings behind it are taken on the side thread, some take many milliseconds. */
+        private fun sample(frame: LiveFrame?) {
+            side.execute { measure() }
+            val light = movement.brightness?.let { Guidance.lightingHint(it) }
+            val work = analyzer
+            val sample = Sample(
+                metrics = work?.snapshot(metrics()) ?: metrics(),
+                visible = frame?.leaves?.size ?: 0,
+                hint = light ?: frame?.hint,
+                judging = work?.hasAqua == true,
+                models = models,
+            )
+            main.execute { if (shown) onSample(sample) }
+        }
+
+        private fun measure() {
+            if (ended) return
+            val now = SystemClock.elapsedRealtime()
+            headroom = thermal.at(now)
+            if (now - measuredMs < MEMORY_MS) return
+            measuredMs = now
+            val pss = (Debug.getPss() / 1024).toInt()
+            if (pss > 0) peakPssMb = maxOf(peakPssMb ?: 0, pss)
+        }
+
+        private fun metrics(): LiveSessionReport {
+            val copy = pipeline?.copyTiming?.aggregate()
+            return meter.fill(
+                LiveSessionReport(
+                    deviceModel = Build.MODEL,
+                    elapsedMs = 0L,
+                    frames = 0,
+                    meanAnalysisMs = 0.0,
+                    thermalStatus = power?.currentThermalStatus ?: 0,
+                    arSectors = directions,
+                    arRenderFps = scene?.fps?.toDouble(),
+                    peakMemoryMb = peakPssMb,
+                    convertMeanMs = copy?.meanMs,
+                    convertP90Ms = copy?.p90Ms,
+                    waitMs = pipeline?.waitTiming?.aggregate()?.meanMs,
+                    thermalStart = thermal.first,
+                    thermalEnd = thermal.latest,
+                    xnnpackThreads = CpuThreadRule.choose(Runtime.getRuntime().availableProcessors()),
+                ),
+            )
+        }
+
+        /** Main thread. Images and results that are already on their way are dropped from here on. */
+        fun end() {
+            ended = true
+            pipeline?.stop()
+            scene?.close()
+        }
+
+        /** CPU thread, once, after the last update. */
+        fun close(keep: Boolean): LiveReview? {
+            runCatching { hints?.close() }
+            val report = metrics()
+            val work = analyzer
+            // The last pass can stay reachable for a while. Its buffers should not.
+            analyzer = null
+            pipeline = null
+            return when {
+                !keep -> null
+                work != null -> work.finish(report)
+                report.frames > 0 -> LiveReview(report.copy(completed = true), LiveCandidates())
+                else -> null
+            }
+        }
+    }
+
+    /** CPU thread. A classifier that is still the verified one stays open. */
+    private fun openClassifier() {
+        val context = activity.applicationContext
+        val source = AquaModelManager.verifiedBundle(context)?.bundleSha256
+        if (classifier != null && source == classifierSource) return
+        classifier?.close()
+        classifier = null
+        classifierSource = source
+        val opened = AquaClassifier.create(context) ?: return
+        // The first run is several times slower than the next ones.
+        val works = opened.classNames.toSet() == CANONICAL_ANALYSIS_CLASS_KEYS &&
+            runCatching { opened.classify(1, 1) { width, height, into -> into.fill(0, 0, width * height) } }.isSuccess
+        if (works) classifier = opened else opened.close()
+    }
+
+    private fun lowMemory(): Boolean {
+        val memory = ActivityManager.MemoryInfo()
+        activity.getSystemService(ActivityManager::class.java)?.getMemoryInfo(memory)
+        return memory.lowMemory
+    }
+
+    private fun planes(image: ImageProxy): YuvPlanes {
+        val (y, u, v) = image.planes.map { YuvPlane(it.buffer, it.rowStride, it.pixelStride) }
+        return YuvPlanes(y, u, v)
+    }
+
+    private companion object {
+        const val TAG = "LiveScan"
+        const val SAMPLE_MS = 500L
+        const val MEMORY_MS = 5_000L
+
+        /** Preparing and judging one image should leave most of the time between two updates free. */
+        const val TARGET_WORK_NANOS = 25_000_000L
+
+        fun worker(name: String): ExecutorService = ThreadPoolExecutor(
+            1,
+            1,
+            0L,
+            TimeUnit.MILLISECONDS,
+            LinkedBlockingQueue(),
+            { Thread(it, name) },
+            ThreadPoolExecutor.DiscardPolicy(),
         )
-
-        fun finish(): LiveReview? {
-            if (count == 0) return null
-            val metrics = metrics()
-            return processor?.finish(metrics) ?: LiveReview(metrics.copy(completed = true), LiveCandidates())
-        }
-
-        fun close() {
-            if (Build.VERSION.SDK_INT >= 31) runCatching { hintSession?.close() }
-            upright?.recycle()
-            detector?.close()
-            aqua?.close()
-        }
-    }
-
-    private fun meanLuma(image: Bitmap, pixels: IntArray?): Int {
-        var total = 0
-        var n = 0
-        for (y in 0 until image.height step 32) {
-            for (x in 0 until image.width step 32) {
-                val pixel = pixels?.get(y * image.width + x) ?: image.getPixel(x, y)
-                total += (77 * (pixel shr 16 and 255) + 150 * (pixel shr 8 and 255) + 29 * (pixel and 255)) shr 8
-                n++
-            }
-        }
-        return total / n
-    }
-
-    /** Rotation-independent mean luminance on a sparse grid. Respect row padding. */
-    private fun meanLuma(image: ImageProxy): Int {
-        val plane = image.planes.first()
-        val pixels = plane.buffer
-        val crop = image.cropRect
-        var total = 0
-        var n = 0
-        for (y in crop.top until crop.bottom step 16) {
-            for (x in crop.left until crop.right step 16) {
-                val offset = y * plane.rowStride + x * plane.pixelStride
-                val red = pixels.get(offset).toInt() and 255
-                val green = pixels.get(offset + 1).toInt() and 255
-                val blue = pixels.get(offset + 2).toInt() and 255
-                total += (77 * red + 150 * green + 29 * blue) shr 8
-                n++
-            }
-        }
-        return total / n
     }
 }

@@ -35,4 +35,15 @@ class DetectorInputTest {
         assertSame(bytes, input.write(resized, box))
         assertEquals(size * size * 12, bytes.remaining())
     }
+
+    @Test
+    fun aChangedShapeLeavesNothingOfTheLastPictureInThePadding() {
+        val config = DetectorConfig(32, FloatArray(3), FloatArray(3) { 1f }, "boxes_cxcywh_score_pixels", 0.35f, 0.5f, 32)
+        val reused = DetectorInput(config)
+        for ((width, height) in listOf(40 to 80, 80 to 40, 30 to 80, 64 to 64, 40 to 80)) {
+            val box = DetectorMath.letterbox(width, height, 32)
+            val pixels = IntArray(box.resizedWidth * box.resizedHeight) { it * 7919 }
+            assertEquals(DetectorInput(config).write(pixels, box), reused.write(pixels, box))
+        }
+    }
 }

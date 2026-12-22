@@ -18,6 +18,12 @@ data class Box(val left: Float, val top: Float, val right: Float, val bottom: Fl
     internal val valid: Boolean
         get() = left >= 0f && top >= 0f && right <= 1f && bottom <= 1f && width > 0f && height > 0f
 
+    /** The part inside the view, or null when less than [share] of the box is. */
+    internal fun inView(share: Float): Box? {
+        val seen = Box(left.coerceAtLeast(0f), top.coerceAtLeast(0f), right.coerceAtMost(1f), bottom.coerceAtMost(1f))
+        return seen.takeIf { it.valid && it.width * it.height >= share * width * height }
+    }
+
     internal fun iou(other: Box): Float {
         val w = minOf(right, other.right) - maxOf(left, other.left)
         val h = minOf(bottom, other.bottom) - maxOf(top, other.top)
@@ -96,7 +102,7 @@ private class PanEstimate {
  * A weak detection can rescue an unmatched track but can never steal a strong match.
  * Tunable association scores are separate from the detector's own score and NMS gates.
  */
-class LeafTracker(
+internal class LeafTracker(
     private val startScore: Float = 0.5f,
     private val keepScore: Float = 0.15f,
     private val minimumIou: Float = 0.25f,
@@ -111,7 +117,10 @@ class LeafTracker(
         val vx: Float = 0f,
         val vy: Float = 0f,
         val stableDepth: Boolean = false,
+        /** Where the camera moves since then took the leaf. */
         var carried: Box? = null,
+        /** A camera move in between is not known. */
+        var adrift: Boolean = false,
     ) {
         fun predict(now: Long): Box {
             carried?.let { return it }
@@ -128,11 +137,19 @@ class LeafTracker(
             val dt = (now - track.lastSeenMs).toFloat()
             val dx = ((b.left + b.right) - (old.left + old.right)) / 2f
             val dy = ((b.top + b.bottom) - (old.top + old.bottom)) / 2f
-            val stable = track.world != null && point != null && point.distanceTo(track.world) <= MAX_DRIFT_METERS
-            val next = LeafTrack(track.id, b, detection.score, now, point)
+            // Many leaves show no feature points in some images. A leaf that is still followed by its
+            // box keeps its last known place in space.
+            val stable = when {
+                point == null -> stableDepth
+                track.world == null -> false
+                else -> point.distanceTo(track.world) <= MAX_DRIFT_METERS
+            }
+            val next = LeafTrack(track.id, b, detection.score, now, point ?: track.world)
             // A rescan may be from a different camera pose. The jump across
             // the expired image window is not a velocity for the next frame.
             if (now - track.lastSeenMs >= IMAGE_TTL_MS) return Motion(next, stableDepth = stable)
+            // A still is filed right behind the last video image. That is no time to measure a speed.
+            if (dt < MIN_STEP_MS) return Motion(next, vx, vy, stable)
             return Motion(next, dx / dt, dy / dt, stable)
         }
     }
@@ -167,10 +184,14 @@ class LeafTracker(
         lastTimestamp = -1L
     }
 
-    /** Returns only observed leaves. Predicted boxes must never contribute evidence. */
+    /**
+     * Returns only observed leaves. Predicted boxes must never contribute evidence. [shift] is the
+     * measured camera move since the previous update. Without it the boxes vote for one.
+     */
     fun update(
         detections: List<LeafDetection>,
         timestampMs: Long,
+        shift: FrameShift? = null,
         depth: ArDepthSnapshot? = null,
         locked: Int? = null,
     ): List<LeafTrack> {
@@ -194,12 +215,12 @@ class LeafTracker(
             positions = arrayOfNulls(detections.size)
             used = BooleanArray(positions.size)
         }
-        val shift = if (timestampMs - lastTimestamp < IMAGE_TTL_MS) pan.estimate(previous, strong, hadConsensus) else null
-        hadConsensus = shift != null
-        shift?.let { (dx, dy) ->
-            for (motion in tracks.values) {
-                motion.carried = (motion.carried ?: motion.track.box).shifted(dx, dy)
-            }
+        val recent = timestampMs - lastTimestamp < IMAGE_TTL_MS
+        val voted = if (shift == null && recent) pan.estimate(previous, strong, hadConsensus) else null
+        hadConsensus = voted != null
+        val move = shift ?: voted?.let { (dx, dy) -> FrameShift(dx, dy) }
+        for (motion in tracks.values) {
+            if (move != null) motion.carried = move.apply(motion.carried ?: motion.track.box) else motion.adrift = true
         }
         associate(strong, timestampMs, depth)
         associate(weak, timestampMs, depth)
@@ -207,6 +228,17 @@ class LeafTracker(
         lastTimestamp = timestampMs
         previous = tracks.values.mapNotNull { it.track.takeIf { track -> track.lastSeenMs == timestampMs } }
         return previous
+    }
+
+    /**
+     * Leaves the last update missed, where the camera moves put them now. They are for the screen
+     * only. A leaf that left the view is gone, and one with an unknown move in between goes sooner.
+     */
+    fun held(timestampMs: Long): List<LeafTrack> = tracks.values.mapNotNull { motion ->
+        val track = motion.track
+        val limit = if (motion.adrift) ADRIFT_MS else HOLD_MS
+        if (track.lastSeenMs >= lastTimestamp || timestampMs - track.lastSeenMs > limit) return@mapNotNull null
+        (motion.carried ?: track.box).inView(0.5f)?.let { track.copy(box = it) }
     }
 
     private fun associate(
@@ -228,9 +260,13 @@ class LeafTracker(
             for ((index, detection) in detections.withIndex()) {
                 val before = motion.track.world
                 val point = positions[index]
+                val overlap = predicted.iou(detection.box)
                 if (before != null && point != null) {
                     val distance = before.distanceTo(point)
-                    if (distance > MAX_DRIFT_METERS * 2f) continue
+                    // Another depth is another leaf, unless the box has hardly moved: then a few
+                    // points of the background were taken for the leaf in one of the two images.
+                    val conflict = distance > MAX_DRIFT_METERS * 2f
+                    if (conflict && (stale || overlap < SAME_PLACE_IOU)) continue
                     if (motion.stableDepth &&
                         detection.score >= startScore &&
                         distance <= MAX_DRIFT_METERS &&
@@ -243,7 +279,6 @@ class LeafTracker(
                 if (stale && motion.stableDepth) continue
                 // Prefer the extrapolation. Keep a discounted stationary hypothesis
                 // for a sudden stop, especially after an occlusion.
-                val overlap = predicted.iou(detection.box)
                 val stationary = if (motion.carried == null) 0.8f * motion.track.box.iou(detection.box) else 0f
                 val iou = maxOf(overlap, stationary)
                 if (!stale && iou >= minimumIou) {
@@ -289,10 +324,16 @@ class LeafTracker(
         options.filterTo(matches) { choices[it.id] == 1 && contenders[it.index] == 1 }
     }
 
-    internal companion object {
+    companion object {
         const val IMAGE_TTL_MS = 1_000L
+
+        /** How long a missed leaf stays on screen. */
+        const val HOLD_MS = 600L
+        private const val ADRIFT_MS = 250L
+        private const val MIN_STEP_MS = 20f
         private const val LOCK_TTL_MS = 1_800L
         private const val DEPTH_TTL_MS = 5_000L
         private const val MAX_DRIFT_METERS = 0.025f
+        private const val SAME_PLACE_IOU = 0.6f
     }
 }

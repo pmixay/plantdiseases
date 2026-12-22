@@ -14,17 +14,18 @@ internal object CpuThreadRule {
 }
 
 /**
- * Frame pacing. The camera drops frames while a pass is busy, so a cool phone runs as fast as it
- * can up to 15 updates a second. Headroom of 1.0 is where Android starts severe throttling.
+ * The shortest time between two detector updates. A cool phone runs as fast as it can up to 15 a
+ * second. ARCore needs the same processors for the camera view, so AR asks for less. Headroom of 1.0
+ * is where Android starts severe throttling.
  */
 internal object FramePace {
     const val WARM = 0.85f
     const val HOT = 0.95f
 
-    fun intervalMs(headroom: Float?): Long = when {
-        headroom == null || headroom < WARM -> 66L
-        headroom < HOT -> 125L
-        else -> 200L
+    fun intervalMs(headroom: Float?, ar: Boolean = false): Long = when {
+        headroom == null || headroom < WARM -> if (ar) 100L else 66L
+        headroom < HOT -> if (ar) 160L else 125L
+        else -> if (ar) 250L else 200L
     }
 }
 
@@ -55,6 +56,7 @@ internal class ThermalSampler(private val read: () -> Float?) {
 
 internal data class StageAggregate(val meanMs: Double? = null, val p90Ms: Double? = null, val count: Int = 0)
 
+/** One thread adds, another may read. */
 internal class TimingSamples {
     // Keep an exact mean and a uniform reservoir for p90 on long, untimed passes.
     private val values = DoubleArray(4096)
@@ -62,6 +64,7 @@ internal class TimingSamples {
     private var total = 0.0
     private var cached: StageAggregate? = null
 
+    @Synchronized
     fun addNanos(nanos: Long) {
         if (nanos < 0) return
         val ms = nanos / 1e6
@@ -72,6 +75,7 @@ internal class TimingSamples {
         cached = null
     }
 
+    @Synchronized
     fun aggregate(): StageAggregate {
         cached?.let { return it }
         if (count == 0) return StageAggregate()
@@ -79,5 +83,16 @@ internal class TimingSamples {
         sorted.sort()
         val p90 = sorted[ceil(sorted.size * 0.90).toInt() - 1]
         return StageAggregate(total / count, p90, count).also { cached = it }
+    }
+}
+
+/** A running mean that follows the last few values. Zero until the first one. */
+internal class RecentMean {
+    @Volatile
+    var value = 0f
+        private set
+
+    fun add(next: Float) {
+        value = if (value == 0f) next else value + (next - value) * 0.25f
     }
 }

@@ -56,6 +56,7 @@ data class LiveSessionReport(
     @SerialName("small_crops") val smallCrops: Int = 0,
     @SerialName("aqua_calls") val aquaCalls: Int = 0,
     @SerialName("views_per_track") val viewsPerTrack: List<Int> = List(EvidenceLedger.MAX_VIEWS + 1) { 0 },
+    /** Copying the visible planes of one camera image. Older builds converted it to RGB here. */
     @SerialName("convert_mean_ms") val convertMeanMs: Double? = null,
     @SerialName("convert_p90_ms") val convertP90Ms: Double? = null,
     @SerialName("detect_inference_mean_ms") val detectInferenceMeanMs: Double? = null,
@@ -80,6 +81,33 @@ data class LiveSessionReport(
     @SerialName("xnnpack_threads") val xnnpackThreads: Int? = null,
     @SerialName("thermal_start") val thermalStart: Float? = null,
     @SerialName("thermal_end") val thermalEnd: Float? = null,
+    /** Camera images per second that reached the motion estimate. In AR, new pictures drawn. */
+    @SerialName("camera_fps") val cameraFps: Double? = null,
+    @SerialName("ar_render_fps") val arRenderFps: Double? = null,
+    @SerialName("updates_per_second") val updatesPerSecond: Double? = null,
+    /** The visible part of one image, upright: width x height. */
+    @SerialName("image_size") val imageSize: String? = null,
+    @SerialName("prepare_p90_ms") val prepareP90Ms: Double? = null,
+    /** How long a prepared image waited for the detector. */
+    @SerialName("wait_mean_ms") val waitMs: Double? = null,
+    /** Tracking, crops, classifier and photos of one update. */
+    @SerialName("judge_mean_ms") val judgeMs: Double? = null,
+    @SerialName("judge_p90_ms") val judgeP90Ms: Double? = null,
+    /** From the camera image to its boxes on screen. */
+    @SerialName("latency_mean_ms") val latencyMs: Double? = null,
+    @SerialName("latency_p90_ms") val latencyP90Ms: Double? = null,
+    @SerialName("motion_mean_ms") val motionMs: Double? = null,
+    @SerialName("motion_p90_ms") val motionP90Ms: Double? = null,
+    /** Full-resolution photos asked for, and those whose leaves were judged. */
+    val stills: Int = 0,
+    @SerialName("stills_used") val stillsUsed: Int = 0,
+    @SerialName("still_mean_ms") val stillMs: Double? = null,
+    @SerialName("still_size") val stillSize: String? = null,
+    /** From the start of the pass. All of them include the time to open the camera. */
+    @SerialName("first_image_ms") val firstImageMs: Long? = null,
+    @SerialName("models_ready_ms") val modelsReadyMs: Long? = null,
+    @SerialName("first_box_ms") val firstBoxMs: Long? = null,
+    @SerialName("first_leaf_ms") val firstLeafMs: Long? = null,
 ) {
     val inference: Boolean = inputSize != null
 
