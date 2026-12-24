@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from collections.abc import Iterable
 from pathlib import Path
 
 from fastapi import APIRouter, Depends
@@ -33,6 +34,22 @@ _profile_lock = threading.Lock()
 # checked against, and the manifest.
 _profile: tuple[tuple, dict | None, dict] | None = None
 
+_COREML_FILES = tuple(f"{kind}{suffix}" for kind in bundle.COREML_MEMBERS for suffix in (".json", ".pack"))
+_BAD_PACK = (bundle.BundleLoadError, ValueError, TypeError, LookupError, AttributeError,
+             OverflowError, RecursionError)
+_coreml_lock = threading.Lock()
+# The same for the iPhone's two packs, and whether both passed.
+_coreml: tuple[tuple, dict, bool] | None = None
+
+
+def _stamp(paths: Iterable[Path]) -> tuple:
+    """What the files look like now. A verification holds until this changes."""
+    return tuple(
+        (str(path), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        for path in paths
+        for stat in (path.stat(),)
+    )
+
 
 def live_manifest_payload(static_dir: Path, *, bound: dict | None = None) -> dict:
     """Return a client-verifiable live detector manifest, or unavailable.
@@ -43,12 +60,7 @@ def live_manifest_payload(static_dir: Path, *, bound: dict | None = None) -> dic
     """
     global _profile
     try:
-        files = tuple(
-            (str(path), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
-            for name in _PROFILE_FILES
-            for path in (static_dir / name,)
-            for stat in (path.stat(),)
-        )
+        files = _stamp(static_dir / name for name in _PROFILE_FILES)
         with _profile_lock:
             if _profile is None or _profile[0] != files or _profile[1] is not bound:
                 _profile = (files, bound, _verify(static_dir, bound))
@@ -69,11 +81,46 @@ def _manifest(m, directory: Path) -> dict:
     return live_manifest_payload(directory, bound=verified.manifest if verified else None)
 
 
+def _coreml_ready(m) -> bool:
+    """Whether an iPhone can download both packs it scans with, detector and Aqua.
+
+    Like the TFLite graphs, they are hashed again only when a file changes.
+    """
+    global _coreml
+    verified = getattr(m.pipeline, "verified_bundle", None)
+    if not m.LIVE_COREML_DIR or not verified:
+        return False
+    directory, bound = Path(m.LIVE_COREML_DIR), verified.manifest
+    static = {"aqua": m.AQUA_STATIC_DIR, "detector": m.LIVE_STATIC_DIR}
+    try:
+        files = _stamp((
+            *(directory / name for name in _COREML_FILES),
+            *(m.LIVE_STATIC_DIR / name for name in _PROFILE_FILES),
+            m.AQUA_STATIC_DIR / "classes.json",
+        ))
+        with _coreml_lock:
+            if _coreml is None or _coreml[0] != files or _coreml[1] is not bound:
+                _coreml = (files, bound, _verify_packs(directory, bound, static))
+            return _coreml[2]
+    except OSError:
+        return False
+
+
+def _verify_packs(directory: Path, bound: dict, static: dict[str, Path]) -> bool:
+    try:
+        for kind, static_dir in static.items():
+            bundle.verify_coreml_pack(directory, bound, kind, static_dir)
+    except _BAD_PACK:
+        return False
+    return True
+
+
 def availability(m) -> dict:
-    """The ``live_scan`` entry of ``/api/capabilities``: ready, and for whom."""
+    """The ``live_scan`` entry of ``/api/capabilities``: ready, for whom, and on the iPhone too."""
     return {
         "available": confirmation._ready(m, lambda directory: _manifest(m, directory)),
         "access": m.LIVE_SCAN_ACCESS,
+        "coreml": _coreml_ready(m),
     }
 
 
@@ -105,8 +152,7 @@ def coreml_response(m, kind: str, *, download: bool = False) -> Response:
         except BaseException:
             stream.close()
             raise
-    except (bundle.BundleLoadError, OSError, ValueError, TypeError, LookupError, AttributeError,
-            OverflowError, RecursionError):
+    except (OSError, *_BAD_PACK):
         return _unavailable()
 
 

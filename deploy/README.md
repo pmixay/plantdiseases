@@ -161,6 +161,16 @@ container at boot. There is no demo or fallback model.
   The preflight rejects a partial group or mismatched digests. Verify the
   complete bundle before deployment. Who may use live scan is a separate switch
   (§8.6).
+- The iPhone needs the same detector and Aqua as Core ML packs. They are not part
+  of the bundle: build `aqua.json`, `aqua.pack`, `detector.json` and
+  `detector.pack` from it on a private worker
+  ([iPhone guide](../ios/README.md#inference-and-verification)), put the four files
+  into a directory of their own that uid 10001 can read, and name it in
+  `LIVE_COREML_DIR` in the env file. It is mounted read-only at `/app/live-coreml`.
+  Never change files in place. The packs are bound to one bundle, and the server
+  refuses them beside any other. Without them the iPhone has neither live scan nor
+  Aqua on the phone; Android and the server's own scans are not affected.
+  `/api/capabilities` says `"coreml":true` in `live_scan` when both can be served.
 - Disease guide photos are part of the image (`server/static/guide/`).
 - `frontier` is off unless the env file sets `PROD_FRONTIER_ENABLED=true`.
   Its own notebook bundle (`TRAIN_MODE='frontier'`) is extracted into
@@ -175,9 +185,13 @@ container at boot. There is no demo or fallback model.
   requests answer HTTP 200 with `available:false`.
 
 To replace the model: extract the new archive into a new directory (and the
-frontier bundle into its `frontier/`, if frontier is on), point
-`PROD_MODELS_DIR` at it, run the verifier from step 7 and `dc up -d`. Keep the
-previous directory until the new one has served real scans.
+frontier bundle into its `frontier/`, if frontier is on), build the iPhone's
+packs from the new bundle into another new directory, point `PROD_MODELS_DIR`
+and `LIVE_COREML_DIR` at the two, run the verifier from step 7 and `dc up -d`.
+Then compare `live_scan` in `/api/capabilities` with what it said before:
+`"coreml":false` means that the packs are missing or belong to the old bundle, and
+every iPhone removes its Aqua until they are replaced. Keep the previous
+directories until the new ones have served real scans.
 
 ## 5. Integrations
 
@@ -453,7 +467,7 @@ answer with `X-Accel-Buffering: no`, so never name that header in
 | Check | Meaning |
 |---|---|
 | `GET /api/health` | 200 once the models are loaded; 503 `Pipeline not ready` before. |
-| `GET /api/capabilities` | Model families and their availability; `live_scan` says whether live scan can run and who may use it. |
+| `GET /api/capabilities` | Model families and their availability; `live_scan` says whether live scan can run, who may use it and, in `coreml`, whether the iPhone's packs can be served. |
 | `GET /api/aqua/manifest` | `available:false` when the bundle has no on-device model. |
 | `GET /id/ready` | Account API: database, providers, `push_delivery`, `mail_delivery`. |
 
@@ -552,8 +566,13 @@ app release. Opening it is the owner's decision.
 1. The closed test is done and its numbers are accepted
    ([live scan §4.7](../docs/LIVE_SCAN.md), [audit](../docs/LIVE_SCAN_AUDIT.md)).
 2. `curl -s https://<public host>/api/capabilities` has
-   `"live_scan":{"available":true,"access":"admin"}`. If `available` is false,
-   the bundle has no valid `live/` group (§4) or the server does not run Gamma.
+   `"live_scan":{"available":true,"access":"admin","coreml":true}`. If `available`
+   is false, the bundle has no valid `live/` group (§4) or the server does not run
+   Gamma. If `coreml` is false, `LIVE_COREML_DIR` is not set or its packs do not
+   belong to this bundle (§4), and iPhones will not show the entry when you open.
+   To see which pack it is, ask `/api/aqua/coreml/manifest` (public) and
+   `/api/live/coreml/manifest` (with a staff admin's token until live scan is open):
+   the refused one answers `{"available":false}`.
 3. The account API is from the same commit and knows the `live_scan` allowance
    (§6). A staff admin has finished a scan on the public host on both phone
    systems, and the leaves arrived one after another, not all at once. All at
@@ -579,8 +598,8 @@ dc up -d prod-app-api
 curl -s https://<public host>/api/capabilities | grep -o '"live_scan":{[^}]*}'
 ```
 
-The answer must say `"access":"all"`. Any other word in the env file leaves live
-scan closed and logs a warning.
+The answer must say `"access":"all"`, and `"coreml":true` for iPhones. Any other word
+in the env file leaves live scan closed and logs a warning.
 
 Allowances:
 

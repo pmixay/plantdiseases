@@ -217,12 +217,13 @@ internal class LiveResultSession(
         val from = payer ?: Payer(repository.payer()).also { payer = it }
         val response = repeated(CHECK_WAITS_MS) {
             repository.confirm(frames, review.passId, from.session, ::receive) { sent.value = it }
+                .also { if (sent.value >= 1f) from.uploaded = true }
         }
         progress.cancel()
         val error = response.exceptionOrNull()
         denial = error?.takeIf(MeteredAccessUi::handles)
         return when {
-            error != null -> liveProblem(error, sent.value >= 1f)
+            error != null -> liveProblem(error, sent.value >= 1f, from.uploaded)
             // The server cannot check live photos right now. It did not read these.
             response.getOrNull()?.available != true -> LiveProblem.BUSY
             merge(response.getOrNull()) -> null
@@ -299,7 +300,10 @@ internal class LiveResultSession(
     }
 
     /** The account session that pays for the pass, or a guest without one. */
-    private class Payer(val session: String?)
+    private class Payer(val session: String?) {
+        /** The whole batch left the phone once. The server may have charged it, whatever the next attempts do. */
+        var uploaded = false
+    }
 
     private companion object {
         /** The server usually answers within half a minute. */

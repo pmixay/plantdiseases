@@ -69,6 +69,8 @@ class Job:
         self.revisions = [0] * size
         self.report: dict = {}
         self.runs = 0
+        # This work was charged to its pass.
+        self.paid = False
         # Retries being received now. They hold no inference slot.
         self.uploads = 0
         # Replaced whenever something changes. A watcher takes it before it reads.
@@ -204,6 +206,7 @@ class Jobs:
             if charge is not None:
                 state = State.REFUSED
                 await charge()
+                job.paid = True
                 state = State.FAILED
                 job._move(State.RUNNING)
             await work(job)
@@ -231,16 +234,21 @@ class Jobs:
                 self._keep(key, job)
 
     def _keep(self, key: Key, job: Job) -> None:
-        """Hold the outcome for a while; the oldest finished jobs make room."""
+        """Hold the outcome for a while; the oldest finished jobs make room.
+
+        Passes that were charged nothing go first: anybody can send photos that
+        cost nothing, and they must not push out an answer somebody paid for.
+        """
         self._jobs.move_to_end(key)
         job._expiry = asyncio.get_running_loop().call_later(
             ANSWER_SECONDS, partial(self._drop, key, job),
         )
         while len({kept[:2] for kept in self._jobs}) > MAX_PASSES:
-            oldest = next(((k, j) for k, j in self._jobs.items() if j._expiry is not None), None)
-            if oldest is None:
+            finished = [(k, j) for k, j in self._jobs.items() if j._expiry is not None]
+            if not finished:
                 return
-            self._drop(*oldest)
+            paid = {k[:2] for k, j in self._jobs.items() if j.paid}
+            self._drop(*min(finished, key=lambda item: item[0][:2] in paid))
 
     def _drop(self, key: Key, job: Job) -> None:
         self._stop_expiry(job)

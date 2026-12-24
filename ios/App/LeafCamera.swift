@@ -1,5 +1,6 @@
 import ARKit
 import AVFoundation
+import CoreMotion
 import UIKit
 import simd
 
@@ -79,6 +80,8 @@ struct LeafScene {
   var pose: LeafCameraPose?
   var exposure: Float = 0.5
   var aspect: CGFloat = 0.75
+  /// 2D: this image can place leaves (`LeafBand.upright`).
+  var upright = false
 }
 
 /// Capture and all device configuration live on one serial queue. The delegate queue
@@ -103,6 +106,8 @@ final class LeafCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
   private let frames = DispatchQueue(label: "plant.live.motion", qos: .userInitiated)
   private let photos = AVCapturePhotoOutput()
   private let motion = LeafLuma()
+  /// 2D only: AR measures heights itself. Used on `frames`.
+  private let attitude: CMMotionManager?
   private let lock = NSLock()
   private var device: AVCaptureDevice?
   private var baseZoom: CGFloat = 1
@@ -121,6 +126,8 @@ final class LeafCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
   private var stopping = false
   private var stopped = false
   private var stillReady = false, taking = false
+  /// How the phone was held when the still was asked for: the picture itself comes later.
+  private var stillUpright = false
   private var retryAt = 0
   private var spacing = 66
   private var preparer: LeafPreparer?
@@ -129,6 +136,7 @@ final class LeafCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
 
   @MainActor init(spatial: Bool, failed: @escaping () -> Void) {
     ar = spatial ? ARSession() : nil
+    attitude = spatial ? nil : CMMotionManager()
     self.failed = failed
     let pair = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
     stream = pair.stream
@@ -200,7 +208,11 @@ final class LeafCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
   }
 
   func start() {
-    frames.async { self.watch() }
+    frames.async {
+      self.watch()
+      self.attitude?.deviceMotionUpdateInterval = 1.0 / 30
+      self.attitude?.startDeviceMotionUpdates()
+    }
     control.async {
       if let ar = self.ar {
         guard ARWorldTrackingConfiguration.isSupported else { self.failed(); return }
@@ -227,6 +239,12 @@ final class LeafCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     }
   }
 
+  /// False until the sensors have answered: without them no leaf is placed.
+  private var upright: Bool {
+    guard let g = attitude?.deviceMotion?.gravity else { return false }
+    return LeafBand.upright(LeafPoint(Float(g.x), Float(g.y), Float(g.z)))
+  }
+
   private func watch() {
     let delay = received == 0 ? 10000 : 4000
     frames.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self] in
@@ -245,7 +263,11 @@ final class LeafCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
       return true
     }
     guard first else { return }
-    frames.async { self.stopped = true; self.preparer = nil }
+    frames.async {
+      self.stopped = true
+      self.preparer = nil
+      self.attitude?.stopDeviceMotionUpdates()
+    }
     output.finish()
     torch(false)
     control.async {
@@ -312,6 +334,7 @@ final class LeafCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
       let now = Int(LiveTiming.now)
       guard self.stillReady, !self.taking, self.motion.steady, now >= self.retryAt else { return }
       self.taking = true
+      self.stillUpright = self.upright
       self.retryAt = now + 2000
       self.control.async {
         guard self.capture.isRunning else { return }
@@ -371,6 +394,7 @@ final class LeafCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     if !still { motion.track(image, now: now) }
     var view = LeafScene(transform: motion.transform, generation: motion.generation, pose: pose)
     view.exposure = motion.exposure
+    view.upright = still ? stillUpright : upright
     view.aspect = CGFloat(CVPixelBufferGetHeight(image)) / CGFloat(CVPixelBufferGetWidth(image))
     if !still { lock.withLock { latest = view } }
     guard let preparer else { return }

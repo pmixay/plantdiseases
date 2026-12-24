@@ -103,7 +103,7 @@ def plantnet_cache_lookup(
 
 
 def identify_species(
-    image_bytes: bytes, *, organ: str = "auto", lang: str = "en",
+    image_bytes: bytes, *, organ: str = "auto", lang: str = "en", remember: bool = True,
 ) -> dict:
     """Identify the plant species via PlantNet.
 
@@ -115,6 +115,9 @@ def identify_species(
     returned ``common_names`` are localised — "Каучуковое дерево"
     in Russian instead of "Rubber tree". The English/Latin
     scientific name is unchanged.
+
+    ``remember=False`` may answer from the cache but adds nothing to it: a
+    live scan's answer is kept for 15 minutes (``live_jobs``), not for days.
     """
     if not PLANTNET_API_KEY:
         return {
@@ -255,5 +258,6 @@ def identify_species(
         "remaining_requests": payload.get("remainingIdentificationRequests"),
         "source": "plantnet",
     }
-    _PLANTNET_CACHE.put(cache_key, response)
+    if remember:
+        _PLANTNET_CACHE.put(cache_key, response)
     return {**response, "_upstream_attempted": True}

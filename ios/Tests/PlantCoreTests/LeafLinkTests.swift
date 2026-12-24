@@ -44,9 +44,14 @@ final class LeafLinkTests: XCTestCase {
     func offer(_ json: String) throws -> Bool {
       try JSONDecoder().decode(Capabilities.self, from: Data(json.utf8)).liveScanOpen
     }
-    XCTAssertTrue(try offer(#"{"families":[],"live_scan":{"available":true,"access":"all"}}"#))
-    for closed in [#"{"available":true,"access":"admin"}"#, #"{"available":false,"access":"all"}"#,
-                   #"{"available":true}"#, #"{"access":"all"}"#, "null", "7"] {
+    XCTAssertTrue(try offer(#"{"families":[],"live_scan":{"available":true,"access":"all","coreml":true}}"#))
+    // The last three: the server has Android's models and not the iPhone's, or does not say.
+    let answers: [String] = [
+      #"{"available":true,"access":"admin","coreml":true}"#, #"{"available":false,"access":"all","coreml":true}"#,
+      #"{"available":true,"coreml":true}"#, #"{"access":"all","coreml":true}"#, "null", "7",
+      #"{"available":true,"access":"all","coreml":false}"#, #"{"available":true,"access":"all","coreml":null}"#,
+      #"{"available":true,"access":"all"}"#]
+    for closed in answers {
       XCTAssertFalse(try offer(#"{"families":[],"live_scan":\#(closed)}"#))
     }
     XCTAssertFalse(try offer(#"{"families":[]}"#))
@@ -76,16 +81,49 @@ final class LeafLinkTests: XCTestCase {
     XCTAssertTrue(AccountPhase.restoring.holds("a"))
   }
 
+  func testOnlyAPhoneHeldUprightTellsUpFromDown() {
+    // Degrees from upright, down or up and to the side, as gravity in the phone's axes.
+    func gravity(down: Float, side: Float = 0) -> LeafPoint {
+      let a: Float = down * .pi / 180
+      let b: Float = side * .pi / 180
+      let level: Float = cos(a)
+      let x: Float = level * sin(b)
+      let y: Float = level * cos(b)
+      let z: Float = sin(a)
+      return LeafPoint(x, -y, -z)
+    }
+    let straight: [Float] = [0, 14.9, -14.9]
+    for angle in straight {
+      let down: LeafPoint = gravity(down: angle)
+      let harder: LeafPoint = 9.81 * down
+      XCTAssertTrue(LeafBand.upright(down), "\(angle)")
+      XCTAssertTrue(LeafBand.upright(harder), "\(angle)")
+      XCTAssertTrue(LeafBand.upright(gravity(down: 0, side: angle)), "\(angle)")
+    }
+    let tilted: [Float] = [15.1, -15.1, 45, 90, 180]
+    for angle in tilted {
+      XCTAssertFalse(LeafBand.upright(gravity(down: angle)), "\(angle)")
+      XCTAssertFalse(LeafBand.upright(gravity(down: 0, side: angle)), "\(angle)")
+    }
+    XCTAssertFalse(LeafBand.upright(gravity(down: 12, side: 12)))
+    let unknown: [LeafPoint?] = [nil, .zero, LeafPoint(.nan, -1, 0)]
+    for value in unknown { XCTAssertFalse(LeafBand.upright(value)) }
+  }
+
   func testThirdsOfTheCollectedLeaves() {
-    func picture(_ tops: [Float?], _ height: Float = 0.2) -> [Int?] {
-      LeafBand.thirds(tops.map { top in
-        top.map { LiveBox(left: 0, top: $0, right: 0.2, bottom: $0 + height, score: 1) }
-      })
+    func picture(_ tops: [Float?], _ height: Float = 0.2, width: Float = 0.2) -> [Int?] {
+      let boxes: [LiveBox?] = tops.map { top in
+        top.map { LiveBox(left: 0, top: $0, right: width, bottom: $0 + height, score: 1) }
+      }
+      return LeafBand.thirds(boxes, aspect: 0.75)
     }
     XCTAssertEqual(picture([0.1, 0.4, nil, 0.7]), [0, 1, nil, 2])
     XCTAssertEqual(picture([0.7, 0.1, 0.2]), [2, 0, 0])
     XCTAssertEqual(picture([0.1, 0.4, 0.45], 0.3), [0, 2, 2])
     XCTAssertEqual(picture([0.1, 0.4, 0.45], 0.4), [nil, nil, nil])
+    // A foreshortened leaf is as long as it is wide, in heights of the picture.
+    XCTAssertEqual(picture([0.1, 0.4, 0.45], 0.1, width: 0.44), [0, 2, 2])
+    XCTAssertEqual(picture([0.1, 0.4, 0.45], 0.1, width: 0.5), [nil, nil, nil])
     XCTAssertEqual(picture([0.1, 0.7, nil, nil]), [nil, nil, nil, nil])
     XCTAssertEqual(picture([0.5]), [nil])
     XCTAssertEqual(picture([]), [])

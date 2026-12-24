@@ -455,6 +455,9 @@ out by itself as soon as a lost network is back.
 | No photos | The pass kept no leaf photo | New scan |
 
 A failed check asks for no species, since a name alone would cost a live scan.
+A failed name lookup is repeated in the same way on both phones, after 1 and 2
+seconds or the server's `Retry-After`, and costs nothing more (§4.3). If it still
+fails, the scan is kept without a name.
 A broken answer for one leaf leaves that leaf unresolved and keeps the others.
 Closing a check that runs or can still be sent asks first. A pass belongs to the
 account that started it and is dropped when that account signs out.
@@ -509,7 +512,13 @@ their count.
   leading answer the result stays inconclusive. An empty sample has no diagnosis.
 - **Where the damage sits.** Each sent leaf knows its third of the plant, upper,
   middle or lower, from its height in space (AR) or in one picture put together
-  from the measured camera moves (2D, `LeafHeights`). Leaves side by side have none.
+  from the measured camera moves (2D, `LeafHeights`). In 2D only images taken with the
+  phone upright count, at most 15 degrees off by its gravity sensor: when the phone looks
+  down or is held sideways, up in the picture is not up on the plant. A leaf without an
+  upright image has no third, and neither has any when their spread is less than the mean
+  longer side of a leaf, as on one level. This holds on both phones, and AR does not need
+  it. A flat rosette low in the picture can still get a wrong third, because the rule
+  knows the tilt of the phone and not the direction to the plant. Check it on real plants.
   The page names a third only with at least three certainly affected leaves, 75% of
   them there, and a checked leaf in another third.
 - The main finding uses the normal care-plan card with the app's local
@@ -585,12 +594,13 @@ admins in both cases.
 
 - **Where.** A **Live scan** pill on the camera page, also on a plant's own
   camera, and a button on the page of a garden plant.
-- **When it shows.** `GET /api/capabilities` carries `live_scan: {available, access}`.
+- **When it shows.** `GET /api/capabilities` carries `live_scan: {available, access, coreml}`.
   The entry shows when it is available for `all`, or for a signed-in account whose
   `GET /api/community/admin/me` answered with the admin role. The app remembers
   the last open answer, so the entry does not blink and shows offline. For
   everybody else there is no placeholder, no toast and no hint that something is
-  hidden.
+  hidden. An iPhone needs its own model files (§4.5), so with `all` it also wants
+  `coreml` to be true.
 - **The screen.** `ui/live/LiveScanActivity` (`exported="false"`) checks both again
   on start (`LiveAccess.decide`). It refuses only when the account state has settled
   and both questions were answered. A missing answer never turns into a refusal.
@@ -605,7 +615,7 @@ admins in both cases.
 - Someone who unpacks the APK of a closed release could at most open an empty screen:
   without access there is no model to download and no confirmation.
 
-A valid bundle can omit the entire live group. In that case all four
+A valid bundle can omit the entire live group. In that case all live
 routes answer with HTTP 200, `{"available":false}` and
 `Cache-Control: no-store`. A partial or unbound group can prevent the
 main pipeline from starting. At request time the server rebuilds the
@@ -631,8 +641,9 @@ again for it. Confirmation skips PlantNet, the photo response cache, scan
 history, publication and feedback tokens, and training capture.
 
 `frontier` reports the second opinion: `status` is `ran`, `partial` (it
-failed part way), `failed`, `not_needed` (nothing was uncertain) or
-`unavailable` (no Frontier pipeline); `requested` is how many frames were
+failed part way), `failed`, `timeout` (the pass ran out of time, §6),
+`not_needed` (nothing was uncertain) or `unavailable` (no Frontier pipeline). Where
+Frontier gave no answer, Gamma's stands. `requested` is how many frames were
 picked, at most two; `frames` lists each replaced result by `index` with
 Gamma's `gamma_class`, `gamma_confidence` and `gamma_verdict_status`.
 
@@ -653,7 +664,9 @@ every repeat. The first request that needs paid work consumes one `live_scan` un
 under that id. The server keeps the pass as one job (`live_jobs.py`), and it runs to
 its end even when the phone is gone. The same photos under the same id join the job
 or get its stored answers, without inference and without a charge, for 15 minutes
-and at most 200 passes. A job that failed can be started again up to three times.
+and at most 200 passes. Beyond that, passes that were charged nothing make room before
+paid ones, the oldest first. A job that failed on the server's side can run again
+twice.
 Other photos under a used id, or an id whose answers are no longer kept, get
 409 `operation_already_consumed`. The plant's name works the same way: one PlantNet
 lookup per pass, and at most three tries when the gate sees no plant. Jobs live in
@@ -706,7 +719,9 @@ checks. Track-level calibration still requires labelled scans.
   separate flavour. The gate is the role.
 - Strings are bilingual like every other string, and follow the typography rules.
 - The [iPhone app](../ios/README.md) has the same gate and needs its own Core ML
-  packs on the server (`LIVE_COREML_DIR`).
+  packs on the server (`LIVE_COREML_DIR`), one for the detector and one for Aqua,
+  both made from the served bundle. `coreml` in `live_scan` is true only when both
+  can be served.
 
 ### 4.6 Privacy
 
@@ -723,13 +738,15 @@ checks. Track-level calibration still requires labelled scans.
 - After a batch that was answered, the app sends the available
   wide photo through the PlantNet proxy, also
   without a separate question. The screen says so while scanning
-  (`live_scan_local`). PlantNet receives only the metadata-free JPEG, the
+  (`live_scan_note`). PlantNet receives only the metadata-free JPEG, the
   organ hint and the language, as the privacy policy already states for
-  species identification. Its caching policy applies. The session report
-  does not contain this request.
+  species identification. The server may answer from its PlantNet cache, where
+  the answers of photo lookups stay for 7 days, but a live lookup adds nothing to
+  it. The session report does not contain this request.
 - The server holds the photos only while it judges them. It keeps the answers, and a
   digest that recognises the same photos, in memory for 15 minutes, so that a repeat is
-  free. Nothing is written to disk or to a log.
+  free. The pass id and who paid for it, for a guest the public address, are dropped
+  within three days. Nothing is written to disk or to a log.
 - `android/app/src/main/assets/privacy_policy.html` and the hosted `privacy.html`
   describe the live scan. The hosted copy goes out together with the server that
   runs this version, not before.
@@ -846,8 +863,9 @@ A spot model still needs independent location annotations and evaluation.
 estimate for eight frames uses the four-core timings in §2. Measure on the
 test host. Admission covers upload parsing, decoding, quota authorization
 and sequential Gamma analysis, then at most two Frontier analyses. The
-default 30 s inference timeout covers the whole Gamma loop, and the Frontier
-frames have the same budget again. Frontier time per frame is not measured
+pass has one deadline of 45 s for both models (`LIVE_PASS_TIMEOUT`). If Gamma
+does not finish by then, the check fails and can run again. If Frontier does
+not, Gamma's answers stand (`timeout`, §4.3). Frontier time per frame is not measured
 on the reference host. Public capacity and accelerator needs remain open.
 
 **Phone** (the phone timings are estimates; the closed test measures them):
@@ -898,7 +916,7 @@ interpreter integration still need device tests.
 
 | File | What |
 |---|---|
-| `routes_live.py`, `live_confirm.py` | `register(router, m)` registers the two downloads and delegates confirmation. All three require `deps.admin_required(m)`. |
+| `routes_live.py`, `live_confirm.py` | `register(router, m)` registers the downloads for both phones and delegates the two POST routes. All of them depend on `deps.live_access(m)` (§4.3). |
 | `tools/export_live_detector.py`, `tools/audit_live_scan.py` | Detector conversion and parity, offline audit of labelled reports |
 | `bundle.py`, `tools/verify_bundle.py` | The `live` artefact group |
 | `tests/test_live_routes.py` | 401, 403, 503 (roles unavailable) and 200 for each route |

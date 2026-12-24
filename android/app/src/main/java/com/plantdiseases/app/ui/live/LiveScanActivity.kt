@@ -22,7 +22,6 @@ import androidx.core.view.isInvisible
 import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.plantdiseases.app.R
 import com.plantdiseases.app.auth.AuthRepository
 import com.plantdiseases.app.auth.AuthState
@@ -160,7 +159,7 @@ class LiveScanActivity : AppCompatActivity() {
         binding.livePanel.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateCameraSpace() }
         binding.liveTop.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateCameraSpace() }
         binding.liveClose.setOnClickListener { finish() }
-        binding.liveMode.setOnClickListener { askForMode(!arMode) }
+        binding.liveMode.setOnClickListener { switchMode(!arMode) }
         binding.liveTorch.setOnClickListener { setTorch(!torchOn) }
         binding.liveCentre.setOnClickListener { camera.recentre() }
         binding.liveCheck.setOnClickListener { finishPass() }
@@ -369,19 +368,10 @@ class LiveScanActivity : AppCompatActivity() {
         setMode(ar = false)
     }
 
-    private fun askForMode(ar: Boolean) {
+    private fun switchMode(ar: Boolean) {
         if (stage == Stage.FINISHING) return
-        if (lastFrame?.collected.isNullOrEmpty()) {
-            setMode(ar)
-            return
-        }
         dialog?.dismiss()
-        dialog = MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.live_scan_start_over_title)
-            .setMessage(R.string.live_scan_start_over_body)
-            .setPositiveButton(R.string.live_scan_again) { _, _ -> setMode(ar) }
-            .setNegativeButton(R.string.cancel, null)
-            .show()
+        dialog = askForMode(this, ar, losesLeaves = !lastFrame?.collected.isNullOrEmpty()) { setMode(ar) }
     }
 
     private fun setMode(ar: Boolean) {

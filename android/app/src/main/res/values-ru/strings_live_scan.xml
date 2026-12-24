@@ -43,6 +43,8 @@
     <string name="live_scan_restarted">Скан прервался и начинается заново</string>
     <string name="live_scan_start_over_title">Начать заново?</string>
     <string name="live_scan_start_over_body">Собранные листья будут удалены. Ничего ещё не отправлено.</string>
+    <string name="live_scan_ar_notice_title">Режим AR</string>
+    <string name="live_scan_ar_notice">Режим AR работает на сервисах Google Play для AR (ARCore). Их предоставляет Google, и на них распространяется политика конфиденциальности Google. Скан в 2D их не использует.</string>
 
     <!-- When the scan cannot run -->
     <string name="live_scan_permission_body">Живой скан находит листья в картинке с камеры. До конца скана ничего не отправляется.</string>

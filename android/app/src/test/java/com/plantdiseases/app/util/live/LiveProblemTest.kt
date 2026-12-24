@@ -19,6 +19,10 @@ class LiveProblemTest {
         assertEquals(LiveProblem.NOT_SENT, liveProblem(AuthenticationUnavailableException(), uploaded = false))
         assertEquals(LiveProblem.NO_ANSWER, liveProblem(IOException(), uploaded = true))
         assertEquals(LiveProblem.BUSY, liveProblem(LiveRetryException(), uploaded = true))
+        // An earlier attempt got there, so the last one cannot take that back.
+        for (last in listOf(IOException(), AuthenticationUnavailableException())) {
+            assertEquals(LiveProblem.NO_ANSWER, liveProblem(last, uploaded = false, earlier = true))
+        }
         assertEquals(
             setOf(LiveProblem.NOT_SENT, LiveProblem.BUSY, LiveProblem.NO_ANSWER),
             LiveProblem.entries.filter { it.canResend }.toSet(),

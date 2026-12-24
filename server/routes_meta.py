@@ -228,7 +228,8 @@ def register(router: APIRouter, m) -> None:
         Tolerates a not-yet-ready pipeline so the app can call it during boot.
 
         ``live_scan`` says whether the live scan can run and who may use it
-        (``admin`` or ``all``): the app shows its entry by it.
+        (``admin`` or ``all``): the app shows its entry by it. ``coreml`` adds
+        that the iPhone's detector and Aqua packs can be downloaded too.
         """
         base_ready = m._family_available("gamma")
         families = [

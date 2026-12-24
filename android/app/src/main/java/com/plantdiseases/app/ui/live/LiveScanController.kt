@@ -38,6 +38,7 @@ import com.plantdiseases.app.util.live.LivePipeline
 import com.plantdiseases.app.util.live.LiveReview
 import com.plantdiseases.app.util.live.LiveSessionReport
 import com.plantdiseases.app.util.live.PassMeter
+import com.plantdiseases.app.util.live.PhoneTilt
 import com.plantdiseases.app.util.live.SensorClock
 import com.plantdiseases.app.util.live.StillImage
 import com.plantdiseases.app.util.live.StillRule
@@ -227,6 +228,7 @@ internal class LiveScanController(
         var scene: ArScene? = null
         private val meter = PassMeter(SystemClock.elapsedRealtime())
         private val clock = SensorClock()
+        private val tilt = PhoneTilt()
         private val stills = StillRule()
 
         @Volatile
@@ -292,7 +294,7 @@ internal class LiveScanController(
                 if (ar) onCameraError() else sample(null)
                 return
             }
-            val next = LiveFrameAnalyzer(opened, classifier, movement, this, ar, trackTemperature) { headroom }
+            val next = LiveFrameAnalyzer(opened, classifier, movement, this, ar, trackTemperature, tilt) { headroom }
             val threads = intArrayOf(Process.myTid(), detectorThread)
             hints = runCatching {
                 activity.getSystemService(PerformanceHintManager::class.java)?.createHintSession(threads, TARGET_WORK_NANOS)
@@ -344,6 +346,9 @@ internal class LiveScanController(
                 work.offer(planes, crop, rotation, time)
             }
         }
+
+        /** 2D, main thread. */
+        override fun onGravity(x: Float, y: Float, z: Float) = tilt.add(x, y, z, SystemClock.elapsedRealtime())
 
         private fun size(crop: Rect, rotation: Int) =
             if (rotation % 180 == 0) meter.size(crop.width(), crop.height()) else meter.size(crop.height(), crop.width())

@@ -220,11 +220,12 @@ authoritative list.
 | `POST` | `/api/care-plan` · `/api/progression` | Care schedule + treatment checklist · trend across scans |
 | `POST` | `/api/feedback` · `/api/feedback/image` | "Was this right?" — append-only training signal |
 
-**[Live scan](docs/LIVE_SCAN.md) (Android admin test)**
+**[Live scan](docs/LIVE_SCAN.md)** (Android and iPhone)
 
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/api/live/manifest` · `/api/live/model` | Live scan: detector manifest and TFLite downloads. All `/api/live/*` routes are for staff admins until `LIVE_SCAN_ACCESS=all` opens them to members and guests (`live_scan` in `/api/capabilities`). Use `?size=320` for 2D (default) or `?size=640` for ARCore. A valid bundle without the live group returns `{"available":false}`. |
+| `GET` | `/api/live/coreml/manifest` · `/api/live/coreml/pack` | The same detector as a Core ML pack for the iPhone, from `LIVE_COREML_DIR`. Aqua's pack is public under `/api/aqua/coreml/`. `live_scan.coreml` in `/api/capabilities` is true when both can be served. |
 | `POST` | `/api/live/confirm` | Confirmation of 1 to 8 ordered JPEG frames of one live pass, streamed leaf by leaf with `Accept: application/x-ndjson`: Gamma on every frame, then Frontier on at most the two it was least sure of. One `live_scan` unit per pass id (`X-Idempotency-Key`), shared with `/api/live/identify`. The same photos under the same id are answered again for free for 15 minutes, other photos get 409. If the detector or real Gamma pipeline is unavailable, the handler returns `{"available":false}` without parsing frames or charging. |
 | `POST` | `/api/live/identify` | PlantNet identification of the pass's wide frame, the `/api/identify` path charged to the same `live_scan` unit. One lookup per pass id, a repeat returns its answer. |
 

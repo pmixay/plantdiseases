@@ -1,10 +1,11 @@
 import XCTest
 
 final class LiveScanTests: XCTestCase {
-  private func launch(admin: Bool, tab: String = "Scan") -> XCUIApplication {
+  private func launch(admin: Bool, tab: String = "Scan", slowName: Bool = false) -> XCUIApplication {
     let app = XCUIApplication()
     app.launchArguments = ["-UITest", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
     if admin { app.launchArguments.append("-LiveAdmin") }
+    if slowName { app.launchArguments.append("-SlowPlantName") }
     app.launch()
     tap(app.tabBars.buttons[tab])
     return app
@@ -35,6 +36,16 @@ final class LiveScanTests: XCTestCase {
     XCTAssertEqual(garden.label, "In garden")
     tap(app.buttons["liveDone"])
     XCTAssertTrue(app.buttons["plantLive"].waitForExistence(timeout: 5))
+  }
+
+  func testVerdictDoesNotWaitForThePlantName() {
+    let app = launch(admin: true, slowName: true)
+    tap(app.buttons["openLive"])
+    tap(app.buttons["liveFinish"])
+    let waiting = app.staticTexts["livePlantWait"]
+    XCTAssertTrue(waiting.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.descendants(matching: .any)["liveVerdict"].firstMatch.exists)
+    XCTAssertTrue(waiting.waitForNonExistence(timeout: 15))
   }
 
   func testCloseWithoutSavingThenFinishReopenAndDelete() {

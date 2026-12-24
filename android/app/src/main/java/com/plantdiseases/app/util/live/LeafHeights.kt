@@ -4,6 +4,7 @@ package com.plantdiseases.app.util.live
  * Which third of the collected leaves each of them sits in, from top to bottom. In AR it comes from
  * their height in space. In 2D it comes from one picture that the measured camera moves put together.
  * A leaf that cannot be placed there has no third, and neither has any when the picture misses most.
+ * See [PhoneTilt] for the images that cannot place a leaf.
  */
 internal class LeafHeights(private val ar: Boolean) {
     /** 2D: the collected leaves in the coordinates of the first image of each picture. */
@@ -12,11 +13,17 @@ internal class LeafHeights(private val ar: Boolean) {
     /** 2D: leads from the newest picture to the view. */
     private var view = FrameShift()
 
+    /** 2D: see [LeafUpdate.aspect]. */
+    private var aspect = 1f
+
     /** AR: metres, upwards. One depth reading can be of the floor behind a thin leaf. */
     private val space = mutableMapOf<Int, MutableList<Float>>()
 
-    /** Call it for every update, with the collected leaves it shows by their id. */
-    fun update(shift: FrameShift?, leaves: Map<Int, LeafTrack>) {
+    /**
+     * Call it for every update, with the collected leaves it shows by their id. In 2D every image
+     * says where the camera went, but only one taken [upright] says where the leaves are.
+     */
+    fun update(shift: FrameShift?, leaves: Map<Int, LeafTrack>, upright: Boolean = true, aspect: Float = 1f) {
         if (ar) {
             for ((id, track) in leaves) {
                 val readings = space.getOrPut(id) { mutableListOf() }
@@ -29,6 +36,8 @@ internal class LeafHeights(private val ar: Boolean) {
         val next = shift?.let(view::then) ?: again(leaves)
         if (next == null && pictures.last().isNotEmpty()) pictures += mutableMapOf<Int, Box>()
         view = next ?: FrameShift()
+        if (!upright) return
+        this.aspect = aspect
         val back = view.inverse()
         for ((id, track) in leaves) pictures.last()[id] = back.apply(track.box)
     }
@@ -57,8 +66,10 @@ internal class LeafHeights(private val ar: Boolean) {
         } else {
             val picture = pictures.maxBy { it.size }.filterKeys { it in collected }
             depths = picture.mapValues { it.value.centerY }
-            // Leaves side by side differ by less than one of them is high.
-            least = picture.values.sumOf { it.height.toDouble() }.toFloat() / picture.size.coerceAtLeast(1)
+            // Leaves on one level differ by less than one of them is long. Its height in the picture is no
+            // measure: seen a little from above, a flat leaf is as foreshortened as the way to the next one.
+            least = picture.values.sumOf { maxOf(it.height, it.width * aspect).toDouble() }.toFloat() /
+                picture.size.coerceAtLeast(1)
         }
         if (depths.size * 2 <= collected.size) return emptyMap()
         val top = depths.values.min()

@@ -6,8 +6,8 @@ import Foundation
 
 /// Why a sent pass has no answer yet.
 enum LeafTrouble: Error {
-  /// The connection broke, or the owner's account cannot be reached. The same photos may go
-  /// again and cost nothing more.
+  /// The connection broke, or the account of this phone cannot be checked. The same photos may
+  /// go again and cost nothing more.
   case lost
   /// The server turned them away for now and may name the seconds to wait.
   case busy(after: Int?)
@@ -23,6 +23,22 @@ enum LeafTrouble: Error {
     case .busy(let after): return after ?? turn
     case .denied, .refused: return nil
     }
+  }
+
+  /// The same pass can go again now: its failure can pass, or the refused guest has signed in
+  /// since.
+  func resends(signedIn: Bool) -> Bool {
+    switch self {
+    case .lost, .busy: return true
+    case .denied(let denial): return denial.guest && signedIn
+    case .refused: return false
+    }
+  }
+
+  /// Closing the page ends a check that runs (no `trouble` yet) or can still be sent again, and
+  /// its photos and answers are kept nowhere else until there is a result.
+  static func asksBeforeClosing(_ trouble: LeafTrouble?, signedIn: Bool) -> Bool {
+    trouble?.resends(signedIn: signedIn) != false
   }
 
   /// Android's title and text (`LiveProblem`), by resource name. `accepted`: the server had
@@ -137,21 +153,29 @@ final class LeafUpload {
   /// Sends the photos, again by itself after a failure that can pass. `update` hears of every
   /// new answer. Throws a `LeafTrouble`, or `CancellationError` when the caller is cancelled.
   func confirm(update: () -> Void) async throws -> LeafRecord {
-    for wait in [1, 2, 4, 8] {
-      do { return try await attempt(update) } catch let trouble as LeafTrouble {
+    try await repeated([1, 2, 4, 8]) { try await attempt(update) }
+  }
+
+  /// The species of the whole plant, for the same pass and charge. Only after its leaves. Sent
+  /// again like them, but its name is worth less waiting.
+  func identify(locale: String) async throws -> SpeciesIdentification? {
+    guard let request = batch.identify(locale: locale) else { return nil }
+    return try await repeated([1, 2]) {
+      try await reading {
+        try JSONDecoder().decode(SpeciesIdentification.self, from: try await self.send(request) { _ in false }.body)
+      }
+    }
+  }
+
+  /// Calls again after each of `waits`, or after the server's own wait, while the failure can pass.
+  private func repeated<T>(_ waits: [Int], _ call: () async throws -> T) async throws -> T {
+    for wait in waits {
+      do { return try await call() } catch let trouble as LeafTrouble {
         guard let pause = trouble.pause(wait) else { throw trouble }
         try await link.sleep(pause)
       }
     }
-    return try await attempt(update)
-  }
-
-  /// The species of the whole plant, for the same pass and charge. Only after its leaves.
-  func identify(locale: String) async throws -> SpeciesIdentification? {
-    guard let request = batch.identify(locale: locale) else { return nil }
-    return try await reading {
-      try JSONDecoder().decode(SpeciesIdentification.self, from: try await self.send(request) { _ in false }.body)
-    }
+    return try await call()
   }
 
   private func attempt(_ update: () -> Void) async throws -> LeafRecord {
@@ -209,7 +233,7 @@ final class LeafUpload {
   }
 
   /// The payer's token, or nil for a guest. A member's pass never goes out without it: that
-  /// would charge somebody else.
+  /// would charge somebody else. A stored sign-in that cannot be checked yet may be a member's.
   private func sign(_ fresh: Bool) async throws -> String? {
     if payer == .guest { return nil }
     let token = await link.token(fresh)
@@ -224,7 +248,7 @@ final class LeafUpload {
       payer = .member(member)
       return token
     default:
-      if owner != nil { throw LeafTrouble.lost }
+      guard owner == nil, link.account.settled else { throw LeafTrouble.lost }
       payer = .guest
       return nil
     }

@@ -1,17 +1,22 @@
 """One live pass: one ``live_scan`` unit for its batch, second opinions and name."""
 
+import asyncio
+import sqlite3
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from io import BytesIO
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+import requests
 from PIL import Image
 
 import account_entitlements
+import ai_services
 import live_confirm
-import live_jobs
 import main
 import plantnet
 from tests.conftest import FakePipeline, _test_actor_id
@@ -90,7 +95,7 @@ def _install_plantnet(monkeypatch):
     """PlantNet configured, uncached, answering from a counter."""
     calls = []
 
-    def identify(image, *, organ, lang):
+    def identify(image, *, organ, lang, remember):
         calls.append(organ)
         return {
             "available": True, "source": "plantnet", "_upstream_attempted": True,
@@ -208,7 +213,7 @@ def test_a_charged_id_without_a_pass_record_is_refused(client, authority, monkey
     headers = _pass()
     assert client.post(CONFIRM, files=_frames(200), headers=headers).status_code == 200
     main._live_passes.clear()
-    monkeypatch.setattr(main, "_live_jobs", live_jobs.Jobs())
+    client.portal.call(main._live_jobs.close)
     gate = _count_inference(monkeypatch)
     for _ in range(2):
         assert client.post(CONFIRM, files=_frames(200), headers=headers).status_code == 409
@@ -248,7 +253,7 @@ def test_identify_refuses_a_used_pass_before_any_analysis(client, authority, loo
     headers = _pass()
     assert client.post(IDENTIFY, files=_wide(), headers=headers).status_code == 200
     # Past its 15 minutes the answer is gone, the lookup stays spent.
-    monkeypatch.setattr(main, "_live_jobs", live_jobs.Jobs())
+    client.portal.call(main._live_jobs.close)
     gate = _count_inference(monkeypatch)
     monkeypatch.setattr(main, "_try_admit_inference", lambda ip: pytest.fail("claimed a slot"))
     repeat = client.post(IDENTIFY, files=_wide(), headers=headers)
@@ -351,6 +356,39 @@ def test_passes_are_limited_per_day_and_the_record_is_bounded(client, authority,
     assert denied.status_code == 429
     assert denied.json()["detail"] == "quota_exhausted"
     assert len(main._live_passes) == 2
+
+
+def test_who_paid_is_forgotten_after_yesterday(client, authority, monkeypatch):
+    """A guest is an address: neither the pass nor the day's counts keep it for long."""
+    now = time.time()
+    monkeypatch.setattr(main.time, "time", lambda: now)
+    monkeypatch.setattr(main, "LIVE_SCAN_ACCESS", "all")
+    guest = {"X-Idempotency-Key": str(uuid4())}
+    assert client.post(CONFIRM, files=_frames(200), headers=guest).status_code == 200
+    stores = (main._live_passes, main._guest_feature_receipts, main._guest_feature_counts)
+
+    def no_database(*_args):
+        raise sqlite3.OperationalError
+
+    # The rest of the prune pass fails, and it does not matter.
+    monkeypatch.setattr(main.training_store, "prune_training_data", no_database)
+
+    def kept_after(days):
+        later = now + days * 86_400
+        monkeypatch.setattr(main.time, "time", lambda: later)
+
+        async def one_pass():
+            loop = asyncio.create_task(main._prune_loop())
+            async with asyncio.timeout(10):
+                while main._prune_last["failed_at"] != later:
+                    await asyncio.sleep(0.005)
+            loop.cancel()
+
+        client.portal.call(one_pass)
+        return [len(store) for store in stores]
+
+    assert kept_after(0) == kept_after(1) == [1, 1, 1]
+    assert kept_after(2) == [0, 0, 0]
 
 
 def test_live_requests_leave_the_photo_allowances_alone(client, authority, lookups, monkeypatch):
@@ -499,6 +537,37 @@ def test_identification_keeps_the_gate_cache_and_plantnet_cap(client, authority,
     rejected = client.post(IDENTIFY, files=_wide(), headers=_pass())
     assert rejected.json()["source"] == "skipped_nap"
     assert authority.used == 1 and lookups == ["auto"]
+
+
+def test_the_name_of_a_scan_stays_out_of_the_lasting_cache(client, authority, monkeypatch):
+    """The PlantNet cache holds answers for days. A scan may read it and adds nothing."""
+    asked = []
+
+    class Answer:
+        status_code = 200
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"results": [{"species": {"scientificNameWithoutAuthor": "Ficus elastica"}, "score": 0.9}]}
+
+    budget = SimpleNamespace(reserve=lambda **_kw: SimpleNamespace(allowed=True, replayed=False))
+    monkeypatch.setattr(requests, "post", lambda *_a, **_kw: asked.append(1) or Answer())
+    monkeypatch.setattr(plantnet, "PLANTNET_API_KEY", "test-key")
+    monkeypatch.setattr(plantnet, "plantnet_budget_client", budget)
+    monkeypatch.setattr(plantnet, "_PLANTNET_CACHE", ai_services._LRU(8))
+    for _ in range(2):
+        named = client.post(IDENTIFY, files=_wide(), headers=_pass())
+        assert named.json()["results"][0]["scientific_name"] == "Ficus elastica"
+    assert len(asked) == 2 and len(plantnet._PLANTNET_CACHE) == 0
+    # A photo lookup of the same picture is remembered, and a scan is answered from it.
+    photo = client.post("/api/identify", files=_wide(), params={"organ": "auto"})
+    assert photo.json()["available"] is True
+    assert len(asked) == 3 and len(plantnet._PLANTNET_CACHE) == 1
+    cached = client.post(IDENTIFY, files=_wide(), headers=_pass())
+    assert cached.json()["cached"] is True
+    assert len(asked) == 3 and authority.used == 2
 
 
 def test_guest_allowance_is_one_plant_a_day_and_replays_are_free():

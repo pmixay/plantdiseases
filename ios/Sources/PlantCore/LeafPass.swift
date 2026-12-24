@@ -76,8 +76,8 @@ final class LeafEvidence {
   var position: LiveBox?
   var lastSeen = 0
   var world: LeafPoint?
-  /// The leaf in the current picture, carried with the camera however far it goes, and in the
-  /// overview.
+  /// 2D: the leaf in the current picture, carried with the camera however far it goes, and in the
+  /// last upright overview. Only an upright image places it (`LeafBand.upright`).
   var place, wide: LiveBox?
   /// AR: metres, upwards.
   private var heights = [Float]()
@@ -143,9 +143,9 @@ final class LeafEvidence {
     } else { rank = .seen }
   }
 
-  func remember(_ track: LeafTrack) {
+  func remember(_ track: LeafTrack, upright: Bool) {
     position = track.box
-    place = track.box
+    if upright { place = track.box }
     lastSeen = track.seen
     world = track.world ?? world
   }
@@ -189,6 +189,8 @@ final class LeafPass {
   private var time = -1
   private var appeared = false
   private var still = false
+  private var upright = true
+  private var aspect: Float = 1
   private var stillSince: Int?
   private var emptyStills = 0
   private var lastID = 0
@@ -213,7 +215,8 @@ final class LeafPass {
   private var bands: [Int?] {
     if plan.ar { return LeafBand.thirds(heights: collected.map(\.height)) }
     let carried = collected.map(\.place), wide = collected.map(\.wide)
-    return LeafBand.thirds(carried.compactMap { $0 }.count >= wide.compactMap { $0 }.count ? carried : wide)
+    let more = carried.compactMap { $0 }.count >= wide.compactMap { $0 }.count ? carried : wide
+    return LeafBand.thirds(more, aspect: aspect)
   }
 
   init(ar: Bool = false, temperature: Double = 1) {
@@ -244,7 +247,7 @@ final class LeafPass {
     active = active.filter { $0.value !== leaf }
     active[track.id] = leaf
     if track.id == locked { leaf.chosen = true }
-    leaf.remember(track)
+    leaf.remember(track, upright: upright)
   }
 
   /// The quality pass already computed these bits. Resolve an appearance-only
@@ -258,11 +261,13 @@ final class LeafPass {
   }
 
   func begin(_ boxes: [LiveBox], at now: Int, shift: LeafShift? = nil, still: Bool = false,
-             locate: (LiveBox) -> LeafPoint? = { _ in nil },
+             upright: Bool = true, aspect: Float = 1, locate: (LiveBox) -> LeafPoint? = { _ in nil },
              projects: (LeafPoint, LiveBox) -> Bool = { _, _ in false }) -> [LeafTrack] {
     guard !snapshot.complete, now > time else { return [] }
     time = now
     self.still = still
+    self.upright = upright
+    self.aspect = aspect
     tracks = tracker.update(boxes, at: now, shift: shift, locked: locked, locate: locate, projects: projects)
     let ids = tracker.activeIDs
     active = active.filter { ids.contains($0.key) }
@@ -288,7 +293,7 @@ final class LeafPass {
       let leaf = active[t.id]!
       leaf.measure(t)
       leaf.sightings += still ? 2 : 1
-      if leaf.collected { leaf.remember(t) }
+      if leaf.collected { leaf.remember(t, upright: upright) }
     }
     let bands = still ? nil : spread()
     var open = [LeafTrack](), improve = [LeafTrack]()
@@ -354,7 +359,7 @@ final class LeafPass {
       leaf.observe(look, at: time) { photo(leaf.id, t.box) }
       if leaf.collected {
         leaf.chosen = t.id == locked
-        leaf.remember(t)
+        leaf.remember(t, upright: upright)
         collected.append(leaf)
       }
     }
@@ -380,8 +385,10 @@ final class LeafPass {
       overview = data
       overviewRank = rank
       outlines = tracks.map(\.box)
-      for leaf in collected + active.values { leaf.wide = nil }
-      for t in tracks { active[t.id]?.wide = t.box }
+      if upright {
+        for leaf in collected + active.values { leaf.wide = nil }
+        for t in tracks { active[t.id]?.wide = t.box }
+      }
     }
     let held = tracker.held(at: time).filter { t in !tracks.contains { active[$0.id] === active[t.id] } }
     let shown = (tracks + held).compactMap { t -> LeafSight? in

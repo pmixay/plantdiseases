@@ -53,6 +53,7 @@ import com.plantdiseases.app.util.applyStatusBarTopInset
 import com.plantdiseases.app.util.onConnectivityChanged
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -85,6 +86,8 @@ class CameraFragment : Fragment() {
 
     /** Counts the server's answers on what it can do, so that each of them checks the live scan entry. */
     private val capabilityAnswers = MutableStateFlow(0)
+    private val capabilityRefresh = CapabilityRefresh()
+    private var capabilityRequest: Job? = null
 
     private var imageCapture: ImageCapture? = null
     private var cameraProvider: ProcessCameraProvider? = null
@@ -311,6 +314,12 @@ class CameraFragment : Fragment() {
         // and cancel a pending lookup on sign-out, account change or pause.
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                launch {
+                    connectivity.isOnline.collect { online ->
+                        val asking = capabilityRequest?.isActive == true
+                        if (capabilityRefresh.isDue(online, asking)) askCapabilities()
+                    }
+                }
                 combine(authRepository.state, connectivity.isOnline, capabilityAnswers) { state, online, answers ->
                     val session = (state as? AuthState.Authenticated)?.session?.sessionId
                     answers to session.takeIf { online }
@@ -392,13 +401,9 @@ class CameraFragment : Fragment() {
         // The Application is still needed here for appScope (an app-lifecycle
         // CoroutineScope, not an injectable singleton).
         val app = requireActivity().application as PlantDiseasesApp
+        val answer = askCapabilities()
         viewLifecycleOwner.lifecycleScope.launch {
-            scanRepository.fetchCapabilities().onSuccess { caps ->
-                if (!isAdded) return@onSuccess
-                val frontier = caps.families.firstOrNull { it.id == "frontier" }?.available ?: false
-                ModelFamilyPrefs.setFrontierAvailable(requireContext(), frontier)
-                capabilityAnswers.value++
-            }
+            answer.join()
             // Pull the Aqua on-device model when the server hosts a new build.
             // Runs on the app scope so a tab switch mid-download doesn't cancel
             // it, and only transfers bytes when the sha actually changed.
@@ -406,6 +411,20 @@ class CameraFragment : Fragment() {
                 scanRepository.syncAquaModel(app)
             }
         }
+    }
+
+    /** One request at a time. See [CapabilityRefresh] for when it is repeated. */
+    private fun askCapabilities(): Job {
+        capabilityRequest?.cancel()
+        return viewLifecycleOwner.lifecycleScope.launch {
+            scanRepository.fetchCapabilities().onSuccess { caps ->
+                if (!isAdded) return@onSuccess
+                val frontier = caps.families.firstOrNull { it.id == "frontier" }?.available ?: false
+                ModelFamilyPrefs.setFrontierAvailable(requireContext(), frontier)
+                capabilityRefresh.answered()
+                capabilityAnswers.value++
+            }
+        }.also { capabilityRequest = it }
     }
 
     private fun setupPinchToZoom() {

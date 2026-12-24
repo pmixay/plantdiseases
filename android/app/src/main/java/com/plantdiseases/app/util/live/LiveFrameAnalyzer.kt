@@ -22,6 +22,8 @@ internal class LiveFrameAnalyzer(
     /** In 2D the camera thread measures the motion of every image. In AR it is done here. */
     private val ar: Boolean = false,
     trackTemperature: Float = 1f,
+    /** 2D only. */
+    private val tilt: PhoneTilt = PhoneTilt(),
     private val headroom: () -> Float? = { null },
 ) : LivePipeline.Stages {
     interface Listener {
@@ -115,6 +117,8 @@ internal class LiveFrameAnalyzer(
                 depth = update.view?.depth,
                 pose = update.view?.pose,
                 circle = update.view?.circle ?: 0,
+                upright = tilt.upright(now),
+                aspect = aspect(update.image),
             ),
         )
     }
@@ -134,7 +138,14 @@ internal class LiveFrameAnalyzer(
                 }
                 observe(
                     Subject(still.image, shift.inverse()),
-                    LeafUpdate(moved, last + 1, shift = FrameShift(), still = true),
+                    LeafUpdate(
+                        moved,
+                        last + 1,
+                        shift = FrameShift(),
+                        still = true,
+                        upright = tilt.upright(still.timestampMs),
+                        aspect = aspect(still.image),
+                    ),
                 )
             }
         } finally {
@@ -315,6 +326,8 @@ internal class LiveFrameAnalyzer(
 
         /** A leaf of a still that has since moved out of the view by more than this is left out. */
         private const val STILL_SHARE = 0.9f
+
+        private fun aspect(image: LiveImage) = image.width.toFloat() / image.height
 
         /** The pixels under a box, whole ones only. */
         private fun area(box: Box, width: Int, height: Int): LeafTile {

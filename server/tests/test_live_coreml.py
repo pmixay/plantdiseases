@@ -1,12 +1,15 @@
 """Only opaque bytes, no trained weights or runtime imports."""
 
 import json
+import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 import bundle
 import main
+import routes_live
 from tests.bundle_fixtures import add_live_profile, record, write_bundle
 from tests.test_admin_ops import FakeRoles, _auth
 from tools.export_coreml_live import check_program, pack
@@ -131,6 +134,62 @@ def test_guest_aqua_is_independent(client, distribution):
     assert result.content == (distribution / "aqua.pack").read_bytes()
     assert result.headers["cache-control"] == "no-store"
     assert result.headers["content-type"] == "application/octet-stream"
+
+
+def test_capabilities_say_whether_an_iphone_can_scan(client, distribution, monkeypatch):
+    """Both packs are needed. The phones ask on every start, so only a changed file is hashed."""
+    verify = bundle.verify_coreml_pack
+    hashed = []
+
+    def count(directory, bound, kind, static):
+        hashed.append(kind)
+        return verify(directory, bound, kind, static)
+
+    def entry():
+        return client.get("/api/capabilities").json()["live_scan"]
+
+    monkeypatch.setattr(bundle, "verify_coreml_pack", count)
+    monkeypatch.setattr(main.pipeline.classifier, "model_family", "gamma", raising=False)
+    for _ in range(3):
+        assert entry() == {"available": True, "access": "admin", "coreml": True}
+    assert sorted(hashed) == ["aqua", "detector"]
+    for kind in ("aqua", "detector"):
+        blob = distribution / f"{kind}.pack"
+        whole = blob.read_bytes()
+        blob.write_bytes(whole[:-1])
+        assert entry() == {"available": True, "access": "admin", "coreml": False}
+        blob.unlink()
+        assert entry()["coreml"] is False
+        blob.write_bytes(whole)
+        assert entry()["coreml"] is True
+    # A new model bundle leaves the old packs without a release they belong to.
+    main.pipeline.verified_bundle.manifest["artifacts"]["aqua_onnx"]["sha256"] = "b" * 64
+    monkeypatch.setattr(main.pipeline, "verified_bundle",
+                        SimpleNamespace(manifest=dict(main.pipeline.verified_bundle.manifest)))
+    assert entry() == {"available": True, "access": "admin", "coreml": False}
+    monkeypatch.setattr(main, "LIVE_COREML_DIR", "")
+    assert entry() == {"available": True, "access": "admin", "coreml": False}
+
+
+@pytest.mark.parametrize("guide", ["deploy/README.md", "docs/LIVE_DETECTOR_EXPORT.md", "ios/README.md"])
+def test_guides_name_the_files_the_server_reads(guide):
+    """Under other names in LIVE_COREML_DIR the packs count as missing, and only ``coreml`` says so."""
+    text = (Path(__file__).resolve().parents[2] / guide).read_text(encoding="utf-8")
+    assert set(routes_live._COREML_FILES) <= set(re.findall(r"`([^`\s]+)`", text))
+    assert set(re.findall(r"[\w-]+\.pack\b", text)) == {f"{kind}.pack" for kind in bundle.COREML_MEMBERS}
+
+
+def test_a_pack_that_could_not_be_read_is_tried_again(client, distribution, monkeypatch):
+    def coreml():
+        return client.get("/api/capabilities").json()["live_scan"]["coreml"]
+
+    def unreadable(*_args):
+        raise OSError
+
+    with monkeypatch.context() as broken:
+        broken.setattr(bundle, "verify_coreml_pack", unreadable)
+        assert coreml() is False
+    assert coreml() is True
 
 
 @pytest.mark.parametrize("change", ["absent", "swapped", "order", "malformed", "corrupt", "sidecar", "source"])

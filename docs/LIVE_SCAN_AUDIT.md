@@ -63,8 +63,8 @@ of `classifier.DEFAULT_CLASS_NAMES`.
 - **calibration** plants fit the track temperature. Aim for 300 to 500 passes. The fit
   refuses fewer than 50 plants.
 - **audit** plants only judge. Use at least 50 independently labelled ones for the
-  closed-test safety check. Proving a gain of the track temperature can take 100 or
-  more.
+  closed-test safety check. Fewer than 50 never change the track temperature either, and
+  proving its gain can take 100 or more.
 - One plan holds one detector version, one detector resolution and one applied track
   temperature. Use separate plans for 320 px (2D) and 640 px (AR).
 
@@ -121,10 +121,10 @@ photo is not touched.
    on both splits. The audit plants never influence the value. Fewer than 50 calibration
    plants stop it. `LIVE_TRACK_ALLOW_SMALL` lets a trial run through, but a trial's
    value is not for the server.
-4. Follow its last line. It names a new value only when the audit loss falls and the 95%
-   interval of that change, resampled by plant, stays below zero. Otherwise it says why
-   the present value should stay. A fit that ends at 0.5 or 5 usually means wrong
-   labels.
+4. Follow its last line. It names a new value only when there are at least 50 audit
+   plants, their loss falls and the 95% interval of that change, resampled by plant,
+   stays below zero. Otherwise it says why the present value should stay. A fit that
+   ends at 0.5 or 5 usually means wrong labels.
 5. The server has one value for both detector resolutions. Fit it on the 320 px plan and
    check it on the 640 px plan with `--track-temperature`.
 6. Clear the cell's output and the path before saving the notebook.

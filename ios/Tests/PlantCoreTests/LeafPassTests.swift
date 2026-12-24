@@ -15,9 +15,10 @@ final class LeafPassTests: XCTestCase {
   }
   @discardableResult private func see(_ pass: LeafPass, _ now: Int, _ boxes: [LiveBox],
                                      shift: LeafShift? = LeafShift(), still: Bool = false,
+                                     upright: Bool = true, aspect: Float = 1,
                                      direction: Float? = nil, fail: Bool = false,
                                      inspect: ((Int) -> LeafLook)? = nil) -> LeafSnapshot {
-    let tracks = pass.begin(boxes, at: now, shift: shift, still: still)
+    let tracks = pass.begin(boxes, at: now, shift: shift, still: still, upright: upright, aspect: aspect)
     let looks = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, inspect?($0.id) ?? look()) })
     return pass.finish(looks, pose: direction.map { LeafPose(angle: $0, distance: 1) }, centred: true,
                        photo: { id, _ in
@@ -386,11 +387,72 @@ final class LeafPassTests: XCTestCase {
     }
   }
 
+  /// Six flat leaves at one height, half a metre from the camera, three of them nearer to the
+  /// person. A phone that looks down sees those lower in the picture.
+  func testLeavesOnOneLevelSeenFromAboveHaveNoBand() {
+    func row(_ degrees: Float) -> [LiveBox] {
+      let a: Float = degrees * .pi / 180
+      let level: Float = cos(a)
+      let slope: Float = sin(a)
+      let focus: Float = 0.9
+      return (0..<6).map { (i: Int) -> LiveBox in
+        let away: Float = i < 3 ? -0.05 : 0.05
+        let zoom: Float = focus / (0.5 + away * level)
+        let across: Float = Float(i % 3 - 1) * 0.08
+        let x: Float = 0.5 + zoom * across * 4 / 3
+        let y: Float = 0.5 - zoom * away * slope
+        let w: Float = zoom * 0.025 * 4 / 3
+        let h: Float = zoom * 0.025 * max(0.3, slope)
+        return LiveBox(left: x - w, top: y - h, right: x + w, bottom: y + h, score: 1)
+      }
+    }
+    func bands(_ degrees: Float, upright: Bool) -> Set<Int?> {
+      let pass = LeafPass()
+      for t in stride(from: 0, through: 1200, by: 100) {
+        see(pass, t, row(degrees), upright: upright, aspect: 0.75)
+      }
+      XCTAssertEqual(pass.selected.count, 6)
+      XCTAssertNotNil(pass.overview)
+      return Set(pass.selected.map(\.band))
+    }
+    let tilts: [Float] = [0, 5, 10, 15, 20, 25, 30, 45, 60, 90]
+    for degrees in tilts {
+      let a: Float = degrees * .pi / 180
+      let y: Float = cos(a)
+      let z: Float = sin(a)
+      let upright: Bool = LeafBand.upright(LeafPoint(0, -y, -z))
+      XCTAssertEqual(bands(degrees, upright: upright), [nil], "\(degrees)")
+      // From a low angle the length of the leaves alone tells it, from a high one the tilt has to.
+      XCTAssertEqual(bands(degrees, upright: true), degrees < 30 ? [nil] : [0, 2], "\(degrees)")
+    }
+  }
+
+  /// A look down in between: its images place no leaf and still carry the placed ones along.
+  func testOnlyUprightImagesPlaceLeavesAndTheOthersCarryThem() {
+    let cases: [(last: Bool, bands: [Int?])] = [(true, [0, 1, 2]), (false, [0, 2, nil])]
+    for (last, expected) in cases {
+      let p = LeafPass()
+      for t in [0, 100] { see(p, t, [dense[0], dense[4]]) }
+      see(p, 200, [], shift: LeafShift(dy: -0.1), upright: false)
+      see(p, 300, [], shift: LeafShift(dy: -0.2), upright: false)
+      for t in [400, 500] { see(p, t, [dense[5]], upright: last) }
+      XCTAssertEqual(p.selected.sorted { $0.id < $1.id }.map(\.band), expected)
+    }
+    // One of three has a place, whatever the tilted images and the overview show.
+    let p = LeafPass()
+    for t in [0, 100] { see(p, t, [dense[0]]) }
+    for t in [200, 300, 400] { see(p, t, [dense[0], dense[4], dense[8]], upright: false) }
+    XCTAssertEqual(p.overview, Data([3]))
+    XCTAssertEqual(p.selected.map(\.band), [nil, nil, nil])
+    see(p, 500, [dense[0], dense[4], dense[8]])
+    XCTAssertEqual(p.selected.sorted { $0.id < $1.id }.map(\.band), [0, 1, 2])
+  }
+
   func testARBandsAreHeightsInSpace() {
     let p = LeafPass(ar: true)
     let row = [dense[0], dense[1], dense[2]]
     for t in [0, 100, 200] {
-      let tracks = p.begin(row, at: t, shift: LeafShift(), locate: { LeafPoint(0, -$0.x, 0) })
+      let tracks = p.begin(row, at: t, shift: LeafShift(), upright: false, locate: { LeafPoint(0, -$0.x, 0) })
       _ = p.finish(Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, look()) }), centred: true,
                    photo: { id, _ in LeafPhoto(id: id, time: t, target: self.target, jpeg: Data([1])) }, wide: { nil })
     }

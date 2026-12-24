@@ -143,17 +143,17 @@ def test_capabilities_say_whether_live_scan_runs_and_for_whom(
     def entry():
         return client.get("/api/capabilities").json()["live_scan"]
 
-    assert entry() == {"available": True, "access": "admin"}
+    assert entry() == {"available": True, "access": "admin", "coreml": False}
     monkeypatch.setattr(main, "LIVE_SCAN_ACCESS", "all")
-    assert entry() == {"available": True, "access": "all"}
+    assert entry() == {"available": True, "access": "all", "coreml": False}
     monkeypatch.setattr(main, "ACCOUNT_BETA_SYNTHETIC_PIPELINE", True)
-    assert entry() == {"available": False, "access": "all"}
+    assert entry() == {"available": False, "access": "all", "coreml": False}
     monkeypatch.setattr(main, "ACCOUNT_BETA_SYNTHETIC_PIPELINE", False)
     monkeypatch.setattr(main.pipeline.classifier, "model_family", "frontier", raising=False)
     assert entry()["available"] is False
     monkeypatch.setattr(main.pipeline.classifier, "model_family", "gamma", raising=False)
     (distribution / "detector_640.tflite").unlink()
-    assert entry() == {"available": False, "access": "all"}
+    assert entry() == {"available": False, "access": "all", "coreml": False}
 
 
 def test_the_graphs_are_hashed_again_only_when_a_file_changes(

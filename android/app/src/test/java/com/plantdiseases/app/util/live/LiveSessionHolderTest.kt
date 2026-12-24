@@ -240,6 +240,23 @@ class LiveSessionHolderTest {
     }
 
     @Test
+    fun aPassThatWasUploadedOnceIsNeverCalledNotSent() = Phone().use { phone ->
+        val session = publish(FakeAccountApi.session().sessionId, leaves = listOf(42, 43))
+        phone.answer(stream(LEAF))
+        session.start(phone.live, phone.store, "en")
+        awaitOnMainLooper { session.answered.value == 1 }
+        // From here on no attempt gets a connection.
+        phone.server.shutdown()
+        awaitAttempts { session.stage.value == ReviewStage.DONE }
+        assertEquals(0f, session.sent.value, 0f)
+        assertEquals(LiveProblem.NO_ANSWER, session.problem)
+        assertEquals("pests", session.leaves().first().response?.classKey)
+        session.resend(phone.live, phone.store, "en")
+        awaitAttempts { session.stage.value == ReviewStage.DONE }
+        assertEquals(LiveProblem.NO_ANSWER, session.problem)
+    }
+
+    @Test
     fun theLeavesFillInWhileTheCheckRuns() = Phone().use { phone ->
         val session = publish(FakeAccountApi.session().sessionId, leaves = listOf(42, 43))
         val first = listOf("""{"event":"accepted","frames":2}""", LEAF).joinToString("") { "$it\n" }

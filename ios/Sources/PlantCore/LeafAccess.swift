@@ -3,9 +3,11 @@ import Foundation
 /// Who sees the live scan. It only decides what is worth showing: the server checks every
 /// request itself.
 struct LeafAccess {
-  /// The server lets everyone scan, guests included. The last known answer outlives the app.
+  /// The server lets everyone scan, guests included, and has the models for this phone. The last
+  /// known answer outlives the app.
   var open = false
-  /// A signed-in staff admin, who also gets the debug panel and the JSON report.
+  /// A signed-in staff admin, who also gets the debug panel and the JSON report, and the entry
+  /// without the models, to see why they are missing.
   var admin = false
   var scan: Bool { open || admin }
 

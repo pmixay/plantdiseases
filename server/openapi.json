@@ -26,7 +26,7 @@
     "/api/capabilities": {
       "get": {
         "summary": "Capabilities",
-        "description": "Model-family availability for the scan-screen picker.\n\nThe client calls this once when opening the picker to decide which\ntiers to offer. It greys out / blocks any family reported unavailable —\nnotably ``frontier`` when ``FRONTIER_ENABLED`` is false or its bundle\nfailed to load. ``aqua`` is always offered because it runs on-device\n(its real capability depends on the app shipping the tflite student).\nTolerates a not-yet-ready pipeline so the app can call it during boot.\n\n``live_scan`` says whether the live scan can run and who may use it\n(``admin`` or ``all``): the app shows its entry by it.",
+        "description": "Model-family availability for the scan-screen picker.\n\nThe client calls this once when opening the picker to decide which\ntiers to offer. It greys out / blocks any family reported unavailable —\nnotably ``frontier`` when ``FRONTIER_ENABLED`` is false or its bundle\nfailed to load. ``aqua`` is always offered because it runs on-device\n(its real capability depends on the app shipping the tflite student).\nTolerates a not-yet-ready pipeline so the app can call it during boot.\n\n``live_scan`` says whether the live scan can run and who may use it\n(``admin`` or ``all``): the app shows its entry by it. ``coreml`` adds\nthat the iPhone's detector and Aqua packs can be downloaded too.",
         "operationId": "capabilities_api_capabilities_get",
         "responses": {
           "200": {

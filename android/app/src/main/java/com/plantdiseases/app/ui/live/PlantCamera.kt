@@ -1,5 +1,9 @@
 package com.plantdiseases.app.ui.live
 
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventCallback
+import android.hardware.SensorManager
 import android.util.Size
 import androidx.activity.ComponentActivity
 import androidx.camera.core.Camera
@@ -21,18 +25,22 @@ import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.core.view.doOnLayout
 import com.plantdiseases.app.util.live.Box
+import com.plantdiseases.app.util.live.PhoneTilt
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 
 /**
  * CameraX for the 2D scan: the preview, the video images for the detector and, where the phone can
  * run three streams, full-resolution photos. All of them show the same part of the scene, the part
- * that is on screen. Main thread only.
+ * that is on screen. While it is open, it also says how the phone is held. Main thread only.
  */
 internal class PlantCamera(private val activity: ComponentActivity, private val view: PreviewView) {
     interface Listener {
         /** Camera thread, for every video image. It closes after the call. */
         fun onImage(image: ImageProxy)
+
+        /** Main thread. See [PhoneTilt.add]. A phone without this sensor never calls it. */
+        fun onGravity(x: Float, y: Float, z: Float)
 
         /** Any thread. The camera did not open, or an image could not be used. */
         fun onCameraError()
@@ -44,12 +52,15 @@ internal class PlantCamera(private val activity: ComponentActivity, private val 
     private var video: ImageAnalysis? = null
     private var photo: ImageCapture? = null
     private var bound = emptyList<UseCase>()
+    private val sensors = activity.getSystemService(SensorManager::class.java)
+    private var gravity: SensorEventCallback? = null
 
     val canTakePhoto get() = photo != null
     val hasTorch get() = camera?.cameraInfo?.hasFlashUnit() == true
 
     fun open(executor: Executor, listener: Listener) {
         val current = ++session
+        readGravity(listener)
         view.doOnLayout {
             if (current != session) return@doOnLayout
             val future = ProcessCameraProvider.getInstance(activity)
@@ -63,6 +74,18 @@ internal class PlantCamera(private val activity: ComponentActivity, private val 
             }
             future.addListener(opened, ContextCompat.getMainExecutor(activity))
         }
+    }
+
+    private fun readGravity(listener: Listener) {
+        val sensor = sensors?.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: return
+        val reader = object : SensorEventCallback() {
+            override fun onSensorChanged(event: SensorEvent) {
+                val (x, y, z) = event.values
+                listener.onGravity(x, y, z)
+            }
+        }
+        gravity = reader
+        sensors.registerListener(reader, sensor, SensorManager.SENSOR_DELAY_UI)
     }
 
     private fun bind(cameras: ProcessCameraProvider, executor: Executor, listener: Listener) {
@@ -178,6 +201,8 @@ internal class PlantCamera(private val activity: ComponentActivity, private val 
 
     fun close() {
         session++
+        gravity?.let { sensors?.unregisterListener(it) }
+        gravity = null
         video?.clearAnalyzer()
         if (bound.isNotEmpty()) provider?.let { cameras -> bound.forEach { cameras.unbind(it) } }
         bound = emptyList()

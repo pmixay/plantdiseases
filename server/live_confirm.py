@@ -13,6 +13,7 @@ import io
 import json
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -256,6 +257,13 @@ async def _name_plant(
     organ: str, locale: str, job: Job,
 ) -> None:
     m._count_live_lookup_try(live_pass)
+
+    async def release(attempted: bool | None) -> None:
+        # Called for a lookup that was charged. A refunded one has cost nothing.
+        job.paid = not await m._release_live_pass_if_no_upstream_attempt(
+            request, live_pass, upstream_attempted=attempted,
+        )
+
     response = await analysis.identify_admitted(
         m, request,
         # The request's own upload is closed when the request ends.
@@ -266,9 +274,8 @@ async def _name_plant(
         job.slot,
         client_ip=m._client_key(m._client_ip(request)), organ=organ, locale=locale,
         authorize=lambda: m._authorize_live_pass(request, live_pass, part="identify"),
-        release=lambda attempted: m._release_live_pass_if_no_upstream_attempt(
-            request, live_pass, upstream_attempted=attempted,
-        ),
+        release=release,
+        lookup=partial(m.plantnet.identify_species, remember=False),
     )
     job.publish(0, json.loads(bytes(response.body)))
 

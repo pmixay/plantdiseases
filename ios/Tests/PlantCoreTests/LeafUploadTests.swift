@@ -224,6 +224,24 @@ final class LeafUploadTests: XCTestCase {
     }
   }
 
+  /// A stored sign-in may be a member's. Sent without its token, the pass would use up the scan
+  /// of the guests at this address.
+  func testAPassWaitsForAStoredSignInThatCannotBeCheckedYet() async throws {
+    let link = FakeLink(.unavailable, [.lines(whole)])
+    let upload = upload(link)
+    let offline = await trouble(upload)
+    XCTAssertTrue(isLost(offline))
+    XCTAssertEqual(link.waits, [1, 2, 4, 8])
+    XCTAssertTrue(link.sent.isEmpty)
+    link.account = member
+    _ = try await upload.confirm {}
+    XCTAssertEqual(link.sent.map { $0.value(forHTTPHeaderField: "Authorization") }, ["Bearer token-a"])
+    let ended = FakeLink(.restoring, [.lines(whole)])
+    ended.slept = { ended.account = .guest }
+    _ = try await self.upload(ended).confirm {}
+    XCTAssertEqual(ended.sent.map { $0.value(forHTTPHeaderField: "Authorization") }, [nil])
+  }
+
   /// Nobody was turned away, so the live scan stays on the Scan tab.
   func testAPayerWhoSignedOutIsNoRefusalByTheServer() async throws {
     let link = FakeLink(member, [.fail(URLError(.timedOut)), .lines(whole)])
@@ -249,9 +267,10 @@ final class LeafUploadTests: XCTestCase {
     XCTAssertNotNil(refusal(result))
     XCTAssertEqual(link.renewals, 1)
     // Only a settled account can be told that the live scan is not for it.
-    link = FakeLink(.restoring, [.plain(403, "{}"), .lines(whole)])
+    link = FakeLink(.guest, [.cut([]), .plain(403, "{}"), .lines(whole)])
+    link.slept = { link.account = .restoring }
     _ = try await upload(link).confirm {}
-    XCTAssertEqual(link.waits, [1])
+    XCTAssertEqual(link.waits, [1, 2])
   }
 
   func testSpeciesFollowsTheLeavesWithTheSamePayer() async throws {
@@ -265,6 +284,57 @@ final class LeafUploadTests: XCTestCase {
     XCTAssertEqual(species?.results?.first?.scientific_name, "Ficus")
     XCTAssertEqual(link.sent.last?.url?.path, "/api/live/identify")
     XCTAssertEqual(link.sent.last?.value(forHTTPHeaderField: "Authorization"), "Bearer token-a")
+  }
+
+  func testThePlantLookupGoesAgainWithTheSameIdAndGivesUpEarly() async throws {
+    let named = FakeLink.Turn.plain(200, #"{"available":true,"results":[{"scientific_name":"Ficus"}]}"#)
+    let busy = FakeLink.Turn.plain(503, "{}", ["Retry-After": "3"])
+    let cut = FakeLink.Turn.fail(URLError(.networkConnectionLost)), late = FakeLink.Turn.fail(URLError(.timedOut))
+    let passing: [(turns: [FakeLink.Turn], waits: [Int])] = [([busy], [3]), ([cut], [1]), ([late, cut], [1, 2])]
+    for (turns, waits) in passing {
+      let link = FakeLink(.guest, [.lines(whole)])
+      link.turns += turns
+      link.turns.append(named)
+      let upload = upload(link)
+      _ = try await upload.confirm {}
+      let species = try await upload.identify(locale: "en")
+      XCTAssertEqual(species?.results?.first?.scientific_name, "Ficus")
+      XCTAssertEqual(link.waits, waits)
+      XCTAssertEqual(link.sent.count, turns.count + 2)
+      XCTAssertEqual(Set(link.sent.map { $0.value(forHTTPHeaderField: "X-Idempotency-Key") }).count, 1)
+    }
+    let used = FakeLink.Turn.plain(409, "{}")
+    let ends: [(turns: [FakeLink.Turn], tries: Int)] = [([busy, busy, busy, named], 3), ([used, named], 1)]
+    for (turns, tries) in ends {
+      let link = FakeLink(.guest, [.lines(whole)])
+      link.turns += turns
+      let upload = upload(link)
+      _ = try await upload.confirm {}
+      do {
+        _ = try await upload.identify(locale: "en")
+        XCTFail("Named")
+      } catch { XCTAssertTrue(error is LeafTrouble) }
+      XCTAssertEqual(link.sent.count, tries + 1)
+    }
+  }
+
+  func testClosingAsksWhileThePassCanStillGiveAnAnswer() throws {
+    func denial(guest: Bool) throws -> LeafTrouble {
+      let read = MeteredDenial.read(
+        status: 429, header: { self.quota[$0] }, url: URL(string: "https://x/api/live/confirm"), guest: guest)
+      return .denied(try XCTUnwrap(read))
+    }
+    func asks(_ trouble: LeafTrouble?, signedIn: Bool = false) -> Bool {
+      LeafTrouble.asksBeforeClosing(trouble, signedIn: signedIn)
+    }
+    let open: [LeafTrouble?] = [nil, .lost, .busy(after: nil), .busy(after: 9)]
+    for trouble in open { XCTAssertTrue(asks(trouble)) }
+    let guest = try denial(guest: true), member = try denial(guest: false)
+    XCTAssertFalse(asks(guest))
+    XCTAssertTrue(asks(guest, signedIn: true))
+    XCTAssertFalse(asks(member, signedIn: true))
+    XCTAssertFalse(asks(.refused(APIError.server(409))))
+    XCTAssertFalse(asks(.refused(LeafPayerGone()), signedIn: true))
   }
 
   func testEveryTroubleHasAnAndroidTextAndOnlyPassingOnesRepeat() throws {

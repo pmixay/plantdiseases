@@ -38,4 +38,8 @@ internal class LeafUpdate(
     val circle: Int = 0,
     /** A full-resolution still: every leaf in it may be inspected, not only the usual one or two. */
     val still: Boolean = false,
+    /** 2D: the phone was upright when the image was taken. See [PhoneTilt]. */
+    val upright: Boolean = false,
+    /** Width of the image over its height, since a box is measured in parts of each. */
+    val aspect: Float = 1f,
 )

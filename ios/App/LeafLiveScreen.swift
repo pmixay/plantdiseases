@@ -118,7 +118,8 @@ struct LeafLiveScreen: View {
     NavigationStack {
       Group {
         if let result {
-          LeafResultPage(record: result, again: { restart(false) }, saved: saved, close: { dismiss() })
+          LeafResultPage(record: result, again: { restart(false) }, saved: saved, naming: checkingSpecies,
+                         close: { dismiss() })
         } else if let failure {
           VStack(spacing: Space.lg) {
             Text(failure.title).appFont(.title).multilineTextAlignment(.center)
@@ -136,7 +137,10 @@ struct LeafLiveScreen: View {
           checking(pending)
           .task(id: attempt) { await check(pending) }
           .alert(s.r("live_scan_check_in_progress_title"), isPresented: $closing) {
-            Button(s.r("live_scan_keep_checking"), role: .cancel) {}
+            Button(s.r("live_scan_keep_checking"), role: .cancel) {
+              // A check that has stopped goes on with this. A running one needs nothing.
+              if trouble?.resends(signedIn: session.signedIn) == true { attempt += 1 }
+            }
             Button(s.r("live_scan_close_anyway"), role: .destructive) { dismiss() }
           } message: { Text(s.r("live_scan_check_in_progress_body")) }
         } else {
@@ -202,7 +206,8 @@ struct LeafLiveScreen: View {
     .bottomBar {
       ActionBar {
         Button(s.r("cancel")) {
-          if saved || trouble != nil { dismiss() } else { closing = true }
+          let asks = LeafTrouble.asksBeforeClosing(trouble, signedIn: session.signedIn)
+          if asks { closing = true } else { dismiss() }
         }.glassButton()
         if let trouble { next(trouble) }
       }
@@ -227,8 +232,8 @@ struct LeafLiveScreen: View {
   private func checkingText(_ upload: LeafUpload, done: Int) -> (title: String, body: String) {
     let total = upload.batch.photos.count
     guard let trouble else {
-      let title = checkingSpecies ? s.r("live_scan_plant_wait")
-        : done > 0 ? s.r("live_scan_progress_leaves", done, total) : s.rq("live_scan_checking_photos", total)
+      let title = done > 0 ? s.r("live_scan_progress_leaves", done, total)
+        : s.rq("live_scan_checking_photos", total)
       return (title, s.r(network.online ? "live_scan_checking_time" : "live_scan_wait_network"))
     }
     let names = trouble.text(accepted: upload.accepted)
@@ -437,19 +442,14 @@ struct LeafLiveScreen: View {
   private func check(_ upload: LeafUpload) async {
     trouble = nil
     do {
-      var record = try await answer(upload)
+      let record = try await answer(upload)
       guard session.phase.holds(upload.owner) else { return }
       await saveConfirmed(record)
-      if let (species, common) = await lookUp(upload) {
-        record.species = species
-        record.common = common
-        if saved {
-          do {
-            try await s.leafArchive.replaceSpecies(record.id, species: species, common: common)
-          } catch { message = s.r("live_scan_save_error") }
-        }
-      }
-      if !Task.isCancelled && session.phase.holds(upload.owner) { result = record }
+      guard !Task.isCancelled && session.phase.holds(upload.owner) else { return }
+      result = record
+      checkingSpecies = true
+      // The verdict does not wait for the name. This task ends with the page it replaces.
+      Task { await name(record.id, upload) }
     } catch let problem as LeafTrouble {
       trouble = problem
       switch problem {
@@ -471,9 +471,25 @@ struct LeafLiveScreen: View {
     return try await upload.confirm { answers = upload.answers }
   }
 
+  /// Adds the plant's name to the saved scan, and to the page unless a new scan has begun.
+  private func name(_ id: UUID, _ upload: LeafUpload) async {
+    let found = await lookUp(upload)
+    if pending === upload { checkingSpecies = false }
+    guard let (species, common) = found else { return }
+    if pending === upload {
+      result?.species = species
+      result?.common = common
+    }
+    do { try await s.leafArchive.replaceSpecies(id, species: species, common: common) } catch {
+      if pending === upload && saved { message = s.r("live_scan_save_error") }
+    }
+  }
+
   private func lookUp(_ upload: LeafUpload) async -> (String, String?)? {
-    guard !s.demo, !Task.isCancelled else { return nil }
-    checkingSpecies = true
+    #if DEBUG
+    if ProcessInfo.processInfo.arguments.contains("-SlowPlantName") { try? await Task.sleep(for: .seconds(5)) }
+    #endif
+    guard !s.demo else { return nil }
     guard let reply = try? await upload.identify(locale: s.locale), case .matches(let matches) = reply.outcome,
       let best = matches.first, let name = best.scientific_name else { return nil }
     return (name, best.common_names?.first)

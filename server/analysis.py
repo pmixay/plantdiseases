@@ -1033,12 +1033,14 @@ async def identify_admitted(
     usage: UsageObservation | None = None,
     authorize: Callable[[], Awaitable[Any]] | None = None,
     release: Callable[[bool | None], Awaitable[Any]] | None = None,
+    lookup: Callable[..., dict] | None = None,
 ) -> JSONResponse:
     """The body of ``/api/identify``, run while holding an inference slot.
 
     ``authorize`` and ``release`` replace the ``plant_identification`` charge
     and its refund: ``/api/live/identify`` meters the same lookup as part of
-    its pass. Both are called exactly where the defaults would be.
+    its pass. ``lookup`` replaces ``plantnet.identify_species``. All are called
+    exactly where the defaults would be.
     """
     if m.pipeline is None:
         raise HTTPException(status_code=503, detail="Server starting up, try again shortly")
@@ -1154,7 +1156,7 @@ async def identify_admitted(
     if result is None:
         result = await loop.run_in_executor(
             m._get_net_executor(),
-            lambda: plantnet.identify_species(
+            lambda: (lookup or plantnet.identify_species)(
                 external_image,
                 organ=organ,
                 lang=plantnet_lang,

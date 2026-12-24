@@ -69,8 +69,9 @@ class LivePassTest {
         shift: FrameShift? = FrameShift(),
         pose: LeafPose? = null,
         still: Boolean = false,
+        upright: Boolean = true,
         look: (LeafTrack) -> LeafObservation = { suspected },
-    ) = observe(LeafUpdate(leaves, time, shift, pose = pose, still = still), look) { byteArrayOf(99) }
+    ) = observe(LeafUpdate(leaves, time, shift, pose = pose, still = still, upright = upright), look) { byteArrayOf(99) }
 
     /** Updates every 100 ms from [from] to [to], until the pass ends. */
     private fun LivePass.watch(
@@ -316,6 +317,9 @@ class LivePassTest {
         // Side by side no leaf is higher than another.
         val row = scan().apply { watch(0L, 400L, dense.take(3)) }.finish(metrics)
         assertEquals(listOf(null, null, null), row.frames.map { it.band })
+        // Seen from above the lower ones in the picture may just be nearer.
+        val above = scan().apply { repeat(5) { see(it * 100L, column, upright = false) } }.finish(metrics)
+        assertEquals(listOf(null, null, null), above.frames.map { it.band })
     }
 
     @Test

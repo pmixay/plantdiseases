@@ -2,10 +2,25 @@ import Foundation
 
 /// Where a leaf sits among the collected ones: 0 upper, 1 middle, 2 lower.
 enum LeafBand {
-  /// In one picture. Leaves side by side differ by less than one of them is high.
-  static func thirds(_ places: [LiveBox?]) -> [Int?] {
-    let heights = places.compactMap { $0?.height }
-    return thirds(places.map { $0?.y }, least: heights.reduce(0, +) / Float(max(1, heights.count)))
+  /// Whether an image can tell an upper leaf from a lower one: its vertical axis is height only
+  /// while the phone stands upright. One angle, 15 degrees at most, covers a look down and a phone
+  /// held sideways: from higher up, a flat plant looks taller than one of its leaves is long.
+  /// `gravity` is in the phone's axes, y towards its top edge.
+  static func upright(_ gravity: LeafPoint?) -> Bool {
+    guard let gravity else { return false }
+    let length: Float = leafDistance(gravity, .zero)
+    let limit: Float = cos(15 * Float.pi / 180)
+    return length > 0 && -gravity.y >= length * limit
+  }
+
+  /// In one picture, whose width is `aspect` times its height. Leaves on one level differ by less
+  /// than one of them is long. Its height is no measure: seen a little from above, a flat leaf is as
+  /// foreshortened as the way to the next one.
+  static func thirds(_ places: [LiveBox?], aspect: Float) -> [Int?] {
+    let known: [LiveBox] = places.compactMap { $0 }
+    let lengths: [Float] = known.map { max($0.height, $0.width * aspect) }
+    let least: Float = lengths.reduce(0, +) / Float(max(1, lengths.count))
+    return thirds(places.map { $0?.y }, least: least)
   }
 
   /// In space, by metres upwards.

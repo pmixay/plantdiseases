@@ -14,7 +14,7 @@ internal enum class LiveProblem {
     /** The pass ended without a leaf photo. */
     NO_PHOTOS,
 
-    /** The batch did not leave the phone completely. */
+    /** No attempt got the whole batch off the phone. */
     NOT_SENT,
 
     /** The server could not take or finish the batch right now. */
@@ -43,8 +43,11 @@ internal enum class LiveProblem {
     val canResend get() = this == NOT_SENT || this == BUSY || this == NO_ANSWER
 }
 
-/** [uploaded] is true once the last byte of the latest attempt was handed to the network. */
-internal fun liveProblem(error: Throwable, uploaded: Boolean): LiveProblem = when (error) {
+/**
+ * [uploaded] is true once the last byte of the latest attempt was handed to the network, and [earlier]
+ * when an attempt before it got that far.
+ */
+internal fun liveProblem(error: Throwable, uploaded: Boolean, earlier: Boolean = false): LiveProblem = when (error) {
     is QuotaExhaustedException, is ProRequiredException -> LiveProblem.LIMIT
     is LiveRetryException -> LiveProblem.BUSY
     is CommunityRequestException -> when (error.statusCode) {
@@ -55,7 +58,7 @@ internal fun liveProblem(error: Throwable, uploaded: Boolean): LiveProblem = whe
     // Photos the server would not take, or an answer of its own that is broken: both stay as they are.
     is IllegalArgumentException, is InvalidAnalysisResponseException -> LiveProblem.FAILED
     else -> when {
-        !uploaded -> LiveProblem.NOT_SENT
+        !uploaded -> if (earlier) LiveProblem.NO_ANSWER else LiveProblem.NOT_SENT
         error is IOException -> LiveProblem.NO_ANSWER
         else -> LiveProblem.FAILED
     }

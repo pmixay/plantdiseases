@@ -311,11 +311,20 @@ def test_the_audit_plants_never_move_the_fit(tmp_path, fit):
     assert judged["advice"].startswith("Keep LIVE_TRACK_TEMPERATURE at 1: the loss of the audit plants does not fall")
 
 
-def test_a_gain_a_few_audit_plants_cannot_prove_is_not_advised(tmp_path, fit):
-    result = fit(_plan(tmp_path, _agreeing(60, 48) + _agreeing(5, 4, "audit")))
+def test_a_gain_the_audit_plants_do_not_prove_is_not_advised(tmp_path, fit):
+    result = fit(_plan(tmp_path, _agreeing(60, 48) + _agreeing(50, 44, "audit")))
     assert result["audit"][1] < result["audit"][0]
     assert result["audit_change"][0] < 0 < result["audit_change"][1]
     assert result["advice"].startswith("Keep LIVE_TRACK_TEMPERATURE at 1: the audit loss falls, but not clearly")
+
+
+@pytest.mark.parametrize("plants,right", [(1, 0), (49, 30), (50, 30)])
+def test_fewer_than_50_audit_plants_keep_the_applied_value(tmp_path, fit, plants, right):
+    """One plant alone has an interval without width, which would prove any gain."""
+    result = fit(_plan(tmp_path, _agreeing(60, 48) + _agreeing(plants, right, "audit")))
+    assert result["audit_change"][1] < 0
+    keep = f"Keep LIVE_TRACK_TEMPERATURE at 1: there are too few audit plants to judge the new value on, {plants} of"
+    assert result["advice"].startswith(keep if plants < 50 else "Set LIVE_TRACK_TEMPERATURE to 2.12 on the server")
 
 
 def test_the_fit_stays_in_the_range_the_server_accepts(tmp_path, fit):

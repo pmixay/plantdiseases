@@ -154,6 +154,8 @@ internal class LivePass(
         heights.update(
             update.shift,
             tracks.filter { active.getValue(it.id).collected }.associateBy { active.getValue(it.id).id },
+            update.upright,
+            update.aspect,
         )
         val gained = collected.size > before
 

@@ -69,6 +69,8 @@ struct LeafResultPage: View {
   let record: LeafRecord
   let again: (() -> Void)?
   let saved: Bool
+  /// The plant's name is still being looked up.
+  let naming: Bool
   let close: () -> Void
   @State private var deleting = false
   @State private var admin = false
@@ -81,10 +83,12 @@ struct LeafResultPage: View {
   @State private var linking = false
   @State private var doctor: Scan?
 
-  init(record: LeafRecord, again: (() -> Void)? = nil, saved: Bool = true, close: @escaping () -> Void) {
+  init(record: LeafRecord, again: (() -> Void)? = nil, saved: Bool = true, naming: Bool = false,
+       close: @escaping () -> Void) {
     self.record = record
     self.again = again
     self.saved = saved
+    self.naming = naming
     self.close = close
     _plant = State(initialValue: record.plant)
   }
@@ -120,6 +124,8 @@ struct LeafResultPage: View {
         }
         if let name = record.species {
           SpeciesInfoCard(name: name, common: record.common)
+        } else if naming {
+          Text(s.r("live_scan_plant_wait")).appFont(.body).accessibilityIdentifier("livePlantWait")
         } else if record.overview != nil && !s.demo {
           Text(s.r("live_scan_plant_failed")).appFont(.body)
         }

@@ -13,6 +13,7 @@ import pytest
 import live_confirm
 import live_jobs
 import main
+import plantnet
 from tests.test_admin_ops import _auth
 from tests.test_live_pass import (
     CONFIRM,
@@ -219,6 +220,33 @@ def test_only_the_latest_passes_are_kept(client, authority, monkeypatch):
     again = [client.post(CONFIRM, files=_frames(200), headers=headers).status_code for headers in passes]
     assert again == [409, 200, 200]
     assert authority.used == 3 and len(lookups) == 3
+
+
+@pytest.mark.parametrize("free", ["no_plant", "refunded"])
+def test_free_answers_make_room_before_a_paid_one(client, authority, monkeypatch, free):
+    """Anybody can send photos that cost nothing. They push out each other, not a paid scan."""
+    monkeypatch.setattr(live_jobs, "MAX_PASSES", 3)
+    monkeypatch.setattr(main, "LIVE_SCAN_ACCESS", "all")
+    _install_plantnet(monkeypatch)
+    paid = _pass()
+    assert client.post(CONFIRM, files=_frames(200), headers=paid).status_code == 200
+    named = _pass()
+    assert client.post(IDENTIFY, files=_wide(), headers=named).status_code == 200
+    if free == "no_plant":
+        _reject_photos(monkeypatch)
+    else:
+        monkeypatch.setattr(plantnet, "identify_species", lambda *_a, **_kw: {
+            "available": False, "source": "budget_exhausted", "results": [], "_upstream_attempted": False,
+        })
+    guests = [{"X-Idempotency-Key": str(uuid4())} for _ in range(4)]
+    for guest in guests:
+        assert client.post(IDENTIFY, files=_wide(), headers=guest).json()["available"] is False
+    assert sum(main._guest_feature_counts.values()) == 0
+    kept = [key[1] for key in main._live_jobs._jobs]
+    assert kept == [headers["X-Idempotency-Key"] for headers in (paid, named, guests[-1])]
+    monkeypatch.setattr(main, "_try_admit_inference", lambda ip: pytest.fail("judged again"))
+    assert client.post(CONFIRM, files=_frames(200), headers=paid).status_code == 200
+    assert client.post(IDENTIFY, files=_wide(), headers=named).json()["available"] is True
 
 
 def test_a_running_pass_is_not_dropped_to_make_room(client, authority, monkeypatch, phone):

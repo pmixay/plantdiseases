@@ -21,10 +21,12 @@ device" below for the earlier device run and the remaining checks.
 ## Live scan
 
 `live_scan` in `/api/capabilities` decides who sees the entry on the Scan tab, on a
-plant's page and on a plant's own camera. With `access: "all"` it is there for guests
-and members, and the phone remembers that between launches. Otherwise it appears only
+plant's page and on a plant's own camera. With `access: "all"` and `coreml: true` (the
+server has the iPhone models too) it is there for guests and members, and the phone
+remembers that between launches. Otherwise it appears only
 after the signed-in member's `community/admin/me` response says that roles are available
-and include admin, and entering or restarting checks again (`LeafAccess`). The server
+and include admin, and entering or restarting checks again (`LeafAccess`): an admin can
+open the scan without the models and see what is missing. The server
 authorizes the detector and each upload: the app sends the account token when it has
 one. Aqua is public and shared with offline photo scans. Metrics and the image-free JSON
 attachment keep their own admin checks in both cases.
@@ -53,18 +55,25 @@ a lost connection, 500, 502, 503, 504, a short 429, `available: false`, a stream
 ends early or an error that allows it, waiting 1, 2, 4 and 8 seconds or what
 `Retry-After` names, up to 30. Then the page offers Send again, and it sends by itself
 when the network returns. Other refusals are final. A used-up allowance opens the usual
-limit dialog; a guest can sign in and send the same pass again. A pass started by an
-account is dropped when that account is no longer signed in. Closing after submission
-can still cost the live scan.
+limit dialog; a guest can sign in and send the same pass again. A stored sign-in that
+cannot be checked counts as a lost connection: the pass waits rather than go out as a
+guest's. A pass started by an account is dropped when that account is no longer signed
+in. `live/identify` is repeated in the same way, after 1 and 2 seconds only. The result
+does not wait for it: the name joins the open page and the saved scan when it arrives.
+Cancel asks first while the check runs or can still be sent again. Closing after
+submission can still cost the live scan.
 
 Only attributable, accepted server answers supply diagnoses. The sample fraction
 counts submitted leaves, including unresolved ones. An uncertain finding keeps that
 word and an amber tone everywhere, and counts as neither healthy nor diseased. The
 result says where on the plant the damage is when the affected leaves agree
-(`LeafBand`), leads to the plant doctor and joins a garden plant. A scan started from a
-plant joins it by itself. The plant's timeline lists its live scans, and the result
-compares itself with the plant's previous one (`LeafComparison`). Deleting the plant
-clears the link and keeps the scan. Live scans do not count towards plant health.
+(`LeafBand`). In 2D only an image taken with the phone at most 15 degrees from upright
+(`CMMotionManager`) places its leaves; the others only follow the camera. Leaves that
+differ by less than one of them is long have no part. AR measures heights. The result
+leads to the plant doctor and joins a garden plant. A scan started from a plant joins it
+by itself. The plant's timeline lists its live scans, and the result compares itself with
+the plant's previous one (`LeafComparison`). Deleting the plant clears the link and keeps
+the scan. Live scans do not count towards plant health.
 
 My scans interleaves live and ordinary results. Confirmation saves the result before
 species lookup. The live archive in private Application Support is excluded from backup.
@@ -110,10 +119,12 @@ plan. Check actual device execution with Core ML Instruments.
 
 Run `swift test --package-path ios` on macOS, then the release build and
 `ios/simulator.sh` on a Mac. The DEBUG UI flow uses `-UITest -LiveAdmin`
-and existing guide artwork without a camera or network. Test role loss,
+and existing guide artwork without a camera or network; `-SlowPlantName` holds the
+plant's name back for 5 seconds. Test role loss,
 camera denial and Settings return, macro switching, light and focus, still
-capture failure, overlay alignment, AR with and without LiDAR, heat, memory
-and interrupted uploads on a signed iPhone. Check missing packs first, then
+capture failure, overlay alignment, AR with and without LiDAR, heat, memory,
+interrupted uploads and the named part of the plant with the phone upright, looking
+down and held sideways on a signed iPhone. Check missing packs first, then
 the matching private Core ML packs. Verify costs with a single pass and
 confirm that opening history issues no live analysis requests.
 

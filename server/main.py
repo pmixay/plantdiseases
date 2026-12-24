@@ -1109,6 +1109,8 @@ class _LivePassId:
 class _LivePass:
     """What one pass id has bought so far."""
 
+    # The UTC day it was first seen, as in the guest receipts.
+    day: int
     parts: set[str] = field(default_factory=set)
     # The charge and its reservation, once the charge went through.
     decision: account_entitlements.EntitlementDecision | None = None
@@ -1136,8 +1138,24 @@ def _live_pass_record(live_pass: _LivePassId) -> _LivePass:
     if record is None:
         while len(_live_passes) >= _MAX_LIVE_PASSES:
             _live_passes.popitem(last=False)
-        record = _live_passes[live_pass.key] = _LivePass()
+        record = _live_passes[live_pass.key] = _LivePass(day=int(time.time()) // 86_400)
     return record
+
+
+def _forget_old_payers() -> None:
+    """Drop live passes, guest counts and guest receipts from before yesterday.
+
+    They say who paid, a guest by address, and are of no use after a day. Yesterday's
+    stay for work that runs over midnight. Call it on the event loop.
+    """
+    yesterday = int(time.time()) // 86_400 - 1
+    for key in [key for key, record in _live_passes.items() if record.day < yesterday]:
+        del _live_passes[key]
+    with _guest_feature_lock:
+        for receipt_key in [key for key in _guest_feature_receipts if key[0] < yesterday]:
+            del _guest_feature_receipts[receipt_key]
+        for count_key in [key for key in _guest_feature_counts if key[0] < yesterday]:
+            del _guest_feature_counts[count_key]
 
 
 def _live_pass_conflict(live_pass: _LivePassId) -> HTTPException:
@@ -2213,12 +2231,14 @@ async def lifespan(app: FastAPI):
 
 async def _prune_loop() -> None:
     """Background scheduler: prune training + community rows past
-    retention every ``PRUNE_INTERVAL_SECONDS``. First pass runs
+    retention, and old quota bookkeeping, every ``PRUNE_INTERVAL_SECONDS``. First pass runs
     immediately so a restart catches up on stale rows.
     """
     while True:
         _prune_last["started_at"] = time.time()
         try:
+            # First, so that a database that cannot be pruned does not keep them.
+            _forget_old_payers()
             training_pruned = await asyncio.get_running_loop().run_in_executor(
                 None,
                 training_store.prune_training_data,

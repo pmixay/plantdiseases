@@ -171,7 +171,8 @@ final class LeafWorker {
     if let id = camera.takeTap() { pass.tap(id) }
     var spots = [LeafSpot]()
     var rays = 0
-    let slots = pass.begin(boxes, at: now, shift: shift, still: packet.still, locate: { box in
+    let slots = pass.begin(boxes, at: now, shift: shift, still: packet.still, upright: view.upright,
+                           aspect: Float(view.aspect), locate: { box in
       guard let session = self.camera.ar, let pose = view.pose else { return nil }
       rays += 1
       let point = pose.locate(box, depth: packet.depth, session: session, raycast: rays <= 8)

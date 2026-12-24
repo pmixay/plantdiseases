@@ -54,14 +54,14 @@ class LiveFrameAnalyzerTest {
     private val worker = Executor(tasks::addLast)
     private val start = 10_000L
 
-    private fun analyzer(): LiveFrameAnalyzer {
+    private fun analyzer(tilt: PhoneTilt = PhoneTilt()): LiveFrameAnalyzer {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val prefs = context.getSharedPreferences("analyzer", Context.MODE_PRIVATE)
         val config = DetectorConfig(32, FloatArray(3), FloatArray(3) { 1f }, "test", 0.35f, 0.5f, 8)
         val bundle = LiveModelManager.InstalledBundle(32, File("test"), File("json"), "sha", "classes", "pair", "v7")
         val selection = DetectorSelection(prefs, DetectorGraph(bundle, config, 5, "other"), null, gpu = false) { _, _ -> MiddleLeaf }
         assertTrue(selection.advance())
-        return LiveFrameAnalyzer(LeafDetector(selection), null, motion, screen)
+        return LiveFrameAnalyzer(LeafDetector(selection), null, motion, screen, tilt = tilt)
     }
 
     private fun shade(x: Int, y: Int) = (120 + 40 * sin(x * 0.31) * cos(y * 0.23) + 30 * cos(x * 0.13 + y * 0.19)).toInt()
@@ -124,5 +124,31 @@ class LiveFrameAnalyzerTest {
         assertEquals(listOf(false), screen.stills)
         assertEquals(1, screen.shown.size)
         assertEquals(emptyList<Throwable>(), screen.failures)
+    }
+
+    /** The thirds of three wide leaves, one above the other in a tall picture. */
+    private fun thirds(tilt: PhoneTilt, still: Boolean): Set<Int?> {
+        val leaves = listOf(0.05f, 0.35f, 0.7f).map { LeafDetection(Box(0.1f, it, 0.9f, it + 0.17f), 0.9f) }
+        val colors = IntArray(500 * 1_000) { (if ((it % 500 / 8 + it / 500 / 8) % 2 == 0) 0xff606060 else 0xffa0a0a0).toInt() }
+        val image = StillImage(Bitmap.createBitmap(colors, 500, 1_000, Bitmap.Config.ARGB_8888), 0)
+        val analyzer = analyzer(tilt)
+        if (still) {
+            video(LivePipeline(worker, worker, analyzer), start)
+            val scaled = DetectorStill.of(image, analyzer.config)
+            analyzer.judge(LivePipeline.StillJob(image, start, start, scaled), listOf(TileLeaves(scaled.tiles.frame, leaves)))
+        } else {
+            repeat(10) { analyzer.judge(Detected(image, start + it * 100L, leaves)) }
+        }
+        return analyzer.finish(LiveSessionReport("demo", 0L, 4, 0.0, 0)).frames.mapTo(mutableSetOf()) { it.band }
+    }
+
+    @Test
+    fun aThirdNeedsAnUprightPhoneAndThePictureAsItIs() {
+        val upright = PhoneTilt().apply { add(0f, 9.8f, 0f, start) }
+        val down = PhoneTilt().apply { add(0f, 0f, 9.8f, start) }
+        for (still in listOf(false, true)) {
+            assertEquals("$still", setOf(0, 1, 2), thirds(upright, still))
+            assertEquals("$still", setOf(null), thirds(down, still))
+        }
     }
 }
