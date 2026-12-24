@@ -94,6 +94,11 @@ ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/v1/auth/email/reauth"): "ReauthResponse",
 }
 
+# The same for a streamed answer: the app model of each of its lines.
+STREAMS: dict[tuple[str, str], str] = {
+    ("POST", "/api/live/confirm"): "LiveEvent",
+}
+
 _ROUTE_PATTERNS = [
     (method, re.compile("^" + re.sub(r"\\{[^}]+\\}", "[^/]+", re.escape(path)) + "$"), class_name)
     for (method, path), class_name in ROUTES.items()

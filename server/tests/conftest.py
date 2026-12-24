@@ -121,13 +121,16 @@ def _assert_app_can_decode(method: str, path: str, response) -> None:
 
     if not 200 <= response.status_code < 300:
         return
-    if "application/json" not in response.headers.get("content-type", ""):
+    content_type = response.headers.get("content-type", "")
+    streamed = "application/x-ndjson" in content_type
+    if not streamed and "application/json" not in content_type:
         return
-    class_name = app_contract.class_for(method, path)
+    class_name = app_contract.STREAMS.get((method.upper(), path)) if streamed else app_contract.class_for(method, path)
     if class_name is None:
         return
-    problems = app_contract.violations(response.json(), class_name)
-    assert not problems, f"{method} {path} would not decode in the app ({class_name}): {problems}"
+    for answer in map(json.loads, response.text.splitlines()) if streamed else [response.json()]:
+        problems = app_contract.violations(answer, class_name)
+        assert not problems, f"{method} {path} would not decode in the app ({class_name}): {problems}"
 
 
 @pytest.fixture(autouse=True)

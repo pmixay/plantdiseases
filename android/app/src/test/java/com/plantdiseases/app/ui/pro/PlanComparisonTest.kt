@@ -1,5 +1,6 @@
 package com.plantdiseases.app.ui.pro
 
+import android.content.res.Configuration
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -14,8 +15,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
@@ -32,6 +35,15 @@ class PlanComparisonTest {
         assertThat(ProUi.ENABLED).isFalse()
         val activity = Robolectric.buildActivity(ProActivity::class.java).create().get()
         assertThat(activity.isFinishing).isTrue()
+    }
+
+    @Test
+    fun theGuestNoteNamesTheLiveScanInBothLanguages() {
+        for ((language, scan) in listOf("en" to "1 live scan", "ru" to "1 живой скан")) {
+            val app = RuntimeEnvironment.getApplication()
+            val config = Configuration(app.resources.configuration).apply { setLocale(Locale.forLanguageTag(language)) }
+            assertThat(app.createConfigurationContext(config).getString(R.string.plan_free_guest_note)).contains(scan)
+        }
     }
 
     @Test
@@ -52,7 +64,6 @@ class PlanComparisonTest {
         assertThat(table.first()).containsExactly(activity.getString(R.string.compare_scans), "15", "30", "60").inOrder()
         // Live scans have their own ladder (account-server/app/services/entitlements.py).
         assertThat(table).contains(listOf(activity.getString(R.string.compare_live), "3", "7", "15"))
-        assertThat(activity.getString(R.string.plan_free_guest_note)).contains("1 живой скан")
         assertThat(rows.flatMap { it.children.filterIsInstance<TextView>().map { cell -> cell.text.toString() } })
             .containsNoneOf("∞", "\u2014", "\u2013", "\u00b7")
         assertThat(binding.proScroll.height).isGreaterThan((100 * density).toInt())
