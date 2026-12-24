@@ -44,10 +44,8 @@ object ArCoreCapability {
 }
 
 /**
- * Owns an ARCore session when the caller explicitly enters AR mode.
- * CameraX and ARCore must not run together, so this controller is intentionally
- * separate from the phase-1 CameraX controller. Devices that cannot install AR
- * continue using the existing 2D path.
+ * Owns the ARCore session of a walk around the plant. ARCore and CameraX cannot share the camera:
+ * the session may be created while CameraX still runs, but [resume] needs the camera free.
  */
 class ArCoreSessionController(
     private val activity: Activity,
@@ -130,6 +128,14 @@ class ArCoreSessionController(
 
     fun update(): com.google.ar.core.Frame? =
         if (resumed) runCatching { session?.update() }.getOrNull() else null
+
+    /** The phone's light. ARCore owns the camera, so it can only be switched through the session. */
+    fun setTorch(on: Boolean): Boolean = session?.let {
+        runCatching {
+            it.configure(it.config.apply { flashMode = if (on) Config.FlashMode.TORCH else Config.FlashMode.OFF })
+            true
+        }.getOrDefault(false)
+    } ?: false
 
     /** Binds the camera texture used by Session.update on the AR render thread. */
     fun setCameraTextureName(textureName: Int): Boolean =

@@ -53,29 +53,34 @@ class ArDepthSnapshot internal constructor(
 
     /** Test the old centre in the current camera image, in the same coordinates as the detector. */
     internal fun reprojectsInside(point: ArWorldPoint, detection: Box): Boolean {
+        val (u, v) = project(point) ?: return false
+        return abs(u - (detection.left + detection.right) / 2f) <= detection.width * 0.25f &&
+            abs(v - (detection.top + detection.bottom) / 2f) <= detection.height * 0.25f
+    }
+
+    /** Where a point in space lies in the upright image, normalized. Null behind the camera. */
+    internal fun project(point: ArWorldPoint): Pair<Float, Float>? {
         val m = cameraToWorld
         val x = point.x - m[12]
         val y = point.y - m[13]
         val z = point.z - m[14]
         fun dot(i: Int) = m[i] * x + m[i + 1] * y + m[i + 2] * z
         val depth = -dot(8)
-        if (!point.finite || depth <= 0f) return false
+        if (!point.finite || depth <= 0f) return null
         val rawX = intrinsics[2] + dot(0) * intrinsics[0] / depth
         val rawY = intrinsics[3] - dot(4) * intrinsics[1] / depth
-        val (u, v) = when (rotation) {
+        return when (rotation) {
             90 -> 1f - rawY to rawX
             180 -> 1f - rawX to 1f - rawY
             270 -> rawY to 1f - rawX
             else -> rawX to rawY
         }
-        return abs(u - (detection.left + detection.right) / 2f) <= detection.width * 0.25f &&
-            abs(v - (detection.top + detection.bottom) / 2f) <= detection.height * 0.25f
     }
 
     internal fun relativePose(point: ArWorldPoint): LeafPose? {
         val camera = ArWorldPoint(cameraToWorld[12], cameraToWorld[13], cameraToWorld[14])
         val pose = ArCoverageGrid.relativePose(ArPlantAnchor(point), camera) ?: return null
-        return LeafPose(pose.azimuthDegrees, pose.distanceMeters, leafRelative = true)
+        return LeafPose(pose.azimuthDegrees, pose.distanceMeters, leafRelative = true, elevationDegrees = pose.elevationDegrees)
     }
 
     private fun raw(u: Float, v: Float): Pair<Float, Float> = when (rotation) {

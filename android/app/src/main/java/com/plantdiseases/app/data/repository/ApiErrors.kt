@@ -29,6 +29,18 @@ class QuotaExhaustedException(
 ) : Exception("Daily $plan quota exhausted")
 
 class ServerStartingException : Exception("Server is starting / pipeline unavailable")
+
+/**
+ * A live scan request was cut off or turned away for now. The same pass id can
+ * be sent again and costs nothing more. [retryAfterMs] is the server's own wait.
+ */
+class LiveRetryException(
+    val retryAfterMs: Long? = null,
+    cause: Throwable? = null,
+) : Exception("Live scan request can be sent again", cause)
+
+/** The server gave up on a live scan for good. */
+class LiveCheckFailedException(detail: String?) : Exception("Live scan failed on the server: $detail")
 class ModelUnavailableException(
     val family: String,
     val reason: String?,

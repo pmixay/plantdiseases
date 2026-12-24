@@ -3,22 +3,33 @@ package com.plantdiseases.app.data.local
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Transaction
 
 /**
  * One finished live scan. It has its own table because `scans` feeds plant
  * health, the garden, profile stats, community and feedback, which all assume
  * one photo and one diagnosis. The photos are files (see LiveScanStore).
- * Added by MIGRATION_9_10.
+ * Added by MIGRATION_9_10; `uncertain` and `plant_id` by MIGRATION_10_11.
  */
 @Entity(
     tableName = "live_scans",
+    foreignKeys = [
+        ForeignKey(
+            entity = PlantEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["plant_id"],
+            onDelete = ForeignKey.SET_NULL,
+        ),
+    ],
     indices = [
         Index(value = ["pass_id"], unique = true),
         Index(value = ["timestamp"]),
+        Index(value = ["plant_id"]),
     ],
 )
 data class LiveScanEntity(
@@ -40,6 +51,10 @@ data class LiveScanEntity(
     @ColumnInfo(name = "disease_count") val diseaseCount: Int,
     /** A versioned [com.plantdiseases.app.data.model.LiveScanRecord]. */
     @ColumnInfo(name = "result_json") val resultJson: String,
+    /** The verdict is not certain, so no list may show it as a fact. */
+    @ColumnInfo(name = "uncertain", defaultValue = "0") val uncertain: Boolean = false,
+    /** The garden plant this scan belongs to, if any. */
+    @ColumnInfo(name = "plant_id") val plantId: Long? = null,
 )
 
 /** The columns a gallery card needs, without the per-leaf JSON. */
@@ -54,31 +69,61 @@ data class LiveScanCard(
     @ColumnInfo(name = "unresolved") val unresolved: Int,
     @ColumnInfo(name = "affected") val affected: Int,
     @ColumnInfo(name = "disease_count") val diseaseCount: Int,
+    @ColumnInfo(name = "uncertain") val uncertain: Boolean = false,
+    @ColumnInfo(name = "plant_id") val plantId: Long? = null,
 ) {
+    /** A disease leads the verdict, for certain or not: see [uncertain]. */
     val isDiseased get() = diseaseCount > 0
-    val isHealthy get() = classKey != null && !isDiseased
+
+    /** Healthy for certain. A plant that only looks healthy is neither this nor [isDiseased]. */
+    val isHealthy get() = classKey != null && !isDiseased && !uncertain
 }
 
+private const val CARD_COLUMNS = "pass_id, timestamp, class_key, disease_name, disease_name_ru, checked, healthy, " +
+    "unresolved, affected, disease_count, uncertain, plant_id"
+
 @Dao
-interface LiveScanDao {
-    @Query(
-        "SELECT pass_id, timestamp, class_key, disease_name, disease_name_ru, checked, healthy, " +
-            "unresolved, affected, disease_count FROM live_scans ORDER BY timestamp DESC",
-    )
-    suspend fun getCards(): List<LiveScanCard>
+abstract class LiveScanDao {
+    @Query("SELECT $CARD_COLUMNS FROM live_scans ORDER BY timestamp DESC")
+    abstract suspend fun getCards(): List<LiveScanCard>
+
+    @Query("SELECT $CARD_COLUMNS FROM live_scans WHERE plant_id = :plantId ORDER BY timestamp DESC")
+    abstract suspend fun getCardsForPlant(plantId: Long): List<LiveScanCard>
+
+    @Query("SELECT * FROM live_scans WHERE plant_id = :plantId AND timestamp < :before ORDER BY timestamp DESC LIMIT 1")
+    abstract suspend fun getPrevious(plantId: Long, before: Long): LiveScanEntity?
 
     @Query("SELECT * FROM live_scans WHERE pass_id = :passId")
-    suspend fun getByPassId(passId: String): LiveScanEntity?
+    abstract suspend fun getByPassId(passId: String): LiveScanEntity?
 
     @Query("SELECT pass_id FROM live_scans")
-    suspend fun getPassIds(): List<String>
+    abstract suspend fun getPassIds(): List<String>
 
     @Insert
-    suspend fun insert(scan: LiveScanEntity): Long
+    abstract suspend fun insert(scan: LiveScanEntity): Long
+
+    /** The scan attached to its plant, or no row at all. Without that plant the scan is kept on its own. */
+    @Transaction
+    open suspend fun insertWithPlant(scan: LiveScanEntity) {
+        insert(scan.copy(plantId = null))
+        scan.plantId?.let { attach(scan.passId, it) }
+    }
+
+    /** Changes nothing when the plant was deleted in the meantime. Returns the number of scans attached. */
+    @Query(
+        "UPDATE live_scans SET plant_id = :plantId " +
+            "WHERE pass_id = :passId AND EXISTS (SELECT 1 FROM plants WHERE id = :plantId)",
+    )
+    abstract suspend fun attach(passId: String, plantId: Long): Int
+
+    @Query(
+        "UPDATE live_scans SET species_scientific = :scientific, species_common = :common WHERE pass_id = :passId",
+    )
+    abstract suspend fun setSpecies(passId: String, scientific: String?, common: String?)
 
     @Query("DELETE FROM live_scans WHERE pass_id = :passId")
-    suspend fun deleteByPassId(passId: String)
+    abstract suspend fun deleteByPassId(passId: String)
 
     @Query("DELETE FROM live_scans")
-    suspend fun deleteAll()
+    abstract suspend fun deleteAll()
 }

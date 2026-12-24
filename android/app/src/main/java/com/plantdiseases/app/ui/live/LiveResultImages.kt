@@ -19,14 +19,29 @@ import com.plantdiseases.app.util.live.LeafSensitivity
 import com.plantdiseases.app.util.live.LeafState
 import com.plantdiseases.app.util.live.LiveLeafRow
 import com.plantdiseases.app.util.live.LivePhoto
+import com.plantdiseases.app.util.live.LiveResultData
 import com.plantdiseases.app.util.live.SensitivityCell
 import com.plantdiseases.app.util.live.VisibleLeaf
+import com.plantdiseases.app.util.live.box
 import kotlin.math.ceil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** One photo of a leaf and the leaf's place in it. */
+internal class LeafPhoto(val load: LivePhoto, val box: Box)
+
+/** The photos of the leaf at [index]: its own one, then its second view if it has one. */
+internal fun LiveResultData.leafPhotos(index: Int): List<LeafPhoto> {
+    val leaf = leaves[index]
+    val second = leaf.second?.let { view -> secondPhotos.getOrNull(index)?.let { LeafPhoto(it, view.box) } }
+    return listOfNotNull(LeafPhoto(photos[index], leaf.box), second)
+}
+
+/** An uncertain answer is amber: only a certain one is red or green. White while there is none yet. */
+internal fun LiveLeafRow.outlineState(): LeafState = if (waiting) LeafState.SEEN else outline
 
 internal class LiveResultImages(
     activity: LiveResultActivity,
@@ -37,6 +52,10 @@ internal class LiveResultImages(
     private val scope = activity.lifecycleScope
     private var display: Job? = null
     private var sensitivity: Job? = null
+
+    /** Which photo of the leaf is on its page: 0 its own one, 1 its second view. */
+    var shownView = 0
+        private set
 
     /**
      * The review keeps the wide photo without its geometry, so its outlines come from a
@@ -75,7 +94,7 @@ internal class LiveResultImages(
         }
     }.getOrDefault(emptyList())
 
-    private fun outline(box: Box, row: LiveLeafRow) = listOf(VisibleLeaf(row.id, box, row.state))
+    private fun outline(box: Box, row: LiveLeafRow) = listOf(VisibleLeaf(row.id, box, row.outlineState()))
 
     private suspend fun show(
         page: LiveResultPageBinding,
@@ -122,11 +141,9 @@ internal class LiveResultImages(
         (visible / 2f - full * (center ?: 0.5f)).coerceIn(minOf(0f, (visible - full).toFloat()), 0f)
 
     /** A row's thumbnail shows the leaf itself. The placeholder stays when the photo is gone. */
-    fun thumbnail(view: ImageView, photo: LivePhoto, box: Box) {
-        scope.launch {
-            val bitmap = withContext(Dispatchers.IO) { photo()?.let { decode(it, 2) }?.let { crop(it, box) } }
-            if (bitmap != null) view.setImageBitmap(bitmap)
-        }
+    fun thumbnail(view: ImageView, photo: LivePhoto, box: Box): Job = scope.launch {
+        val bitmap = withContext(Dispatchers.IO) { photo()?.let { decode(it, 2) }?.let { crop(it, box) } }
+        if (bitmap != null) view.setImageBitmap(bitmap)
     }
 
     private fun crop(bitmap: Bitmap, box: Box): Bitmap {
@@ -164,20 +181,35 @@ internal class LiveResultImages(
         leaf.explanation.isVisible = text.isNotEmpty()
     }
 
-    fun leaf(photo: LivePhoto, box: Box, row: LiveLeafRow) {
+    /** Opens on the photo behind the answer. A leaf with two photos gets a switch between them. */
+    fun leaf(photos: List<LeafPhoto>, row: LiveLeafRow) {
+        leaf.viewSwitch.clearOnButtonCheckedListeners()
+        leaf.viewSwitch.isVisible = photos.size > 1
+        val first = row.view.coerceIn(photos.indices)
+        leaf.viewSwitch.check(if (first == 0) R.id.first_view else R.id.second_view)
+        view(photos, first, row)
+        leaf.viewSwitch.addOnButtonCheckedListener { _, button, checked ->
+            if (checked) view(photos, if (button == R.id.first_view) 0 else 1, row)
+        }
+    }
+
+    private fun view(photos: List<LeafPhoto>, index: Int, row: LiveLeafRow) {
+        val photo = photos.getOrNull(index) ?: return
         reset()
-        val answer = row.answer?.takeIf { row.certain && !it.isHealthy }
+        shownView = index
+        // The answer belongs to one photo, and so do its highlights.
+        val answer = row.answer?.takeIf { index == row.view && row.certain && !it.isHealthy }
         leaf.explain.isVisible = answer != null
         display = scope.launch {
-            if (show(leaf, photo, outline(box, row), box) == null) {
+            if (show(leaf, photo.load, outline(photo.box, row), photo.box) == null) {
                 leaf.explain.isVisible = false
                 leaf.photoLabel.isVisible = false
             }
         }
-        if (answer != null) bindExplain(photo, box, answer)
+        if (answer != null) bindExplain(photo, answer)
     }
 
-    private fun bindExplain(photo: LivePhoto, box: Box, answer: AnalysisResponse) {
+    private fun bindExplain(photo: LeafPhoto, answer: AnalysisResponse) {
         var shown = false
         leaf.explain.setOnClickListener {
             if (shown) {
@@ -192,9 +224,9 @@ internal class LiveResultImages(
             sensitivity = scope.launch {
                 display?.join()
                 val cells = withContext(inferenceWorker) {
-                    val bitmap = photo()?.let { decode(it) } ?: return@withContext emptyList<SensitivityCell>()
+                    val bitmap = photo.load()?.let { decode(it) } ?: return@withContext emptyList<SensitivityCell>()
                     try {
-                        LeafSensitivity.analyze(context, bitmap, box, answer) { isActive }
+                        LeafSensitivity.analyze(context, bitmap, photo.box, answer) { isActive }
                     } finally {
                         bitmap.recycle()
                     }

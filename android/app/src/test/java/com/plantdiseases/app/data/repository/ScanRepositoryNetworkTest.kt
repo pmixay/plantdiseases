@@ -473,6 +473,33 @@ class ScanRepositoryNetworkTest {
     }
 
     @Test
+    fun capabilities_rememberWhetherTheLiveScanIsOpen() {
+        val remembered = mutableListOf<Boolean>()
+        val live = ScanRepository(
+            FakeScanDao(),
+            PlantApiClient(server.url("/").toString()),
+            rememberLiveScanOpen = { remembered += it },
+        )
+        val bodies = listOf(
+            """{"live_scan":{"available":true,"access":"all"}}""",
+            """{"live_scan":{"available":true,"access":"admin"}}""",
+            """{"live_scan":{"available":false,"access":"all"}}""",
+            """{"live_scan":{"available":true,"access":"everyone"}}""",
+            """{"default":"gamma","families":[]}""",
+        )
+        for (body in bodies) {
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(body))
+            assertThat(runBlocking { live.fetchCapabilities() }.isSuccess).isTrue()
+        }
+        assertThat(remembered).containsExactly(true, false, false, false, false).inOrder()
+
+        // A failed request says nothing about the live scan, so the last answer stays.
+        server.enqueue(MockResponse().setResponseCode(500))
+        runBlocking { live.fetchCapabilities() }
+        assertThat(remembered).hasSize(5)
+    }
+
+    @Test
     fun capabilities_500_mapsToGenericFailure() {
         // 500 isn't retried (RetryInterceptor only replays 429/503), so one response.
         server.enqueue(MockResponse().setResponseCode(500))

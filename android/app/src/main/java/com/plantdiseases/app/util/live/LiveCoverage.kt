@@ -1,7 +1,22 @@
 package com.plantdiseases.app.util.live
 
-/** The worker may finish another frame before the main thread handles coverage. */
-internal class LiveFrameGate(private val ar: Boolean) {
+/** Why a pass ended. Each reason sends the photos the pass has. */
+internal enum class EndReason {
+    /** Every wanted leaf is settled, no suspicion is open and no other leaf came into view for a moment. */
+    COVERED,
+
+    /** Nothing new came for a while, and there are enough photos. */
+    IDLE,
+
+    /** The pass reached its longest time. */
+    TIME,
+
+    /** The user finished it, with at least one photo. */
+    USER,
+}
+
+/** The worker may finish another frame before the main thread handles the end of a pass. */
+internal class LiveFrameGate {
     @Volatile
     private var nextAt = 0L
 
@@ -11,8 +26,8 @@ internal class LiveFrameGate(private val ar: Boolean) {
         nextAt = Long.MAX_VALUE
     }
 
-    fun recorded(now: Long, headroom: Float?, frame: LiveFrame?, progress: ArProgress?) {
-        if (LiveCoverage.complete(frame, progress, ar)) {
+    fun recorded(now: Long, headroom: Float?, frame: LiveFrame?) {
+        if (frame?.endReason != null) {
             stop()
         } else {
             nextAt = now + FramePace.intervalMs(headroom)
@@ -20,43 +35,55 @@ internal class LiveFrameGate(private val ar: Boolean) {
     }
 }
 
-/** What a pass still lacks before the plant counts as fully covered. */
-internal sealed interface CoverageGap {
-    /** No leaf is in view, so there is nothing to judge. */
-    data object NoLeaves : CoverageGap
-
-    /** Remaining checks, including any unfinished flags. */
-    data class Leaves(val pending: Int) : CoverageGap
-
-    /** AR only: the ring sectors around the plant seen so far, and how many are needed. */
-    data class Sectors(val covered: Int, val needed: Int) : CoverageGap
-}
-
 /**
- * The one definition of "fully covered". Only a fully covered pass is sent to
- * the server and charged; a pass that ends earlier sends nothing.
- *
- * LiveFrame requires a visible leaf, the current goal and no outstanding
- * flags. AR also requires the camera to have visited at least
- * [Guidance.MIN_COVERAGE] of the ring sectors around the plant anchor.
+ * The one place that decides when a pass ends by itself. One instance per pass. Without any leaf
+ * photo a pass never ends, because there would be nothing to send.
  */
-internal object LiveCoverage {
-    fun gap(frame: LiveFrame?, progress: ArProgress?, ar: Boolean): CoverageGap? {
-        if (ar) {
-            // Without AR progress the pass has no anchor yet, so no sector counts.
-            val total = progress?.total ?: ArCoverageGrid().totalSectors
-            val covered = progress?.covered?.size ?: 0
-            if (progress?.sufficient != true) return CoverageGap.Sectors(covered, sectorsNeeded(total))
+internal class LiveCoverage {
+    // Scanning time, not the clock: a pause between two updates must not end the pass.
+    private var elapsed = 0L
+    private var last: Long? = null
+    private var firstLeaf: Long? = null
+    private var firstPhoto: Long? = null
+    private var newest = 0L
+    private var progress = 0
+    private var wanted = 0
+
+    /**
+     * [progress] counts first photos, settled leaves, credits and camera angles, and only grows.
+     * [blocked] is a tapped leaf in view that has no photo yet: only the longest time passes it.
+     */
+    fun update(now: Long, frame: LiveFrame, progress: Int, blocked: Boolean): EndReason? {
+        elapsed += (now - (last ?: now)).coerceIn(0L, LiveTuning.MAX_STEP_MS)
+        last = now
+        if (progress > this.progress) {
+            this.progress = progress
+            newest = elapsed
         }
+        if (frame.leaves.isNotEmpty() && firstLeaf == null) firstLeaf = elapsed
+        if (frame.photos > 0 && firstPhoto == null) firstPhoto = elapsed
+        // The goal fades while the phone looks away. The plant still has as many leaves.
+        if (frame.leaves.isNotEmpty() && frame.target > 0) wanted = frame.target
+        val photographed = firstPhoto ?: return null
         return when {
-            frame == null || frame.leaves.isEmpty() -> CoverageGap.NoLeaves
-            !frame.ready -> CoverageGap.Leaves(frame.pending.coerceAtLeast(1))
+            !blocked && covered(frame) -> EndReason.COVERED
+            elapsed - photographed >= LiveTuning.MAX_SCAN_MS -> EndReason.TIME
+            !blocked && idle(frame) -> EndReason.IDLE
             else -> null
         }
     }
 
-    fun complete(frame: LiveFrame?, progress: ArProgress?, ar: Boolean): Boolean = gap(frame, progress, ar) == null
+    /**
+     * The goal counts only leaves seen so far, and the first ones in view settle within a second. A
+     * sample and an AR walk take their time already.
+     */
+    private fun covered(frame: LiveFrame): Boolean = frame.covered &&
+        (frame.scanType == ScanType.SAMPLE || frame.angles != null || elapsed - newest >= LiveTuning.COVERED_QUIET_MS)
 
-    /** The smallest sector count whose fraction reaches [Guidance.MIN_COVERAGE]. */
-    fun sectorsNeeded(total: Int): Int = (1..total).first { it.toFloat() / total >= Guidance.MIN_COVERAGE }
+    private fun idle(frame: LiveFrame): Boolean {
+        val leaf = firstLeaf ?: return false
+        return frame.photos >= minOf(LiveTuning.MIN_PHOTOS, wanted) &&
+            elapsed - newest >= LiveTuning.IDLE_FINISH_MS &&
+            elapsed - leaf >= LiveTuning.MIN_SCAN_MS
+    }
 }

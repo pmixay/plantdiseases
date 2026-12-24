@@ -29,6 +29,16 @@ class LiveSessionReportTest {
         assertEquals(JsonNull, json.getValue("model_version"))
         assertEquals("LEAF_BY_LEAF", json.getValue("scan_type").jsonPrimitive.content)
         assertEquals(JsonNull, json.getValue("sample_target"))
+        assertEquals(JsonNull, json.getValue("end_reason"))
+    }
+
+    @Test
+    fun theAppliedTrackTemperatureIsAlwaysWrittenAsANumber() {
+        fun written(report: LiveSessionReport) =
+            Json.parseToJsonElement(report.toJson()).jsonObject.getValue("track_temperature").jsonPrimitive
+        assertEquals("1.0", written(base).content)
+        assertFalse(written(base).isString)
+        assertEquals("1.3", written(base.copy(trackTemperature = 1.3f)).content)
     }
 
     @Test
@@ -63,7 +73,8 @@ class LiveSessionReportTest {
                 "decode_nms_p90_ms", "tracker_mean_ms", "tracker_p90_ms", "aqua_crop_mean_ms", "aqua_crop_p90_ms",
                 "aqua_inference_mean_ms", "aqua_inference_p90_ms", "aqua_frame_mean_ms", "aqua_frame_p90_ms",
                 "jpeg_mean_ms", "jpeg_p90_ms", "detector_accelerator", "aqua_accelerator", "fallback_reason",
-                "xnnpack_threads", "thermal_start", "thermal_end",
+                "xnnpack_threads", "thermal_start", "thermal_end", "end_reason", "skipped",
+                "track_temperature",
             ),
             json.keys,
         )

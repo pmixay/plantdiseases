@@ -3,6 +3,7 @@ package com.plantdiseases.app.ui.live
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.view.MotionEvent
 import android.view.View
 import androidx.test.core.app.ApplicationProvider
@@ -23,16 +24,61 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class)
 class LiveOverlayViewTest {
+    private fun leaf(id: Int, side: Float = 0.1f, state: LeafState = LeafState.SEEN, skipped: Boolean = false) =
+        VisibleLeaf(id, Box(0f, 0f, side, side), state, skipped = skipped)
+
     @Test
-    fun denseOverlayCapsOutlinesAndKeepsCheckingAndFlaggedLeaves() {
-        val box = Box(0f, 0f, 0.1f, 0.1f)
-        val leaves = (1..20).map { id ->
-            VisibleLeaf(id, box, if (id == 15) LeafState.UNSURE else LeafState.SCANNING, sampled = id <= 4)
-        }
-        val visible = sampleOutlines(leaves)
-        assertThat(visible).hasSize(5)
-        assertThat(visible.map { it.id }).contains(15)
-        assertThat(visible.map { it.id }).containsExactly(15, 1, 2, 3, 4).inOrder()
+    fun atMostEightLeavesHaveAnOutlineAndTheTappedAndDoubtfulOnesComeFirst() {
+        val leaves = (1..20).map { leaf(it, side = it / 100f) } +
+            leaf(21, side = 0.01f, state = LeafState.UNSURE) +
+            leaf(22, side = 0.01f, skipped = true).copy(locked = true)
+        assertThat(outlined(leaves, emptySet()).map { it.id })
+            .containsExactly(22, 21, 20, 19, 18, 17, 16, 15).inOrder()
+    }
+
+    @Test
+    fun anOutlineIsNotHandedOverWhenAnotherLeafIsALittleLarger() {
+        val leaves = (1..9).map { leaf(it, side = it / 10f) }
+        assertThat(outlined(leaves, setOf(1)).map { it.id }).contains(1)
+        assertThat(outlined(leaves, emptySet()).map { it.id }).doesNotContain(1)
+    }
+
+    @Test
+    fun aLeafTheScanDoesNotWaitForHasNoOutline() {
+        assertThat(outlined(listOf(leaf(1, skipped = true), leaf(2)), setOf(1)).map { it.id }).containsExactly(2)
+    }
+
+    @Test
+    fun theColourDoesNotTellHowHealthyALeafIs() {
+        val settled = LeafState.entries.map { outlineColor(leaf(1, state = it).copy(settled = true)) }
+        assertThat(settled.toSet()).containsExactly(Color.WHITE)
+        val closer = outlineColor(leaf(1, state = LeafState.UNSURE))
+        assertThat(closer).isNotEqualTo(Color.WHITE)
+        assertThat(outlineColor(leaf(1, state = LeafState.DISEASED))).isEqualTo(closer)
+        assertThat(outlineColor(leaf(1, state = LeafState.UNSURE).copy(locked = true))).isNotEqualTo(closer)
+    }
+
+    @Test
+    fun anOutlineGlidesToItsNewPlaceUnlessMotionIsReduced() {
+        val near = VisibleLeaf(1, Box(0f, 0f, 0.25f, 0.25f), LeafState.SEEN)
+        val far = near.copy(box = Box(0.5f, 0f, 0.75f, 0.25f))
+        val ease = OutlineEase()
+        ease.move(0, listOf(near), animate = true)
+        assertThat(ease.at(0, 1)).isEqualTo(near.box)
+        ease.move(1_000, listOf(far, near.copy(id = 2)), animate = true)
+        assertThat(ease.at(1_000, 1)).isEqualTo(near.box)
+        assertThat(ease.at(1_000, 2)).isEqualTo(near.box)
+        val between = checkNotNull(ease.at(1_060, 1)).left
+        assertThat(between).isGreaterThan(0f)
+        assertThat(between).isLessThan(0.5f)
+        assertThat(ease.moving(1_060)).isTrue()
+        assertThat(ease.at(1_000 + OutlineEase.EASE_MS, 1)).isEqualTo(far.box)
+        assertThat(ease.moving(1_000 + OutlineEase.EASE_MS)).isFalse()
+
+        ease.move(2_000, listOf(near), animate = false)
+        assertThat(ease.at(2_000, 1)).isEqualTo(near.box)
+        assertThat(ease.moving(2_000)).isFalse()
+        assertThat(ease.at(2_000, 2)).isNull()
     }
 
     @Test
@@ -64,7 +110,7 @@ class LiveOverlayViewTest {
         val frame = LiveFrame(listOf(leaf), Hint.KEEP_GOING, 1, 0)
         var running = false
         val taps = mutableListOf<Int?>()
-        view.onCameraTap({ running }) { id, _, _ -> taps.add(id) }
+        view.onCameraTouch({ running }, {}) { id, _, _ -> taps.add(id) }
         fun touch(action: Int, y: Float = 100f) {
             val event = MotionEvent.obtain(0L, 1L, action, 100f, y, 0)
             view.dispatchTouchEvent(event)

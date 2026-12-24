@@ -188,6 +188,7 @@
 
         <activity
             android:name=".ui.live.LiveScanActivity"
+            android:configChanges="uiMode|keyboard|keyboardHidden|navigation"
             android:exported="false"
             android:screenOrientation="portrait" />
 

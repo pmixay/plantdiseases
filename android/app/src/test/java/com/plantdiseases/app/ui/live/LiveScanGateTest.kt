@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import com.plantdiseases.app.data.model.StaffMe
 import com.plantdiseases.app.data.model.StaffRole
+import com.plantdiseases.app.util.ModelFamilyPrefs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -19,10 +20,38 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class)
 class LiveScanGateTest {
-    private val button = ImageButton(ApplicationProvider.getApplicationContext<Application>())
+    private val context = ApplicationProvider.getApplicationContext<Application>()
+    private val button = ImageButton(context)
     private var now = 0L
     private val gate = LiveScanGate { now }
     private val admin = StaffMe(true, listOf(StaffRole("admin")))
+
+    @Test
+    fun anOpenServerShowsTheEntryToEveryoneWithoutARoleLookup() = runTest {
+        ModelFamilyPrefs.setLiveScanOpen(context, true)
+        for (session in listOf(null, "signed-in")) {
+            button.visibility = View.GONE
+            gate.refresh(button, session) { error("An open live scan needs no role") }
+            assertThat(button.visibility).isEqualTo(View.VISIBLE)
+        }
+        ModelFamilyPrefs.setLiveScanOpen(context, false)
+        gate.refresh(button, null) { error("A guest has no role") }
+        assertThat(button.visibility).isEqualTo(View.GONE)
+    }
+
+    @Test
+    fun staffToolsNeedAnAdminAlsoWhenTheScanIsOpen() {
+        val moderator = StaffMe(true, listOf(StaffRole("moderator")))
+        for (open in listOf(true, false)) {
+            assertThat(LiveAccess(open).staffTools).isFalse()
+            assertThat(LiveAccess(open, moderator).staffTools).isFalse()
+            assertThat(LiveAccess(open, admin.copy(available = false)).staffTools).isFalse()
+            assertThat(LiveAccess(open, admin).staffTools).isTrue()
+            assertThat(LiveAccess(open, admin).canScan).isTrue()
+            assertThat(LiveAccess(open, moderator).canScan).isEqualTo(open)
+            assertThat(LiveAccess(open).canScan).isEqualTo(open)
+        }
+    }
 
     @Test
     fun guestAndOfflineNeverQueryStaffOrUseACachedAnswer() = runTest {

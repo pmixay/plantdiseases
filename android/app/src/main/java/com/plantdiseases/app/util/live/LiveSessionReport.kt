@@ -39,7 +39,7 @@ data class LiveSessionReport(
     val completed: Boolean = false,
     @SerialName("ar_sectors") val arSectors: Int? = null,
     @SerialName("peak_memory_mb") val peakMemoryMb: Int? = null,
-    /** False when the pass ended before the plant was fully covered: nothing was sent. */
+    /** The pass reached its goal. [endReason] tells why the others ended. */
     val covered: Boolean = false,
     @SerialName("frontier_status") val frontierStatus: String? = null,
     @SerialName("scan_type") val scanType: ScanType = ScanType.LEAF_BY_LEAF,
@@ -78,6 +78,12 @@ data class LiveSessionReport(
     @SerialName("xnnpack_threads") val xnnpackThreads: Int? = null,
     @SerialName("thermal_start") val thermalStart: Float? = null,
     @SerialName("thermal_end") val thermalEnd: Float? = null,
+    /** "covered", "idle", "time" or "user". Null when the pass was closed without an end. */
+    @SerialName("end_reason") val endReason: String? = null,
+    /** Leaves the pass gave up on: too small, blurred or refused by Aqua every time. */
+    val skipped: Int = 0,
+    /** The correction applied to the votes of this pass. A new fit has to undo it, so it is always written. */
+    @SerialName("track_temperature") val trackTemperature: Float = 1f,
 ) {
     val inference: Boolean = inputSize != null
 

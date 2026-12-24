@@ -34,7 +34,21 @@ class ArDepthSnapshotTest {
             assertTrue(camera.reprojectsInside(point, left))
             assertFalse(camera.reprojectsInside(point, centre))
             assertFalse(camera.reprojectsInside(point.copy(z = 1f), left))
+            val (x, y) = checkNotNull(camera.project(point))
+            assertEquals(0.2f, x, 0.001f)
+            assertEquals(0.5f, y, 0.001f)
+            assertNull(camera.project(point.copy(z = 1f)))
         }
+    }
+
+    @Test
+    fun aViewFromAboveCarriesItsElevation() {
+        val beside = checkNotNull(depth(0.3f).relativePose(ArWorldPoint(0f, 0f, -0.4f)))
+        assertEquals(0f, beside.elevationDegrees, 0.01f)
+        assertEquals(0.5f, beside.distanceMeters, 0.001f)
+        val above = checkNotNull(depth().relativePose(ArWorldPoint(0f, -0.4f, -0.4f)))
+        assertEquals(45f, above.elevationDegrees, 0.01f)
+        assertTrue(above.leafRelative)
     }
 
     @Test
@@ -43,6 +57,14 @@ class ArDepthSnapshotTest {
         assertNull(depth(values = mixed).position(centre))
         assertNull(depth(values = ShortArray(10_000)).position(centre))
         assertNull(depth(values = ShortArray(10_000) { -1 }).position(centre))
+    }
+
+    @Test
+    fun aSecondReadingAtTheSamePlaceMakesTheLocationStable() {
+        val tracker = LeafTracker()
+        assertFalse(tracker.update(listOf(initial), 0L, depth()).single().stableDepth)
+        assertTrue(tracker.update(listOf(initial), 100L, depth()).single().stableDepth)
+        assertFalse(tracker.update(listOf(initial), 200L, depth(values = ShortArray(10_000) { 1_030 })).single().stableDepth)
     }
 
     private fun stableTrack() = LeafTracker().apply {

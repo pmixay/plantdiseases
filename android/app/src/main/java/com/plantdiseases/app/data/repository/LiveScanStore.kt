@@ -11,7 +11,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** A saved live scan as the gallery shows it. [cover] is the wide photo, or the first leaf without one. */
+/** A saved live scan as a list shows it. [cover] is the wide photo, or the first leaf without one. */
 data class LiveScanHistoryItem(
     val card: LiveScanCard,
     val cover: File,
@@ -31,11 +31,13 @@ class LiveScanStore(
     /**
      * Write the photos, then the row that owns them. A failure removes what was
      * written. Returns true when the pass is saved, also if it already was.
+     * [seconds] holds each leaf's second photo, or null for a leaf without one.
      */
     suspend fun save(
         scan: LiveScanEntity,
         overview: ByteArray?,
-        leaves: List<() -> ByteArray>,
+        leaves: List<() -> ByteArray?>,
+        seconds: List<(() -> ByteArray?)?> = emptyList(),
         report: () -> String? = { null },
     ): Boolean =
         withContext(Dispatchers.IO) {
@@ -46,9 +48,14 @@ class LiveScanStore(
                     directory.deleteRecursively()
                     check(directory.mkdirs()) { "Cannot create the photo directory" }
                     overview?.let { File(directory, OVERVIEW).writeBytes(it) }
-                    leaves.forEachIndexed { index, jpeg -> File(directory, leafName(index)).writeBytes(jpeg()) }
+                    leaves.forEachIndexed { index, jpeg ->
+                        File(directory, leafName(index)).writeBytes(checkNotNull(jpeg()))
+                    }
+                    seconds.forEachIndexed { index, jpeg ->
+                        jpeg?.invoke()?.let { File(directory, secondName(index)).writeBytes(it) }
+                    }
                     report()?.let { File(directory, REPORT).writeText(it) }
-                    dao.insert(scan)
+                    dao.insertWithPlant(scan)
                     true
                 } catch (error: Exception) {
                     Log.w(TAG, "Live scan not saved: ${error.javaClass.simpleName}")
@@ -58,19 +65,48 @@ class LiveScanStore(
             }
         }
 
-    suspend fun history(): List<LiveScanHistoryItem> = withContext(Dispatchers.IO) {
-        dao.getCards().map { card ->
-            val leaves = List(card.checked) { leafPhoto(card.passId, it) }
-            val overview = overviewPhoto(card.passId)
-            LiveScanHistoryItem(card, overview.takeIf { it.isFile } ?: leaves.firstOrNull() ?: overview, leaves)
+    suspend fun history(): List<LiveScanHistoryItem> = withContext(Dispatchers.IO) { dao.getCards().map(::item) }
+
+    /** The live scans attached to one garden plant, newest first. */
+    suspend fun forPlant(plantId: Long): List<LiveScanHistoryItem> =
+        withContext(Dispatchers.IO) { dao.getCardsForPlant(plantId).map(::item) }
+
+    /** The plant's latest live scan taken before the time [before], to compare a newer one with. */
+    suspend fun previousFor(plantId: Long, before: Long): LiveScanEntity? =
+        withContext(Dispatchers.IO) { dao.getPrevious(plantId, before) }
+
+    /** Attach a saved scan to a garden plant. Returns false when the scan or the plant is gone. */
+    suspend fun attach(passId: String, plantId: Long): Boolean =
+        withContext(Dispatchers.IO) { mutex.withLock { dao.attach(passId, plantId) > 0 } }
+
+    /**
+     * Name the plant of a scan saved before its species was known. A scan deleted in the meantime
+     * stays deleted. The name is an extra, so a failure is only logged.
+     */
+    suspend fun setSpecies(passId: String, scientific: String?, common: String?) {
+        withContext(Dispatchers.IO) {
+            try {
+                mutex.withLock { dao.setSpecies(passId, scientific, common) }
+            } catch (error: Exception) {
+                Log.w(TAG, "Live scan species not saved: ${error.javaClass.simpleName}")
+            }
         }
     }
 
     suspend fun find(passId: String): LiveScanEntity? = withContext(Dispatchers.IO) { dao.getByPassId(passId) }
 
+    private fun item(card: LiveScanCard): LiveScanHistoryItem {
+        val leaves = List(card.checked) { leafPhoto(card.passId, it) }
+        val overview = overviewPhoto(card.passId)
+        return LiveScanHistoryItem(card, overview.takeIf { it.isFile } ?: leaves.firstOrNull() ?: overview, leaves)
+    }
+
     fun overviewPhoto(passId: String) = File(File(root, passId), OVERVIEW)
 
     fun leafPhoto(passId: String, index: Int) = File(File(root, passId), leafName(index))
+
+    /** The second photo of a leaf. Only a leaf with a second view in its record has one. */
+    fun secondPhoto(passId: String, index: Int) = File(File(root, passId), secondName(index))
 
     /** The scan's image-free performance report, for sharing. Missing on scans from the first builds. */
     fun reportFile(passId: String) = File(File(root, passId), REPORT)
@@ -118,5 +154,7 @@ class LiveScanStore(
         private const val REPORT = "report.json"
 
         private fun leafName(index: Int) = "leaf_$index.jpg"
+
+        private fun secondName(index: Int) = "leaf_${index}_second.jpg"
     }
 }

@@ -2,10 +2,13 @@ package com.plantdiseases.app.ui.live
 
 import android.content.Context
 import android.graphics.Typeface
+import android.text.format.DateUtils
 import android.widget.TextView
+import androidx.annotation.ColorRes
 import androidx.core.view.isVisible
 import com.google.android.material.card.MaterialCardView
 import com.plantdiseases.app.R
+import com.plantdiseases.app.data.local.LiveScanCard
 import com.plantdiseases.app.data.model.AnalysisAbstentionReasons
 import com.plantdiseases.app.data.model.AnalysisResponse
 import com.plantdiseases.app.databinding.LiveResultPageBinding
@@ -18,10 +21,13 @@ import com.plantdiseases.app.util.DiseaseLabels
 import com.plantdiseases.app.util.LocaleHelper
 import com.plantdiseases.app.util.OfflineScanContent
 import com.plantdiseases.app.util.live.CombinedLiveVerdict
+import com.plantdiseases.app.util.live.LiveComparison
 import com.plantdiseases.app.util.live.LiveFinding
 import com.plantdiseases.app.util.live.LiveLeafRow
+import com.plantdiseases.app.util.live.LiveLeafShare
 import com.plantdiseases.app.util.live.LiveResultData
 import com.plantdiseases.app.util.live.LiveSpecies
+import com.plantdiseases.app.util.live.ResendState
 import com.plantdiseases.app.util.live.UnresolvedReason
 import com.plantdiseases.app.util.localizedSpeciesName
 
@@ -41,23 +47,46 @@ internal class LiveResultContent(private val context: Context) {
     fun description(answer: AnalysisResponse): String =
         if (russian) answer.descriptionRu.ifBlank { answer.description } else answer.description
 
-    /** The verdict card while the server works on the photos. */
-    fun checking(page: LiveResultPageBinding, message: String) {
+    /**
+     * The verdict card while the server works on the photos: how many leaves are done, and no
+     * verdict before the last one. A pass that waits in [resend] says what happens to its photos.
+     */
+    fun checking(page: LiveResultPageBinding, data: LiveResultData, resend: ResendState) {
         val card = page.status
-        ResultLook.INCONCLUSIVE.apply(card.root, card.statusLabel, card.statusIcon)
+        val waiting = resend != ResendState.NONE
+        progress(page, context.getString(R.string.live_scan_checked_of, data.answered, data.rows.size), running = !waiting)
+        if (waiting) card.statusLabel.setText(R.string.live_scan_paused)
+        card.summary.isVisible = waiting
+        card.summary.setText(
+            if (resend == ResendState.WAITING_FOR_NETWORK) {
+                R.string.live_scan_waiting_for_network
+            } else {
+                R.string.live_scan_resend_note
+            },
+        )
+        action(page, R.string.live_scan_send_again.takeIf { waiting })
+        page.symptomChecker.isVisible = false
+    }
+
+    /** The button of the verdict card, or none. */
+    fun action(page: LiveResultPageBinding, label: Int?) {
+        page.status.action.isVisible = label != null
+        if (label != null) page.status.action.setText(label)
+    }
+
+    private fun progress(page: LiveResultPageBinding, message: String, running: Boolean = true) {
+        val card = page.status
+        settle(page, ResultLook.INCONCLUSIVE)
         card.statusLabel.setText(R.string.live_scan_checking_label)
         card.statusIcon.setImageResource(R.drawable.ic_live_scan)
         card.finding.text = message
-        card.appearance.isVisible = false
-        card.checkProgress.isVisible = true
+        card.checkProgress.isVisible = running
         card.summary.isVisible = false
         measure(card, null)
         notice(card, null, null)
-        page.skeleton.isVisible = true
-        page.speciesNoteCard.isVisible = false
     }
 
-    /** The verdict card when no leaf could be checked: a failed upload, a used-up limit or no photo. */
+    /** The verdict card when the check ended without a result: a failed upload, a used-up limit or no photo. */
     fun failed(page: LiveResultPageBinding, title: String, body: String) {
         val card = page.status
         settle(page, ResultLook.INCONCLUSIVE)
@@ -76,18 +105,20 @@ internal class LiveResultContent(private val context: Context) {
             main == null -> ResultLook.INCONCLUSIVE
             main.isHealthy && result.uncertain -> ResultLook.UNCERTAIN_HEALTHY
             main.isHealthy -> ResultLook.HEALTHY
+            result.uncertain -> ResultLook.UNCERTAIN_DISEASE
             else -> ResultLook.DISEASE
         }
         settle(page, look)
         card.finding.text = when (look) {
             ResultLook.HEALTHY, ResultLook.UNCERTAIN_HEALTHY -> context.getString(R.string.live_scan_judged_healthy)
-            ResultLook.DISEASE -> name(main)
+            ResultLook.DISEASE, ResultLook.UNCERTAIN_DISEASE -> name(main)
             else -> context.getString(R.string.live_scan_result_uncertain)
         }
         // A share of leaves takes the place of a confidence: no percentage exists for the whole plant.
         val (label, count) = when (look) {
             ResultLook.HEALTHY, ResultLook.UNCERTAIN_HEALTHY -> R.string.live_scan_row_healthy to result.healthy
-            ResultLook.DISEASE -> R.string.live_scan_row_affected to result.diseases.first().count
+            ResultLook.DISEASE, ResultLook.UNCERTAIN_DISEASE ->
+                R.string.live_scan_row_affected to result.diseases.first().count
             else -> R.string.live_scan_row_judged to result.accepted
         }
         measure(card, label, context.getString(R.string.live_scan_count_of, count, result.checked), count, result.checked)
@@ -100,10 +131,44 @@ internal class LiveResultContent(private val context: Context) {
         val title = listOfNotNull(likely, unresolved).joinToString("\n").ifEmpty { null }
         notice(card, title, context.getString(R.string.live_scan_retake))
         page.diseasesCard.isVisible = result.diseases.isNotEmpty()
-        page.leavesCard.isVisible = result.checked > 0
         page.symptomChecker.isVisible = main == null
         plan(page, main)
         care(page, main)
+    }
+
+    /** Where the damage sits, and this scan beside the plant's scan before it. */
+    fun facts(page: LiveResultPageBinding, data: LiveResultData, comparison: LiveComparison?) {
+        val lines = listOfNotNull(band(data.band)?.let { context.getString(it) }, comparison?.let(::compare))
+        page.status.facts.isVisible = lines.isNotEmpty()
+        page.status.facts.text = lines.joinToString("\n")
+    }
+
+    private fun band(band: Int?): Int? = when (band) {
+        0 -> R.string.live_scan_band_upper
+        1 -> R.string.live_scan_band_middle
+        2 -> R.string.live_scan_band_lower
+        else -> null
+    }
+
+    private fun compare(comparison: LiveComparison): String {
+        val date = DateUtils.formatDateTime(
+            context,
+            comparison.beforeTimestamp,
+            DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH,
+        )
+        val counts = context.getString(
+            R.string.live_scan_compared,
+            affected(comparison.now),
+            date,
+            affected(comparison.before),
+        )
+        return counts + "\n" + context.getString(R.string.live_scan_compared_note)
+    }
+
+    private fun affected(share: LiveLeafShare): String {
+        val count = context.getString(R.string.live_scan_count_of, share.affected, share.clear)
+        if (share.unclear == 0) return count
+        return context.getString(R.string.live_scan_count_unclear, count, share.unclear)
     }
 
     fun leaf(page: LiveResultPageBinding, row: LiveLeafRow) {
@@ -114,10 +179,15 @@ internal class LiveResultContent(private val context: Context) {
             answer == null -> ResultLook.INCONCLUSIVE
             answer.isHealthy && !row.certain -> ResultLook.UNCERTAIN_HEALTHY
             answer.isHealthy -> ResultLook.HEALTHY
+            !row.certain -> ResultLook.UNCERTAIN_DISEASE
             else -> ResultLook.DISEASE
         }
-        settle(page, look)
-        card.finding.text = name(answer)
+        if (row.waiting) {
+            progress(page, context.getString(R.string.live_scan_leaf_checking))
+        } else {
+            settle(page, look)
+            card.finding.text = name(answer)
+        }
         val percent = answer?.let { (it.confidence * 100).toInt() }
         if (percent == null) {
             measure(card, null)
@@ -128,17 +198,18 @@ internal class LiveResultContent(private val context: Context) {
         card.summary.isVisible = model != null
         card.summary.text = model?.let { context.getString(R.string.live_scan_model, it) }
         // As on the regular page, a rejected photo explains itself in the description card.
-        val rejected = answer == null && row.abstention != null
-        val warning = if (rejected) null else warning(row)
+        val rejected = answer == null && row.abstention != null && !row.waiting
+        // Without an answer the server's warnings may be about a neighbouring leaf.
+        val warning = if (answer == null) null else warning(row)
         // The warning card already explains a shown answer that carries a server warning.
-        val explained = rejected || (answer != null && warning != null)
+        val explained = rejected || warning != null
         notice(card, reason(row).takeUnless { explained }, advice(row))
         page.warningCard.isVisible = warning != null
         page.warningTitle.text = warning?.first
         page.warningBody.text = warning?.second
         text(page.descriptionCard, page.description, if (rejected) rejection(row.abstention) else "")
-        page.symptomChecker.isVisible = answer == null
-        page.photoLabel.isVisible = look == ResultLook.DISEASE
+        page.symptomChecker.isVisible = answer == null && !row.waiting
+        page.photoLabel.isVisible = look == ResultLook.DISEASE || look == ResultLook.UNCERTAIN_DISEASE
         plan(page, answer)
         care(page, answer)
         page.alternativesCard.isVisible = page.alternatives.showAlternatives(answer?.allProbs.orEmpty(), russian)
@@ -160,6 +231,12 @@ internal class LiveResultContent(private val context: Context) {
         return if (disease.certain) detail else context.getString(R.string.live_scan_not_certain, detail)
     }
 
+    /** The first line of a leaf's row. */
+    fun title(index: Int, row: LiveLeafRow): String {
+        val name = if (row.waiting) context.getString(R.string.live_scan_checking_label) else name(row.answer)
+        return context.getString(R.string.live_scan_leaf, index + 1, name)
+    }
+
     /** The second line of a leaf's row: its confidence, and why it is uncertain or missing. */
     fun detail(row: LiveLeafRow): String {
         val model = model(row)
@@ -174,20 +251,21 @@ internal class LiveResultContent(private val context: Context) {
      * The same text a photo scan shares, for the combined verdict. Diseases carry the same names
      * as on the page. Without a verdict it lists what was found out about each leaf.
      */
-    fun shareText(data: LiveResultData, species: LiveSpecies?): String {
+    fun shareText(data: LiveResultData): String {
         val result = data.combined
-        val main = result.main ?: return unclearText(data, species)
+        val main = result.main ?: return unclearText(data)
         val treatment = treatment(main)
         return buildString {
             append(context.getString(R.string.share_diagnosis_header)).append("\n\n")
-            localizedSpeciesName(species?.scientific, species?.common, russian)?.let { append(it).append("\n") }
+            speciesName(data)?.let { append(it).append("\n") }
             if (main.isHealthy) {
                 append(name(main)).append(", ").append(leafShare(context, result.healthy, result.checked))
             } else {
                 append(
                     result.diseases.joinToString("\n") { disease ->
-                        val answer = data.rows.first { it.id == disease.bestLeafId }.answer
-                        "${name(answer)}, ${leafShare(context, disease.count, result.checked)}"
+                        val answer = data.rows.first { it.id == disease.bestLeafId }.vote
+                        val line = "${name(answer)}, ${leafShare(context, disease.count, result.checked)}"
+                        if (disease.certain) line else context.getString(R.string.live_scan_not_certain, line)
                     },
                 )
             }
@@ -200,12 +278,16 @@ internal class LiveResultContent(private val context: Context) {
         }
     }
 
-    private fun unclearText(data: LiveResultData, species: LiveSpecies?) = buildString {
+    /** The plant's name in the page's language, when the species was found. */
+    fun speciesName(data: LiveResultData): String? =
+        localizedSpeciesName(data.species?.scientific, data.species?.common, russian)
+
+    private fun unclearText(data: LiveResultData) = buildString {
         append(context.getString(R.string.share_diagnosis_header)).append("\n\n")
-        localizedSpeciesName(species?.scientific, species?.common, russian)?.let { append(it).append("\n") }
+        speciesName(data)?.let { append(it).append("\n") }
         append(context.getString(R.string.live_scan_result_uncertain))
         data.rows.forEachIndexed { index, row ->
-            append("\n").append(context.getString(R.string.live_scan_leaf, index + 1, name(row.answer)))
+            append("\n").append(title(index, row))
             detail(row).takeIf { it.isNotBlank() }?.let { append(": ").append(it.replace("\n", ". ")) }
         }
     }
@@ -214,6 +296,8 @@ internal class LiveResultContent(private val context: Context) {
         val card = page.status
         look.apply(card.root, card.statusLabel, card.statusIcon)
         card.checkProgress.isVisible = false
+        card.facts.isVisible = false
+        card.action.isVisible = false
         card.appearance.isVisible = look != ResultLook.INCONCLUSIVE && look != ResultLook.NOT_A_PLANT
         page.skeleton.isVisible = false
     }
@@ -281,6 +365,7 @@ internal class LiveResultContent(private val context: Context) {
     }
 
     private fun reason(row: LiveLeafRow): String? {
+        if (row.waiting) return null
         val reason = when (row.abstention) {
             AnalysisAbstentionReasons.IMAGE_QUALITY -> R.string.warning_blurry_image_title
             AnalysisAbstentionReasons.OOD -> R.string.warning_nap_ood_gated_title
@@ -290,6 +375,7 @@ internal class LiveResultContent(private val context: Context) {
                 UnresolvedReason.MISSING -> R.string.live_scan_unknown_reason
                 UnresolvedReason.LOW_CONFIDENCE -> R.string.warning_low_confidence_title
                 UnresolvedReason.AMBIGUOUS -> R.string.live_scan_ambiguous
+                UnresolvedReason.DISAGREE -> R.string.live_scan_disagree
                 UnresolvedReason.UNCONFIRMED -> R.string.live_scan_unconfirmed
                 UnresolvedReason.WARNING -> when {
                     "very_low_confidence" in row.warnings -> R.string.warning_very_low_confidence_title
@@ -316,6 +402,35 @@ internal class LiveResultContent(private val context: Context) {
             else -> R.string.inconclusive_result_body
         },
     )
+}
+
+/** The verdict of a saved scan in a list. An uncertain one never reads as a fact. */
+internal fun LiveScanCard.title(context: Context): String {
+    val key = classKey ?: return context.getString(R.string.status_inconclusive)
+    if (!isDiseased) {
+        return context.getString(if (isHealthy) R.string.status_healthy else R.string.status_uncertain_healthy)
+    }
+    val russian = LocaleHelper.isRussian(context)
+    val name = (if (russian) diseaseNameRu else diseaseName)
+        .ifBlank { DiseaseLabels.displayName(key, russian) ?: key }
+    return if (uncertain) context.getString(R.string.live_scan_not_certain, name) else name
+}
+
+/** How many leaves the verdict of a saved scan rests on. */
+internal fun LiveScanCard.share(context: Context): String = when {
+    isDiseased -> leafShare(context, affected, checked)
+    classKey != null -> leafShare(context, healthy, checked)
+    unresolved == 1 -> context.getString(R.string.live_scan_one_unresolved)
+    else -> context.getString(R.string.live_scan_unresolved_count, unresolved)
+}
+
+/** Only a certain verdict is red or green. */
+@ColorRes
+internal fun LiveScanCard.ink(): Int = when {
+    classKey == null -> R.color.neutral_blue
+    uncertain -> R.color.warning_amber
+    isDiseased -> R.color.disease_red
+    else -> R.color.healthy_green
 }
 
 /** "3 of 8 leaves", on the result page, in shared text and on the gallery card. */

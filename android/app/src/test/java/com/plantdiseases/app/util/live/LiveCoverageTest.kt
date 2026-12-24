@@ -1,7 +1,6 @@
 package com.plantdiseases.app.util.live
 
 import android.app.Application
-import com.plantdiseases.app.data.model.CANONICAL_ANALYSIS_CLASS_KEYS
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -11,99 +10,128 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** The pass is sent by itself exactly when this says the plant is fully covered. */
+/** The pass is sent by itself exactly when this names a reason. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class)
 class LiveCoverageTest {
-    private val leaf = VisibleLeaf(1, Box(0.1f, 0.1f, 0.6f, 0.6f), LeafState.HEALTHY)
-    private val ready = LiveFrame(listOf(leaf), Hint.KEEP_GOING, target = 1, finishedLeaves = 1)
-    private val unfinished = LiveFrame(listOf(leaf, leaf.copy(id = 2)), Hint.KEEP_GOING, target = 2, finishedLeaves = 0)
+    private val coverage = LiveCoverage()
+    private val leaf = VisibleLeaf(1, Box(0.1f, 0.1f, 0.6f, 0.6f), LeafState.SEEN, settled = true)
+    private val covered = LiveFrame(listOf(leaf), Hint.KEEP_GOING, target = 1, finishedLeaves = 1, photos = 1)
+    private val waiting = LiveFrame(
+        listOf(leaf, leaf.copy(id = 2, settled = false)),
+        Hint.KEEP_GOING,
+        target = 4,
+        finishedLeaves = 1,
+        photos = 3,
+    )
 
-    private fun progress(covered: Int) =
-        ArProgress(ArDirection.LEFT, (0 until covered).toSet(), 24, null, null)
-
-    @Test
-    fun theWorkerStopsAtTheCoveredFrameEvenBeforeTheUiReceivesIt() {
-        val camera = LiveFrameGate(ar = false)
-        camera.recorded(100L, null, unfinished, null)
-        assertTrue(camera.ready(200L))
-        camera.recorded(200L, null, ready, null)
-        assertFalse(camera.ready(5_000L))
-        val ar = LiveFrameGate(ar = true)
-        ar.recorded(100L, 1f, ready, progress(16))
-        assertFalse(ar.ready(299L))
-        assertTrue(ar.ready(300L))
-        ar.recorded(300L, 1f, ready, progress(17))
-        assertFalse(ar.ready(5_000L))
-        val restarted = LiveFrameGate(ar = true)
-        assertTrue(restarted.ready(301L))
-        restarted.stop()
-        assertFalse(restarted.ready(5_000L))
+    /** One update every 200 ms, up to and including [to]. The first reason and its time. */
+    private fun run(
+        frame: LiveFrame,
+        to: Long,
+        from: Long = 0,
+        blocked: Boolean = false,
+        progress: (Long) -> Int = { 1 },
+    ): Pair<EndReason, Long>? {
+        for (time in from..to step 200) {
+            coverage.update(time, frame, progress(time), blocked)?.let { return it to time }
+        }
+        return null
     }
 
     @Test
-    fun twoDimensionalPassIsCoveredWhenEveryLeafInViewIsFinished() {
-        assertTrue(LiveCoverage.complete(ready, null, ar = false))
-        assertNull(LiveCoverage.gap(ready, null, ar = false))
-        assertEquals(CoverageGap.Leaves(2), LiveCoverage.gap(unfinished, null, ar = false))
-        assertFalse(LiveCoverage.complete(unfinished, null, ar = false))
-        assertFalse(LiveCoverage.complete(ready.copy(target = 2), null, ar = false))
+    fun theWorkerStopsAtTheLastFrameEvenBeforeTheUiReceivesIt() {
+        val gate = LiveFrameGate()
+        assertTrue(gate.ready(0L))
+        gate.recorded(100L, null, waiting)
+        assertFalse(gate.ready(165L))
+        assertTrue(gate.ready(166L))
+        gate.recorded(200L, 1f, null)
+        assertFalse(gate.ready(399L))
+        assertTrue(gate.ready(400L))
+        gate.recorded(400L, null, waiting.copy(endReason = EndReason.IDLE))
+        assertFalse(gate.ready(50_000L))
+        val stopped = LiveFrameGate()
+        stopped.stop()
+        assertFalse(stopped.ready(50_000L))
     }
 
     @Test
-    fun fullSampleWaitsForFlagsAndRingButIgnoresOtherUninspectedLeaves() {
-        val frame = LiveFrame(
-            listOf(leaf.copy(state = LeafState.SCANNING)),
-            Hint.KEEP_GOING,
-            target = 12,
-            finishedLeaves = 12,
-            scanType = ScanType.SAMPLE,
+    fun theGoalNeedsEveryLeafSettledAndNoOpenFlag() {
+        assertTrue(covered.covered)
+        assertFalse(covered.copy(target = 2).covered)
+        assertFalse(covered.copy(flagged = 1).covered)
+        assertFalse(covered.copy(leaves = emptyList()).covered)
+        val busy = leaf.copy(id = 2, settled = false)
+        assertFalse(covered.copy(leaves = listOf(leaf, busy)).covered)
+        assertTrue(covered.copy(leaves = listOf(leaf, busy.copy(skipped = true))).covered)
+        // A full sample does not wait for the other leaves of a dense plant.
+        assertTrue(covered.copy(leaves = listOf(leaf, busy), scanType = ScanType.SAMPLE).covered)
+    }
+
+    @Test
+    fun aReachedGoalEndsThePassOnceNothingNewCameForAMoment() {
+        assertEquals(EndReason.COVERED to 1_600L, run(covered, 30_000))
+        // Another leaf every 1.2 s, the last one at 6 s.
+        assertEquals(EndReason.COVERED to 7_600L, LiveCoverageTest().run(covered, 30_000) { (minOf(it, 6_000L) / 1_200L).toInt() + 1 })
+        // The spacing of a sample and the walk around the plant are time enough.
+        val sample = covered.copy(scanType = ScanType.SAMPLE)
+        assertEquals(EndReason.COVERED, LiveCoverage().update(0L, sample, 1, false))
+        assertEquals(EndReason.COVERED, LiveCoverage().update(0L, covered.copy(angles = 3), 1, false))
+    }
+
+    @Test
+    fun anArWalkNeedsThreeDirectionsAndNoFullRing() {
+        assertFalse(covered.copy(angles = 2).covered)
+        assertTrue(covered.copy(angles = 3).covered)
+        assertNull(coverage.update(0L, covered.copy(angles = 2), 1, false))
+        assertEquals(EndReason.COVERED, coverage.update(200L, covered.copy(angles = 3), 2, false))
+    }
+
+    @Test
+    fun nothingNewEndsThePassOnlyWithEnoughPhotosAndTime() {
+        assertEquals(EndReason.IDLE to 6_000L, run(waiting, 30_000))
+        // The last new thing came at 5 s.
+        assertEquals(EndReason.IDLE to 9_000L, LiveCoverageTest().run(waiting, 30_000) { if (it < 5_000) 1 else 2 })
+        // Two photos are enough only when the plant shows no more than two leaves.
+        assertEquals(EndReason.TIME, LiveCoverageTest().run(waiting.copy(photos = 2), 30_000)?.first)
+        assertEquals(EndReason.IDLE, LiveCoverageTest().run(waiting.copy(photos = 2, target = 2), 30_000)?.first)
+    }
+
+    @Test
+    fun lookingAwayDoesNotLowerTheNumberOfPhotosThePassWaitsFor() {
+        val one = waiting.copy(photos = 1, target = 3)
+        val away = one.copy(leaves = emptyList(), target = 0, finishedLeaves = 0)
+        assertNull(run(one, 1_000))
+        assertEquals(EndReason.TIME, run(away, 60_000, from = 1_200)?.first)
+        // A goal that falls while leaves are in view is a real one: the pass gave up on the others.
+        val other = LiveCoverageTest()
+        assertNull(other.run(one, 1_000))
+        assertNull(other.run(one.copy(target = 1), 1_200, from = 1_200))
+        assertEquals(EndReason.IDLE to 6_000L, other.run(away, 60_000, from = 1_400))
+    }
+
+    @Test
+    fun theLongestTimeCountsFromTheFirstPhotoAndNothingEndsWithoutOne() {
+        val empty = waiting.copy(photos = 0)
+        assertNull(run(empty, 60_000))
+        assertNull(coverage.update(60_200L, covered.copy(photos = 0), 1, false))
+        assertEquals(
+            EndReason.TIME to 85_400L,
+            run(waiting, 100_000, from = 60_400) { (it / 1_000).toInt() },
         )
-        val flagged = frame.copy(flagged = 1)
-        assertEquals(CoverageGap.Leaves(1), LiveCoverage.gap(flagged, null, ar = false))
-        assertFalse(LiveCoverage.complete(flagged, progress(24), ar = true))
-        assertTrue(flagged.progressFraction(1f) < 1f)
-        assertTrue(LiveCoverage.complete(frame, null, ar = false))
-        assertFalse(LiveCoverage.complete(frame, progress(16), ar = true))
-        assertTrue(frame.progressFraction(progress(16).fraction) < 1f)
-        assertTrue(LiveCoverage.complete(frame, progress(17), ar = true))
-        assertEquals(1f, frame.progressFraction(progress(17).fraction), 0f)
-        assertFalse(LiveCoverage.complete(frame.copy(leaves = emptyList()), progress(17), ar = true))
     }
 
     @Test
-    fun nothingInViewIsNeverCovered() {
-        assertEquals(CoverageGap.NoLeaves, LiveCoverage.gap(null, null, ar = false))
-        val empty = LiveFrame(emptyList(), Hint.FIND_LEAVES, target = 0, finishedLeaves = 0)
-        assertEquals(CoverageGap.NoLeaves, LiveCoverage.gap(empty, null, ar = false))
-        assertFalse(LiveCoverage.complete(null, progress(24), ar = true))
+    fun aTappedLeafWithoutItsPhotoHoldsEveryEndButTheLongestTime() {
+        assertNull(coverage.update(0L, covered, 1, true))
+        assertEquals(EndReason.TIME to 25_000L, run(covered, 60_000, from = 200, blocked = true))
     }
 
     @Test
-    fun arPassAlsoNeedsSeventeenOfTwentyFourSectors() {
-        assertEquals(17, LiveCoverage.sectorsNeeded(24))
-        assertEquals(CoverageGap.Sectors(16, 17), LiveCoverage.gap(ready, progress(16), ar = true))
-        assertFalse(LiveCoverage.complete(ready, progress(16), ar = true))
-        assertTrue(LiveCoverage.complete(ready, progress(17), ar = true))
-        // Sectors alone are not enough while a leaf still needs a view.
-        assertEquals(CoverageGap.Leaves(2), LiveCoverage.gap(unfinished, progress(24), ar = true))
-        // Before the plant centre is set there is no progress at all.
-        assertEquals(CoverageGap.Sectors(0, 17), LiveCoverage.gap(ready, null, ar = true))
-    }
-
-    @Test
-    fun passFramesDriveTheTriggerEndToEnd() {
-        val pass = LivePass()
-        val healthy = CANONICAL_ANALYSIS_CLASS_KEYS.associateWith { if (it == "healthy") 1f else 0f }
-        val detection = listOf(LeafDetection(Box(0f, 0f, 0.5f, 1f), 1f))
-        val first = pass.observe(detection, 100L, { LeafObservation(Quality(320, 200.0, 0.5f), healthy, false, 0L) }) {
-            byteArrayOf(1)
-        }
-        assertFalse(LiveCoverage.complete(first, null, ar = false))
-        val second = pass.observe(detection, 200L, { LeafObservation(Quality(240, 200.0, 0.5f), healthy, false, -1L) }) {
-            byteArrayOf(2)
-        }
-        assertTrue(LiveCoverage.complete(second, null, ar = false))
-        assertEquals(0, second.pending)
+    fun aPauseIsNotScanning() {
+        assertNull(run(waiting, 3_000))
+        assertNull(coverage.update(63_000L, waiting, 1, false))
+        assertEquals(EndReason.IDLE to 65_000L, run(waiting, 90_000, from = 63_200))
     }
 }

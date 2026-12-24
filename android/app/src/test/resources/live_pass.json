@@ -1,0 +1,299 @@
+{
+"about": "Synthetic live passes. A leaf keeps a state until its next one starts. Expected values come from the rules, not from an app. Boxes are left, top, right, bottom; pose is azimuth, elevation, distance.",
+"cases": [
+{"name": "one leaf", "inspections": 2, "taps": [],
+ "leaves": [
+  {"name": "l1", "states": [{"from": 0, "box": [0.3125, 0.3125, 0.6875, 0.6875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 0, "pose": null}]}
+ ],
+ "updates": [
+  {"from": 0, "to": 30000, "every": 200, "visible": ["l1"], "sector": null}
+ ],
+ "expected": {"end_ms": 2400, "end_reason": "COVERED", "target": 1, "finished": 1, "scan_type": "LEAF_BY_LEAF", "settled_ms": {"1": 800}, "skipped": [], "selected": [{"id": 1, "view": 0, "t": 0, "band": null}]}},
+{"name": "four leaves and an object Aqua always refuses", "inspections": 2, "taps": [],
+ "leaves": [
+  {"name": "l1", "states": [{"from": 0, "box": [0.03125, 0.0625, 0.28125, 0.3125], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.98, "pests": 0.02}, "hash": 0, "pose": null}]},
+  {"name": "l2", "states": [{"from": 0, "box": [0.625, 0.0625, 0.875, 0.3125], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.97, "pests": 0.03}, "hash": 0, "pose": null}]},
+  {"name": "l3", "states": [{"from": 0, "box": [0.03125, 0.625, 0.28125, 0.875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.96, "pests": 0.04}, "hash": 0, "pose": null}]},
+  {"name": "l4", "states": [{"from": 0, "box": [0.625, 0.625, 0.875, 0.875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 0, "pose": null}]},
+  {"name": "pot", "states": [{"from": 0, "box": [0.375, 0.375, 0.59375, 0.59375], "side": 240, "blur": 200.0, "light": 0.5, "abstained": true, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 0, "pose": null}]}
+ ],
+ "updates": [
+  {"from": 0, "to": 30000, "every": 200, "visible": ["l1", "l2", "l3", "l4", "pot"], "sector": null}
+ ],
+ "expected": {"end_ms": 3000, "end_reason": "COVERED", "target": 4, "finished": 4, "scan_type": "LEAF_BY_LEAF", "settled_ms": {"1": 800, "2": 1000, "3": 1000, "4": 1200}, "skipped": [5], "selected": [{"id": 1, "view": 0, "t": 0, "band": 0}, {"id": 2, "view": 0, "t": 0, "band": 0}, {"id": 3, "view": 0, "t": 200, "band": 2}, {"id": 4, "view": 0, "t": 200, "band": 2}]}},
+{"name": "ten leaves with one spike of twelve boxes", "inspections": 2, "taps": [],
+ "leaves": [
+  {"name": "l1", "states": [{"from": 0, "box": [0.03125, 0.0625, 0.1875, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.99, "pests": 0.01}, "hash": 0, "pose": null}]},
+  {"name": "l2", "states": [{"from": 0, "box": [0.21875, 0.0625, 0.375, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.985, "pests": 0.015}, "hash": 0, "pose": null}]},
+  {"name": "l3", "states": [{"from": 0, "box": [0.40625, 0.0625, 0.5625, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.98, "pests": 0.02}, "hash": 0, "pose": null}]},
+  {"name": "l4", "states": [{"from": 0, "box": [0.59375, 0.0625, 0.75, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.975, "pests": 0.025}, "hash": 0, "pose": null}]},
+  {"name": "l5", "states": [{"from": 0, "box": [0.78125, 0.0625, 0.9375, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.97, "pests": 0.03}, "hash": 0, "pose": null}]},
+  {"name": "l6", "states": [{"from": 0, "box": [0.03125, 0.40625, 0.1875, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.965, "pests": 0.035}, "hash": 0, "pose": null}]},
+  {"name": "l7", "states": [{"from": 0, "box": [0.21875, 0.40625, 0.375, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.96, "pests": 0.04}, "hash": 0, "pose": null}]},
+  {"name": "l8", "states": [{"from": 0, "box": [0.40625, 0.40625, 0.5625, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.955, "pests": 0.045}, "hash": 0, "pose": null}]},
+  {"name": "l9", "states": [{"from": 0, "box": [0.59375, 0.40625, 0.75, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 0, "pose": null}]},
+  {"name": "l10", "states": [{"from": 0, "box": [0.78125, 0.40625, 0.9375, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.945, "pests": 0.055}, "hash": 0, "pose": null}]},
+  {"name": "l11", "states": [{"from": 0, "box": [0.03125, 0.75, 0.1875, 0.90625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.94, "pests": 0.06}, "hash": 0, "pose": null}]},
+  {"name": "l12", "states": [{"from": 0, "box": [0.21875, 0.75, 0.375, 0.90625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.9349999999999999, "pests": 0.065}, "hash": 0, "pose": null}]}
+ ],
+ "updates": [
+  {"from": 0, "to": 1000, "every": 200, "visible": ["l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8", "l9", "l10"], "sector": null},
+  {"from": 1200, "to": 1200, "every": 200, "visible": ["l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8", "l9", "l10", "l11", "l12"], "sector": null},
+  {"from": 1400, "to": 30000, "every": 200, "visible": ["l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8", "l9", "l10"], "sector": null}
+ ],
+ "expected": {"end_ms": 7200, "end_reason": "COVERED", "target": 8, "finished": 8, "scan_type": "SAMPLE", "settled_ms": {"1": 1800, "2": 3400, "3": 5000, "4": 6600, "6": 2400, "7": 4000, "8": 5600, "9": 7200}, "skipped": [], "selected": [{"id": 1, "view": 0, "t": 1800, "band": 0}, {"id": 2, "view": 0, "t": 3400, "band": 0}, {"id": 3, "view": 0, "t": 5000, "band": 0}, {"id": 4, "view": 0, "t": 6600, "band": 0}, {"id": 6, "view": 0, "t": 200, "band": 1}, {"id": 7, "view": 0, "t": 400, "band": 1}, {"id": 8, "view": 0, "t": 600, "band": 1}, {"id": 9, "view": 0, "t": 800, "band": 1}]}},
+{"name": "one spike of twelve boxes is not a dense plant", "inspections": 2, "taps": [],
+ "leaves": [
+  {"name": "l1", "states": [{"from": 0, "box": [0.03125, 0.0625, 0.1875, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.99, "pests": 0.01}, "hash": 0, "pose": null}]},
+  {"name": "l2", "states": [{"from": 0, "box": [0.21875, 0.0625, 0.375, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.985, "pests": 0.015}, "hash": 0, "pose": null}]},
+  {"name": "l3", "states": [{"from": 0, "box": [0.40625, 0.0625, 0.5625, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.98, "pests": 0.02}, "hash": 0, "pose": null}]},
+  {"name": "l4", "states": [{"from": 0, "box": [0.59375, 0.0625, 0.75, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.975, "pests": 0.025}, "hash": 0, "pose": null}]},
+  {"name": "l5", "states": [{"from": 0, "box": [0.78125, 0.0625, 0.9375, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.97, "pests": 0.03}, "hash": 0, "pose": null}]},
+  {"name": "l6", "states": [{"from": 0, "box": [0.03125, 0.40625, 0.1875, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.965, "pests": 0.035}, "hash": 0, "pose": null}]},
+  {"name": "l7", "states": [{"from": 0, "box": [0.21875, 0.40625, 0.375, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.96, "pests": 0.04}, "hash": 0, "pose": null}]},
+  {"name": "l8", "states": [{"from": 0, "box": [0.40625, 0.40625, 0.5625, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.955, "pests": 0.045}, "hash": 0, "pose": null}]},
+  {"name": "l9", "states": [{"from": 0, "box": [0.59375, 0.40625, 0.75, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 0, "pose": null}]},
+  {"name": "l10", "states": [{"from": 0, "box": [0.78125, 0.40625, 0.9375, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.945, "pests": 0.055}, "hash": 0, "pose": null}]},
+  {"name": "l11", "states": [{"from": 0, "box": [0.03125, 0.75, 0.1875, 0.90625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.94, "pests": 0.06}, "hash": 0, "pose": null}]},
+  {"name": "l12", "states": [{"from": 0, "box": [0.21875, 0.75, 0.375, 0.90625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.9349999999999999, "pests": 0.065}, "hash": 0, "pose": null}]}
+ ],
+ "updates": [
+  {"from": 0, "to": 1000, "every": 200, "visible": ["l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8"], "sector": null},
+  {"from": 1200, "to": 1200, "every": 200, "visible": ["l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8", "l9", "l10", "l11", "l12"], "sector": null},
+  {"from": 1400, "to": 30000, "every": 200, "visible": ["l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8"], "sector": null}
+ ],
+ "expected": {"end_ms": 4200, "end_reason": "COVERED", "target": 8, "finished": 8, "scan_type": "LEAF_BY_LEAF", "settled_ms": {"1": 1800, "2": 1800, "3": 2000, "4": 2000, "5": 2200, "6": 2200, "7": 2400, "8": 2400}, "skipped": [], "selected": [{"id": 3, "view": 0, "t": 200, "band": 0}, {"id": 4, "view": 0, "t": 200, "band": 0}, {"id": 5, "view": 0, "t": 400, "band": 0}, {"id": 6, "view": 0, "t": 400, "band": 1}, {"id": 7, "view": 0, "t": 600, "band": 1}, {"id": 8, "view": 0, "t": 600, "band": 1}, {"id": 9, "view": 0, "t": 1200, "band": 1}, {"id": 10, "view": 0, "t": 1200, "band": 1}]}},
+{"name": "a dense plant", "inspections": 3, "taps": [],
+ "leaves": [
+  {"name": "l1", "states": [{"from": 0, "box": [0.03125, 0.0625, 0.1875, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.99, "pests": 0.01}, "hash": 0, "pose": null}]},
+  {"name": "l2", "states": [{"from": 0, "box": [0.21875, 0.0625, 0.375, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.985, "pests": 0.015}, "hash": 0, "pose": null}]},
+  {"name": "l3", "states": [{"from": 0, "box": [0.40625, 0.0625, 0.5625, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.98, "pests": 0.02}, "hash": 0, "pose": null}]},
+  {"name": "l4", "states": [{"from": 0, "box": [0.59375, 0.0625, 0.75, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.975, "pests": 0.025}, "hash": 0, "pose": null}]},
+  {"name": "l5", "states": [{"from": 0, "box": [0.78125, 0.0625, 0.9375, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.97, "pests": 0.03}, "hash": 0, "pose": null}]},
+  {"name": "l6", "states": [{"from": 0, "box": [0.03125, 0.40625, 0.1875, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.965, "pests": 0.035}, "hash": 0, "pose": null}]},
+  {"name": "l7", "states": [{"from": 0, "box": [0.21875, 0.40625, 0.375, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.96, "pests": 0.04}, "hash": 0, "pose": null}]},
+  {"name": "l8", "states": [{"from": 0, "box": [0.40625, 0.40625, 0.5625, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.955, "pests": 0.045}, "hash": 0, "pose": null}]},
+  {"name": "l9", "states": [{"from": 0, "box": [0.59375, 0.40625, 0.75, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 0, "pose": null}]},
+  {"name": "l10", "states": [{"from": 0, "box": [0.78125, 0.40625, 0.9375, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.945, "pests": 0.055}, "hash": 0, "pose": null}]},
+  {"name": "l11", "states": [{"from": 0, "box": [0.03125, 0.75, 0.1875, 0.90625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.94, "pests": 0.06}, "hash": 0, "pose": null}]},
+  {"name": "l12", "states": [{"from": 0, "box": [0.21875, 0.75, 0.375, 0.90625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.9349999999999999, "pests": 0.065}, "hash": 0, "pose": null}]},
+  {"name": "l13", "states": [{"from": 0, "box": [0.40625, 0.75, 0.5625, 0.90625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.9299999999999999, "pests": 0.07}, "hash": 0, "pose": null}]},
+  {"name": "l14", "states": [{"from": 0, "box": [0.59375, 0.75, 0.75, 0.90625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.925, "pests": 0.075}, "hash": 0, "pose": null}]}
+ ],
+ "updates": [
+  {"from": 0, "to": 30000, "every": 100, "visible": ["l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8", "l9", "l10", "l11", "l12", "l13", "l14"], "sector": null}
+ ],
+ "expected": {"end_ms": 5900, "end_reason": "COVERED", "target": 8, "finished": 8, "scan_type": "SAMPLE", "settled_ms": {"1": 1300, "2": 2900, "3": 5800, "6": 1400, "7": 4300, "8": 5900, "11": 2800, "12": 4400}, "skipped": [], "selected": [{"id": 1, "view": 0, "t": 1300, "band": 0}, {"id": 2, "view": 0, "t": 2900, "band": 0}, {"id": 3, "view": 0, "t": 5800, "band": 0}, {"id": 6, "view": 0, "t": 100, "band": 1}, {"id": 7, "view": 0, "t": 4300, "band": 1}, {"id": 8, "view": 0, "t": 5900, "band": 1}, {"id": 11, "view": 0, "t": 300, "band": 2}, {"id": 12, "view": 0, "t": 400, "band": 2}]}},
+{"name": "a suspicious leaf that never becomes clear", "inspections": 2, "taps": [],
+ "leaves": [
+  {"name": "l1", "states": [{"from": 0, "box": [0.03125, 0.0625, 0.28125, 0.3125], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 0, "pose": null}]},
+  {"name": "l2", "states": [{"from": 0, "box": [0.625, 0.625, 0.875, 0.875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.4, "pests": 0.6}, "hash": 0, "pose": null}]}
+ ],
+ "updates": [
+  {"from": 0, "to": 30000, "every": 200, "visible": ["l1", "l2"], "sector": null}
+ ],
+ "expected": {"end_ms": 3200, "end_reason": "COVERED", "target": 2, "finished": 2, "scan_type": "LEAF_BY_LEAF", "settled_ms": {"1": 800, "2": 1600}, "skipped": [], "selected": [{"id": 1, "view": 0, "t": 0, "band": 0}, {"id": 2, "view": 0, "t": 0, "band": 2}]}},
+{"name": "nothing new for four seconds", "inspections": 2, "taps": [],
+ "leaves": [
+  {"name": "l1", "states": [{"from": 0, "box": [0.03125, 0.0625, 0.28125, 0.3125], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.98, "pests": 0.02}, "hash": 0, "pose": null}]},
+  {"name": "l2", "states": [{"from": 0, "box": [0.625, 0.0625, 0.875, 0.3125], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.97, "pests": 0.03}, "hash": 0, "pose": null}]},
+  {"name": "l3", "states": [{"from": 0, "box": [0.03125, 0.625, 0.28125, 0.875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.96, "pests": 0.04}, "hash": 0, "pose": null}]},
+  {"name": "l4", "states": [{"from": 0, "box": [0.625, 0.625, 0.875, 0.875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.94, "pests": 0.06}, "hash": 0, "pose": null}, {"from": 600, "box": [0.625, 0.625, 0.875, 0.875], "side": 240, "blur": 10.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.94, "pests": 0.06}, "hash": 0, "pose": null}]}
+ ],
+ "updates": [
+  {"from": 0, "to": 30000, "every": 200, "visible": ["l1", "l2", "l3", "l4"], "sector": null}
+ ],
+ "expected": {"end_ms": 6000, "end_reason": "IDLE", "target": 4, "finished": 3, "scan_type": "LEAF_BY_LEAF", "settled_ms": {"1": 800, "2": 800, "3": 1000}, "skipped": [], "selected": [{"id": 1, "view": 0, "t": 0, "band": 0}, {"id": 2, "view": 0, "t": 0, "band": 0}, {"id": 3, "view": 0, "t": 200, "band": 2}, {"id": 4, "view": 0, "t": 200, "band": 2}]}},
+{"name": "the longest time", "inspections": 2, "taps": [],
+ "leaves": [
+  {"name": "l1", "states": [{"from": 0, "box": [0.03125, 0.0625, 0.28125, 0.3125], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 0, "pose": null}]},
+  {"name": "l2", "states": [{"from": 0, "box": [0.625, 0.625, 0.875, 0.875], "side": 240, "blur": 200.0, "light": 0.05, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 0, "pose": null}]}
+ ],
+ "updates": [
+  {"from": 0, "to": 30000, "every": 200, "visible": ["l1", "l2"], "sector": null}
+ ],
+ "expected": {"end_ms": 25000, "end_reason": "TIME", "target": 2, "finished": 1, "scan_type": "LEAF_BY_LEAF", "settled_ms": {"1": 800}, "skipped": [], "selected": [{"id": 1, "view": 0, "t": 0, "band": 0}]}},
+{"name": "a tapped leaf waits for its own photo", "inspections": 2, "taps": [{"t": 300, "id": 2}],
+ "leaves": [
+  {"name": "l1", "states": [{"from": 0, "box": [0.03125, 0.0625, 0.28125, 0.3125], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 0, "pose": null}]},
+  {"name": "l2", "states": [{"from": 0, "box": [0.625, 0.625, 1.0, 1.0], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 0, "pose": null}, {"from": 9000, "box": [0.625, 0.625, 0.875, 0.875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 0, "pose": null}]}
+ ],
+ "updates": [
+  {"from": 0, "to": 30000, "every": 200, "visible": ["l1", "l2"], "sector": null}
+ ],
+ "expected": {"end_ms": 9000, "end_reason": "COVERED", "target": 2, "finished": 2, "scan_type": "LEAF_BY_LEAF", "settled_ms": {"1": 800, "2": 800}, "skipped": [], "selected": [{"id": 1, "view": 0, "t": 0, "band": 0}, {"id": 2, "view": 0, "t": 9000, "band": 2}]}},
+{"name": "a clipped leaf gives way to a whole one", "inspections": 2, "taps": [],
+ "leaves": [
+  {"name": "l1", "states": [{"from": 0, "box": [0.0, 0.25, 0.375, 0.625], "side": 400, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.6, "pests": 0.4}, "hash": 0, "pose": null}, {"from": 1000, "box": [0.0625, 0.25, 0.4375, 0.625], "side": 200, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.6, "pests": 0.4}, "hash": 0, "pose": null}]}
+ ],
+ "updates": [
+  {"from": 0, "to": 30000, "every": 200, "visible": ["l1"], "sector": null}
+ ],
+ "expected": {"end_ms": 3200, "end_reason": "COVERED", "target": 1, "finished": 1, "scan_type": "LEAF_BY_LEAF", "settled_ms": {"1": 1600}, "skipped": [], "selected": [{"id": 1, "view": 0, "t": 1400, "band": null}]}},
+{"name": "second views fill the free places", "inspections": 2, "taps": [],
+ "leaves": [
+  {"name": "l1", "states": [{"from": 0, "box": [0.03125, 0.0625, 0.28125, 0.3125], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.98, "pests": 0.02}, "hash": 0, "pose": null}, {"from": 600, "box": [0.03125, 0.0625, 0.28125, 0.3125], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.97, "pests": 0.03}, "hash": 1048575, "pose": null}]},
+  {"name": "l2", "states": [{"from": 0, "box": [0.625, 0.625, 0.875, 0.875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.3, "pests": 0.7}, "hash": 0, "pose": null}, {"from": 1000, "box": [0.625, 0.625, 0.875, 0.875], "side": 180, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.35, "pests": 0.65}, "hash": 1073741823, "pose": null}]}
+ ],
+ "updates": [
+  {"from": 0, "to": 30000, "every": 200, "visible": ["l1", "l2"], "sector": null}
+ ],
+ "expected": {"end_ms": 3200, "end_reason": "COVERED", "target": 2, "finished": 2, "scan_type": "LEAF_BY_LEAF", "settled_ms": {"1": 800, "2": 1600}, "skipped": [], "selected": [{"id": 1, "view": 0, "t": 1000, "band": 0}, {"id": 2, "view": 0, "t": 0, "band": 2}, {"id": 1, "view": 1, "t": 0, "band": 0}, {"id": 2, "view": 1, "t": 1400, "band": 2}]}},
+{"name": "a walk around the plant", "inspections": 2, "taps": [],
+ "leaves": [
+  {"name": "l1", "states": [{"from": 0, "box": [0.03125, 0.0625, 0.28125, 0.3125], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 0, "pose": [10.0, 0.0, 0.5]}]},
+  {"name": "l2", "states": [{"from": 0, "box": [0.625, 0.625, 0.875, 0.875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.94, "pests": 0.06}, "hash": 0, "pose": [10.0, 0.0, 0.5]}]}
+ ],
+ "updates": [
+  {"from": 0, "to": 1800, "every": 200, "visible": ["l1", "l2"], "sector": 0},
+  {"from": 2000, "to": 2600, "every": 200, "visible": ["l1", "l2"], "sector": 13},
+  {"from": 2800, "to": 30000, "every": 200, "visible": ["l1", "l2"], "sector": 2}
+ ],
+ "expected": {"end_ms": 2800, "end_reason": "COVERED", "target": 2, "finished": 2, "scan_type": "LEAF_BY_LEAF", "settled_ms": {"1": 800, "2": 800}, "skipped": [], "selected": [{"id": 1, "view": 0, "t": 0, "band": null}, {"id": 2, "view": 0, "t": 0, "band": null}]}},
+{"name": "suspicious leaves Aqua then refuses leave room for the others", "inspections": 2, "taps": [],
+ "leaves": [
+  {"name": "l1", "states": [{"from": 0, "box": [0.03125, 0.0625, 0.1875, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.21000000000000002, "pests": 0.79}, "hash": 0, "pose": null}, {"from": 200, "box": [0.03125, 0.0625, 0.1875, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": true, "probs": {"healthy": 0.21000000000000002, "pests": 0.79}, "hash": 0, "pose": null}]},
+  {"name": "l2", "states": [{"from": 0, "box": [0.21875, 0.0625, 0.375, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.22, "pests": 0.78}, "hash": 0, "pose": null}, {"from": 200, "box": [0.21875, 0.0625, 0.375, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": true, "probs": {"healthy": 0.22, "pests": 0.78}, "hash": 0, "pose": null}]},
+  {"name": "l3", "states": [{"from": 0, "box": [0.40625, 0.0625, 0.5625, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.975, "pests": 0.025}, "hash": 0, "pose": null}]},
+  {"name": "l4", "states": [{"from": 0, "box": [0.59375, 0.0625, 0.75, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.97, "pests": 0.03}, "hash": 0, "pose": null}]},
+  {"name": "l5", "states": [{"from": 0, "box": [0.78125, 0.0625, 0.9375, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.965, "pests": 0.035}, "hash": 0, "pose": null}]},
+  {"name": "l6", "states": [{"from": 0, "box": [0.03125, 0.40625, 0.1875, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.96, "pests": 0.04}, "hash": 0, "pose": null}]}
+ ],
+ "updates": [
+  {"from": 0, "to": 30000, "every": 200, "visible": ["l1", "l2", "l3", "l4", "l5", "l6"], "sector": null}
+ ],
+ "expected": {"end_ms": 6000, "end_reason": "IDLE", "target": 6, "finished": 4, "scan_type": "LEAF_BY_LEAF", "settled_ms": {"3": 1600, "4": 1600, "5": 1800, "6": 1800}, "skipped": [], "selected": [{"id": 1, "view": 0, "t": 0, "band": 0}, {"id": 2, "view": 0, "t": 0, "band": 0}, {"id": 3, "view": 0, "t": 400, "band": 0}, {"id": 4, "view": 0, "t": 400, "band": 0}, {"id": 5, "view": 0, "t": 600, "band": 0}, {"id": 6, "view": 0, "t": 600, "band": 2}]}},
+{"name": "a leaf cut by the edge is neither a second view nor a second photo", "inspections": 2, "taps": [],
+ "leaves": [
+  {"name": "l1", "states": [{"from": 0, "box": [0.0, 0.0625, 0.21875, 0.3125], "side": 249, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 0, "pose": null}, {"from": 200, "box": [0.03125, 0.0625, 0.28125, 0.3125], "side": 300, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 1048575, "pose": null}]},
+  {"name": "l2", "states": [{"from": 0, "box": [0.6875, 0.625, 0.9375, 0.875], "side": 300, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.94, "pests": 0.06}, "hash": 0, "pose": null}, {"from": 200, "box": [0.75, 0.625, 1.0, 0.875], "side": 249, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.94, "pests": 0.06}, "hash": 1048575, "pose": null}]}
+ ],
+ "updates": [
+  {"from": 0, "to": 30000, "every": 200, "visible": ["l1", "l2"], "sector": null}
+ ],
+ "expected": {"end_ms": 2400, "end_reason": "COVERED", "target": 2, "finished": 2, "scan_type": "LEAF_BY_LEAF", "settled_ms": {"1": 800, "2": 800}, "skipped": [], "selected": [{"id": 1, "view": 0, "t": 200, "band": 0}, {"id": 2, "view": 0, "t": 0, "band": 2}]}},
+{"name": "the whole leaf replaces the vote of its piece, but not a suspicion", "inspections": 2, "taps": [],
+ "leaves": [
+  {"name": "l1", "states": [{"from": 0, "box": [0.0, 0.0625, 0.21875, 0.3125], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 0, "pose": null}, {"from": 200, "box": [0.03125, 0.0625, 0.28125, 0.3125], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.3, "pests": 0.7}, "hash": 0, "pose": null}]},
+  {"name": "l2", "states": [{"from": 0, "box": [0.78125, 0.625, 1.0, 0.875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.35, "pests": 0.65}, "hash": 0, "pose": null}, {"from": 200, "box": [0.71875, 0.625, 0.96875, 0.875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 0, "pose": null}]}
+ ],
+ "updates": [
+  {"from": 0, "to": 30000, "every": 200, "visible": ["l1", "l2"], "sector": null}
+ ],
+ "expected": {"end_ms": 3200, "end_reason": "COVERED", "target": 2, "finished": 2, "scan_type": "LEAF_BY_LEAF", "settled_ms": {"1": 1600, "2": 1600}, "skipped": [], "selected": [{"id": 1, "view": 0, "t": 200, "band": 0}, {"id": 2, "view": 0, "t": 200, "band": 2}]}},
+{"name": "a plant shown in three parts", "inspections": 2, "taps": [],
+ "leaves": [
+  {"name": "l1", "states": [{"from": 0, "box": [0.03125, 0.0625, 0.28125, 0.3125], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.99, "pests": 0.01}, "hash": 0, "pose": null}]},
+  {"name": "l2", "states": [{"from": 0, "box": [0.375, 0.09375, 0.5625, 0.3125], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.985, "pests": 0.015}, "hash": 0, "pose": null}]},
+  {"name": "l3", "states": [{"from": 0, "box": [0.71875, 0.03125, 0.96875, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.98, "pests": 0.02}, "hash": 0, "pose": null}]},
+  {"name": "l4", "states": [{"from": 0, "box": [0.0625, 0.625, 0.21875, 0.9375], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.975, "pests": 0.025}, "hash": 0, "pose": null}]},
+  {"name": "l5", "states": [{"from": 0, "box": [0.34375, 0.6875, 0.6875, 0.84375], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.97, "pests": 0.03}, "hash": 0, "pose": null}]},
+  {"name": "l6", "states": [{"from": 0, "box": [0.78125, 0.46875, 0.96875, 0.9375], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.965, "pests": 0.035}, "hash": 0, "pose": null}]},
+  {"name": "l7", "states": [{"from": 0, "box": [0.3125, 0.03125, 0.6875, 0.40625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.96, "pests": 0.04}, "hash": 0, "pose": null}]},
+  {"name": "l8", "states": [{"from": 0, "box": [0.03125, 0.46875, 0.25, 0.65625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.955, "pests": 0.045}, "hash": 0, "pose": null}]},
+  {"name": "l9", "states": [{"from": 0, "box": [0.46875, 0.78125, 0.9375, 0.9375], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 0, "pose": null}]}
+ ],
+ "updates": [
+  {"from": 0, "to": 1800, "every": 200, "visible": ["l1", "l2", "l3"], "sector": null},
+  {"from": 2000, "to": 3800, "every": 200, "visible": ["l4", "l5", "l6"], "sector": null},
+  {"from": 4000, "to": 30000, "every": 200, "visible": ["l7", "l8", "l9"], "sector": null}
+ ],
+ "expected": {"end_ms": 6600, "end_reason": "COVERED", "target": 3, "finished": 3, "scan_type": "LEAF_BY_LEAF", "settled_ms": {"1": 800, "2": 800, "3": 1000, "4": 2800, "5": 3000, "6": 2800, "7": 4800, "8": 4800, "9": 5000}, "skipped": [], "selected": [{"id": 2, "view": 0, "t": 0, "band": 2}, {"id": 3, "view": 0, "t": 200, "band": 0}, {"id": 4, "view": 0, "t": 2000, "band": 2}, {"id": 5, "view": 0, "t": 2200, "band": 2}, {"id": 6, "view": 0, "t": 2000, "band": 0}, {"id": 7, "view": 0, "t": 4000, "band": 0}, {"id": 8, "view": 0, "t": 4000, "band": 1}, {"id": 9, "view": 0, "t": 4200, "band": 2}]}},
+{"name": "the phone looks away with one photo of three", "inspections": 2, "taps": [],
+ "leaves": [
+  {"name": "l1", "states": [{"from": 0, "box": [0.03125, 0.0625, 0.28125, 0.3125], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 0, "pose": null}]},
+  {"name": "l2", "states": [{"from": 0, "box": [0.625, 0.0625, 0.875, 0.3125], "side": 240, "blur": 10.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 0, "pose": null}, {"from": 9000, "box": [0.625, 0.0625, 0.875, 0.3125], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.94, "pests": 0.06}, "hash": 0, "pose": null}]},
+  {"name": "l3", "states": [{"from": 0, "box": [0.03125, 0.625, 0.28125, 0.875], "side": 240, "blur": 10.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 0, "pose": null}, {"from": 9000, "box": [0.03125, 0.625, 0.28125, 0.875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.9299999999999999, "pests": 0.07}, "hash": 0, "pose": null}]}
+ ],
+ "updates": [
+  {"from": 0, "to": 200, "every": 200, "visible": ["l1", "l2", "l3"], "sector": null},
+  {"from": 400, "to": 9800, "every": 200, "visible": [], "sector": null},
+  {"from": 10000, "to": 30000, "every": 200, "visible": ["l1", "l2", "l3"], "sector": null}
+ ],
+ "expected": {"end_ms": 12600, "end_reason": "COVERED", "target": 3, "finished": 3, "scan_type": "LEAF_BY_LEAF", "settled_ms": {"4": 10800, "5": 10800, "6": 11000}, "skipped": [], "selected": [{"id": 1, "view": 0, "t": 0, "band": 0}, {"id": 4, "view": 0, "t": 10000, "band": 0}, {"id": 5, "view": 0, "t": 10000, "band": 0}, {"id": 6, "view": 0, "t": 10200, "band": 2}]}},
+{"name": "a green plant fills every place, second views get none", "inspections": 2, "taps": [],
+ "leaves": [
+  {"name": "l1", "states": [{"from": 0, "box": [0.03125, 0.0625, 0.1875, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.99, "pests": 0.01}, "hash": 0, "pose": null}, {"from": 800, "box": [0.03125, 0.0625, 0.1875, 0.21875], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.99, "pests": 0.01}, "hash": 1048575, "pose": null}]},
+  {"name": "l2", "states": [{"from": 0, "box": [0.21875, 0.0625, 0.375, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.985, "pests": 0.015}, "hash": 0, "pose": null}, {"from": 800, "box": [0.21875, 0.0625, 0.375, 0.21875], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.985, "pests": 0.015}, "hash": 1048575, "pose": null}]},
+  {"name": "l3", "states": [{"from": 0, "box": [0.40625, 0.0625, 0.5625, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.98, "pests": 0.02}, "hash": 0, "pose": null}, {"from": 800, "box": [0.40625, 0.0625, 0.5625, 0.21875], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.98, "pests": 0.02}, "hash": 1048575, "pose": null}]},
+  {"name": "l4", "states": [{"from": 0, "box": [0.59375, 0.0625, 0.75, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.975, "pests": 0.025}, "hash": 0, "pose": null}, {"from": 800, "box": [0.59375, 0.0625, 0.75, 0.21875], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.975, "pests": 0.025}, "hash": 1048575, "pose": null}]},
+  {"name": "l5", "states": [{"from": 0, "box": [0.78125, 0.0625, 0.9375, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.97, "pests": 0.03}, "hash": 0, "pose": null}, {"from": 800, "box": [0.78125, 0.0625, 0.9375, 0.21875], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.97, "pests": 0.03}, "hash": 1048575, "pose": null}]},
+  {"name": "l6", "states": [{"from": 0, "box": [0.03125, 0.40625, 0.1875, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.965, "pests": 0.035}, "hash": 0, "pose": null}, {"from": 800, "box": [0.03125, 0.40625, 0.1875, 0.5625], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.965, "pests": 0.035}, "hash": 1048575, "pose": null}]},
+  {"name": "l7", "states": [{"from": 0, "box": [0.21875, 0.40625, 0.375, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.96, "pests": 0.04}, "hash": 0, "pose": null}, {"from": 4600, "box": [0.21875, 0.40625, 0.375, 0.5625], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.96, "pests": 0.04}, "hash": 1048575, "pose": null}]},
+  {"name": "l8", "states": [{"from": 0, "box": [0.40625, 0.40625, 0.5625, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.955, "pests": 0.045}, "hash": 0, "pose": null}, {"from": 4600, "box": [0.40625, 0.40625, 0.5625, 0.5625], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.955, "pests": 0.045}, "hash": 1048575, "pose": null}]},
+  {"name": "l9", "states": [{"from": 0, "box": [0.59375, 0.40625, 0.75, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 0, "pose": null}, {"from": 4600, "box": [0.59375, 0.40625, 0.75, 0.5625], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 1048575, "pose": null}]},
+  {"name": "l10", "states": [{"from": 0, "box": [0.78125, 0.40625, 0.9375, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.945, "pests": 0.055}, "hash": 0, "pose": null}, {"from": 4600, "box": [0.78125, 0.40625, 0.9375, 0.5625], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.945, "pests": 0.055}, "hash": 1048575, "pose": null}]},
+  {"name": "l11", "states": [{"from": 0, "box": [0.03125, 0.75, 0.1875, 0.90625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.94, "pests": 0.06}, "hash": 0, "pose": null}, {"from": 4600, "box": [0.03125, 0.75, 0.1875, 0.90625], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.94, "pests": 0.06}, "hash": 1048575, "pose": null}]},
+  {"name": "l12", "states": [{"from": 0, "box": [0.21875, 0.75, 0.375, 0.90625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.9349999999999999, "pests": 0.065}, "hash": 0, "pose": null}, {"from": 4600, "box": [0.21875, 0.75, 0.375, 0.90625], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.9349999999999999, "pests": 0.065}, "hash": 1048575, "pose": null}]}
+ ],
+ "updates": [
+  {"from": 0, "to": 1800, "every": 200, "visible": ["l1", "l2", "l3", "l4", "l5", "l6"], "sector": null},
+  {"from": 2000, "to": 3600, "every": 200, "visible": [], "sector": null},
+  {"from": 3800, "to": 30000, "every": 200, "visible": ["l7", "l8", "l9", "l10", "l11", "l12"], "sector": null}
+ ],
+ "expected": {"end_ms": 6600, "end_reason": "COVERED", "target": 6, "finished": 6, "scan_type": "LEAF_BY_LEAF", "settled_ms": {"1": 1200, "2": 1200, "3": 800, "4": 800, "5": 1000, "6": 1000, "7": 5000, "8": 5000, "9": 4600, "10": 4600, "11": 4800, "12": 4800}, "skipped": [], "selected": [{"id": 5, "view": 0, "t": 1000, "band": 0}, {"id": 6, "view": 0, "t": 1000, "band": 2}, {"id": 7, "view": 0, "t": 5000, "band": 0}, {"id": 8, "view": 0, "t": 5000, "band": 0}, {"id": 9, "view": 0, "t": 4600, "band": 0}, {"id": 10, "view": 0, "t": 4600, "band": 0}, {"id": 11, "view": 0, "t": 4800, "band": 2}, {"id": 12, "view": 0, "t": 4800, "band": 2}]}},
+{"name": "suspicious, unclear and tapped leaves go before healthy ones", "inspections": 2, "taps": [{"t": 1400, "id": 1}],
+ "leaves": [
+  {"name": "l1", "states": [{"from": 0, "box": [0.03125, 0.0625, 0.1875, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.99, "pests": 0.01}, "hash": 0, "pose": null}, {"from": 800, "box": [0.03125, 0.0625, 0.1875, 0.21875], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.99, "pests": 0.01}, "hash": 1048575, "pose": null}]},
+  {"name": "l2", "states": [{"from": 0, "box": [0.21875, 0.0625, 0.375, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.985, "pests": 0.015}, "hash": 0, "pose": null}, {"from": 800, "box": [0.21875, 0.0625, 0.375, 0.21875], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.985, "pests": 0.015}, "hash": 1048575, "pose": null}]},
+  {"name": "l3", "states": [{"from": 0, "box": [0.40625, 0.0625, 0.5625, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.98, "pests": 0.02}, "hash": 0, "pose": null}, {"from": 800, "box": [0.40625, 0.0625, 0.5625, 0.21875], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.98, "pests": 0.02}, "hash": 1048575, "pose": null}]},
+  {"name": "l4", "states": [{"from": 0, "box": [0.59375, 0.0625, 0.75, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.975, "pests": 0.025}, "hash": 0, "pose": null}, {"from": 800, "box": [0.59375, 0.0625, 0.75, 0.21875], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.975, "pests": 0.025}, "hash": 1048575, "pose": null}]},
+  {"name": "l5", "states": [{"from": 0, "box": [0.78125, 0.0625, 0.9375, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.97, "pests": 0.03}, "hash": 0, "pose": null}, {"from": 800, "box": [0.78125, 0.0625, 0.9375, 0.21875], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.97, "pests": 0.03}, "hash": 1048575, "pose": null}]},
+  {"name": "l6", "states": [{"from": 0, "box": [0.03125, 0.40625, 0.1875, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.965, "pests": 0.035}, "hash": 0, "pose": null}, {"from": 800, "box": [0.03125, 0.40625, 0.1875, 0.5625], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.965, "pests": 0.035}, "hash": 1048575, "pose": null}]},
+  {"name": "l7", "states": [{"from": 0, "box": [0.21875, 0.40625, 0.375, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.96, "pests": 0.04}, "hash": 0, "pose": null}, {"from": 4600, "box": [0.21875, 0.40625, 0.375, 0.5625], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.96, "pests": 0.04}, "hash": 1048575, "pose": null}]},
+  {"name": "l8", "states": [{"from": 0, "box": [0.40625, 0.40625, 0.5625, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.4, "pests": 0.6}, "hash": 0, "pose": null}]},
+  {"name": "l9", "states": [{"from": 0, "box": [0.59375, 0.40625, 0.75, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 0, "pose": null}, {"from": 4600, "box": [0.59375, 0.40625, 0.75, 0.5625], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 1048575, "pose": null}]},
+  {"name": "l10", "states": [{"from": 0, "box": [0.78125, 0.40625, 0.9375, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.985, "pests": 0.015}, "hash": 0, "pose": null}]},
+  {"name": "l11", "states": [{"from": 0, "box": [0.03125, 0.75, 0.1875, 0.90625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.94, "pests": 0.06}, "hash": 0, "pose": null}, {"from": 4600, "box": [0.03125, 0.75, 0.1875, 0.90625], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.94, "pests": 0.06}, "hash": 1048575, "pose": null}]},
+  {"name": "l12", "states": [{"from": 0, "box": [0.21875, 0.75, 0.375, 0.90625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.9349999999999999, "pests": 0.065}, "hash": 0, "pose": null}, {"from": 4600, "box": [0.21875, 0.75, 0.375, 0.90625], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.9349999999999999, "pests": 0.065}, "hash": 1048575, "pose": null}]}
+ ],
+ "updates": [
+  {"from": 0, "to": 1800, "every": 200, "visible": ["l1", "l2", "l3", "l4", "l5", "l6"], "sector": null},
+  {"from": 2000, "to": 3600, "every": 200, "visible": [], "sector": null},
+  {"from": 3800, "to": 30000, "every": 200, "visible": ["l7", "l8", "l9", "l10", "l11", "l12"], "sector": null}
+ ],
+ "expected": {"end_ms": 7000, "end_reason": "COVERED", "target": 6, "finished": 6, "scan_type": "LEAF_BY_LEAF", "settled_ms": {"1": 1200, "2": 1200, "3": 800, "4": 800, "5": 1000, "6": 1000, "7": 4800, "8": 5400, "9": 4800, "10": 5200, "11": 5000, "12": 5400}, "skipped": [], "selected": [{"id": 1, "view": 0, "t": 1400, "band": 0}, {"id": 6, "view": 0, "t": 1000, "band": 2}, {"id": 7, "view": 0, "t": 4800, "band": 0}, {"id": 8, "view": 0, "t": 3800, "band": 0}, {"id": 9, "view": 0, "t": 4800, "band": 0}, {"id": 10, "view": 0, "t": 4200, "band": 0}, {"id": 11, "view": 0, "t": 5000, "band": 2}, {"id": 12, "view": 0, "t": 4600, "band": 2}]}},
+{"name": "eight suspicious leaves leave no place for a tapped unclear one", "inspections": 3, "taps": [{"t": 600, "id": 5}],
+ "leaves": [
+  {"name": "l1", "states": [{"from": 0, "box": [0.03125, 0.0625, 0.1875, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.21000000000000002, "pests": 0.79}, "hash": 0, "pose": null}]},
+  {"name": "l2", "states": [{"from": 0, "box": [0.21875, 0.0625, 0.375, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.22, "pests": 0.78}, "hash": 0, "pose": null}]},
+  {"name": "l3", "states": [{"from": 0, "box": [0.40625, 0.0625, 0.5625, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.23, "pests": 0.77}, "hash": 0, "pose": null}]},
+  {"name": "l4", "states": [{"from": 0, "box": [0.59375, 0.0625, 0.75, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.24000000000000002, "pests": 0.76}, "hash": 0, "pose": null}]},
+  {"name": "l5", "states": [{"from": 0, "box": [0.78125, 0.0625, 0.9375, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.98, "pests": 0.02}, "hash": 0, "pose": null}]},
+  {"name": "l6", "states": [{"from": 0, "box": [0.03125, 0.40625, 0.1875, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.98, "pests": 0.02}, "hash": 0, "pose": null}]},
+  {"name": "l7", "states": [{"from": 0, "box": [0.21875, 0.40625, 0.375, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.27, "pests": 0.73}, "hash": 0, "pose": null}]},
+  {"name": "l8", "states": [{"from": 0, "box": [0.40625, 0.40625, 0.5625, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.28, "pests": 0.72}, "hash": 0, "pose": null}]},
+  {"name": "l9", "states": [{"from": 0, "box": [0.59375, 0.40625, 0.75, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.29000000000000004, "pests": 0.71}, "hash": 0, "pose": null}]},
+  {"name": "l10", "states": [{"from": 0, "box": [0.78125, 0.40625, 0.9375, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.30000000000000004, "pests": 0.7}, "hash": 0, "pose": null}]},
+  {"name": "l11", "states": [{"from": 0, "box": [0.03125, 0.75, 0.1875, 0.90625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.98, "pests": 0.02}, "hash": 0, "pose": null}]},
+  {"name": "l12", "states": [{"from": 0, "box": [0.21875, 0.75, 0.375, 0.90625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.98, "pests": 0.02}, "hash": 0, "pose": null}]}
+ ],
+ "updates": [
+  {"from": 0, "to": 1800, "every": 200, "visible": ["l1", "l2", "l3", "l4", "l5", "l6"], "sector": null},
+  {"from": 2000, "to": 3600, "every": 200, "visible": [], "sector": null},
+  {"from": 3800, "to": 30000, "every": 200, "visible": ["l7", "l8", "l9", "l10", "l11", "l12"], "sector": null}
+ ],
+ "expected": {"end_ms": 8000, "end_reason": "COVERED", "target": 6, "finished": 6, "scan_type": "LEAF_BY_LEAF", "settled_ms": {"1": 1600, "2": 1600, "3": 1600, "5": 1400, "7": 5400, "8": 5400, "9": 5400, "10": 6400, "11": 5600, "12": 5600}, "skipped": [], "selected": [{"id": 1, "view": 0, "t": 0, "band": 0}, {"id": 2, "view": 0, "t": 0, "band": 0}, {"id": 3, "view": 0, "t": 0, "band": 0}, {"id": 4, "view": 0, "t": 1200, "band": 0}, {"id": 7, "view": 0, "t": 3800, "band": 0}, {"id": 8, "view": 0, "t": 3800, "band": 0}, {"id": 9, "view": 0, "t": 3800, "band": 0}, {"id": 10, "view": 0, "t": 4800, "band": 0}]}},
+{"name": "a dense green plant", "inspections": 3, "taps": [],
+ "leaves": [
+  {"name": "l1", "states": [{"from": 0, "box": [0.03125, 0.0625, 0.1875, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.99, "pests": 0.01}, "hash": 0, "pose": null}, {"from": 400, "box": [0.03125, 0.0625, 0.1875, 0.21875], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.99, "pests": 0.01}, "hash": 1048575, "pose": null}]},
+  {"name": "l2", "states": [{"from": 0, "box": [0.21875, 0.0625, 0.375, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.985, "pests": 0.015}, "hash": 0, "pose": null}, {"from": 400, "box": [0.21875, 0.0625, 0.375, 0.21875], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.985, "pests": 0.015}, "hash": 1048575, "pose": null}]},
+  {"name": "l3", "states": [{"from": 0, "box": [0.40625, 0.0625, 0.5625, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.98, "pests": 0.02}, "hash": 0, "pose": null}, {"from": 400, "box": [0.40625, 0.0625, 0.5625, 0.21875], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.98, "pests": 0.02}, "hash": 1048575, "pose": null}]},
+  {"name": "l4", "states": [{"from": 0, "box": [0.59375, 0.0625, 0.75, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.975, "pests": 0.025}, "hash": 0, "pose": null}, {"from": 400, "box": [0.59375, 0.0625, 0.75, 0.21875], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.975, "pests": 0.025}, "hash": 1048575, "pose": null}]},
+  {"name": "l5", "states": [{"from": 0, "box": [0.78125, 0.0625, 0.9375, 0.21875], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.97, "pests": 0.03}, "hash": 0, "pose": null}, {"from": 400, "box": [0.78125, 0.0625, 0.9375, 0.21875], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.97, "pests": 0.03}, "hash": 1048575, "pose": null}]},
+  {"name": "l6", "states": [{"from": 0, "box": [0.03125, 0.40625, 0.1875, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.965, "pests": 0.035}, "hash": 0, "pose": null}, {"from": 400, "box": [0.03125, 0.40625, 0.1875, 0.5625], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.965, "pests": 0.035}, "hash": 1048575, "pose": null}]},
+  {"name": "l7", "states": [{"from": 0, "box": [0.21875, 0.40625, 0.375, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.96, "pests": 0.04}, "hash": 0, "pose": null}, {"from": 400, "box": [0.21875, 0.40625, 0.375, 0.5625], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.96, "pests": 0.04}, "hash": 1048575, "pose": null}]},
+  {"name": "l8", "states": [{"from": 0, "box": [0.40625, 0.40625, 0.5625, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.955, "pests": 0.045}, "hash": 0, "pose": null}, {"from": 400, "box": [0.40625, 0.40625, 0.5625, 0.5625], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.955, "pests": 0.045}, "hash": 1048575, "pose": null}]},
+  {"name": "l9", "states": [{"from": 0, "box": [0.59375, 0.40625, 0.75, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 0, "pose": null}, {"from": 400, "box": [0.59375, 0.40625, 0.75, 0.5625], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.95, "pests": 0.05}, "hash": 1048575, "pose": null}]},
+  {"name": "l10", "states": [{"from": 0, "box": [0.78125, 0.40625, 0.9375, 0.5625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.945, "pests": 0.055}, "hash": 0, "pose": null}, {"from": 400, "box": [0.78125, 0.40625, 0.9375, 0.5625], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.945, "pests": 0.055}, "hash": 1048575, "pose": null}]},
+  {"name": "l11", "states": [{"from": 0, "box": [0.03125, 0.75, 0.1875, 0.90625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.94, "pests": 0.06}, "hash": 0, "pose": null}, {"from": 400, "box": [0.03125, 0.75, 0.1875, 0.90625], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.94, "pests": 0.06}, "hash": 1048575, "pose": null}]},
+  {"name": "l12", "states": [{"from": 0, "box": [0.21875, 0.75, 0.375, 0.90625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.9349999999999999, "pests": 0.065}, "hash": 0, "pose": null}, {"from": 400, "box": [0.21875, 0.75, 0.375, 0.90625], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.9349999999999999, "pests": 0.065}, "hash": 1048575, "pose": null}]},
+  {"name": "l13", "states": [{"from": 0, "box": [0.40625, 0.75, 0.5625, 0.90625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.9299999999999999, "pests": 0.07}, "hash": 0, "pose": null}, {"from": 400, "box": [0.40625, 0.75, 0.5625, 0.90625], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.9299999999999999, "pests": 0.07}, "hash": 1048575, "pose": null}]},
+  {"name": "l14", "states": [{"from": 0, "box": [0.59375, 0.75, 0.75, 0.90625], "side": 240, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.925, "pests": 0.075}, "hash": 0, "pose": null}, {"from": 400, "box": [0.59375, 0.75, 0.75, 0.90625], "side": 320, "blur": 200.0, "light": 0.5, "abstained": false, "probs": {"healthy": 0.925, "pests": 0.075}, "hash": 1048575, "pose": null}]}
+ ],
+ "updates": [
+  {"from": 0, "to": 30000, "every": 100, "visible": ["l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8", "l9", "l10", "l11", "l12", "l13", "l14"], "sector": null}
+ ],
+ "expected": {"end_ms": 5500, "end_reason": "COVERED", "target": 8, "finished": 8, "scan_type": "SAMPLE", "settled_ms": {"1": 600, "2": 2200, "3": 5100, "6": 700, "7": 3600, "8": 5500, "11": 2100, "12": 4000}, "skipped": [], "selected": [{"id": 5, "view": 0, "t": 200, "band": 0}, {"id": 8, "view": 0, "t": 5500, "band": 1}, {"id": 9, "view": 0, "t": 400, "band": 1}, {"id": 10, "view": 0, "t": 500, "band": 1}, {"id": 11, "view": 0, "t": 2100, "band": 2}, {"id": 12, "view": 0, "t": 400, "band": 2}, {"id": 13, "view": 0, "t": 500, "band": 2}, {"id": 14, "view": 0, "t": 600, "band": 2}]}}
+]
+}

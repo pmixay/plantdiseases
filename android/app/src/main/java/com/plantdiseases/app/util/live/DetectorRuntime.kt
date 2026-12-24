@@ -121,7 +121,10 @@ internal class DetectorRuntime private constructor(
     }
 }
 
-/** Cache successful probes for the exact sidecar, and failures even across a sidecar update. */
+/**
+ * Cache successful probes for the exact sidecar, and failures even across a sidecar update. A CPU
+ * failure is never cached: nothing comes after the CPU, so the next pass must try it again.
+ */
 internal class DetectorSelection(
     private val prefs: SharedPreferences,
     private val cpu: DetectorGraph,
@@ -144,7 +147,7 @@ internal class DetectorSelection(
             target = order.next()
             graph = if (target == Accelerator.CPU) cpu else fast ?: continue
             val previous = prefs.getString(key, null)
-            if (previous == FAILED) {
+            if (previous == FAILED && target != Accelerator.CPU) {
                 fallbackReason = "${target.name.lowercase()}_cached_failure"
                 continue
             }
@@ -203,7 +206,7 @@ internal class DetectorSelection(
     private fun reject(error: Throwable) {
         fallbackReason = "${target.name.lowercase()}_${error::class.simpleName ?: "failed"}"
         Log.w("LeafDetector", "$target unavailable for ${graph.config.inputSize}", error)
-        prefs.edit().putString(key, FAILED).apply()
+        if (target != Accelerator.CPU) prefs.edit().putString(key, FAILED).apply()
         close()
     }
 

@@ -11,13 +11,24 @@ internal data class LeafTile(val x: Int, val y: Int, val width: Int, val height:
         (y + local.bottom * height) / frame.height,
     )
 
-    /** Allow a source pixel of rounding, but never penalize a real image boundary. */
-    fun truncated(local: Box, frame: LeafTile): Boolean {
-        val horizontal = (x > 0 && local.left * width <= 1f) ||
-            (x + width < frame.width && local.right * width >= width - 1f)
-        val vertical = (y > 0 && local.top * height <= 1f) ||
-            (y + height < frame.height && local.bottom * height >= height - 1f)
-        return horizontal || vertical
+    /**
+     * The sides on which this tile cuts the leaf, as bits. Allow a source pixel of rounding, but
+     * never penalize a real image boundary.
+     */
+    fun cuts(local: Box, frame: LeafTile): Int {
+        var sides = 0
+        if (x > 0 && local.left * width <= 1f) sides = sides or LEFT
+        if (y > 0 && local.top * height <= 1f) sides = sides or TOP
+        if (x + width < frame.width && local.right * width >= width - 1f) sides = sides or RIGHT
+        if (y + height < frame.height && local.bottom * height >= height - 1f) sides = sides or BOTTOM
+        return sides
+    }
+
+    private companion object {
+        const val LEFT = 1
+        const val TOP = 2
+        const val RIGHT = 4
+        const val BOTTOM = 8
     }
 }
 
@@ -40,7 +51,13 @@ internal class LeafTiles(width: Int, height: Int) {
         return index..index
     }
 
-    private data class Projected(val detection: LeafDetection, val tile: Int, val cut: Boolean)
+    private class Projected(val detection: LeafDetection, val tile: Int, val cuts: Int) {
+        /** Two tiles that end at the same line cut the same slice, so they are one observation. */
+        fun confirms(other: Projected, iou: Float) = cuts != 0 &&
+            (cuts and other.cuts) == 0 &&
+            tile != other.tile &&
+            detection.box.iou(other.detection.box) > iou
+    }
 
     private val projected = ArrayList<Projected>()
     private val accepted = ArrayList<LeafDetection>()
@@ -60,25 +77,33 @@ internal class LeafTiles(width: Int, height: Int) {
             val tile = corners[index]
             for (leaf in detect(tile)) {
                 val mapped = LeafDetection(tile.project(leaf.box, frame), leaf.score)
-                if (mapped.box.valid) projected.add(Projected(mapped, index, tile.truncated(leaf.box, frame)))
+                if (mapped.box.valid) projected.add(Projected(mapped, index, tile.cuts(leaf.box, frame)))
             }
         }
         // A complete observation is already the best confirmation of an edge fragment.
         // Keep its geometry even if the fragment scored higher. Two independent clipped
         // observations can also corroborate each other and compete in the final NMS.
-        for (item in projected) if (!item.cut) accepted.add(item.detection)
+        for (item in projected) if (item.cuts == 0) accepted.add(item.detection)
         val complete = accepted.size
-        for ((leaf, tile, cut) in projected) {
-            if (!cut || (0 until complete).any { accepted[it].box.iou(leaf.box) > iou }) continue
-            if (projected.any { it.cut && it.tile != tile && it.detection.box.iou(leaf.box) > iou }) {
-                accepted.add(leaf)
-            }
+        for (item in projected) {
+            val leaf = item.detection
+            if (item.cuts == 0 || (0 until complete).any { sliceOf(accepted[it].box, leaf.box, iou) }) continue
+            if (projected.any { it.confirms(item, iou) }) accepted.add(leaf)
         }
         return DetectorMath.nms(accepted, iou, MAX_MERGED)
+    }
+
+    /** A narrow slice of a whole leaf overlaps it too little for the NMS, but lies inside it. */
+    private fun sliceOf(whole: Box, fragment: Box, iou: Float): Boolean {
+        if (whole.iou(fragment) > iou) return true
+        val w = minOf(whole.right, fragment.right) - maxOf(whole.left, fragment.left)
+        val h = minOf(whole.bottom, fragment.bottom) - maxOf(whole.top, fragment.top)
+        return w > 0f && h > 0f && w * h > MAX_INSIDE * fragment.width * fragment.height
     }
 
     companion object {
         // App budget for matching and drawing. The sidecar still caps each individual inference.
         const val MAX_MERGED = 64
+        private const val MAX_INSIDE = 0.8f
     }
 }

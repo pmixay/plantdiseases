@@ -52,8 +52,12 @@ class LeafTilesTest {
         assertEquals(1f, mapped.right, 0f)
         assertEquals(1f, mapped.bottom, 0f)
         assertTrue(mapped.left < 0.5f && mapped.top < 0.5f)
-        assertFalse(grid.corners.first().truncated(Box(0f, 0f, 0.3f, 0.3f), grid.frame))
-        assertTrue(grid.corners.first().truncated(Box(0.6f, 0.2f, 1f, 0.4f), grid.frame))
+        val corner = grid.corners.first()
+        assertEquals(0, corner.cuts(Box(0f, 0f, 0.3f, 0.3f), grid.frame))
+        val right = corner.cuts(Box(0.6f, 0.2f, 1f, 0.4f), grid.frame)
+        val bottom = corner.cuts(Box(0.2f, 0.6f, 0.4f, 1f), grid.frame)
+        assertTrue(right != 0 && bottom != 0 && right != bottom)
+        assertEquals(right or bottom, corner.cuts(Box(0.6f, 0.6f, 1f, 1f), grid.frame))
     }
 
     @Test
@@ -95,6 +99,48 @@ class LeafTilesTest {
         }
         assertEquals(0.9f, merged.single().score, 0f)
         assertEquals(400 / 900f, merged.single().box.left, 0.0001f)
+    }
+
+    @Test
+    fun slicesOfOneLeafCutByTheSameEdgeAreNotASecondLeaf() {
+        val tiles = LeafTiles(1080, 1440)
+        val leaf = LeafDetection(Box(0.45f, 0.42f, 0.64f, 0.58f), 0.8f)
+
+        // Tiles 0 and 2 both end inside the leaf, at x = 600. Each reports the part it sees.
+        fun slice(tile: LeafTile, top: Float, bottom: Float) = LeafDetection(
+            Box(
+                leaf.box.left * 1080 / tile.width,
+                (top * 1440 - tile.y) / tile.height,
+                1f,
+                (bottom * 1440 - tile.y) / tile.height,
+            ),
+            0.9f,
+        )
+        fun merge(whole: Boolean) = tiles.merge(true, 0.5f) {
+            when (it) {
+                tiles.frame -> if (whole) listOf(leaf) else emptyList()
+                tiles.corners[0] -> listOf(slice(it, 0.42f, 0.55f))
+                tiles.corners[2] -> listOf(slice(it, 0.45f, 0.58f))
+                else -> emptyList()
+            }
+        }
+        assertEquals(listOf(leaf), merge(true))
+        assertTrue(merge(false).isEmpty())
+    }
+
+    @Test
+    fun aSliceInsideACompleteBoxIsDroppedEvenWhenTwoDifferentEdgesConfirmIt() {
+        val whole = LeafDetection(Box(0.1f, 0.1f, 0.9f, 0.9f), 0.7f)
+        fun merge(frame: List<LeafDetection>) = grid.merge(true, 0.5f) {
+            when (it) {
+                grid.frame -> frame
+                grid.corners[0] -> listOf(LeafDetection(Box(0.8f, 0.4f, 1f, 0.8f), 0.9f))
+                grid.corners[1] -> listOf(LeafDetection(Box(0f, 0.4f, 0.2f, 0.8f), 0.8f))
+                else -> emptyList()
+            }
+        }
+        assertEquals(1, merge(emptyList()).size)
+        assertEquals(listOf(whole), merge(listOf(whole)))
     }
 
     @Test

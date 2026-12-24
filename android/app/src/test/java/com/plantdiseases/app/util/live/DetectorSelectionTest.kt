@@ -142,6 +142,27 @@ class DetectorSelectionTest {
     }
 
     @Test
+    fun aCpuFailureIsTriedAgainOnTheNextPass() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = context.getSharedPreferences("cpu", Context.MODE_PRIVATE)
+        var opened = 0
+        fun choose(broken: Boolean) = DetectorSelection(prefs, graph("small"), null) { _, target ->
+            assertEquals(Accelerator.CPU, target)
+            opened++
+            check(!broken) { "out of buffers" }
+            Fake(row)
+        }
+        val failed = choose(broken = true)
+        assertFalse(failed.advance())
+        assertTrue(failed.fallbackReason.orEmpty().startsWith("cpu_"))
+        val next = choose(broken = false)
+        assertTrue(next.advance())
+        assertEquals(Accelerator.CPU, next.target)
+        assertEquals(2, opened)
+        next.close()
+    }
+
+    @Test
     fun aRetryOnCpuCountsAsOneFrameAndReleasesBothRunners() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val prefs = context.getSharedPreferences("retry", Context.MODE_PRIVATE)

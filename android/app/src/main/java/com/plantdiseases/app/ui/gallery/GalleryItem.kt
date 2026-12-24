@@ -18,7 +18,10 @@ sealed interface GalleryItem {
         override val isDiseased get() = !scan.isHealthy && !scan.isNotAPlant
     }
 
-    /** An inconclusive live scan is neither healthy nor diseased, and shows under All. */
+    /**
+     * A live scan that is inconclusive, or only looks healthy, is neither healthy nor diseased and
+     * shows under All. A likely disease is among the diseased ones, and its card says it is not certain.
+     */
     data class Live(val scan: LiveScanHistoryItem) : GalleryItem {
         override val timestamp get() = scan.card.timestamp
         override val isHealthy get() = scan.card.isHealthy

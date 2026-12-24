@@ -34,15 +34,21 @@ internal class TileCadence {
     }
 }
 
-/** Coordinates, votes and leaf photos of one update always come from the same upright camera image. */
-internal class LiveFrameAnalyzer(private val detector: LeafDetector, private val aqua: AquaClassifier?) {
+/**
+ * Coordinates, votes and leaf photos of one update always come from the same upright camera image.
+ * [trackTemperature] comes from the live manifest.
+ */
+internal class LiveFrameAnalyzer(
+    private val detector: LeafDetector,
+    private val aqua: AquaClassifier?,
+    trackTemperature: Float,
+) {
     private var observed: Bitmap? = null
-    private val pass = LivePass { box -> observed?.let { encodeLeaf(it, box) } }
+    private val pass = LivePass(trackTemperature) { box -> observed?.let { encodeLeaf(it, box) } }
+    private val pace = HintPace()
     private val buffer = ByteArrayOutputStream()
     private val qualities = intArrayOf(90, 75)
-    private val limit = BlurGate.DOWNSCALE_MAX_SIDE
-    private val pixels = IntArray(limit * limit)
-    private val gray = IntArray(limit * limit)
+    private val gray = IntArray(BlurGate.DOWNSCALE_MAX_SIDE * BlurGate.DOWNSCALE_MAX_SIDE)
     private val tiles = IntArray(72)
     private val counts = IntArray(72)
     private val source = Rect()
@@ -68,6 +74,13 @@ internal class LiveFrameAnalyzer(private val detector: LeafDetector, private val
 
     fun lock(id: Int?) = pass.lock(id)
 
+    /** Tell the pass that the camera picture grew by [ratio] around its centre. */
+    fun rescale(ratio: Float) = pass.rescale(ratio)
+
+    /** Leaves of one frame for the automatic anchor. Nothing of it enters the pass. */
+    fun locate(image: Bitmap, pixels: IntArray? = null): List<Box> =
+        detector.detect(image, pixels).filter { it.score >= LeafTracker.START_SCORE }.map { it.box }
+
     fun analyze(
         image: Bitmap,
         timestampMs: Long,
@@ -88,19 +101,20 @@ internal class LiveFrameAnalyzer(private val detector: LeafDetector, private val
         detectorCalls++
         val aquaBefore = aquaNs
         observed = image
+        pass.inspections = if (detector.delegate == "cpu") LiveTuning.INSPECTIONS else LiveTuning.INSPECTIONS_FAST
         val frame = try {
             pass.observe(detections, timestampMs, depth, pose?.cameraSector, { track ->
                 val relative = track.world?.let { depth?.relativePose(it) } ?: pose
-                inspect(image, track.box).copy(pose = relative)
+                inspect(image, pixels, track.box, relative)
             }, { encodeFrame(image) })
         } finally {
             observed = null
         }
         if (aquaNs != aquaBefore) aquaFrameTiming.addNanos(aquaNs - aquaBefore)
-        return frame
+        return frame.copy(hint = pace.next(frame.hint, timestampMs))
     }
 
-    fun finish(metrics: LiveSessionReport): LiveReview = pass.finish(snapshot(metrics))
+    fun finish(metrics: LiveSessionReport, reason: EndReason): LiveReview = pass.finish(snapshot(metrics), reason)
 
     fun snapshot(metrics: LiveSessionReport): LiveSessionReport =
         pass.snapshot(metrics).copy(
@@ -139,34 +153,31 @@ internal class LiveFrameAnalyzer(private val detector: LeafDetector, private val
             fallbackReason = detector.fallbackReason,
         )
 
-    private fun inspect(frame: Bitmap, box: Box): LeafObservation {
+    private fun inspect(frame: Bitmap, upright: IntArray?, box: Box, pose: LeafPose?): LeafObservation {
         val cropStart = SystemClock.elapsedRealtimeNanos()
         val left = (box.left * frame.width).toInt().coerceIn(0, frame.width - 1)
         val top = (box.top * frame.height).toInt().coerceIn(0, frame.height - 1)
         val width = ceil(box.right * frame.width).toInt().coerceIn(left + 1, frame.width) - left
         val height = ceil(box.bottom * frame.height).toInt().coerceIn(top + 1, frame.height) - top
-        source.set(left, top, left + width, top + height)
-        val small = render(frame, limit)
-        val w = small.width
-        val h = small.height
-        small.getPixels(pixels, 0, w, 0, 0, w, h)
-        var exposure = 0
-        for (i in 0 until w * h) exposure += luma(pixels[i])
-        val quality = Quality(
-            minOf(width, height),
-            variance(pixels, w, h, gray),
-            exposure / (255f * (w * h)),
-        )
+        val view = QualityView.of(width, height) { y, into ->
+            if (upright == null) {
+                frame.getPixels(into, 0, width, left, top + y, width, 1)
+            } else {
+                System.arraycopy(upright, (top + y) * frame.width + left, into, 0, width)
+            }
+        }
+        val quality = Quality(minOf(width, height), variance(view.pixels, view.width, view.height, gray), view.exposure)
         cropChecks++
         if (quality.tooSmall) smallCrops++
         if (!quality.usable || aqua == null) {
             cropTiming.addNanos(SystemClock.elapsedRealtimeNanos() - cropStart)
-            return LeafObservation(quality)
+            return LeafObservation(quality, pose = pose)
         }
 
         // Only materialize a native-size crop after passing quality. Aqua consumes it synchronously,
         // so the vote, the box and the stored photo always describe the same camera frame.
-        val crop = if (w == width && h == height) small else render(frame, maxOf(width, height))
+        source.set(left, top, left + width, top + height)
+        val crop = render(frame, maxOf(width, height))
         cropTiming.addNanos(SystemClock.elapsedRealtimeNanos() - cropStart)
         val begin = SystemClock.elapsedRealtimeNanos()
         val prediction = aqua.classify(crop)
@@ -178,14 +189,15 @@ internal class LiveFrameAnalyzer(private val detector: LeafDetector, private val
             quality,
             prediction.probabilities,
             prediction.outOfDistribution,
-            if (w >= 9 && h >= 8) differenceHash(pixels, w, h, tiles, counts) else null,
+            if (view.width >= 9 && view.height >= 8) differenceHash(view.pixels, view.width, view.height, tiles, counts) else null,
+            pose,
         )
     }
 
     private fun encodeFrame(image: Bitmap): ByteArray? {
         val start = SystemClock.elapsedRealtimeNanos()
         source.set(0, 0, image.width, image.height)
-        return compress(render(image, MAX_PHOTO_SIDE), start)
+        return compress(render(image, LiveTuning.PHOTO_MAX_SIDE), start)
     }
 
     /**
@@ -196,14 +208,15 @@ internal class LiveFrameAnalyzer(private val detector: LeafDetector, private val
         val start = SystemClock.elapsedRealtimeNanos()
         val area = leafCrop(box, image.width, image.height)
         source.set(area.left, area.top, area.right, area.bottom)
-        val jpeg = compress(render(image, MAX_PHOTO_SIDE), start) ?: return null
-        return LeafPhoto(jpeg, area.target)
+        val scaled = render(image, LiveTuning.PHOTO_MAX_SIDE)
+        val jpeg = compress(scaled, start) ?: return null
+        return LeafPhoto(jpeg, area.target, scaled.width, scaled.height)
     }
 
     private fun compress(scaled: Bitmap, start: Long): ByteArray? {
         for (quality in qualities) {
             buffer.reset()
-            if (scaled.compress(Bitmap.CompressFormat.JPEG, quality, buffer) && buffer.size() in 1..1_048_576) {
+            if (scaled.compress(Bitmap.CompressFormat.JPEG, quality, buffer) && buffer.size() in 1..UploadGuard.MAX_BYTES) {
                 jpegTiming.addNanos(SystemClock.elapsedRealtimeNanos() - start)
                 return buffer.toByteArray()
             }
@@ -234,7 +247,6 @@ internal class LiveFrameAnalyzer(private val detector: LeafDetector, private val
     }
 
     companion object {
-        private const val MAX_PHOTO_SIDE = 1024
         private const val LEAF_MARGIN = 0.10f
 
         /** Pixels to cut out around a leaf, and the leaf's normalized box inside them. */
@@ -256,7 +268,7 @@ internal class LiveFrameAnalyzer(private val detector: LeafDetector, private val
             return LeafCrop(left, top, right, bottom, target)
         }
 
-        private fun luma(pixel: Int): Int =
+        internal fun luma(pixel: Int): Int =
             (77 * (pixel shr 16 and 255) + 150 * (pixel shr 8 and 255) + 29 * (pixel and 255)) shr 8
 
         /** BlurGate.laplacianVariance with caller-owned gray storage. Tested against that implementation. */

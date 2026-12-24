@@ -36,6 +36,7 @@ import com.plantdiseases.app.R
 import com.plantdiseases.app.databinding.FragmentCameraBinding
 import com.plantdiseases.app.ui.analysis.AnalysisActivity
 import com.plantdiseases.app.ui.crop.CropContract
+import com.plantdiseases.app.ui.live.LiveAccess
 import com.plantdiseases.app.ui.live.LiveScanActivity
 import com.plantdiseases.app.ui.live.LiveScanGate
 import com.plantdiseases.app.ui.onboarding.guidance.OnboardingAnchorKey
@@ -51,6 +52,7 @@ import com.plantdiseases.app.util.applyStatusBarTopInset
 import com.plantdiseases.app.util.onConnectivityChanged
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -79,6 +81,9 @@ class CameraFragment : Fragment() {
     lateinit var authRepository: AuthRepository
 
     private val liveScanGate = LiveScanGate()
+
+    /** Grows with every answer of the server about what is open. */
+    private val capabilityAnswers = MutableStateFlow(0)
 
     private var imageCapture: ImageCapture? = null
     private var cameraProvider: ProcessCameraProvider? = null
@@ -265,7 +270,7 @@ class CameraFragment : Fragment() {
         }
 
         setupUI()
-        if (!identifyMode && targetPlantId == null) setupLiveScan()
+        if (!identifyMode) setupLiveScan()
         setupPinchToZoom()
         // NB: the camera is deliberately *not* opened here — see onResume.
         // In identify mode the host (SpeciesIdentifyActivity) shows the shared
@@ -293,16 +298,22 @@ class CameraFragment : Fragment() {
 
     private fun setupLiveScan() {
         val button = binding.btnLiveScan
+        // The server's last answer stands until the next one, so the button does not blink.
+        if (LiveAccess.remembered(requireContext()).canScan) button.visibility = View.VISIBLE
         button.setOnClickListener {
-            if (!captureInFlight) startActivity(Intent(requireContext(), LiveScanActivity::class.java))
+            if (captureInFlight) return@setOnClickListener
+            val plantId = targetPlantId
+            startActivity(LiveScanActivity.intent(requireContext(), plantId))
+            if (plantId != null) requireActivity().finish()
         }
         // The pager retains off-screen tabs. Check only when this one resumes,
         // and cancel a pending lookup on sign-out, account change or pause.
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                combine(authRepository.state, connectivity.isOnline) { state, online ->
-                    if (online) (state as? AuthState.Authenticated)?.session?.sessionId else null
-                }.distinctUntilChanged().collectLatest { session ->
+                combine(authRepository.state, connectivity.isOnline, capabilityAnswers) { state, online, answers ->
+                    val session = (state as? AuthState.Authenticated)?.session?.sessionId
+                    answers to session.takeIf { online }
+                }.distinctUntilChanged().collectLatest { (_, session) ->
                     liveScanGate.refresh(button, session, forumRepository::staffMe)
                 }
             }
@@ -382,6 +393,7 @@ class CameraFragment : Fragment() {
         val app = requireActivity().application as PlantDiseasesApp
         viewLifecycleOwner.lifecycleScope.launch {
             scanRepository.fetchCapabilities().onSuccess { caps ->
+                capabilityAnswers.value++
                 if (!isAdded) return@onSuccess
                 val frontier = caps.families.firstOrNull { it.id == "frontier" }?.available ?: false
                 ModelFamilyPrefs.setFrontierAvailable(requireContext(), frontier)
@@ -390,7 +402,7 @@ class CameraFragment : Fragment() {
             // Runs on the app scope so a tab switch mid-download doesn't cancel
             // it, and only transfers bytes when the sha actually changed.
             app.appScope.launch {
-                scanRepository.syncAquaModel(requireContext().applicationContext)
+                scanRepository.syncAquaModel(app)
             }
         }
     }
@@ -818,7 +830,6 @@ class CameraFragment : Fragment() {
 
     override fun onPause() {
         super.onPause()
-        _binding?.btnLiveScan?.visibility = View.GONE
         // Release the sensor the moment this stops being the page on screen.
         //
         // This used to hang off onDestroyView, which worked only because the

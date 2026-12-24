@@ -1,6 +1,10 @@
 package com.plantdiseases.app.util.live
 
 import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
 
 /** One camera position relative to a leaf, when an AR pose is available. */
 data class LeafPose(
@@ -8,11 +12,24 @@ data class LeafPose(
     val distanceMeters: Float,
     val leafRelative: Boolean = false,
     val cameraSector: Int? = null,
+    val elevationDegrees: Float = 0f,
 ) {
+    internal val valid
+        get() = azimuthDegrees.isFinite() && elevationDegrees.isFinite() && distanceMeters.isFinite() && distanceMeters > 0f
+
+    /** Azimuth alone jumps when the camera is almost above the leaf, so compare whole view directions. */
     internal fun distinctFrom(other: LeafPose): Boolean {
-        val angle = abs(azimuthDegrees % 360f - other.azimuthDegrees % 360f) % 360f
         val distanceChange = abs(distanceMeters - other.distanceMeters) / other.distanceMeters
-        return minOf(angle, 360f - angle) >= 15f || distanceChange >= 0.25f
+        if (distanceChange >= LiveTuning.VIEW_DISTANCE) return true
+        val turn = Math.toRadians((azimuthDegrees - other.azimuthDegrees).toDouble())
+        val here = Math.toRadians(elevationDegrees.toDouble())
+        val there = Math.toRadians(other.elevationDegrees.toDouble())
+        val cosine = sin(here) * sin(there) + cos(here) * cos(there) * cos(turn)
+        return Math.toDegrees(acos(cosine.coerceIn(-1.0, 1.0))) >= LiveTuning.VIEW_DEGREES - ROUNDING_DEGREES
+    }
+
+    private companion object {
+        const val ROUNDING_DEGREES = 1e-3
     }
 }
 
@@ -37,44 +54,77 @@ data class LeafVerdict(
 }
 
 /**
- * A ledger belongs to exactly one track. The caller retains the leaf photo taken
- * at bestTimestampMs, not one for every vote. The mean is for guidance
- * only, pending independent track-level calibration on labelled scans.
+ * A ledger belongs to exactly one track. The caller retains the leaf photos taken at
+ * bestTimestampMs and at [alternateMs], not one for every vote. The mean is for guidance only.
+ * [temperature] is the fitted correction for votes of one leaf that are not really independent.
  */
-class EvidenceLedger {
-    private data class View(
+class EvidenceLedger(private val temperature: Float = 1f) {
+    private class View(
         val quality: Quality,
         val probabilities: Map<String, Float>,
         val embeddingHash: Long?,
         val pose: LeafPose?,
+        /** The frame shows the whole leaf. */
+        val complete: Boolean,
+        zoom: Float,
     ) {
+        /** Size in unzoomed pixels: a zoom step alone is not a new vantage point. */
+        val scale = quality.cropShortSidePx / zoom
+
         fun distinctFrom(other: View): Boolean {
             if (pose != null && other.pose != null && pose.leafRelative == other.pose.leafRelative) {
                 return pose.distinctFrom(other.pose)
             }
-            // In 2D require *both* a change of appearance and a change of scale.
+            // In 2D require *both* a change of appearance and a change of scale. A cut at the frame
+            // edge changes both from the same spot, so only whole leaves can be compared.
             // No embedding means no claim that this is a new vantage point.
-            if (embeddingHash == null || other.embeddingHash == null) return false
+            if (!complete || !other.complete || embeddingHash == null || other.embeddingHash == null) return false
             val hamming = (embeddingHash xor other.embeddingHash).countOneBits()
-            val relativeScale = quality.cropShortSidePx.toFloat() / other.quality.cropShortSidePx
-            return hamming >= 10 && abs(relativeScale - 1f) >= 0.15f
+            return hamming >= 10 && abs(scale / other.scale - 1f) >= 0.15f
+        }
+    }
+
+    private class Photo(
+        val timestampMs: Long,
+        val view: View,
+        val rank: Float,
+        val capture: Boolean,
+    ) {
+        /** A whole leaf beats a clipped one, whatever their size and sharpness. A tap wins a tie. */
+        fun beats(other: Photo?): Boolean = when {
+            other == null -> true
+            view.complete != other.view.complete -> view.complete
+            else -> rank > other.rank || (capture && rank == other.rank)
         }
     }
 
     private val views = mutableListOf<View>()
-    private var bestWeight = 0f
-    private var bestComplete = false
+    private var best: Photo? = null
+    private var alternate: Photo? = null
     private var lastTimestamp = -1L
     internal var lastAcceptedMs = -1L
+        private set
+    internal var firstAcceptedMs = -1L
+        private set
+
+    /** How much the camera has zoomed in since the pass began. */
+    internal var zoom = 1f
+
+    /** Accepted observations, independent or not. They settle a leaf but never colour it. */
+    internal var looks = 0
         private set
     var verdict: LeafVerdict = LeafVerdict()
         private set
 
+    /** The best photo from a view independent of the best photo's view. */
+    internal val alternateMs get() = alternate?.timestampMs
+    internal val hasCompletePhoto get() = best?.view?.complete == true
+
     /** A later usable frame can compete again once the bounded queue evicts this photo. */
     internal fun evicted(timestampMs: Long) {
         if (verdict.serverConfirmed || verdict.bestTimestampMs != timestampMs) return
-        bestWeight = 0f
-        bestComplete = false
+        best = null
+        alternate = null
         verdict = verdict.copy(bestTimestampMs = null)
     }
 
@@ -115,23 +165,21 @@ class EvidenceLedger {
         if (verdict.serverConfirmed || timestampMs <= lastTimestamp) return verdict
         lastTimestamp = timestampMs
         if (abstained || !quality.usable || !acceptable(probabilities)) return verdict
-        if (pose != null && (!pose.azimuthDegrees.isFinite() || !pose.distanceMeters.isFinite() || pose.distanceMeters <= 0f)) {
-            return verdict
-        }
+        if (pose?.valid == false) return verdict
         lastAcceptedMs = timestampMs
+        if (looks++ == 0) firstAcceptedMs = timestampMs
+        val view = View(quality, probabilities, embeddingHash, pose, complete, zoom)
         // A crop of an isolated leaf has no neighbours in it. Prefer such a
         // quality-approved photo, without changing its vote weight.
-        val photoRank = quality.weight + if (isolated) 1f else 0f
-        // Do not invalidate an earlier candidate when encoding the replacement fails.
-        val preferCapture = capture && complete && (!bestComplete || photoRank == bestWeight)
-        if ((preferCapture || photoRank > bestWeight) && canStorePhoto()) {
-            bestWeight = photoRank
-            bestComplete = complete
-            verdict = verdict.copy(bestTimestampMs = timestampMs)
-        }
+        val rank = quality.photoRank + if (isolated) 1f else 0f
+        keep(Photo(timestampMs, view, rank, capture), canStorePhoto)
         if (photoOnly || views.size == MAX_VIEWS) return verdict
-        val view = View(quality, probabilities.toMap(), embeddingHash, pose)
-        if (!views.all { view.distinctFrom(it) }) return verdict
+        if (views.any { !view.distinctFrom(it) }) {
+            // The whole leaf takes the place of a piece that was seen first. A suspicion stays: the piece
+            // may have been a closer look.
+            if (!complete || verdict.flagged || views.singleOrNull()?.complete != false) return verdict
+            views.clear()
+        }
         views.add(view)
 
         val totalWeight = views.sumOf { it.quality.weight.toDouble() }
@@ -139,8 +187,31 @@ class EvidenceLedger {
             val total = views.sumOf { it.probabilities.getValue(key).toDouble() * it.quality.weight }
             (total / totalWeight).toFloat()
         }
-        verdict = LeafVerdict(stateFor(fused), views.size, fused, verdict.bestTimestampMs)
+        val calibrated = softened(fused)
+        verdict = LeafVerdict(stateFor(calibrated), views.size, calibrated, verdict.bestTimestampMs)
         return verdict
+    }
+
+    /** Do not give up an earlier photo when encoding the replacement fails. */
+    private fun keep(photo: Photo, canStorePhoto: () -> Boolean) {
+        val previous = best
+        if (photo.beats(previous)) {
+            if (!canStorePhoto()) return
+            best = photo
+            verdict = verdict.copy(bestTimestampMs = photo.timestampMs)
+            alternate = listOfNotNull(alternate, previous)
+                .filter { it.view.distinctFrom(photo.view) }
+                .reduceOrNull { first, second -> if (second.beats(first)) second else first }
+        } else if (previous != null && photo.beats(alternate) && photo.view.distinctFrom(previous.view)) {
+            if (canStorePhoto()) alternate = photo
+        }
+    }
+
+    private fun softened(fused: Map<String, Float>): Map<String, Float> {
+        if (temperature == 1f) return fused
+        val powered = fused.mapValues { (_, p) -> p.toDouble().pow(1.0 / temperature) }
+        val total = powered.values.sum()
+        return powered.mapValues { (_, p) -> (p / total).toFloat() }
     }
 
     private fun acceptable(probabilities: Map<String, Float>): Boolean {

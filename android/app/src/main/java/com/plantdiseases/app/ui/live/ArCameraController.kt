@@ -15,30 +15,37 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import android.view.Surface
 import com.google.ar.core.Anchor
+import com.google.ar.core.Coordinates2d
+import com.google.ar.core.DepthPoint
+import com.google.ar.core.Frame
 import com.google.ar.core.Plane
 import com.google.ar.core.Point
 import com.google.ar.core.TrackingState
+import com.plantdiseases.app.util.live.AnchorPoint
 import com.plantdiseases.app.util.live.ArCoreSessionController
 import com.plantdiseases.app.util.live.ArDepthSnapshot
 import com.plantdiseases.app.util.live.ArPlantAnchor
 import com.plantdiseases.app.util.live.ArWorldPoint
 import com.plantdiseases.app.util.live.UprightYuv
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 
 /** The callback takes ownership of the upright bitmap. Native buffers stay on the AR thread. */
-data class ArCameraFrame(
+internal data class ArCameraFrame(
     val timestampMs: Long,
     val bitmap: Bitmap,
     val cameraPosition: ArWorldPoint?,
     val anchor: ArPlantAnchor?,
-    val anchorRequested: Boolean,
+    /** ARCore knows where the camera is. */
+    val tracking: Boolean,
+    /** The plant has its place in space, also while [anchor] is null because tracking is lost. */
+    val anchored: Boolean,
     val depth: ArDepthSnapshot? = null,
     // Valid only until the consumer indicates it can take another frame.
     val pixels: IntArray? = null,
 )
 
-enum class ArCameraError {
+internal enum class ArCameraError {
     SESSION_UNAVAILABLE,
     EGL_UNAVAILABLE,
     CAMERA_IMAGE_UNAVAILABLE,
@@ -47,11 +54,11 @@ enum class ArCameraError {
 }
 
 /**
- * Opt-in ARCore CPU camera path. CameraX must be stopped before this starts.
+ * The camera of a walk around the plant. CameraX must be stopped before this starts.
  * ARCore owns the camera. A tiny offscreen EGL context supplies the required
  * external camera texture while CPU frames are read through acquireCameraImage.
  */
-class ArCameraController(
+internal class ArCameraController(
     private val session: ArCoreSessionController,
     private val onFrame: (ArCameraFrame) -> Unit,
     private val onError: (ArCameraError) -> Unit = {},
@@ -76,11 +83,10 @@ class ArCameraController(
     private var framePeriodMs = 100L
     private var startedSession = false
     private var sensorOrientationDegrees: Int? = null
-    private val anchorRequested = AtomicBoolean(false)
+    private val wanted = AtomicReference<AnchorPoint?>()
     private var unavailableImages = 0
     private var lastArTimestamp = Long.MIN_VALUE
     private var duplicateTimestamps = 0
-    private var stoppedSignalled = false
 
     /** Starts session updates and requests at most [fps] CPU frames per second. */
     @Synchronized
@@ -114,9 +120,34 @@ class ArCameraController(
         }
     }
 
-    /** Queues one exact viewport-centre hit-test for the next tracked frame. */
-    fun requestAnchor() {
-        if (!closed) anchorRequested.set(true)
+    /** Looks for a surface at [point] of the upright picture in the next tracked frame. */
+    fun anchorAt(point: AnchorPoint) {
+        wanted.set(point)
+    }
+
+    /** Frees the camera while the screen is covered. The session keeps the anchor and the map of the room. */
+    fun pause() {
+        running = false
+        handler?.removeCallbacks(poll)
+        handler?.post {
+            unavailableImages = 0
+            duplicateTimestamps = 0
+            if (closed || !startedSession) return@post
+            startedSession = false
+            session.pause()
+        }
+    }
+
+    fun resume() {
+        if (closed || handler == null) return
+        running = true
+        handler?.removeCallbacks(poll)
+        handler?.post(poll)
+    }
+
+    /** Configuring a session blocks for a moment, so it happens between two frames. */
+    fun setTorch(on: Boolean) {
+        handler?.post { if (!closed) session.setTorch(on) }
     }
 
     private val poll = object : Runnable {
@@ -149,10 +180,15 @@ class ArCameraController(
             }
             if (!startedSession) {
                 if (!session.resume()) {
-                    onError(ArCameraError.SESSION_UNAVAILABLE)
-                    running = false
+                    // CameraX, or the app the user came back from, may still be closing the camera.
+                    if (++unavailableImages >= MAX_TRANSIENT_MISSES) {
+                        running = false
+                        onError(ArCameraError.SESSION_UNAVAILABLE)
+                    }
+                    scheduleNext()
                     return
                 }
+                unavailableImages = 0
                 startedSession = true
             }
             check(session.setDisplayGeometry(displayRotation, viewportWidth, viewportHeight))
@@ -192,8 +228,6 @@ class ArCameraController(
             }
             try {
                 unavailableImages = 0
-                val request = anchorRequested.getAndSet(false)
-                if (request) updateAnchor(current)
                 val frameRotation = ArCameraImageConverter.orientationDegrees(
                     displayRotation,
                     image.width,
@@ -202,6 +236,7 @@ class ArCameraController(
                     viewportHeight,
                     sensorOrientationDegrees,
                 )
+                if (tracking) placeAnchor(current, image, frameRotation.toInt())
                 val pixels = ArCameraImageConverter.decode(image, converter, frameRotation.toInt())
                 if (pixels == null) {
                     onError(ArCameraError.IMAGE_DECODE_FAILED)
@@ -221,7 +256,8 @@ class ArCameraController(
                             bitmap,
                             position,
                             visibleAnchor,
-                            request,
+                            tracking,
+                            latestAnchor != null,
                             if (tracking && visibleAnchor != null) ArDepthSnapshot.capture(current, frameRotation) else null,
                             pixels,
                         )
@@ -234,37 +270,39 @@ class ArCameraController(
         }
     }
 
-    private fun updateAnchor(frame: com.google.ar.core.Frame) {
+    private fun placeAnchor(frame: Frame, image: Image, degrees: Int) {
+        val point = wanted.getAndSet(null) ?: return
         if (latestAnchor != null) return
-        if (frame.camera.trackingState != TrackingState.TRACKING) return
-        if (viewportWidth <= 0 || viewportHeight <= 0) return
+        val view = FloatArray(2)
+        val pixel = ArCameraImageConverter.sensorPixel(point, image.width, image.height, degrees)
         val hit = runCatching {
-            frame.hitTest(viewportWidth / 2f, viewportHeight / 2f).firstOrNull { result ->
-                result.trackable is Plane || result.trackable is Point
+            frame.transformCoordinates2d(Coordinates2d.IMAGE_PIXELS, pixel, Coordinates2d.VIEW, view)
+            frame.hitTest(view[0], view[1]).firstOrNull { result ->
+                result.trackable is Plane || result.trackable is Point || result.trackable is DepthPoint
             }
         }.getOrNull() ?: return
-        val newAnchor = runCatching { hit.createAnchor() }.getOrNull() ?: return
-        val point = worldPoint(newAnchor.pose)
-        if (point == null) {
-            newAnchor.detach()
+        val placed = runCatching { hit.createAnchor() }.getOrNull() ?: return
+        val position = worldPoint(placed.pose)
+        if (position == null) {
+            placed.detach()
             return
         }
-        latestAnchor?.detach()
-        latestAnchor = newAnchor
-        plantAnchor = ArPlantAnchor(point)
+        latestAnchor = placed
+        plantAnchor = ArPlantAnchor(position)
     }
 
     private fun refreshAnchor(tracking: Boolean) {
         val native = latestAnchor ?: return
-        if (!tracking || native.trackingState != TrackingState.TRACKING) {
+        if (native.trackingState == TrackingState.STOPPED) {
+            // ARCore never brings a stopped anchor back. Look for the plant again.
+            runCatching { native.detach() }
+            latestAnchor = null
             plantAnchor = null
-            if (native.trackingState == TrackingState.STOPPED && !stoppedSignalled) {
-                stoppedSignalled = true
-                onError(ArCameraError.SESSION_UPDATE_FAILED)
-            }
-            return
+        } else if (!tracking || native.trackingState != TrackingState.TRACKING) {
+            plantAnchor = null
+        } else {
+            worldPoint(native.pose)?.let { plantAnchor = ArPlantAnchor(it) }
         }
-        worldPoint(native.pose)?.let { plantAnchor = ArPlantAnchor(it) }
     }
 
     private fun scheduleNext() {
@@ -309,7 +347,8 @@ class ArCameraController(
     }
 
     companion object {
-        private const val MAX_TRANSIENT_MISSES = 10
+        /** A camera that has just opened gives no picture for a while. */
+        private const val MAX_TRANSIENT_MISSES = 30
     }
 }
 
@@ -391,6 +430,17 @@ internal object ArCameraImageConverter {
             converter.u.release()
             converter.v.release()
         }
+    }
+
+    /** The pixel of the unrotated CPU image that shows [point] of the upright picture. */
+    internal fun sensorPixel(point: AnchorPoint, width: Int, height: Int, degrees: Int): FloatArray {
+        val (x, y) = when (degrees) {
+            90 -> point.y to 1f - point.x
+            180 -> 1f - point.x to 1f - point.y
+            270 -> 1f - point.y to point.x
+            else -> point.x to point.y
+        }
+        return floatArrayOf(x * width, y * height)
     }
 
     internal fun rotationDegrees(

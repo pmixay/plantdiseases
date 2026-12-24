@@ -38,6 +38,22 @@ class LiveModelManagerTest {
     }
 
     @Test
+    fun cleanupRemovesTheStagingFolderOfAKilledDownload() {
+        val base = Files.createTempDirectory("live-staging-test").toFile()
+        try {
+            val active = "a".repeat(64) + "-" + UUID.randomUUID()
+            val staging = File(base, ".$active.tmp")
+            check(File(base, active).mkdir() && staging.mkdir())
+            File(staging, "detector_640.tflite").writeBytes(byteArrayOf(1))
+            LiveModelManager.pruneInactive(base, 320, active)
+            assertFalse(staging.exists())
+            assertTrue(File(base, active).isDirectory)
+        } finally {
+            base.deleteRecursively()
+        }
+    }
+
+    @Test
     fun installedSidecarBindingsMustMatchTheActivePointer() {
         val bundle = LiveModelManager.InstalledBundle(
             inputSize = 320,

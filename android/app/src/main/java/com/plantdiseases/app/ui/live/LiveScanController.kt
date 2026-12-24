@@ -1,16 +1,14 @@
 package com.plantdiseases.app.ui.live
 
-import android.graphics.Bitmap
-import android.os.Build
-import android.os.Debug
-import android.os.PowerManager
-import android.os.PerformanceHintManager
-import android.os.Process
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Size
+import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.Camera
-import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.CameraState
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
@@ -22,446 +20,467 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.core.view.doOnLayout
-import com.plantdiseases.app.data.model.CANONICAL_ANALYSIS_CLASS_KEYS
-import com.plantdiseases.app.util.AquaClassifier
+import androidx.lifecycle.lifecycleScope
+import com.plantdiseases.app.util.live.AnchorPoint
 import com.plantdiseases.app.util.live.ArCoreSessionController
-import com.plantdiseases.app.util.live.ArProgress
-import com.plantdiseases.app.util.live.ArScanGuide
-import com.plantdiseases.app.util.live.Guidance
-import com.plantdiseases.app.util.live.Hint
-import com.plantdiseases.app.util.live.LeafDetector
-import com.plantdiseases.app.util.live.LiveCandidates
+import com.plantdiseases.app.util.live.AutoZoom
+import com.plantdiseases.app.util.live.EndReason
+import com.plantdiseases.app.util.live.LeafMetering
 import com.plantdiseases.app.util.live.LiveFrame
-import com.plantdiseases.app.util.live.LiveFrameGate
-import com.plantdiseases.app.util.live.LiveFrameAnalyzer
 import com.plantdiseases.app.util.live.LiveReview
 import com.plantdiseases.app.util.live.LiveSessionReport
-import com.plantdiseases.app.util.live.ThermalSampler
-import com.plantdiseases.app.util.live.TimingSamples
-import com.plantdiseases.app.util.live.CpuThreadRule
-import com.plantdiseases.app.util.live.LeafMetering
-import com.plantdiseases.app.util.live.UprightRgba
+import com.plantdiseases.app.util.live.LiveTuning
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlinx.coroutines.Deferred
+import kotlin.math.abs
+import kotlinx.coroutines.launch
 
-/** The camera, interpreters and in-memory evidence belong to one foreground pass. */
+/**
+ * The camera of the scan screen and the pass that reads it. The camera opens before the models are
+ * known, and [begin] starts a pass on it later. Main thread only.
+ */
 internal class LiveScanController(
-    private val activity: LiveScanActivity,
-    private val previewView: PreviewView,
-    private val onArFrame: (LiveFrame?, Bitmap, ArProgress) -> Unit,
-    private val onFrame: (LiveFrame) -> Unit,
-    private val onSample: (Sample) -> Unit,
-    private val onError: () -> Unit,
+    private val activity: AppCompatActivity,
+    private val preview: PreviewView,
+    private val screen: Screen,
 ) {
-    data class Sample(
-        val metrics: LiveSessionReport,
-        val visible: Int,
-        val hint: Hint?,
-        val judging: Boolean,
-    )
+    interface Screen {
+        /** The models are loaded. False: this phone cannot run them. */
+        fun onModels(usable: Boolean)
 
-    private val worker = Executors.newSingleThreadExecutor()
-    private val main = ContextCompat.getMainExecutor(activity)
-    private var arCamera: ArCameraController? = null
-    private var releasingAr: Deferred<Unit>? = null
-    private var provider: ProcessCameraProvider? = null
-    private var boundCamera: Camera? = null
-    private var metering = LeafMetering()
-    private var preview: Preview? = null
-    private var analysis: ImageAnalysis? = null
-    private var analyzer: PassAnalyzer? = null
-    val running get() = analyzer != null
+        fun onShot(shot: LiveShot)
 
-    @Volatile
-    private var generation = 0
+        fun onSample(report: LiveSessionReport)
 
-    /** Never rely on model download latency for releasing the previous camera. */
-    suspend fun awaitCameraRelease() {
-        releasingAr?.await()
+        /** The pass goes on with the ordinary camera. */
+        fun onArLost()
+
+        fun onCameraError()
+
+        /** The models failed on a picture. The pass is over. */
+        fun onPassError()
     }
 
-    /** A null input size means the authorized manifest was missing or the install failed. */
-    suspend fun start(inputSize: Int?) {
-        val session = ++generation
-        val large = inputSize == 320 && activity.liveModels.sync(activity.applicationContext, 640).getOrDefault(false)
-        if (session != generation) return
-        metering = LeafMetering()
-        previewView.doOnLayout {
-            if (generation != session) return@doOnLayout
-            val future = ProcessCameraProvider.getInstance(activity)
-            future.addListener({
-                if (generation != session) return@addListener
-                try {
-                    val camera = future.get()
-                    provider = camera
-                    val back = CameraSelector.DEFAULT_BACK_CAMERA.filter(camera.availableCameraInfos).first()
-                    val stabilize = Preview.getPreviewCapabilities(back).isStabilizationSupported
-                    val pass = PassAnalyzer(session, inputSize, verifiedLarge = large)
-                    analyzer = pass
-                    try {
-                        bind(camera, pass, stabilize)
-                    } catch (error: IllegalArgumentException) {
-                        if (!stabilize) throw error
-                        // Some stream combinations disallow stabilization even on capable devices.
-                        analysis?.clearAnalyzer()
-                        preview?.let { camera.unbind(it) }
-                        analysis?.let { camera.unbind(it) }
-                        bind(camera, pass, false)
-                    }
-                } catch (_: Exception) {
-                    onError()
-                }
-            }, main)
+    private val executor = Executors.newSingleThreadExecutor()
+    private val main = ContextCompat.getMainExecutor(activity)
+    private val handler = Handler(Looper.getMainLooper())
+    private var provider: ProcessCameraProvider? = null
+    private var camera: Camera? = null
+    private var opening = false
+    private var released = false
+    private var stream: Preview? = null
+    private var analysis: ImageAnalysis? = null
+    private var arCamera: ArCameraController? = null
+    private var arClosed: ArCameraController? = null
+    private var metering = LeafMetering()
+    private var autoZoom = AutoZoom()
+
+    /** The zoom ratio the pass knows about, and the one the camera is asked for. */
+    private var zoom = 1f
+    private var wantedZoom = 1f
+    private var zooming = false
+    private var pinched = false
+
+    /** The end of the pass came while the screen was covered. */
+    private var heldEnd: LiveShot? = null
+
+    @Volatile
+    private var worker: LiveScanWorker? = null
+
+    @Volatile
+    private var paused = false
+
+    /** A pass is loaded or loading. */
+    val running get() = worker != null
+    val inAr get() = arCamera != null
+
+    /** The phone has a light next to its back camera. */
+    var hasTorch = false
+        private set
+
+    /** The staff panel is open. */
+    var watched = false
+        set(value) {
+            field = value
+            worker?.watched = value
+        }
+
+    private val busy = Runnable { failCamera() }
+
+    /** Shows the camera picture. Does nothing while it is open already. */
+    fun openCamera() {
+        if (released || opening || camera != null || arCamera != null) return
+        opening = true
+        activity.lifecycleScope.launch {
+            // ARCore frees the camera on its own thread.
+            while (true) {
+                val closing = arClosed ?: break
+                closing.released.await()
+                if (arClosed === closing) arClosed = null
+            }
+            preview.doOnLayout { bindCamera() }
         }
     }
 
-    private fun bind(provider: ProcessCameraProvider, pass: PassAnalyzer, stabilize: Boolean) {
+    private fun bindCamera() {
+        val future = ProcessCameraProvider.getInstance(activity)
+        future.addListener({
+            opening = false
+            if (released || arCamera != null) return@addListener
+            try {
+                val cameras = future.get()
+                provider = cameras
+                val back = CameraSelector.DEFAULT_BACK_CAMERA.filter(cameras.availableCameraInfos).first()
+                val stabilize = Preview.getPreviewCapabilities(back).isStabilizationSupported
+                try {
+                    bind(cameras, stabilize)
+                } catch (error: IllegalArgumentException) {
+                    if (!stabilize) throw error
+                    // Some stream combinations disallow stabilization even on capable devices.
+                    closeCamera()
+                    bind(cameras, false)
+                }
+            } catch (_: Exception) {
+                failCamera()
+            }
+        }, main)
+    }
+
+    private fun bind(cameras: ProcessCameraProvider, stabilize: Boolean) {
         val resolution = ResolutionSelector.Builder()
             .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
             .setResolutionStrategy(
                 ResolutionStrategy(Size(1920, 1440), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER),
             )
             .build()
-        val stream = Preview.Builder()
+        val picture = Preview.Builder()
             .setResolutionSelector(resolution)
             .apply { if (stabilize) setPreviewStabilizationEnabled(true) }
             .build()
-        preview = stream
-        stream.setSurfaceProvider(previewView.surfaceProvider)
+        stream = picture
+        picture.setSurfaceProvider(preview.surfaceProvider)
         val frames = ImageAnalysis.Builder()
             .setResolutionSelector(resolution)
             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .build()
         analysis = frames
-        frames.setAnalyzer(worker, pass)
+        frames.setAnalyzer(executor, ::analyze)
         val group = UseCaseGroup.Builder()
-            .setViewPort(checkNotNull(previewView.viewPort))
-            .addUseCase(stream)
+            .setViewPort(checkNotNull(preview.viewPort))
+            .addUseCase(picture)
             .addUseCase(frames)
             .build()
-        boundCamera = provider.bindToLifecycle(activity, CameraSelector.DEFAULT_BACK_CAMERA, group)
+        val opened = cameras.bindToLifecycle(activity, CameraSelector.DEFAULT_BACK_CAMERA, group)
+        camera = opened
+        hasTorch = opened.cameraInfo.hasFlashUnit()
+        zooming = false
         // CameraX continuous-picture AF is the repeating mode. Do not pin a Camera2 override:
         // it would also override the temporary AUTO mode needed by startFocusAndMetering.
-        boundCamera?.cameraControl?.cancelFocusAndMetering()
+        opened.cameraControl.cancelFocusAndMetering()
+        watch(opened)
+    }
+
+    private fun analyze(image: ImageProxy) {
+        val current = worker
+        if (current == null || paused) image.close() else current.analyze(image)
+    }
+
+    /** CameraX waits without a word while another app, such as a video call, holds the camera. */
+    private fun watch(opened: Camera) {
+        opened.cameraInfo.cameraState.observe(activity) { state ->
+            if (camera !== opened) return@observe
+            handler.removeCallbacks(busy)
+            if (state.error?.type == CameraState.ErrorType.CRITICAL) {
+                failCamera()
+            } else if (state.type == CameraState.Type.PENDING_OPEN && !paused) {
+                handler.postDelayed(busy, BUSY_MS)
+            }
+        }
+    }
+
+    private fun failCamera() {
+        if (released || arCamera != null) return
+        closeCamera()
+        screen.onCameraError()
+    }
+
+    private fun closeCamera() {
+        handler.removeCallbacks(busy)
+        camera?.cameraInfo?.cameraState?.removeObservers(activity)
+        camera = null
+        analysis?.clearAnalyzer()
+        stream?.let { provider?.unbind(it) }
+        analysis?.let { provider?.unbind(it) }
+        analysis = null
+        stream = null
+        // A camera opens at its own zoom. The pass hears about the change from the first picture.
+        zooming = false
+    }
+
+    /** Starts a new pass and loads its models. [Screen.onModels] tells when it can look at pictures. */
+    fun begin(graphs: LiveGraphs) {
+        drop()
+        wantedZoom = 1f
+        if (camera == null) zoom = 1f else applyZoom()
+        start(graphs, ar = false)
+    }
+
+    private fun start(graphs: LiveGraphs, ar: Boolean): LiveScanWorker {
+        metering = LeafMetering()
+        autoZoom = AutoZoom(maxZoom())
+        pinched = false
+        val events = PassEvents()
+        val next = LiveScanWorker(activity.applicationContext, graphs, ar, events)
+        events.source = next
+        next.watched = watched
+        worker = next
+        executor.execute(next::load)
+        return next
+    }
+
+    /** A new pass around the plant. ARCore takes the camera over from CameraX. */
+    fun beginAr(core: ArCoreSessionController, width: Int, height: Int, rotation: Int) {
+        drop()
+        closeCamera()
+        val pass = start(LiveGraphs(AR_INPUT_SIZE), ar = true)
+        val taken = AtomicBoolean()
+        lateinit var source: ArCameraController
+        source = ArCameraController(
+            core,
+            onFrame = { frame -> if (taken.compareAndSet(false, true)) submit(pass, frame, taken) else frame.bitmap.recycle() },
+            onError = { main.execute { loseAr(source) } },
+            ready = { !paused && !taken.get() && pass.ready(SystemClock.elapsedRealtime()) },
+        )
+        arCamera = source
+        if (!source.start(width, height, rotation)) loseAr(source)
+    }
+
+    /** Submission goes through the main thread, in order with stopping. Only one picture waits. */
+    private fun submit(pass: LiveScanWorker, frame: ArCameraFrame, taken: AtomicBoolean) = main.execute {
+        val picture = frame.bitmap
+        when {
+            worker !== pass || paused || arCamera == null -> {
+                picture.recycle()
+                taken.set(false)
+            }
+            // Nothing else shows the camera in AR, so the picture does not wait for the models.
+            !pass.loaded -> {
+                screen.onShot(LiveShot(null, null, picture.width, picture.height, picture))
+                taken.set(false)
+            }
+            else -> executor.execute {
+                try {
+                    pass.analyzeAr(frame)
+                } finally {
+                    taken.set(false)
+                }
+            }
+        }
+    }
+
+    private fun loseAr(source: ArCameraController) {
+        if (arCamera !== source) return
+        leaveAr()
+        screen.onArLost()
+    }
+
+    /** Back to the ordinary camera. The pass keeps its photos. */
+    fun leaveAr() {
+        if (arCamera == null) return
+        closeAr()
+        worker?.let { pass ->
+            executor.execute {
+                pass.leaveAr()
+                pass.reopen()
+            }
+        }
+        openCamera()
+    }
+
+    private fun closeAr() {
+        val source = arCamera ?: return
+        arCamera = null
+        arClosed = source
+        source.close()
+    }
+
+    fun resizeAr(width: Int, height: Int, rotation: Int) {
+        arCamera?.setViewport(width, height, rotation)
+    }
+
+    /** The pass waits with its photos. CameraX follows the lifecycle by itself, ARCore does not. */
+    fun pause() {
+        if (paused) return
+        paused = true
+        handler.removeCallbacks(busy)
+        arCamera?.pause()
+    }
+
+    fun resume() {
+        if (!paused) return
+        paused = false
+        arCamera?.resume()
+        if (camera?.cameraInfo?.cameraState?.value?.type == CameraState.Type.PENDING_OPEN) {
+            handler.postDelayed(busy, BUSY_MS)
+        }
+        heldEnd?.let {
+            heldEnd = null
+            screen.onShot(it)
+        }
+    }
+
+    fun setTorch(on: Boolean) {
+        val source = arCamera
+        if (source != null) source.setTorch(on) else camera?.cameraControl?.enableTorch(on)
     }
 
     fun tap(id: Int?, x: Float, y: Float) {
-        val pass = analyzer ?: return
-        worker.execute { pass.lock(id) }
-        if (boundCamera != null) {
+        val pass = worker ?: return
+        executor.execute { pass.lock(id) }
+        if (camera != null) {
             metering.tapped(SystemClock.elapsedRealtime())
             focus(x, y)
         }
     }
 
     private fun focus(x: Float, y: Float) {
-        val camera = boundCamera ?: return
-        val point = previewView.meteringPointFactory.createPoint(x, y)
+        val opened = camera ?: return
+        val point = preview.meteringPointFactory.createPoint(x, y)
         val flags = FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
         val action = FocusMeteringAction.Builder(point, flags)
             .setAutoCancelDuration(2, TimeUnit.SECONDS)
             .build()
-        if (camera.cameraInfo.isFocusMeteringSupported(action)) camera.cameraControl.startFocusAndMetering(action)
+        if (opened.cameraInfo.isFocusMeteringSupported(action)) opened.cameraControl.startFocusAndMetering(action)
     }
 
-    private fun showFrame(frame: LiveFrame) {
-        if (frame.lockedId == null || frame.leaves.any { it.locked }) {
-            metering.target(frame.leaves, SystemClock.elapsedRealtime())?.let {
-                focus(it.centerX * previewView.width, it.centerY * previewView.height)
-            }
+    private fun follow(frame: LiveFrame) {
+        if (frame.lockedId != null && frame.leaves.none { it.locked }) return
+        metering.target(frame.leaves, SystemClock.elapsedRealtime())?.let {
+            focus(it.centerX * preview.width, it.centerY * preview.height)
         }
-        onFrame(frame)
     }
 
-    /** ARCore is the sole camera owner. Only one bitmap may be waiting for inference. */
-    fun startAr(inputSize: Int, core: ArCoreSessionController, width: Int, height: Int, rotation: Int) {
-        val session = ++generation
-        val pass = PassAnalyzer(session, inputSize, ArScanGuide())
-        analyzer = pass
-        val busy = AtomicBoolean()
-        val attempt = AtomicBoolean()
-        val source = ArCameraController(core, { frame ->
-            if (frame.anchorRequested) attempt.set(true)
-            if (session != generation || !busy.compareAndSet(false, true)) {
-                frame.bitmap.recycle()
-            } else {
-                // Serialize submission with stop/release on the main thread.
-                main.execute {
-                    if (session != generation) {
-                        frame.bitmap.recycle()
-                    } else {
-                        worker.execute {
-                            try {
-                                pass.analyzeAr(frame, attempt.getAndSet(false))
-                            } finally {
-                                busy.set(false)
-                            }
-                        }
-                    }
-                }
+    /** A pinch leaves the zoom to the user for the rest of the pass. */
+    fun pinch(factor: Float) {
+        if (camera == null || !factor.isFinite() || factor <= 0f) return
+        pinched = true
+        zoomTo(wantedZoom * factor)
+    }
+
+    private fun maxZoom() = camera?.cameraInfo?.zoomState?.value?.maxZoomRatio ?: LiveTuning.ZOOM_MAX
+
+    private fun zoomTo(ratio: Float) {
+        wantedZoom = ratio.coerceIn(1f, maxZoom().coerceAtLeast(1f))
+        applyZoom()
+    }
+
+    /** One change at a time: CameraX cancels an earlier one, and the pass must hear about each that happened. */
+    private fun applyZoom() {
+        val opened = camera ?: return
+        val next = wantedZoom
+        if (zooming || abs(next - zoom) < ZOOM_EPSILON) return
+        zooming = true
+        val future = opened.cameraControl.setZoomRatio(next)
+        future.addListener({
+            if (camera === opened) {
+                zooming = false
+                if (runCatching { future.get() }.isSuccess) zoomed(next) else wantedZoom = zoom
+                applyZoom()
             }
-        }, { main.execute { if (session == generation) onError() } }, {
-            session == generation && !busy.get() && pass.gate.ready(SystemClock.elapsedRealtime())
-        })
-        arCamera = source
-        if (!source.start(width, height, rotation) && session == generation) onError()
+        }, main)
     }
 
-    fun requestAnchor() {
-        arCamera?.requestAnchor()
+    private fun zoomed(ratio: Float) {
+        val change = ratio / zoom
+        zoom = ratio
+        worker?.let { pass -> executor.execute { pass.rescale(change) } }
     }
 
-    fun resizeAr(width: Int, height: Int, rotation: Int) {
-        if (width > 0 && height > 0) arCamera?.setViewport(width, height, rotation)
+    /** A camera that was closed in between comes back at its own zoom. Tell the pass, then restore it. */
+    private fun checkZoom() {
+        val actual = camera?.cameraInfo?.zoomState?.value?.zoomRatio ?: return
+        if (zooming || abs(actual - zoom) < ZOOM_EPSILON) return
+        zoomed(actual)
+        applyZoom()
     }
 
-    /** Serialize finalization and close behind any in-flight classify call. */
-    fun stop(onComplete: ((LiveReview?) -> Unit)? = null) {
-        val stopped = ++generation
-        arCamera?.let {
-            releasingAr = it.released
-            it.close()
+    private fun lookedAt(shot: LiveShot) {
+        val frame = shot.frame ?: return
+        if (camera == null) return
+        checkZoom()
+        follow(frame)
+        val sizes = AutoZoom.sizes(frame.leaves, shot.width, shot.height)
+        if (zooming) return
+        autoZoom.update(SystemClock.elapsedRealtime(), sizes, zoom, pinched)?.let(::zoomTo)
+    }
+
+    /** Ends the pass behind any picture still being looked at. The camera picture stays on. */
+    fun finish(reason: EndReason, onComplete: (LiveReview?) -> Unit) {
+        val pass = worker ?: return onComplete(null)
+        worker = null
+        closeAr()
+        executor.execute {
+            val review = runCatching { pass.finish(reason) }.getOrNull()
+            pass.close()
+            main.execute { if (released) review?.clear() else onComplete(review) }
         }
-        arCamera = null
-        boundCamera = null
-        analysis?.clearAnalyzer()
-        preview?.let { provider?.unbind(it) }
-        analysis?.let { provider?.unbind(it) }
-        analysis = null
-        preview = null
-        provider = null
-        val pass = analyzer
-        analyzer = null
-        worker.execute {
-            val review = try {
-                if (onComplete != null && generation == stopped) pass?.finish() else null
-            } finally {
-                pass?.close()
-            }
-            if (onComplete != null) {
-                main.execute {
-                    if (generation == stopped) onComplete(review) else review?.clear()
-                }
-            }
-        }
+    }
+
+    /** Forgets the pass and its photos. */
+    fun drop() {
+        closeAr()
+        heldEnd = null
+        val pass = worker ?: return
+        worker = null
+        pass.stop()
+        executor.execute(pass::close)
     }
 
     fun release() {
-        stop()
-        worker.shutdown()
+        drop()
+        released = true
+        closeCamera()
+        executor.shutdown()
     }
 
-    private inner class PassAnalyzer(
-        private val session: Int,
-        private val inputSize: Int?,
-        private val guide: ArScanGuide? = null,
-        private val verifiedLarge: Boolean = false,
-    ) : ImageAnalysis.Analyzer {
-        val gate = LiveFrameGate(ar = guide != null)
-        private val power = activity.getSystemService(PowerManager::class.java)
-        private val rgba = UprightRgba()
-        private var upright: Bitmap? = null
-        private var detector: LeafDetector? = null
-        private var aqua: AquaClassifier? = null
-        private var processor: LiveFrameAnalyzer? = null
-        private var started = 0L
-        private var last = 0L
-        private var lastUpdate = 0L
-        private var count = 0
-        private var totalNs = 0L
-        private var sectors: Int? = null
-        private var peakPssMb: Int? = null
-        private var lastMemoryCheck = 0L
-        private val convertTiming = TimingSamples()
-        private var hintSession: PerformanceHintManager.Session? = null
-        private val thermal = ThermalSampler {
-            if (Build.VERSION.SDK_INT >= 30) runCatching { power?.getThermalHeadroom(10) }.getOrNull() else null
-        }
+    /** Events of a pass that is already over are dropped, with their pictures. */
+    private inner class PassEvents : LiveScanWorker.Events {
+        lateinit var source: LiveScanWorker
 
-        fun lock(id: Int?) {
-            if (session == generation) processor?.lock(id)
-        }
+        private fun post(gone: () -> Unit = {}, event: () -> Unit) =
+            main.execute { if (worker === source) event() else gone() }
 
-        /** Runs on the analysis worker, so the hint session tracks the thread doing the work. */
-        private fun loadModels() {
-            if (Build.VERSION.SDK_INT >= 31) {
-                hintSession = runCatching {
-                    activity.getSystemService(PerformanceHintManager::class.java)
-                        ?.createHintSession(intArrayOf(Process.myTid()), 100_000_000L)
-                }.getOrNull()
-            }
-            val size = inputSize ?: return
-            val leaf = LeafDetector.create(activity.applicationContext, size, verifiedLarge) ?: return
-            detector = leaf
-            val installed = AquaClassifier.create(activity.applicationContext)
-            if (installed?.classNames?.toSet() == CANONICAL_ANALYSIS_CLASS_KEYS) {
-                aqua = installed
+        override fun onReady(usable: Boolean) = post { screen.onModels(usable) }
+
+        override fun onShot(shot: LiveShot) = post({ shot.picture?.recycle() }) {
+            if (paused || (shot.picture != null && arCamera == null)) {
+                shot.picture?.recycle()
+                // The pass takes no pictures after its end, so nothing would bring the end up again.
+                if (paused && shot.frame?.endReason != null) heldEnd = LiveShot(shot.frame, null, shot.width, shot.height)
             } else {
-                installed?.close()
-            }
-            processor = LiveFrameAnalyzer(leaf, aqua)
-        }
-
-        override fun analyze(image: ImageProxy) {
-            try {
-                if (session != generation || image.cropRect.isEmpty) return
-                val now = SystemClock.elapsedRealtime()
-                if (!gate.ready(now)) return
-                val headroom = thermal.at(now)
-                if (count == 0) {
-                    loadModels()
-                    started = now
-                }
-                val begin = SystemClock.elapsedRealtimeNanos()
-                val luma = meanLuma(image)
-                val frame = processor?.let { analyzer ->
-                    val conversionStart = SystemClock.elapsedRealtimeNanos()
-                    val crop = image.cropRect
-                    val plane = image.planes.first()
-                    val rotation = image.imageInfo.rotationDegrees
-                    check(plane.pixelStride == 4)
-                    val pixels = rgba.convert(plane.buffer, plane.rowStride, crop.left, crop.top, crop.width(), crop.height(), rotation)
-                    val swap = rotation == 90 || rotation == 270
-                    val width = if (swap) crop.height() else crop.width()
-                    val height = if (swap) crop.width() else crop.height()
-                    val old = upright
-                    val bitmap = if (old == null || old.width != width || old.height != height) {
-                        old?.recycle()
-                        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { upright = it }
-                    } else {
-                        old
-                    }
-                    bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
-                    convertTiming.addNanos(SystemClock.elapsedRealtimeNanos() - conversionStart)
-                    analyzer.analyze(bitmap, now, pixels = pixels, thermalHeadroom = headroom)
-                }
-                gate.recorded(now, headroom, frame, null)
-                record(now, begin, luma, frame)
-                if (frame != null) main.execute { if (session == generation) showFrame(frame) }
-            } catch (_: Exception) {
-                // A failed first frame still has count == 0. Do not reopen
-                // its models while the main thread is handling the error.
-                gate.stop()
-                main.execute { if (session == generation) onError() }
-            } finally {
-                image.close()
+                lookedAt(shot)
+                screen.onShot(shot)
             }
         }
 
-        fun analyzeAr(source: ArCameraFrame, attempted: Boolean) {
-            val bitmap = source.bitmap
-            if (session != generation) {
-                bitmap.recycle()
-                return
-            }
-            try {
-                val now = source.timestampMs
-                if (count == 0) {
-                    loadModels()
-                    started = now
-                }
-                val begin = SystemClock.elapsedRealtimeNanos()
-                val ar = checkNotNull(guide)
-                val pose = ar.pose(source.anchor, source.cameraPosition)
-                val headroom = thermal.at(now)
-                val frame = pose?.let { processor?.analyze(bitmap, now, it, source.depth, source.pixels, headroom) }
-                val progress = ar.observe(source.anchor, source.cameraPosition, attempted, !frame?.leaves.isNullOrEmpty())
-                gate.recorded(now, headroom, frame, progress)
-                sectors = progress.covered.size
-                record(now, begin, meanLuma(bitmap, source.pixels), frame)
-                main.execute {
-                    if (session == generation) onArFrame(frame, bitmap, progress) else bitmap.recycle()
-                }
-            } catch (_: Exception) {
-                gate.stop()
-                bitmap.recycle()
-                main.execute { if (session == generation) onError() }
-            }
-        }
+        override fun onSample(report: LiveSessionReport) = post { screen.onSample(report) }
 
-        private fun record(now: Long, begin: Long, luma: Int, frame: LiveFrame?) {
-            val spent = SystemClock.elapsedRealtimeNanos() - begin
-            totalNs += spent
-            if (Build.VERSION.SDK_INT >= 31 && spent > 0L) runCatching { hintSession?.reportActualWorkDuration(spent) }
-            count++
-            last = now
-            if (count == 1 || now - lastMemoryCheck >= 5_000) {
-                lastMemoryCheck = now
-                val pss = Debug.getPss() / 1024
-                if (pss > 0) peakPssMb = maxOf(peakPssMb ?: 0, pss.toInt())
-            }
-            if (count == 1 || now - lastUpdate >= 500) {
-                lastUpdate = now
-                val hint = Guidance.lightingHint(luma / 255f) ?: frame?.hint
-                val sample = Sample(processor?.snapshot(metrics()) ?: metrics(), frame?.leaves?.size ?: 0, hint, processor?.hasAqua == true)
-                main.execute { if (session == generation) onSample(sample) }
-            }
-        }
+        override fun onAnchor(point: AnchorPoint) = post { arCamera?.anchorAt(point) }
 
-        private fun metrics() = LiveSessionReport(
-            deviceModel = Build.MODEL,
-            elapsedMs = last - started,
-            frames = count,
-            meanAnalysisMs = totalNs / 1e6 / count.coerceAtLeast(1),
-            thermalStatus = power?.currentThermalStatus ?: 0,
-            inputSize = detector?.inputSize,
-            modelVersion = detector?.modelVersion,
-            arSectors = sectors,
-            peakMemoryMb = peakPssMb,
-            convertMeanMs = convertTiming.aggregate().meanMs,
-            convertP90Ms = convertTiming.aggregate().p90Ms,
-            thermalStart = thermal.first,
-            thermalEnd = thermal.latest,
-            xnnpackThreads = CpuThreadRule.choose(Runtime.getRuntime().availableProcessors()),
-        )
+        override fun onArLost() = post { arCamera?.let(::loseAr) }
 
-        fun finish(): LiveReview? {
-            if (count == 0) return null
-            val metrics = metrics()
-            return processor?.finish(metrics) ?: LiveReview(metrics.copy(completed = true), LiveCandidates())
-        }
-
-        fun close() {
-            if (Build.VERSION.SDK_INT >= 31) runCatching { hintSession?.close() }
-            upright?.recycle()
-            detector?.close()
-            aqua?.close()
+        override fun onError() = post {
+            drop()
+            screen.onPassError()
         }
     }
 
-    private fun meanLuma(image: Bitmap, pixels: IntArray?): Int {
-        var total = 0
-        var n = 0
-        for (y in 0 until image.height step 32) {
-            for (x in 0 until image.width step 32) {
-                val pixel = pixels?.get(y * image.width + x) ?: image.getPixel(x, y)
-                total += (77 * (pixel shr 16 and 255) + 150 * (pixel shr 8 and 255) + 29 * (pixel and 255)) shr 8
-                n++
-            }
-        }
-        return total / n
-    }
-
-    /** Rotation-independent mean luminance on a sparse grid. Respect row padding. */
-    private fun meanLuma(image: ImageProxy): Int {
-        val plane = image.planes.first()
-        val pixels = plane.buffer
-        val crop = image.cropRect
-        var total = 0
-        var n = 0
-        for (y in crop.top until crop.bottom step 16) {
-            for (x in crop.left until crop.right step 16) {
-                val offset = y * plane.rowStride + x * plane.pixelStride
-                val red = pixels.get(offset).toInt() and 255
-                val green = pixels.get(offset + 1).toInt() and 255
-                val blue = pixels.get(offset + 2).toInt() and 255
-                total += (77 * red + 150 * green + 29 * blue) shr 8
-                n++
-            }
-        }
-        return total / n
+    companion object {
+        /** The walk needs the larger graph: its leaves are farther away. */
+        const val AR_INPUT_SIZE = 640
+        private const val BUSY_MS = 5_000L
+        private const val ZOOM_EPSILON = 0.01f
     }
 }

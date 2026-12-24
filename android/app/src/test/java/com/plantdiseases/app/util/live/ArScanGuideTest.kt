@@ -4,7 +4,6 @@ import android.app.Application
 import kotlin.math.cos
 import kotlin.math.sin
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -26,29 +25,30 @@ class ArScanGuideTest {
     fun onlyTrackedFramesWithLeavesCount() {
         val point = camera(10)
         assertNull(guide.pose(null, point))
-        assertEquals(ArDirection.AIM, guide.observe(null, point, false, true).direction)
-        assertEquals(ArDirection.RETRY, guide.observe(null, point, true, true).direction)
-        assertEquals(ArDirection.FIND, guide.observe(anchor, point, false, false).direction)
-        assertEquals(ArDirection.TRACKING, guide.observe(null, null, false, true).direction)
-        assertEquals(ArDirection.RANGE, guide.observe(anchor, anchor.point, false, true).direction)
-        assertTrue(guide.observe(anchor, null, false, true).covered.isEmpty())
+        assertEquals(ArDirection.FIND, guide.observe(null, point, true).direction)
+        assertEquals(ArDirection.FIND, guide.observe(null, null, true).direction)
+        assertEquals(ArDirection.FIND, guide.observe(anchor, point, false).direction)
+        assertEquals(ArDirection.TRACKING, guide.observe(null, null, true).direction)
+        assertEquals(ArDirection.TRACKING, guide.observe(null, point, true).direction)
+        assertEquals(ArDirection.RANGE, guide.observe(anchor, anchor.point, true).direction)
+        assertTrue(guide.observe(anchor, null, true).covered.isEmpty())
         assertNull(guide.pose(anchor, anchor.point))
-        assertEquals(10f, guide.pose(anchor, point)!!.azimuthDegrees, 0.001f)
-        val sector = guide.pose(anchor, point)?.cameraSector
+        val pose = checkNotNull(guide.pose(anchor, point))
+        assertEquals(10f, pose.azimuthDegrees, 0.001f)
+        assertEquals(5.7f, pose.elevationDegrees, 0.1f)
+        val sector = pose.cameraSector
         assertEquals(ArCoverageGrid.DEFAULT_AZIMUTH_SECTORS, sector)
-        assertEquals(sector, guide.observe(anchor, point, false, true).current)
+        assertEquals(sector, guide.observe(anchor, point, true).current)
         repeat(30) {
-            assertEquals(1, guide.observe(anchor, point, false, true).covered.size)
+            assertEquals(1, guide.observe(anchor, point, true).covered.size)
         }
     }
 
     @Test
-    fun coverageRequiresSeventeenDistinctSectorsAndNoNewTargetAfterFullPass() {
+    fun theRingFillsSectorBySectorAndHasNoTargetAfterAFullWalk() {
         repeat(24) {
             val point = camera((it % 12) * 30 + 15, it < 12)
-            val progress = guide.observe(anchor, point, false, true)
-            assertFalse(progress.needsAnchor)
-            assertEquals(it >= 16, progress.sufficient)
+            val progress = guide.observe(anchor, point, true)
             assertEquals(it + 1, progress.covered.size)
             if (it == 23) {
                 assertEquals(ArDirection.COVERED, progress.direction)
@@ -61,7 +61,7 @@ class ArScanGuideTest {
 
     @Test
     fun nearestDirectionWrapsAcrossNorth() {
-        assertEquals(ArDirection.RIGHT, guide.observe(anchor, camera(1), false, true).direction)
-        assertEquals(ArDirection.LEFT, ArScanGuide().observe(anchor, camera(359), false, true).direction)
+        assertEquals(ArDirection.RIGHT, guide.observe(anchor, camera(1), true).direction)
+        assertEquals(ArDirection.LEFT, ArScanGuide().observe(anchor, camera(359), true).direction)
     }
 }

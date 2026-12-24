@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Under the action row of the plant page. Shown only to whom the live scan is open. -->
+<com.google.android.material.button.MaterialButton xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    style="@style/Widget.Material3.Button.TonalButton"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="@dimen/space_sm"
+    android:minHeight="48dp"
+    android:text="@string/live_scan_badge"
+    android:textAllCaps="false"
+    android:visibility="gone"
+    app:cornerRadius="@dimen/radius_md"
+    app:icon="@drawable/ic_live_scan"
+    app:iconGravity="textStart"
+    app:iconSize="20dp" />

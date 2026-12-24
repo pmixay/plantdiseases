@@ -12,6 +12,14 @@ data class Box(val left: Float, val top: Float, val right: Float, val bottom: Fl
 
     internal fun shifted(dx: Float, dy: Float) = Box(left + dx, top + dy, right + dx, bottom + dy)
 
+    /** The same region after the picture is enlarged around its centre. It may reach outside the frame. */
+    internal fun enlarged(ratio: Float) = Box(
+        0.5f + (left - 0.5f) * ratio,
+        0.5f + (top - 0.5f) * ratio,
+        0.5f + (right - 0.5f) * ratio,
+        0.5f + (bottom - 0.5f) * ratio,
+    )
+
     internal fun similarSize(other: Box): Boolean =
         width / other.width in 0.7f..1.43f && height / other.height in 0.7f..1.43f
 
@@ -35,6 +43,8 @@ data class LeafTrack(
     val score: Float,
     val lastSeenMs: Long,
     val world: ArWorldPoint? = null,
+    /** Two readings in a row put the leaf at the same place in space. */
+    val stableDepth: Boolean = false,
 )
 
 /** Vote for a common translation before requiring any overlap. Only adjacent observations vote. */
@@ -97,7 +107,7 @@ private class PanEstimate {
  * Tunable association scores are separate from the detector's own score and NMS gates.
  */
 class LeafTracker(
-    private val startScore: Float = 0.5f,
+    private val startScore: Float = START_SCORE,
     private val keepScore: Float = 0.15f,
     private val minimumIou: Float = 0.25f,
 ) {
@@ -110,9 +120,11 @@ class LeafTracker(
         val track: LeafTrack,
         val vx: Float = 0f,
         val vy: Float = 0f,
-        val stableDepth: Boolean = false,
         var carried: Box? = null,
     ) {
+        fun enlarged(ratio: Float) =
+            Motion(track.copy(box = track.box.enlarged(ratio)), vx * ratio, vy * ratio, carried?.enlarged(ratio))
+
         fun predict(now: Long): Box {
             carried?.let { return it }
             // Extrapolate over a short dropout only. A single jittery frame should
@@ -129,11 +141,11 @@ class LeafTracker(
             val dx = ((b.left + b.right) - (old.left + old.right)) / 2f
             val dy = ((b.top + b.bottom) - (old.top + old.bottom)) / 2f
             val stable = track.world != null && point != null && point.distanceTo(track.world) <= MAX_DRIFT_METERS
-            val next = LeafTrack(track.id, b, detection.score, now, point)
+            val next = LeafTrack(track.id, b, detection.score, now, point, stable)
             // A rescan may be from a different camera pose. The jump across
             // the expired image window is not a velocity for the next frame.
-            if (now - track.lastSeenMs >= IMAGE_TTL_MS) return Motion(next, stableDepth = stable)
-            return Motion(next, dx / dt, dy / dt, stable)
+            if (now - track.lastSeenMs >= IMAGE_TTL_MS) return Motion(next)
+            return Motion(next, dx / dt, dy / dt)
         }
     }
 
@@ -155,8 +167,15 @@ class LeafTracker(
     private var nextId = 1
     private var lastTimestamp = -1L
 
-    /** Retain a stable 3D location for a short rescan. Discard ledgers after expiry. */
-    val activeIds: Set<Int> get() = tracks.keys.toSet()
+    /** Tracks still alive, a live view. A stable 3D location is kept for a short rescan. Discard ledgers after expiry. */
+    val activeIds: Set<Int> get() = tracks.keys
+
+    /** The camera zoomed by [ratio] around the centre, so every known box grew or shrank with the picture. */
+    fun rescale(ratio: Float) {
+        if (!ratio.isFinite() || ratio <= 0f || ratio == 1f) return
+        for (entry in tracks) entry.setValue(entry.value.enlarged(ratio))
+        previous = tracks.values.mapNotNull { it.track.takeIf { track -> track.lastSeenMs == lastTimestamp } }
+    }
 
     /** Clear session state before a new camera pass. */
     fun reset() {
@@ -177,7 +196,7 @@ class LeafTracker(
         if (timestampMs <= lastTimestamp) return emptyList()
         tracks.values.removeAll {
             val ttl = when {
-                it.stableDepth -> DEPTH_TTL_MS
+                it.track.stableDepth -> DEPTH_TTL_MS
                 it.track.id == locked -> LOCK_TTL_MS
                 else -> IMAGE_TTL_MS
             }
@@ -219,6 +238,8 @@ class LeafTracker(
         spatial.clear()
         recovery.clear()
         used.fill(false, 0, detections.size)
+        // Most leaves just agreed on where the picture moved. A box that far from its place is another leaf.
+        val reach = if (hadConsensus) CONSENSUS_REACH else RECOVERY_REACH
         for (i in detections.indices) positions[i] = depth?.position(detections[i].box)
         for ((id, motion) in tracks) {
             if (motion.track.lastSeenMs == now) continue
@@ -231,7 +252,7 @@ class LeafTracker(
                 if (before != null && point != null) {
                     val distance = before.distanceTo(point)
                     if (distance > MAX_DRIFT_METERS * 2f) continue
-                    if (motion.stableDepth &&
+                    if (motion.track.stableDepth &&
                         detection.score >= startScore &&
                         distance <= MAX_DRIFT_METERS &&
                         depth?.reprojectsInside(before, detection.box) == true
@@ -240,7 +261,7 @@ class LeafTracker(
                     }
                 }
                 // Stable AR tracks still require depth beyond the image window.
-                if (stale && motion.stableDepth) continue
+                if (stale && motion.track.stableDepth) continue
                 // Prefer the extrapolation. Keep a discounted stationary hypothesis
                 // for a sudden stop, especially after an occlusion.
                 val overlap = predicted.iou(detection.box)
@@ -251,7 +272,7 @@ class LeafTracker(
                 } else if (detections === strong && predicted.similarSize(detection.box)) {
                     val dx = abs(predicted.centerX - detection.box.centerX)
                     val dy = abs(predicted.centerY - detection.box.centerY)
-                    val near = dx <= minOf(0.12f, predicted.width * 0.85f) && dy <= minOf(0.12f, predicted.height * 0.85f)
+                    val near = dx <= minOf(reach, predicted.width * 0.85f) && dy <= minOf(reach, predicted.height * 0.85f)
                     if (near && (!stale || overlap >= minimumIou)) recovery.add(Match(id, index, 0f))
                 }
             }
@@ -290,9 +311,14 @@ class LeafTracker(
     }
 
     internal companion object {
+        const val START_SCORE = 0.5f
         const val IMAGE_TTL_MS = 1_000L
         private const val LOCK_TTL_MS = 1_800L
         private const val DEPTH_TTL_MS = 5_000L
         private const val MAX_DRIFT_METERS = 0.025f
+
+        /** Largest centre offset of a low-overlap match: two bins of the pan vote, or a wide search without one. */
+        private const val CONSENSUS_REACH = 1f / 16
+        private const val RECOVERY_REACH = 0.12f
     }
 }

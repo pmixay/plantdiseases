@@ -60,13 +60,7 @@ class GuidanceTest {
     }
 
     @Test
-    fun aVisibleGoalNeedsEveryCheckAndNoUnfinishedFlags() {
-        assertFalse(Guidance.shouldStop(0, 0, 0, true))
-        assertFalse(Guidance.shouldStop(4, 5, 0, true))
-        assertTrue(Guidance.shouldStop(5, 5, 0, true))
-        assertFalse(Guidance.shouldStop(12, 12, 1, true))
-        assertFalse(Guidance.shouldStop(12, 12, 0, false))
-        assertTrue(Guidance.shouldStop(12, 12, 0, true))
+    fun onlySuspicionAndServerConfirmedDiseaseAreFlags() {
         assertTrue(unsure.flagged)
         assertTrue(LeafVerdict(LeafState.DISEASED, serverConfirmed = true).flagged)
         assertFalse(unsure.copy(state = LeafState.SEEN).flagged)
@@ -74,13 +68,34 @@ class GuidanceTest {
     }
 
     @Test
-    fun progressCountsFinishedLeavesAndCapsArAtMinimumCoverage() {
-        assertEquals(0f, Guidance.progressFraction(0, 0), 0.001f)
-        assertEquals(7f / 12, Guidance.progressFraction(7, 12), 0.001f)
-        assertEquals(0.99f, Guidance.progressFraction(12, 12, ready = false), 0.001f)
-        assertEquals(0.5f, Guidance.progressFraction(1, 2), 0.001f)
-        assertEquals(0.5f, Guidance.progressFraction(2, 2, 0.35f), 0.001f)
-        assertEquals(1f, Guidance.progressFraction(2, 2, 0.70f), 0.001f)
-        assertEquals(1f, Guidance.progressFraction(8, 2, 1f), 0.001f)
+    fun progressCountsSettledLeavesAndFillsOnlyWhenThePassIsCovered() {
+        assertEquals(0f, Guidance.progress(0, 0, null, false), 0f)
+        assertEquals(0.5f, Guidance.progress(4, 8, null, false), 0.001f)
+        assertEquals(0.99f, Guidance.progress(8, 8, null, false), 0.001f)
+        assertEquals(1f, Guidance.progress(9, 8, null, true), 0f)
+        assertEquals(1f / 3, Guidance.progress(8, 8, 1, false), 0.001f)
+        assertEquals(1f, Guidance.progress(8, 8, 3, true), 0f)
+    }
+
+    @Test
+    fun theVoteAndThePhotoGrowWithSizeUpToTheirOwnLimits() {
+        fun side(px: Int) = Quality(px, 200.0, 0.5f)
+        assertEquals(side(320).weight, side(448).weight, 0f)
+        assertTrue(side(448).photoRank > side(320).photoRank)
+        assertEquals(side(448).photoRank, side(900).photoRank, 0f)
+        assertEquals(0f, side(159).photoRank, 0f)
+    }
+
+    @Test
+    fun aHintStaysLongEnoughToReadUnlessTheNextOneIsAboutLight() {
+        val pace = HintPace()
+        assertEquals(Hint.CLOSER, pace.next(Hint.CLOSER, 0))
+        assertEquals(Hint.CLOSER, pace.next(Hint.KEEP_GOING, 899))
+        assertEquals(Hint.MORE_LIGHT, pace.next(Hint.MORE_LIGHT, 899))
+        assertEquals(Hint.MORE_LIGHT, pace.next(Hint.CLOSER, 1_000))
+        assertEquals(Hint.CLOSER, pace.next(Hint.CLOSER, 1_799))
+        // A hint that keeps coming back does not restart its own time.
+        assertEquals(Hint.CLOSER, pace.next(Hint.CLOSER, 2_600))
+        assertEquals(Hint.KEEP_GOING, pace.next(Hint.KEEP_GOING, 2_700))
     }
 }

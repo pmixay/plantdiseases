@@ -29,14 +29,14 @@ class LiveSessionHolderTest {
     private val holder = LiveSessionHolder
     private var current: LiveResultSession? = null
 
-    private fun publish(): LiveResultSession {
+    private fun publish(owner: String? = "owner"): LiveResultSession {
         val candidates = LiveCandidates()
         val ledger = EvidenceLedger()
         ledger.observe(123L, mapOf("healthy" to 0.1f, "pests" to 0.9f), Quality(320, 200.0, 0.5f), false)
         candidates.offer(42, ledger, 123L, resultBox, byteArrayOf(7))
-        val report = LiveSessionReport("test", 500L, 3, 5.0, 0, covered = true)
+        val report = LiveSessionReport("test", 500L, 3, 5.0, 0)
         val review = LiveReview(report, candidates, byteArrayOf(1, 2))
-        holder.publish(review, "owner")
+        holder.publish(review, owner)
         return requireNotNull(holder.find(review.passId)).also { current = it }
     }
 
@@ -64,6 +64,16 @@ class LiveSessionHolderTest {
         assertTrue(review.frames.isEmpty())
         assertNull(holder.find(review.passId))
         assertFalse(review.awaiting)
+    }
+
+    @Test
+    fun aGuestsPassHasNoOwnerAndWaitsForItsFirstRequest() {
+        val session = publish(owner = null)
+        assertNull(session.owner)
+        assertEquals(ReviewStage.SENDING, session.stage.value)
+        assertTrue(session.data.value.rows.single().waiting)
+        assertFalse(session.data.value.complete)
+        assertEquals(ResendState.NONE, session.resend.value)
     }
 
     @Test
@@ -96,17 +106,18 @@ class LiveSessionHolderTest {
         try {
             runBlocking {
                 val store = LiveScanStore(db.liveScanDao(), File(context.filesDir, "holder_test"))
+                val unanswered = publish()
+                unanswered.review.begin()
+                unanswered.merge(LiveConfirmation(true, listOf(liveAnswer("pests").copy(available = false))))
+                unanswered.save(store)
+                assertEquals(SaveState.NONE, unanswered.saved.value)
                 val session = publish()
                 session.review.begin()
-                session.stage.value = ReviewStage.DONE
-                session.save(store)
-                assertEquals(SaveState.NONE, session.saved.value)
-                session.stage.value = ReviewStage.CHECKING
-                session.merge(LiveConfirmation(true, listOf(liveAnswer("pests"))))
+                session.review.receive(0, liveAnswer("pests"))
                 session.save(store)
                 assertEquals(SaveState.NONE, session.saved.value)
                 assertTrue(store.history().isEmpty())
-                session.stage.value = ReviewStage.DONE
+                session.merge(LiveConfirmation(true, listOf(liveAnswer("pests"))))
                 session.save(store)
                 session.save(store)
                 assertEquals(SaveState.SAVED, session.saved.value)

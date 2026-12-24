@@ -293,8 +293,16 @@ class LeafDetector internal constructor(private val selection: DetectorSelection
     companion object {
         private const val TAG = "LeafDetector"
 
-        /** Only use a second graph after an independent, successful authorized sync in this pass. */
-        fun create(context: Context, inputSize: Int = 320, verifiedLarge: Boolean = false): LeafDetector? {
+        /**
+         * [verifiedLarge] says that the 640 px graph is installed too. It is used only when it belongs
+         * to the same bundle. [onFailure] gets the reason for the report when no graph can run.
+         */
+        fun create(
+            context: Context,
+            inputSize: Int = 320,
+            verifiedLarge: Boolean = false,
+            onFailure: (String) -> Unit = {},
+        ): LeafDetector? {
             val cpu = load(context, inputSize) ?: return null
             val fast = when {
                 inputSize == 640 -> cpu
@@ -306,7 +314,9 @@ class LeafDetector internal constructor(private val selection: DetectorSelection
                 cpu,
                 fast,
             ) { graph, target -> DetectorRuntime.open(context, graph, target) }
-            return if (selection.advance()) LeafDetector(selection) else null
+            if (selection.advance()) return LeafDetector(selection)
+            selection.fallbackReason?.let(onFailure)
+            return null
         }
 
         private fun load(context: Context, size: Int): DetectorGraph? {

@@ -2,43 +2,39 @@ package com.plantdiseases.app.util.live
 
 import kotlin.math.abs
 
-internal enum class ArDirection { AIM, RETRY, TRACKING, RANGE, FIND, LEFT, RIGHT, HIGHER, LOWER, COVERED }
+internal enum class ArDirection { FIND, TRACKING, RANGE, LEFT, RIGHT, HIGHER, LOWER, COVERED }
 
+/** The walk around the plant. It guides the user and draws the rings, but no ring has to be full. */
 internal data class ArProgress(
     val direction: ArDirection,
     val covered: Set<Int>,
     val total: Int,
     val current: Int?,
     val target: Int?,
-) {
-    val fraction get() = covered.size.toFloat() / total
-    val needsAnchor get() = direction == ArDirection.AIM || direction == ArDirection.RETRY
-    val sufficient get() = fraction >= Guidance.MIN_COVERAGE
-}
+)
 
 /** Session-local only. World coordinates never go into the report or the confirmation request. */
 internal class ArScanGuide {
     private val grid = ArCoverageGrid()
     private var anchored = false
-    private var missed = false
 
     /** Do not mix 2D evidence or stale poses into a pass while acquiring or recovering tracking. */
     fun pose(anchor: ArPlantAnchor?, camera: ArWorldPoint?): LeafPose? {
         if (anchor == null || camera == null) return null
         val sector = grid.sectorFor(anchor, camera) ?: return null
         val relative = ArCoverageGrid.relativePose(anchor, camera) ?: return null
-        return LeafPose(relative.azimuthDegrees, relative.distanceMeters, cameraSector = sector.index)
+        return LeafPose(
+            relative.azimuthDegrees,
+            relative.distanceMeters,
+            cameraSector = sector.index,
+            elevationDegrees = relative.elevationDegrees,
+        )
     }
 
-    fun observe(
-        anchor: ArPlantAnchor?,
-        camera: ArWorldPoint?,
-        attempted: Boolean,
-        visible: Boolean,
-    ): ArProgress {
-        if (attempted) missed = anchor == null
+    /** Before the automatic anchor there is only one thing to do: keep the plant in view. */
+    fun observe(anchor: ArPlantAnchor?, camera: ArWorldPoint?, visible: Boolean): ArProgress {
         if (anchor != null) anchored = true
-        if (!anchored) return status(if (missed) ArDirection.RETRY else ArDirection.AIM)
+        if (!anchored) return status(ArDirection.FIND)
         if (anchor == null || camera == null) return status(ArDirection.TRACKING)
         val current = grid.sectorFor(anchor, camera) ?: return status(ArDirection.RANGE)
         if (!visible) return status(ArDirection.FIND, current.index)

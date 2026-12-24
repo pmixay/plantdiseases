@@ -35,6 +35,7 @@ object LiveModelManager {
     private const val MODEL_PREFIX = "detector_"
     private const val CLASSES_FILE = "classes.json"
     private const val PREFS = "plantdiseases_live"
+    private const val TRACK_TEMPERATURE = "track_temperature"
     private const val MAX_MODEL_BYTES = 64L * 1024L * 1024L
     private val SHA_RE = Regex("^[0-9a-f]{64}$")
     private val SLOT_RE = Regex("^[0-9a-f]{64}-[0-9a-f-]{36}$")
@@ -77,6 +78,13 @@ object LiveModelManager {
 
     fun verifiedBundle(context: Context, inputSize: Int): InstalledBundle? =
         inspect(context, inputSize, verifyHash = true)
+
+    /** The manifest's track temperature, kept for passes that start before the manifest is checked. */
+    fun trackTemperature(context: Context): Float = prefs(context).getFloat(TRACK_TEMPERATURE, 1f)
+
+    fun saveTrackTemperature(context: Context, value: Float) {
+        prefs(context).edit().putFloat(TRACK_TEMPERATURE, value).apply()
+    }
 
     private fun activeBundle(context: Context, inputSize: Int): InstalledBundle? {
         val all = prefs(context).all
@@ -218,10 +226,15 @@ object LiveModelManager {
         }
     }
 
-    /** Keep one previous generation of each size for readers holding an older pointer. */
+    /**
+     * Keep one previous generation of each size for readers holding an older pointer. Also remove
+     * staging folders of a killed process: [install] is the only writer and never runs twice at once.
+     */
     internal fun pruneInactive(base: File, inputSize: Int, active: String) {
         val graph = modelName(inputSize)
-        base.listFiles().orEmpty()
+        val slots = base.listFiles().orEmpty()
+        slots.filter { it.name.startsWith(".") && it.name.endsWith(".tmp") }.forEach { it.deleteRecursively() }
+        slots
             .filter { it.name != active && SLOT_RE.matches(it.name) && File(it, graph).isFile }
             .sortedByDescending { it.lastModified() }
             .drop(1)
