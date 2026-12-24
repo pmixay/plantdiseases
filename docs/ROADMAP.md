@@ -107,21 +107,26 @@ before proposing a lever.
       compare them with a few real plants before trusting a red "Poor condition".
       Android and iOS share 13 synthetic histories in `android/app/src/test/resources/health.csv`
       to check boundary behavior. Real-world calibration is still open.
-- [ ] ★ **Live scan, Android admin test ([design](LIVE_SCAN.md)).** Verify the
-      complete bundle from the [detector export](LIVE_DETECTOR_EXPORT.md)
-      and both admin downloads. A valid bundle without the live group leaves
-      only framing and lighting guidance. Exercise 2D (320 px) and ARCore (640 px),
-      per-leaf Aqua votes, the automatic send at full coverage (Gamma, up to two
-      Frontier frames, species), the continue-or-restart offer at the time
-      limit, the `live_scan` allowance, local highlights
-      and image-free reports on real phones. Measure how often Frontier is
-      picked and how its answers differ from Gamma's on the same frames. Measure FPS, memory, thermal load,
-      tracking loss and model parity. ★ Set exit criteria in §4.7 before testing.
-      Collect 300 to 500 labelled passes for calibration and reserve at least 50
-      separately labelled plants for the [audit](LIVE_SCAN_AUDIT.md). Validate the
-      short-term depth matches on overlapping leaves. Cross-session matching
-      and an annotated spot detector remain open. The current highlights
-      show model sensitivity only.
+- [ ] ★ **Live scan: final tests, then open it ([design](LIVE_SCAN.md)).** Server,
+      Android and iPhone are ready and closed to everybody but staff admins. The owner
+      opens it with one server setting ([deploy §8.6](../deploy/README.md#86-live-scan-opening-and-closing-it)).
+      Before that, on real phones:
+      - verify the bundle from the [detector export](LIVE_DETECTOR_EXPORT.md) with both
+        TFLite sizes, and the Core ML packs for the iPhone. A valid bundle without the
+        live group leaves only framing and lighting guidance;
+      - run the [device checklist](LIVE_SCAN.md#device-acceptance-checklist) in 2D (320 px) and AR (640 px) on Android and on
+        an iPhone: speed, memory, heat, tracking loss, leaves arriving one by one, a lost
+        network, a guest who signs in, a scan from a plant's page, the doctor;
+      - ★ set the exit criteria in §4.7 before testing;
+      - collect 300 to 500 labelled passes with Android phones for the track
+        temperature (notebook §7b) and at least 50 separately labelled plants for the
+        [false red audit](LIVE_SCAN_AUDIT.md);
+      - measure how often Frontier is picked and how its answers differ from Gamma's on
+        the same frames, and validate the short-term matches on overlapping leaves.
+
+      Open after the release: recognising the same leaf again in a later scan, a
+      detector trained on video frames and an annotated spot detector. The current
+      highlights show model sensitivity only.
 
 ---
 

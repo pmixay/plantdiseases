@@ -1,21 +1,24 @@
-# Live scan: design and the admin-only closed test
+# Live scan: design, closed test and opening it
 
-Android live scan is an **admin-only prototype**. The app and server have
-the 2D recognition and photo review flow, an optional ARCore camera path and
-an experimental illustration of classifier sensitivity. These features still
-need a verified detector release, camera testing and labelled plant scans.
-See [P4 in the roadmap](ROADMAP.md), [detector export](LIVE_DETECTOR_EXPORT.md)
-and [the audit procedure](LIVE_SCAN_AUDIT.md).
+The live scan is ready for everybody on both phones and **closed until the owner
+opens it**: `LIVE_SCAN_ACCESS` on the server is `admin` by default, and only staff
+admins see it. Setting it to `all` opens it for members and guests without an app
+release ([deploy §8.6](../deploy/README.md#86-live-scan-opening-and-closing-it)).
+Before that it needs a verified detector release, tests on real phones and labelled
+plant scans (§4.7). See [P4 in the roadmap](ROADMAP.md),
+[detector export](LIVE_DETECTOR_EXPORT.md) and [the audit procedure](LIVE_SCAN_AUDIT.md).
+This document describes Android. The iPhone app follows the same design and server
+contract, its own engine is described in [ios/README.md](../ios/README.md).
 
 ### Trying a pass
 
-Use an Android 12+ build containing the live screen. This tree reports
-2.0 (versionCode 20), so record the build revision too. Sign in online as
-a community admin (§4.1) and allow camera access.
+Use an Android 12+ build containing the live screen and record the build
+revision. While the scan is closed, sign in online as a community admin (§4.1).
+Allow camera access.
 
-1. Open the ordinary scan tab. Tap the top-right **Live scan** icon.
-   The camera opens at once. Meanwhile the app checks the role again,
-   requests a fresh detector manifest and checks for an Aqua update. The
+1. Open the ordinary scan tab and tap **Live scan**, or use the live scan button
+   on a garden plant's page. The camera opens at once. Meanwhile the app checks
+   the access again, requests a fresh detector manifest and checks for an Aqua update. The
    detector joins the running picture. Without a verified detector the
    screen says so and offers another try.
 2. Point the camera at the leaves. Each leaf gets a thin white outline. One
@@ -35,8 +38,8 @@ a community admin (§4.1) and allow camera access.
    (§3.4). Closing the screen before that sends nothing and costs nothing.
    So does leaving the app: the photos are dropped and the pass starts again
    on return.
-5. The results screen shows batch progress, then the plant summary and
-   the selected targets under **Checked leaves**. Tap a row to see its
+5. The results screen fills in leaf by leaf as the server answers, then shows the
+   plant summary and the selected targets under **Checked leaves**. Tap a row to see its
    submitted image and original leaf box. Only an accepted answer can
    turn a leaf red. The header includes **New scan**.
 6. On a confirmed diseased leaf, **Show approximate highlights** runs Aqua
@@ -52,9 +55,10 @@ points on a leaf, the tracker also knows the leaf's place in 3D, which can
 help recover the
 same ID within five seconds. Image tracks expire after one second, or
 1.8 seconds for a locked leaf. Track counts can exceed the number of real
-leaves. The result includes a basic local care plan. Cross-session rescans,
-a trained spot detector, AI Doctor, iPhone support and public release
-remain open. The thresholds below are provisional until measured.
+leaves. The result includes a basic local care plan. Two scans of a plant are
+compared by their share of affected leaves only. Recognising the same leaf again
+and a trained spot detector remain open. The thresholds below are provisional
+until measured.
 
 ---
 
@@ -250,7 +254,8 @@ server only checks a few chosen frames.
   prediction and a discounted stationary hypothesis. Match high scores first.
   A strong detection near a prediction can recover a similar-sized box
   below the usual overlap if the remaining association is unique in both
-  directions. Low scores can only maintain tracks. Image tracks expire
+  directions. While the camera move is known, that reach is 1/16 of the view: a leaf
+further away is a neighbour, not the missed one. Low scores can only maintain tracks. Image tracks expire
   after one second, except that a locked track can recover for up to 1.8 s
   with a unique strong match and normal predicted overlap. When the camera
   move is unknown, a missed track expires after 250 ms, because a quick swing
@@ -313,7 +318,12 @@ decides what is wrong with the leaf.
   that is already collected is looked at again when nothing else waits, and a
   clearly better photo replaces the first one. Votes after the first need
   another angle, as before: 15 degrees or 25% of distance in AR, or a changed
-  appearance hash and crop size in 2D.
+  appearance hash and crop size in 2D. The angle is measured in space, so a
+  trembling hand right above a leaf is not a new view.
+- **Track temperature.** Several views of one leaf are not fully independent, so
+  their fused probabilities are raised to `1/T` and renormalised. T comes from the
+  manifest (`tuning.track_temperature`, 1 until it is fitted) and stands in the
+  report as `track_temperature` ([audit](LIVE_SCAN_AUDIT.md)).
 - **What the vote is for.** Its risk ranks leaves for the free places and for
   the upload, and it goes into the report. The scan screen shows no
   diagnosis: no colour, no word and no count of suspicious leaves.
@@ -337,7 +347,9 @@ decides what is wrong with the leaf.
   scored 0.758 disease macro-F1 against 0.876 for the served vote.
 - **Which leaves.** Tapped leaves first, then leaves whose vote is
   suspicious, then by risk down to the healthy ones. At most eight, one
-  photo each, and every collected leaf has a photo that can be sent.
+  photo each, and every collected leaf has a photo that can be sent. A photo the
+  server would refuse (over 1 MiB or 1024 px, or without a valid target) never
+  enters a pass, and a pass without a photo is not sent.
 - **Second opinion.** After Gamma the server picks the hardest frames of
   the batch and runs Frontier on at most two of them (`live_confirm.hardest`).
   A frame is hard when Gamma looked at a plant and could not settle: its
@@ -417,35 +429,44 @@ the batch check, then the species lookup. Both uploads use the same pass ID.
 A quota denial uses the usual allowance dialog.
 
 **The wait.** The card names the step that runs: sending, with a bar that
-follows the uploaded bytes, then checking, with a bar that shows no share
-because the server reports none. The photos on trial stay in view. After
-35 seconds the text says that the check takes longer than usual. The screen
-stays on until the answer is there.
+follows the uploaded bytes, then checking, with the number of leaves already
+answered. Each row fills in when its answer arrives. The plant's verdict, plan,
+garden, doctor and share buttons wait for the last one, because an early red
+leaf is not the plant's result. After 35 seconds the text says that the check
+takes longer than usual. The screen stays on until the answer is there.
 
-**When a check fails.** The server gives one pass id one batch, so the app
-never sends a batch again that the server may have taken. `LiveProblem` names
-the cases and the page offers the best next step for each:
+**When a check fails.** The server keeps a pass's batch and its answers under the
+pass id for 15 minutes (§4.3). Sending the same photos again within that time joins
+the running check or returns the finished answers, and never costs a second scan.
+So the app repeats a temporary failure by itself after 1, 2, 4 and 8 seconds, or
+after the server's `Retry-After` up to 30 seconds. Then `LiveProblem` names the
+case and the page offers the next step. While the page is open the pass also goes
+out by itself as soon as a lost network is back.
 
 | Case | How the app knows | Next step |
 |---|---|---|
-| Not sent | The connection failed before the last byte went out. The server drops an incomplete batch before it charges. | Send again, same pass id |
-| Server busy | 503, `available: false`, or 429 with `Retry-After`. All come before the charge. | Send again, same pass id |
-| Live scans used up | 402 or 429 with quota headers | Photo scan |
+| Not sent | The connection failed before the last byte went out | Send again, same pass id |
+| Server busy | 500, 502, 503, 504, 429 with `Retry-After`, `available: false`, or a stream error with `retry` | Send again, same pass id |
+| No answer | The connection was lost before the last answer | Send again, same pass id |
+| Live scans used up | 402 or 429 with quota headers | Photo scan, or sign in as a guest and send the same pass |
 | Network limit | 429 without quota headers | Photo scan |
-| Already sent | 409 | New scan |
-| No answer | The connection failed after the last byte. The batch may have been charged. | New scan |
+| Already sent | 409: the server no longer keeps this pass, or it has other photos | New scan |
 | Failed | Any other refusal or a broken answer | New scan |
 | No photos | The pass kept no leaf photo | New scan |
 
 A failed check asks for no species, since a name alone would cost a live scan.
 A broken answer for one leaf leaves that leaf unresolved and keeps the others.
+Closing a check that runs or can still be sent asks first. A pass belongs to the
+account that started it and is dropped when that account signs out.
 
 The page is the regular scan result for several leaves, with the same
 sections in the same order: photo, verdict, diseases found, species, care
 plan, treatment, prevention, checked leaves. The shared pieces live in
 `ui/result/ResultSections.kt`. The bottom bar leads to the next step: the
 plan when there is a verdict, otherwise the step from the table above. New
-scan stays in the header for those who may scan. Everybody can share the
+scan stays in the header for those who may scan. **Add to garden** uses the regular
+plant picker, and the plant doctor starts with the main finding, the share of
+leaves, where the damage sits and whether the result is uncertain. Everybody can share the
 readable result as text, also without a verdict and from a reopened scan.
 
 **The report is for admins.** The image-free JSON report goes along only when
@@ -486,6 +507,11 @@ their count.
   the sample. Without any certain answer they must also outnumber the
   diseased leaves, and the card says "Not sure it is healthy". Without a
   leading answer the result stays inconclusive. An empty sample has no diagnosis.
+- **Where the damage sits.** Each sent leaf knows its third of the plant, upper,
+  middle or lower, from its height in space (AR) or in one picture put together
+  from the measured camera moves (2D, `LeafHeights`). Leaves side by side have none.
+  The page names a third only with at least three certainly affected leaves, 75% of
+  them there, and a checked leaf in another third.
 - The main finding uses the normal care-plan card with the app's local
   rules for that class. This basic plan has no species-specific tailoring.
   It uses no extra quota and writes no cache. An inconclusive sample
@@ -507,6 +533,17 @@ it. Closing during the check, an early stop, a failed upload and a
 quota denial before the leaf answers save nothing. A failed save shows a short
 message and leaves the result on screen.
 
+An uncertain verdict is saved as such. It is amber in the gallery, on the plant's
+timeline and in shared text, and counts as neither healthy nor diseased in a filter.
+
+**Garden.** A scan started from a plant's page belongs to that plant, any other can
+be added to one. The plant's timeline lists its live scans and opens them. Deleting
+the plant clears the link and keeps the scan. The page compares the scan with the
+previous live scan of the same plant: affected among clearly judged leaves, then
+and now, with the note that other leaves may have been checked. It says nothing
+when either scan has more unclear than clear leaves, and nothing about single
+leaves or new spots.
+
 The gallery lists live and photo scans together, newest first. A live scan
 has its own card: a "Live scan" label, a strip of leaves and the share of
 leaves, with no confidence. Opening it shows the same pages from storage
@@ -519,13 +556,13 @@ starting again or losing the account session clears it. When Android removes
 the page but keeps the process, a running check goes on and saves its result.
 After process death the page reopens from the saved scan. Without one it says
 that the scan cannot be opened and closes. Saved live
-scans stay out of `PlantHealth`, the garden, profile stats, feedback,
-community posts and training data.
+scans stay out of `PlantHealth`, profile stats, feedback, community posts and
+training data.
 
 ### 3.7 Later: plant-level reasoning and rescans
 
-- Where the damage sits says a lot: "3 of 14 leaves, all low, brown edges" points to a
-  different cause than "clustered on new growth". This is the "from leaf classifier to
+- The page says where the damage sits (§3.6). Drawing a cause from it, such as
+  "all low, brown edges" against "on new growth", is the "from leaf classifier to
   plant doctor" step in `ROADMAP.md` (Later, 2.8).
 - Recognising the same leaf next week and measuring new spots would require
   validated cross-session matching and spot localisation.
@@ -536,44 +573,40 @@ community posts and training data.
 
 ### 4.1 Who gets it
 
-Only accounts with the community **`admin`** role qualify. The operator
-grants it through the account service on the host (see
-[deployment §8.3](../deploy/README.md#83-staff-roles)). The staff panel can grant moderator
-and expert roles. Neither grants live access.
+| `LIVE_SCAN_ACCESS` | Who may scan |
+|---|---|
+| `admin` (default) | Accounts with the community **`admin`** role. The operator grants it through the account service on the host (see [deployment §8.3](../deploy/README.md#83-staff-roles)). Moderators and experts have no access. |
+| `all` | Everybody. Members by their plan's `live_scan` allowance, guests one scan a day for a public address. |
 
-### 4.2 The hidden button on the scan screen
+Any other word counts as `admin`. The debug panel and the JSON report stay with
+admins in both cases.
 
-- **View.** In `fragment_camera.xml`, a 48 dp `ImageButton` `btn_live_scan` at the top
-  end of the preview, styled like `close_scan` (`bg_camera_pill`, white tint), with a
-  new vector `ic_live_scan` and the content description `live_scan_open`
-  ("Live scan" / "Живой скан"). `android:visibility="gone"` by default.
-- **When it shows.** Only on the scan tab (not `identifyMode`, not a plant-targeted
-  scan with `targetPlantId`), for a signed-in account whose `GET
-  /api/community/admin/me` answered `available: true` with `isAdmin`
-  (`ForumRepository.staffMe()`, `StaffMe.isAdmin`). Anything else keeps it gone:
-  a guest, a failed or offline request, `available: false`, any other role. No
-  placeholder, no toast, no hint that something is hidden.
-- **When it is checked.** While the camera tab is resumed, it observes the
-  session and connectivity. On resume or a change of online session, the
-  shortcut can reuse a positive answer for that session for up to five
-  minutes. Observed sign-out or offline state clears it. When the
-  five minutes are over, the button stays visible while the same account is
-  asked again, and goes when the answer is negative or fails.
-- **The screen.** The button opens `ui/live/LiveScanActivity` (`exported="false"`).
-  The activity asks `staffMe()` again on start and finishes if the answer is not admin.
+### 4.2 The entry
+
+- **Where.** A **Live scan** pill on the camera page, also on a plant's own
+  camera, and a button on the page of a garden plant.
+- **When it shows.** `GET /api/capabilities` carries `live_scan: {available, access}`.
+  The entry shows when it is available for `all`, or for a signed-in account whose
+  `GET /api/community/admin/me` answered with the admin role. The app remembers
+  the last open answer, so the entry does not blink and shows offline. For
+  everybody else there is no placeholder, no toast and no hint that something is
+  hidden.
+- **The screen.** `ui/live/LiveScanActivity` (`exported="false"`) checks both again
+  on start (`LiveAccess.decide`). It refuses only when the account state has settled
+  and both questions were answered. A missing answer never turns into a refusal.
 
 ### 4.3 The server decides, the button only hides
 
-- Every live route depends on `deps.admin_required(m)`: 401 without a session,
-  403 `admin_required` for any other role, 503 when roles cannot be read (it fails
-  closed). The server caches roles for 60 s (`account_roles.ROLE_CACHE_SECONDS`), so a
-  new requests can still succeed briefly after revocation. An open pass
-  does not poll the role.
-- Someone who unpacks the APK could at most open an empty screen: without the role
-  there is no model to download and no confirmation.
+- Every live route depends on `deps.live_access(m)`. With access `admin` that is
+  401 without a session, 403 `admin_required` for any other role and 503 when roles
+  cannot be read (it fails closed). The server caches roles for 60 s
+  (`account_roles.ROLE_CACHE_SECONDS`), so new requests can still succeed briefly
+  after revocation. An open pass does not poll the role.
+- Someone who unpacks the APK of a closed release could at most open an empty screen:
+  without access there is no model to download and no confirmation.
 
 A valid bundle can omit the entire live group. In that case all four
-routes answer an admin with HTTP 200, `{"available":false}` and
+routes answer with HTTP 200, `{"available":false}` and
 `Cache-Control: no-store`. A partial or unbound group can prevent the
 main pipeline from starting. At request time the server rebuilds the
 manifest from `classes.json` and both graph files. Confirmation also
@@ -584,7 +617,7 @@ multipart parsing, inference and account quota consumption.
 |---|---|---|
 | `GET /api/live/manifest` | 1 | Schema 1 lists both sizes under `models`. Each has its own `classes` sidecar, `sha256`, `classes_sha256`, `bundle_sha256`, `filename` and `size_bytes`. The detector rows are `cx, cy, width, height, score` in input pixels. The default is 320 px. |
 | `GET /api/live/model?size=320` | 1 | The selected TFLite graph as `application/octet-stream`. Sizes 320 and 640 are supported. |
-| `POST /api/live/confirm` | 2 | `{"available":true,"results":[…],"frontier":{…}}` with one analysis per submitted frame in upload order: Gamma's, or Frontier's for the frames listed in `frontier.frames`. |
+| `POST /api/live/confirm` | 2 | `{"available":true,"results":[…],"frontier":{…}}` with one analysis per submitted frame in upload order: Gamma's, or Frontier's for the frames listed in `frontier.frames`. With `Accept: application/x-ndjson` the same as a stream, see below. |
 | `POST /api/live/identify` | 2 | The `/api/identify` answer for the pass's wide frame: `available`, `results`, `source`, `organ`. |
 
 Send one to eight JPEG files as repeated multipart fields named `frames`.
@@ -593,8 +626,8 @@ dimensions must meet the existing photo minimum (48 px by default). The server
 checks the per-IP daily live limit (`LIVE_DAILY_QUOTA`, 60 requests across
 both POST routes, in place of the analysis and identification limits) before
 parsing and validates the whole batch before charging.
-A failed batch has no partial results. Failure during inference can still
-cost the unit. Confirmation skips PlantNet, the photo response cache, scan
+Failure during inference can still cost the unit, but the same pass can be sent
+again for it. Confirmation skips PlantNet, the photo response cache, scan
 history, publication and feedback tokens, and training capture.
 
 `frontier` reports the second opinion: `status` is `ran`, `partial` (it
@@ -608,22 +641,26 @@ with `organ` and `locale` query parameters. It is the PlantNet path of
 `/api/identify` (`analysis.identify_admitted`): the not-a-plant gate, the
 PlantNet cache and the per-IP PlantNet allowance all apply.
 
+**The stream.** One JSON object per line, each with `event`: `accepted` (the batch is
+in and charged), `leaf` with `index` and `result`, `wait` while nothing is ready,
+`done` with `frontier`, or `error` with `detail` and `retry`, which ends the stream. A
+later `leaf` for the same index replaces the first one: that is Frontier's second
+opinion. Refusals, and `available: false`, are plain JSON with their usual status.
+
 **One pass, one unit.** The app creates one UUID per pass and sends it as
-`X-Idempotency-Key` on both requests, keeping it across a 401 token
-refresh. The first request that needs paid work consumes one `live_scan`
-unit under that id; for the other the consume is a free replay. So that a
-reused id cannot buy unlimited work, the server records each pass id
-(`main._live_passes`) and gives it one confirmation batch and one PlantNet
-lookup. A repeat of either answers 409 `operation_already_consumed` without
-inference. The record is per process and bounded (20000 passes, oldest
-dropped): production runs one worker, and after a restart or an eviction a
-replayed id finds no record and is refused, never served again. A pass
+`X-Idempotency-Key` on both requests, keeping it across a 401 token refresh and
+every repeat. The first request that needs paid work consumes one `live_scan` unit
+under that id. The server keeps the pass as one job (`live_jobs.py`), and it runs to
+its end even when the phone is gone. The same photos under the same id join the job
+or get its stored answers, without inference and without a charge, for 15 minutes
+and at most 200 passes. A job that failed can be started again up to three times.
+Other photos under a used id, or an id whose answers are no longer kept, get
+409 `operation_already_consumed`. The plant's name works the same way: one PlantNet
+lookup per pass, and at most three tries when the gate sees no plant. Jobs live in
+memory: production runs one worker, and a restart loses the running ones. A pass
 whose only request was an identification that never reached PlantNet is
-refunded and its id closed. A pass that confirmed frames keeps its charge.
-A released 2.0 build still sends a fresh UUID per confirmation and calls
-`/api/identify` for the species: its batch costs one `live_scan` unit, and
-a frame answered by Frontier stays unresolved there because that build
-confirms Gamma answers only.
+refunded and its id closed. A pass that confirmed frames keeps its charge. A guest's
+pass is known by its id, so changing from Wi-Fi to mobile data does not lose it.
 
 Android only confirms a track if the submitted timestamp still identifies
 its best frame. The server model (Gamma, or Frontier where it replaced Gamma)
@@ -668,7 +705,8 @@ checks. Track-level calibration still requires labelled scans.
 - The code ships in the normal release build: there is no staging variant and no
   separate flavour. The gate is the role.
 - Strings are bilingual like every other string, and follow the typography rules.
-- [iPhone](../ios/README.md) is outside the closed test.
+- The [iPhone app](../ios/README.md) has the same gate and needs its own Core ML
+  packs on the server (`LIVE_COREML_DIR`).
 
 ### 4.6 Privacy
 
@@ -689,9 +727,12 @@ checks. Track-level calibration still requires labelled scans.
   organ hint and the language, as the privacy policy already states for
   species identification. Its caching policy applies. The session report
   does not contain this request.
-- **Before any public release** the data disclosure is reviewed and, if it changes,
-  `android/app/src/main/assets/privacy_policy.html` and the hosted `privacy.html` are
-  updated together.
+- The server holds the photos only while it judges them. It keeps the answers, and a
+  digest that recognises the same photos, in memory for 15 minutes, so that a repeat is
+  free. Nothing is written to disk or to a log.
+- `android/app/src/main/assets/privacy_policy.html` and the hosted `privacy.html`
+  describe the live scan. The hosted copy goes out together with the server that
+  runs this version, not before.
 - **Test measurements stay local.** The debug overlay shows frame rate, stage
   timings, delegate and thermal status. The optional JSON report contains the
   device model, final detector backend and size, timings, track counts,
@@ -731,7 +772,9 @@ unsupported combinations explicitly. Keep manual ground truth separate.
 
 | Exercise | Expected result |
 |---|---|
-| Guest, moderator, failed role lookup or withdrawn role | Check a fresh lookup and retry after cache expiry (§4.2 and §4.3). The activity exits on a failed start check. Direct API calls require admin. |
+| Closed: guest, moderator, failed role lookup or withdrawn role | Check a fresh lookup and retry after cache expiry (§4.2 and §4.3). The activity exits only on a clear refusal. Direct API calls require admin. |
+| Open, on a test server: guest, member, spent allowance | The entry appears without a restart. A refused guest signs in and sends the same pass. |
+| Network off during sending and during checking, then on | The leaves already answered stay. The pass goes on by itself and costs one unit (check the allowance before and after). |
 | Missing graph, bad checksum, unavailable Aqua | Framing only for a bad detector. Usable boxes without health votes for a missing classifier. |
 | Camera permission denied and later granted | No camera starts before permission. The same screen can retry. |
 | Cold load, cached load and failed backend | Check the selected graph, delegate, probe latency and fallback on the next pass. |

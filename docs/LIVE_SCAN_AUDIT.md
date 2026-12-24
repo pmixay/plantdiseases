@@ -20,6 +20,8 @@ design](LIVE_SCAN.md). Nothing here makes a release decision.
 
 ## 1. Record
 
+- Use Android phones. The iPhone's JSON has another format, which the tool does not
+  read.
 - Share one image-free JSON per completed pass from the result page, as a staff admin.
   Wait for the answer first. Exports from before and after the answer differ, so the
   same pass would count twice. Keep the files private.
@@ -40,8 +42,9 @@ design](LIVE_SCAN.md). Nothing here makes a release decision.
   all share one condition, or one leaf held apart from the rest. Give a plant with
   healthy and sick leaves separate passes for each. Leave out a pass where the label of
   any judged track is in doubt, and write down when the tracker switched leaves.
-- Label every judged track, also when the server could not confirm it. Tracks in state
-  `SCANNING` need no label.
+- Label every judged track, also when the server could not confirm it. A track in state
+  `SCANNING` was not judged by the phone. It needs a label only when the server answered
+  for it, so when its `confirmed_class` is set.
 - Give each physical plant a short local key that has nothing to do with accounts or
   devices. All passes of a plant stay in one split, also across plans.
 
@@ -83,14 +86,14 @@ which track temperature was applied. Apart from the counts and the loss under
   label is a false red. A plant with several counts once across all its passes. The rate
   and its Wilson 95% interval cover only plants with an accepted confirmation, so
   compare that number with all audit plants. No rate means no eligible plants.
-- `healthy_audit_errors` of `healthy_audit_tracks`: leaves the phone called healthy,
-  sent to the server, and a human calls sick. Healthy leaves get the upload slots that
-  suspicious, unclear and tapped leaves leave free, best photos first. On a plant with
-  more than eight leaves they are therefore not a random sample. The report marks them
-  only after a complete server answer, even if a single leaf stays unresolved.
-- `phone_gamma_agreements` of `confirmed_tracks`: the phone's top class equals the
-  accepted server answer. Several tracks may come from one plant, so track counts only
-  describe.
+- `healthy_audit_errors` of `healthy_audit_tracks`: leaves that seemed healthy to the
+  phone, sent to the server, and a human calls sick. Tapped and suspicious leaves take
+  the upload places first, then the rest by risk. On a plant with more than eight
+  leaves they are therefore not a random sample. The report marks them only after a
+  complete server answer, even if a single leaf stays unresolved.
+- `phone_server_agreements` of `phone_judged_confirmed_tracks`: the phone's top class
+  equals the accepted server answer. `confirmed_tracks` also counts leaves the phone had
+  no opinion on. Several tracks may come from one plant, so track counts only describe.
 - `mean_per_plant_track_nll`: the negative log likelihood of the human label under each
   track's fused phone probabilities, as the phone showed them, floored at 1e-12.
   Averaged within each plant first, then over plants. Lower is better, and being sure

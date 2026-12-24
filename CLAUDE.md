@@ -42,7 +42,7 @@ account accepts them (the versioned disclosure in `ui/account/AccountSignInSuppo
 (the Docker stack, its one configuration, nginx, operations, Android signing + FCM) · `docs/ROADMAP.md`
 (open work only: next steps, model/data track, architecture and doc debt) · `docs/MODEL_HISTORY.md` (per-bundle run
 ledger + cross-release comparison rules) · `docs/DATASET_LABELING_PLAN.md` ·
-`docs/LIVE_SCAN.md` (live camera scan: design and its admin-only closed test) ·
+`docs/LIVE_SCAN.md` (live camera scan: design, closed test, who may use it) ·
 `docs/YOOKASSA_MIGRATION.md` + `docs/YOOKASSA_DEPLOYMENT.md` (checkout ledger: how it works,
 release and rollback runbook; in Russian) ·
 `server/models/MODEL_CARD.md` (version-agnostic pipeline overview) ·

@@ -28,7 +28,7 @@ Votes = dict[str, list[tuple[dict[str, float], str]]]
 class Pass(NamedTuple):
     plant: str
     split: str
-    # Every judged track of the report with its human label.
+    # Every track the phone or the server judged, with its human label.
     tracks: list[tuple[dict, str]]
 
 
@@ -44,11 +44,10 @@ class Plan(NamedTuple):
     def votes(self, split: str) -> Votes:
         votes: Votes = {}
         for row in self.passes:
-            if row.split == split:
-                votes.setdefault(row.plant, []).extend(
-                    (_unsoftened(track["probabilities"], self.track_temperature), truth)
-                    for track, truth in row.tracks
-                )
+            for track, truth in row.tracks:
+                if row.split == split and track["probabilities"]:
+                    vote = _unsoftened(track["probabilities"], self.track_temperature), truth
+                    votes.setdefault(row.plant, []).append(vote)
         return votes
 
 
@@ -102,7 +101,7 @@ def _plant_rate(flags: dict[str, bool]) -> dict:
 
 
 def _labelled_tracks(report: dict, labels: dict):
-    """Require independent labels for every judged track, including unconfirmed ones."""
+    """Require independent labels for every track the phone or the server judged."""
     if not isinstance(report["tracks"], list) or not isinstance(labels, dict):
         raise ValueError("invalid track or label list")
     seen = set()
@@ -115,23 +114,26 @@ def _labelled_tracks(report: dict, labels: dict):
         confirmed = track["confirmed_class"]
         if not isinstance(probs, dict) or type(track["views"]) is not int or type(track["audit"]) is not bool:
             raise ValueError("invalid track evidence")
-        if track["state"] == "SCANNING":
-            if not probs and track["views"] == 0 and confirmed is None and not track["audit"]:
-                continue
+        # The phone had no opinion on this leaf. The server can still have confirmed its photo.
+        unjudged = track["state"] == "SCANNING"
+        if unjudged and (probs or track["views"] != 0 or track["audit"]):
             raise ValueError("unexpected evidence for a scanning track")
-        if track["state"] not in {"HEALTHY", "SEEN", "UNSURE"}:
+        if unjudged and confirmed is None:
+            continue
+        if track["state"] not in {"SCANNING", "HEALTHY", "SEEN", "UNSURE"}:
             raise ValueError("expected the local state before confirmation")
         if key not in labels or labels[key] not in CLASSES:
             raise ValueError("missing or invalid human label")
-        if not 1 <= track["views"] <= 4 or set(probs) != CLASSES:
-            raise ValueError("invalid vote or class set")
-        if any(type(p) not in (int, float) or not 0 <= p <= 1 for p in probs.values()):
-            raise ValueError("invalid probabilities")
-        if abs(sum(probs.values()) - 1) > 0.0001:
-            raise ValueError("probabilities must sum to one")
+        if not unjudged:
+            if not 1 <= track["views"] <= 4 or set(probs) != CLASSES:
+                raise ValueError("invalid vote or class set")
+            if any(type(p) not in (int, float) or not 0 <= p <= 1 for p in probs.values()):
+                raise ValueError("invalid probabilities")
+            if abs(sum(probs.values()) - 1) > 0.0001:
+                raise ValueError("probabilities must sum to one")
         if confirmed is not None and confirmed not in CLASSES - {"not_a_plant"}:
             raise ValueError("invalid confirmation")
-        if track["audit"] and track["state"] != "HEALTHY":
+        if track["audit"] and track["state"] not in {"HEALTHY", "SEEN"}:
             raise ValueError("invalid healthy audit")
         yield track, labels[key]
     if set(labels) - seen:
@@ -190,7 +192,7 @@ def audit(path: Path, *, track_temperature: float | None = None) -> dict:
     plan = load_plan(path)
     held_out = [row for row in plan.passes if row.split == "audit"]
     flags: dict[str, bool] = {}
-    confirmed = agreements = audits = misses = 0
+    confirmed = compared = agreements = audits = misses = 0
     for row in held_out:
         for track, truth in row.tracks:
             probs = track["probabilities"]
@@ -201,7 +203,9 @@ def audit(path: Path, *, track_temperature: float | None = None) -> dict:
             if answer is None:
                 continue
             confirmed += 1
-            agreements += max(probs, key=probs.get) == answer
+            if probs:
+                compared += 1
+                agreements += max(probs, key=probs.get) == answer
             wrong_red = answer != "healthy" and answer != truth
             flags[row.plant] = flags.get(row.plant, False) or wrong_red
     votes = plan.votes("audit")
@@ -211,9 +215,10 @@ def audit(path: Path, *, track_temperature: float | None = None) -> dict:
         "calibration_passes": len(plan.passes) - len(held_out),
         "calibration_plants": len(plan.votes("calibration")),
         "audit_passes": len(held_out),
-        "audit_plants": len(votes),
+        "audit_plants": len({row.plant for row in held_out}),
         "mean_per_plant_track_nll": plant_nll(votes, plan.track_temperature),
-        "phone_gamma_agreements": agreements, "confirmed_tracks": confirmed,
+        "confirmed_tracks": confirmed,
+        "phone_server_agreements": agreements, "phone_judged_confirmed_tracks": compared,
         "healthy_audit_tracks": audits, "healthy_audit_errors": misses,
         "incorrect_red_per_confirmed_plant": _plant_rate(flags),
     }

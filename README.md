@@ -224,9 +224,9 @@ authoritative list.
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/api/live/manifest` · `/api/live/model` | Admin-only detector manifest and TFLite downloads. Use `?size=320` for 2D (default) or `?size=640` for ARCore. A valid bundle without the live group returns `{"available":false}`. |
-| `POST` | `/api/live/confirm` | Admin-only confirmation of 1 to 8 ordered JPEG frames of one live pass: Gamma on every frame, then Frontier on at most the two it was least sure of. One `live_scan` unit per pass id (`X-Idempotency-Key`), shared with `/api/live/identify`. If the detector or real Gamma pipeline is unavailable, the handler returns `{"available":false}` without parsing frames or charging. |
-| `POST` | `/api/live/identify` | Admin-only PlantNet identification of the pass's wide frame, the `/api/identify` path charged to the same `live_scan` unit. One lookup per pass id, 409 for a repeat. |
+| `GET` | `/api/live/manifest` · `/api/live/model` | Live scan: detector manifest and TFLite downloads. All `/api/live/*` routes are for staff admins until `LIVE_SCAN_ACCESS=all` opens them to members and guests (`live_scan` in `/api/capabilities`). Use `?size=320` for 2D (default) or `?size=640` for ARCore. A valid bundle without the live group returns `{"available":false}`. |
+| `POST` | `/api/live/confirm` | Confirmation of 1 to 8 ordered JPEG frames of one live pass, streamed leaf by leaf with `Accept: application/x-ndjson`: Gamma on every frame, then Frontier on at most the two it was least sure of. One `live_scan` unit per pass id (`X-Idempotency-Key`), shared with `/api/live/identify`. The same photos under the same id are answered again for free for 15 minutes, other photos get 409. If the detector or real Gamma pipeline is unavailable, the handler returns `{"available":false}` without parsing frames or charging. |
+| `POST` | `/api/live/identify` | PlantNet identification of the pass's wide frame, the `/api/identify` path charged to the same `live_scan` unit. One lookup per pass id, a repeat returns its answer. |
 
 **Content & media**
 
@@ -310,7 +310,7 @@ plantdiseases/
 | [`docs/MODEL_HISTORY.md`](docs/MODEL_HISTORY.md) | Every archived training run with its metrics, and how to compare releases fairly |
 | [`server/models/MODEL_CARD.md`](server/models/MODEL_CARD.md) | Version-agnostic pipeline, calibration and limitations contract |
 | [`docs/DATASET_LABELING_PLAN.md`](docs/DATASET_LABELING_PLAN.md) | The data-collection and judging loop |
-| [`docs/LIVE_SCAN.md`](docs/LIVE_SCAN.md) | Live camera scan: design, phases, hardware and the admin-only closed test |
+| [`docs/LIVE_SCAN.md`](docs/LIVE_SCAN.md) | Live camera scan: design, phases, hardware, the closed test and who may use it |
 | [`server/train_notebook.ipynb`](server/train_notebook.ipynb) | Training, calibration, ONNX/TFLite export |
 | [`account-server/README.md`](account-server/README.md) | The account service's contract |
 

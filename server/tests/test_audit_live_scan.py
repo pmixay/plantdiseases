@@ -50,7 +50,7 @@ def test_false_red_is_per_plant_and_calibration_cannot_enter_the_audit(tmp_path)
     assert result["audit_passes"] == 5
     assert result["audit_plants"] == 3
     assert result["confirmed_tracks"] == 4
-    assert result["phone_gamma_agreements"] == 1
+    assert result["phone_server_agreements"] == 1
     assert result["healthy_audit_tracks"] == 5
     assert result["healthy_audit_errors"] == 1
     rate = result["incorrect_red_per_confirmed_plant"]
@@ -114,6 +114,46 @@ def test_reports_that_do_not_say_what_was_applied_are_rejected(tmp_path):
 def test_unknown_labels_and_rejections_are_never_valid_confirmations(tmp_path, label, reply):
     with pytest.raises(ValueError):
         audit(_plan(tmp_path, [("p1", "audit", label, reply)]))
+
+
+UNJUDGED = {"state": "SCANNING", "views": 0, "probabilities": {}, "audit": False}
+
+
+def _change(tmp_path, index, changes):
+    report = tmp_path / f"report{index}.json"
+    payload = json.loads(report.read_text())
+    payload["tracks"][0].update(changes)
+    report.write_text(json.dumps(payload))
+
+
+def test_a_leaf_only_the_server_judged_can_still_be_a_false_red(tmp_path):
+    path = _plan(tmp_path, [("p1", "audit", "healthy", "pests"), ("p2", "audit", "healthy", "healthy")])
+    _change(tmp_path, 0, UNJUDGED)
+    result = audit(path)
+    assert result["incorrect_red_per_confirmed_plant"]["false_red"] == 1
+    assert result["audit_plants"] == result["confirmed_tracks"] == 2
+    assert result["phone_judged_confirmed_tracks"] == result["phone_server_agreements"] == 1
+    assert result["mean_per_plant_track_nll"] == pytest.approx(0.051293, abs=1e-6)
+
+
+def test_a_leaf_nobody_judged_needs_no_label(tmp_path):
+    path = _plan(tmp_path, [("p1", "audit", "healthy", "healthy")])
+    report = tmp_path / "report0.json"
+    payload = json.loads(report.read_text())
+    payload["tracks"].append(UNJUDGED | {"id": 2, "confirmed_class": None})
+    report.write_text(json.dumps(payload))
+    assert audit(path)["confirmed_tracks"] == 1
+    payload["tracks"][1]["confirmed_class"] = "pests"
+    report.write_text(json.dumps(payload))
+    with pytest.raises(ValueError, match="human label"):
+        audit(path)
+
+
+def test_one_good_look_that_seemed_healthy_enters_the_healthy_audit(tmp_path):
+    path = _plan(tmp_path, [("p1", "audit", "pests", None)])
+    _change(tmp_path, 0, {"state": "SEEN", "views": 1})
+    result = audit(path)
+    assert result["healthy_audit_tracks"] == result["healthy_audit_errors"] == 1
 
 
 @pytest.mark.parametrize("changes", [

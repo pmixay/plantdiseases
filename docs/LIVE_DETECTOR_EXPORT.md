@@ -1,6 +1,6 @@
 # Live detector export
 
-The admin-only Android leaf finder uses two fixed-size FLOAT32 graphs from
+The Android live scan uses two fixed-size FLOAT32 graphs from
 one YOLOv8n checkpoint. Only a complete training notebook run can publish
 them in a release bundle. Run all export and validation work on the GPU
 worker or Colab. The `combined-336-live3-colab` run reported both expected
