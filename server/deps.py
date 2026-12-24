@@ -73,3 +73,19 @@ def admin_required(m) -> Callable[[Request], Awaitable[object]]:
         return await require_admin(m, request)
 
     return require_admin_role
+
+
+def live_access(m) -> Callable[[Request], Awaitable[object]]:
+    """Who may use the live scan routes, as ``m.LIVE_SCAN_ACCESS`` says.
+
+    ``admin``: :func:`require_admin`. ``all``: everyone, and the result is the
+    signed-in principal or ``None`` for a guest. A broken or expired session is
+    401 there too, so a member is never quietly metered as a guest.
+    """
+
+    async def require_live_access(request: Request):
+        if m.LIVE_SCAN_ACCESS == "all":
+            return await m._optional_account(request)
+        return await require_admin(m, request)
+
+    return require_live_access

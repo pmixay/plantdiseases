@@ -1,13 +1,14 @@
-"""Admin-only Android live scan hosting and confirmation routes.
+"""Live scan: the phone detector's download, and the confirmation routes.
 
-The detector is an optional, immutable bundle. Until both detector sizes and both
-valid sidecars are provisioned, the manifest answers ``available:false`` and the
-client keeps the camera in its neutral phase-0 mode.
+``deps.live_access`` decides who may use them (``LIVE_SCAN_ACCESS``). The
+detector is an optional, immutable bundle. Until both detector sizes and both
+valid sidecars are provisioned, the manifest answers ``available:false``.
 """
 
 from __future__ import annotations
 
 import asyncio
+import threading
 from pathlib import Path
 
 from fastapi import APIRouter, Depends
@@ -25,25 +26,73 @@ def _unavailable() -> JSONResponse:
     return JSONResponse({"available": False}, headers={"Cache-Control": "no-store"})
 
 
+_PROFILE_FILES = (*bundle.LIVE_MODEL_FILES.values(), "classes.json", "live_manifest.json")
+_profile_lock = threading.Lock()
+# The last verification: what the files looked like, the bundle they were
+# checked against, and the manifest.
+_profile: tuple[tuple, dict | None, dict] | None = None
+
+
 def live_manifest_payload(static_dir: Path, *, bound: dict | None = None) -> dict:
-    """Return a client-verifiable live detector manifest, or unavailable."""
+    """Return a client-verifiable live detector manifest, or unavailable.
+
+    Both graphs are hashed once and again only when a file changes: the phones
+    ask on every start, through ``/api/capabilities`` too. Do not modify the
+    returned object.
+    """
+    global _profile
     try:
-        return bundle.verify_live_profile(static_dir, bound=bound)
-    except (bundle.BundleLoadError, OSError, ValueError, TypeError, OverflowError, RecursionError):
+        files = tuple(
+            (str(path), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+            for name in _PROFILE_FILES
+            for path in (static_dir / name,)
+            for stat in (path.stat(),)
+        )
+        with _profile_lock:
+            if _profile is None or _profile[0] != files or _profile[1] is not bound:
+                _profile = (files, bound, _verify(static_dir, bound))
+            return _profile[2]
+    except OSError:
         return {"available": False}
 
 
+def _verify(static_dir: Path, bound: dict | None) -> dict:
+    try:
+        return bundle.verify_live_profile(static_dir, bound=bound)
+    except (bundle.BundleLoadError, ValueError, TypeError, OverflowError, RecursionError):
+        return {"available": False}
+
+
+def _manifest(m, directory: Path) -> dict:
+    verified = getattr(m.pipeline, "verified_bundle", None)
+    return live_manifest_payload(directory, bound=verified.manifest if verified else None)
+
+
+def availability(m) -> dict:
+    """The ``live_scan`` entry of ``/api/capabilities``: ready, and for whom."""
+    return {
+        "available": confirmation._ready(m, lambda directory: _manifest(m, directory)),
+        "access": m.LIVE_SCAN_ACCESS,
+    }
+
+
 def register(router: APIRouter, m) -> None:
-    guarded = [Depends(m.community_bearer), Depends(m.deps.admin_required(m))]
+    guarded = [Depends(m.community_bearer), Depends(m.deps.live_access(m))]
 
     def current_manifest(directory: Path) -> dict:
-        verified = getattr(m.pipeline, "verified_bundle", None)
-        return live_manifest_payload(directory, bound=verified.manifest if verified else None)
+        return _manifest(m, directory)
 
     @router.get("/live/manifest", dependencies=guarded)
     async def live_manifest():
-        """Describe the immutable detector bundle available to an admin."""
+        """Describe the immutable detector bundle, and how to read its verdicts.
+
+        ``tuning.track_temperature`` is a server setting, not part of the bundle:
+        phones raise a leaf's fused probabilities to ``1 / temperature`` and
+        renormalise.
+        """
         payload = await asyncio.to_thread(current_manifest, m.LIVE_STATIC_DIR)
+        if payload.get("available"):
+            payload = {**payload, "tuning": {"track_temperature": m.LIVE_TRACK_TEMPERATURE}}
         return JSONResponse(payload, headers={"Cache-Control": "no-store"})
 
     @router.get(

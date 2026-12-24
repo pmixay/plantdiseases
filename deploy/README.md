@@ -152,13 +152,15 @@ container at boot. There is no demo or fallback model.
   (`aqua_classifier.tflite`, `classes.json`). The app API serves it from there
   (`AQUA_STATIC_DIR: /app/models/aqua`) at `/api/aqua/manifest` and
   `/api/aqua/model`; nothing is copied anywhere else.
-- The optional Android live detector is a group in the same model bundle.
+- The optional live scan detector is a group in the same model bundle.
   The [notebook export](../docs/LIVE_DETECTOR_EXPORT.md) produces
   `live/detector_320.tflite`, `live/detector_640.tflite`, `live/classes.json`
   and `live/live_manifest.json`. The app API uses `LIVE_STATIC_DIR: /app/models/live`
-  for the admin-only `/api/live/manifest` and `/api/live/model` routes. A bundle
-  with no live group supports framing only. The preflight rejects a partial
-  group or mismatched digests. Verify the complete bundle before deployment.
+  for the `/api/live/manifest` and `/api/live/model` routes. Without the group
+  live scan is unavailable, for staff too (`live_scan` in `/api/capabilities`).
+  The preflight rejects a partial group or mismatched digests. Verify the
+  complete bundle before deployment. Who may use live scan is a separate switch
+  (§8.6).
 - Disease guide photos are part of the image (`server/static/guide/`).
 - `frontier` is off unless the env file sets `PROD_FRONTIER_ENABLED=true`.
   Its own notebook bundle (`TRAIN_MODE='frontier'`) is extracted into
@@ -401,7 +403,7 @@ server {
     # ssl_certificate lines: certbot --nginx -d plants.example.com
 
     client_max_body_size 15m;     # above the 12 MB request cap
-    proxy_read_timeout   60s;     # above the 30 s inference timeout
+    proxy_read_timeout   60s;     # above the 45 s a live scan may take
 
     include /etc/nginx/snippets/pd-privacy.conf;
 
@@ -439,6 +441,11 @@ per client), and that number must grow with real traffic. With a CDN in front, a
 `set_real_ip_from` and `real_ip_header` in nginx. The client address is never
 written to the application log.
 
+**Live scan answers are a stream.** `/api/live/confirm` sends a line per judged
+leaf, and at least one every 8 seconds. It turns nginx's buffering off for that
+answer with `X-Accel-Buffering: no`, so never name that header in
+`proxy_ignore_headers`.
+
 ## 8. Operating
 
 ### 8.1 Health and logs
@@ -446,7 +453,7 @@ written to the application log.
 | Check | Meaning |
 |---|---|
 | `GET /api/health` | 200 once the models are loaded; 503 `Pipeline not ready` before. |
-| `GET /api/capabilities` | Model families and their availability. |
+| `GET /api/capabilities` | Model families and their availability; `live_scan` says whether live scan can run and who may use it. |
 | `GET /api/aqua/manifest` | `available:false` when the bundle has no on-device model. |
 | `GET /id/ready` | Account API: database, providers, `push_delivery`, `mail_delivery`. |
 
@@ -533,6 +540,79 @@ There is no backup job (owner's decision). Losing the account keys volume
 signs every member out and makes the stored encrypted values (email
 addresses, device tokens) unreadable. `docker compose down -v` deletes the
 three volumes: never run it on the production stack.
+
+### 8.6 Live scan: opening and closing it
+
+Live scan ships closed: only staff admins may use it. The server decides, and
+the apps follow what `/api/capabilities` says, so opening and closing need no
+app release. Opening it is the owner's decision.
+
+**Check first**
+
+1. The closed test is done and its numbers are accepted
+   ([live scan §4.7](../docs/LIVE_SCAN.md), [audit](../docs/LIVE_SCAN_AUDIT.md)).
+2. `curl -s https://<public host>/api/capabilities` has
+   `"live_scan":{"available":true,"access":"admin"}`. If `available` is false,
+   the bundle has no valid `live/` group (§4) or the server does not run Gamma.
+3. The account API is from the same commit and knows the `live_scan` allowance
+   (§6). A staff admin has finished a scan on the public host on both phone
+   systems, and the leaves arrived one after another, not all at once. All at
+   once means nginx holds the stream back (§7).
+4. The app versions in the stores and the hosted `privacy.html` (§7) describe
+   live scan.
+5. The host has room. A scan is up to eight Gamma analyses, and up to two
+   Frontier ones when Frontier is on, on the one worker (`INFER_WORKERS`) that
+   photo scans use too. They take turns photo by photo, but each scan keeps one
+   of the four places (`INFER_MAX_INFLIGHT`, at most two for one address) until
+   it is judged, 45 seconds at most, and with all four taken every new scan
+   answers 503. Each scan also spends one PlantNet lookup of the day's budget.
+6. The daily cap of one public address is raised (`PROD_LIVE_DAILY_QUOTA`). It
+   counts requests, two for each scan, guests and members together, so the
+   default of 60 is 30 scans for everyone behind one mobile carrier or office
+   address, and only two days' worth of one Pro member. 300 is 150 scans.
+
+**Open**
+
+```bash
+# in the env file: PROD_LIVE_SCAN_ACCESS=all and PROD_LIVE_DAILY_QUOTA=300
+dc up -d prod-app-api
+curl -s https://<public host>/api/capabilities | grep -o '"live_scan":{[^}]*}'
+```
+
+The answer must say `"access":"all"`. Any other word in the env file leaves live
+scan closed and logs a warning.
+
+Allowances:
+
+- **Guests:** 1 scan a day for one public address, not for one phone. Behind a
+  mobile carrier's shared address the first guest of the day uses it up and the
+  others are asked to sign in. The number is a code default: to change it, add
+  `GUEST_LIVE_SCAN_DAILY_QUOTA` to the `environment:` block of `prod-app-api`.
+- **Members:** by plan, `live_scan` in the `ENTITLEMENT_*` lines of
+  `deploy/compose.yml`.
+- **One address:** the cap of step 6, on top of both. A retry of a scan and a
+  scan refused for its allowance do not count.
+
+For the first days watch the status page of the staff panel, the 503 answers of
+`/api/live/confirm` in `dc logs prod-app-api`, and its `Live pass job failed`
+lines: a scan that runs out of time has already been answered with 200, so only
+the line shows it. `Daily live quota reached` lines mean the cap of step 6 is
+too low for the traffic.
+
+**Close**
+
+Remove the line (or set `admin`) and run `dc up -d prod-app-api` again. Guests
+and members are refused from that moment and the apps take the entry away.
+Scans already saved on phones stay there.
+
+Both restart the app API. A scan being judged at that moment is lost with its
+unit, because answers are kept in memory only, so pick a quiet hour.
+
+**Tuning.** `PROD_LIVE_TRACK_TEMPERATURE` softens (above 1) or sharpens (below 1)
+what the phones think of a leaf before the server has judged it. Take the value
+from the last cell of `server/train_notebook.ipynb` (§7b), which fits it on labelled
+passes and says whether to use it ([audit](../docs/LIVE_SCAN_AUDIT.md)). It is
+also read at start and reaches the phones with the next detector check.
 
 ## 9. Local mock stack
 

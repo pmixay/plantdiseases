@@ -226,6 +226,9 @@ def register(router: APIRouter, m) -> None:
         failed to load. ``aqua`` is always offered because it runs on-device
         (its real capability depends on the app shipping the tflite student).
         Tolerates a not-yet-ready pipeline so the app can call it during boot.
+
+        ``live_scan`` says whether the live scan can run and who may use it
+        (``admin`` or ``all``): the app shows its entry by it.
         """
         base_ready = m._family_available("gamma")
         families = [
@@ -301,6 +304,7 @@ def register(router: APIRouter, m) -> None:
         return {
             "default": m.DEFAULT_FAMILY,
             "families": families,
+            "live_scan": await asyncio.to_thread(m.routes_live.availability, m),
             "account": {
                 "expected": m.ACCOUNT_FEATURE_EXPECTED,
                 "available": bool(getattr(m.account_authenticator, "configured", False)),

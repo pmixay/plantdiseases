@@ -34,7 +34,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -86,6 +86,7 @@ try:
         deps,
         feedback_labels,
         geoip,  # noqa: F401  (routes reach it as m.geoip)
+        live_jobs,
         moderation_ai,
         plant_doctor,
         plant_photos,
@@ -142,6 +143,7 @@ except ImportError:
     import deps
     import feedback_labels
     import geoip  # noqa: F401 - the routes reach it as m.geoip
+    import live_jobs
     import moderation_ai
     import pipeline as pipeline_module
     import plant_doctor  # noqa: F401 - the routes reach it as m.plant_doctor
@@ -331,12 +333,34 @@ GUIDE_STATIC_DIR = Path(config.get_str(
 AQUA_STATIC_DIR = Path(config.get_str(
     "AQUA_STATIC_DIR", str(Path(__file__).resolve().parent / "static" / "aqua")))
 
-# Phase-1 live leaf detector artefacts. The directory is provisioned out of
-# band from a verified bundle and is intentionally absent in development.
+# Live leaf detector artefacts. The directory is provisioned out of band from a
+# verified bundle and is intentionally absent in development.
 # ``routes_live`` reports ``available:false`` until both detector sizes and the
 # sidecar are present and internally valid.
 LIVE_STATIC_DIR = Path(config.get_str(
     "LIVE_STATIC_DIR", str(Path(__file__).resolve().parent / "static" / "live")))
+
+
+def _live_scan_access() -> str:
+    """Who may use the live scan routes: staff admins, or everyone."""
+    value = config.get_str("LIVE_SCAN_ACCESS", "admin").strip().lower()
+    if value not in ("admin", "all"):
+        logger.warning("LIVE_SCAN_ACCESS must be admin or all; live scan stays admin-only")
+        return "admin"
+    return value
+
+
+def _live_track_temperature() -> float:
+    """What phones divide a leaf's fused log-probabilities by; 1 changes nothing."""
+    value = config.get_float("LIVE_TRACK_TEMPERATURE", 1.0)
+    if not 0.5 <= value <= 5.0:
+        logger.warning("LIVE_TRACK_TEMPERATURE must be between 0.5 and 5; using 1.0")
+        return 1.0
+    return value
+
+
+LIVE_SCAN_ACCESS = _live_scan_access()
+LIVE_TRACK_TEMPERATURE = _live_track_temperature()
 
 # Model artefacts are NOT committed or auto-downloaded. Extract one complete
 # notebook bundle tree into MODELS_DIR. Boot is fail-fast on a missing/invalid
@@ -366,6 +390,9 @@ PLANTNET_IMAGE_MAX_DIMENSION = config.get_int("PLANTNET_IMAGE_MAX_DIMENSION", 10
 # client asks the user to retake instead of trusting a fake diagnosis.
 MIN_IMAGE_DIMENSION = config.get_int("MIN_IMAGE_DIMENSION", 48)
 INFERENCE_TIMEOUT = config.get_float("INFERENCE_TIMEOUT", 30.0)
+# One live pass: up to eight Gamma frames, then Frontier with what is left.
+# Waiting for the worker counts. Below the 60 s read timeouts of the app and nginx.
+LIVE_PASS_TIMEOUT = config.get_float("LIVE_PASS_TIMEOUT", 45.0)
 
 # Same-photo dedup. Users frequently re-upload the same JPEG within
 # minutes (gallery picker mis-tap, "did the verdict change?" curiosity,
@@ -453,6 +480,15 @@ class _MeteredReservation:
     feature: str
     request_id: str
     day: int = 0
+    daily_limit: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class _MeteredCaller:
+    """Whose allowance a request spends: an account, an API key or a guest address."""
+
+    source: str
+    identity: str
     daily_limit: int = 0
 
 _abuse_lock = threading.Lock()
@@ -696,9 +732,8 @@ _GUEST_FEATURE_LIMITS = {
     "plant_identification": max(0, config.get_int("GUEST_IDENTIFY_DAILY_QUOTA", 10)),
     "ai_doctor": max(0, config.get_int("GUEST_AI_DOCTOR_DAILY_QUOTA", 10)),
     "care_plan": max(0, config.get_int("GUEST_CARE_PLAN_DAILY_QUOTA", 10)),
-    # One unit is one plant fully covered by a live pass, with its server
-    # analyses and identification. Live scan is admin-only for now, so this
-    # entry only applies once the routes open to guests.
+    # One unit is one live pass over a plant, with its server analyses and
+    # identification. Guests reach the routes only with LIVE_SCAN_ACCESS=all.
     "live_scan": max(0, config.get_int("GUEST_LIVE_SCAN_DAILY_QUOTA", 1)),
 }
 _guest_feature_lock = threading.Lock()
@@ -917,58 +952,66 @@ async def _release_metered_feature_if_no_upstream_attempt(
     )
 
 
+def _metered_caller(
+    request: Request, principal: account_auth.AccountPrincipal | None,
+) -> _MeteredCaller:
+    if principal is not None:
+        return _MeteredCaller("account", principal.actor_id)
+    key = getattr(request.state, "legacy_api_key_principal", None)
+    if (
+        isinstance(key, tuple)
+        and len(key) == 2
+        and isinstance(key[0], str)
+        and type(key[1]) is int
+    ):
+        return _MeteredCaller("api_key", key[0], daily_limit=key[1])
+    return _MeteredCaller("guest", request.client.host if request.client is not None else "unknown")
+
+
 async def _authorize_metered_feature(
     request: Request,
     *,
     feature: str,
-    allow_replay: bool = False,
+    live_pass: "_LivePassId | None" = None,
 ) -> account_entitlements.EntitlementDecision:
     """Consume one unit of ``feature`` for this request, or raise 402/409/429.
 
-    ``allow_replay`` returns a replayed allowed decision instead of 409. Only
-    ``_authorize_live_pass`` uses it, and it bounds the work one id can buy.
+    With ``live_pass`` the caller and the operation id are already known, and a
+    replayed allowed decision is returned instead of 409: ``_authorize_live_pass``
+    bounds the work one id can buy.
     """
-    request_id = _quota_request_id(request)
+    request_id = live_pass.request_id if live_pass else _quota_request_id(request)
     reservation_day = int(time.time()) // 86_400
-    legacy_principal = getattr(
-        request.state,
-        "legacy_api_key_principal",
-        None,
+    caller = (
+        live_pass.caller if live_pass
+        else _metered_caller(request, await _optional_account(request))
     )
-    principal = await _optional_account(request)
-    if (
-        principal is None
-        and isinstance(legacy_principal, tuple)
-        and len(legacy_principal) == 2
-        and isinstance(legacy_principal[0], str)
-        and type(legacy_principal[1]) is int
-    ):
+    if caller.source == "api_key":
         decision = _consume_api_key_feature(
-            principal_id=legacy_principal[0],
-            daily_limit=legacy_principal[1],
+            principal_id=caller.identity,
+            daily_limit=caller.daily_limit,
             feature=feature,
             request_id=request_id,
             day=reservation_day,
         )
         reservation = _MeteredReservation(
             source="api_key",
-            identity=legacy_principal[0],
+            identity=caller.identity,
             feature=feature,
             request_id=request_id,
             day=reservation_day,
-            daily_limit=legacy_principal[1],
+            daily_limit=caller.daily_limit,
         )
-    elif principal is None:
-        address = request.client.host if request.client is not None else "unknown"
+    elif caller.source == "guest":
         decision = _consume_guest_feature(
             feature=feature,
-            address=address,
+            address=caller.identity,
             request_id=request_id,
             day=reservation_day,
         )
         reservation = _MeteredReservation(
             source="guest",
-            identity=address,
+            identity=caller.identity,
             feature=feature,
             request_id=request_id,
             day=reservation_day,
@@ -982,7 +1025,7 @@ async def _authorize_metered_feature(
                 _get_net_executor(),
                 functools.partial(
                     client.consume,
-                    actor_id=principal.actor_id,
+                    actor_id=caller.identity,
                     feature=feature,
                     request_id=request_id,
                 ),
@@ -994,7 +1037,7 @@ async def _authorize_metered_feature(
             ) from None
         reservation = _MeteredReservation(
             source="account",
-            identity=principal.actor_id,
+            identity=caller.identity,
             feature=feature,
             request_id=request_id,
         )
@@ -1002,7 +1045,7 @@ async def _authorize_metered_feature(
     # unlimited-cost bypass by replaying one UUID while re-running inference.
     # The Android client preserves the UUID only across its pre-consumption
     # 401 refresh retry; a post-consumption replay starts no expensive work.
-    if decision.allowed and decision.replayed and not (allow_replay and not decision.released):
+    if decision.allowed and decision.replayed and (live_pass is None or decision.released):
         raise HTTPException(
             status_code=409,
             detail="operation_already_consumed",
@@ -1029,18 +1072,80 @@ async def _authorize_metered_feature(
     return decision
 
 
-# One live pass (one plant covered) is one ``live_scan`` unit shared by its
-# requests: both carry the pass id as their idempotency key, so the second
-# consume is a free replay. A replayed id must not buy unlimited work, so each
-# pass id gets each part once. Process-local like ``_DailyQuota``: after a
-# restart or an eviction a replayed id finds no record and is refused.
+# One live pass (one scan of one plant) is one ``live_scan`` unit shared by its
+# requests, which carry the pass id as their idempotency key. Each pass gets one
+# confirmation and one PlantNet lookup; ``live_jobs`` answers a retry of either
+# with the same work. Process-local like ``_DailyQuota``: after a restart or an
+# eviction a charged id finds no record here and is refused.
 _LIVE_PASS_PARTS = frozenset({"confirm", "identify"})
 _MAX_LIVE_PASSES = 20_000
-_live_passes: OrderedDict[tuple[str, str], set[str]] = OrderedDict()
+# Analyses one pass may spend on identification. A photo that is not a plant
+# never reaches PlantNet and leaves the lookup open, but not without end.
+_MAX_LIVE_LOOKUP_TRIES = 3
+
+
+@dataclass(frozen=True, slots=True)
+class _LivePassId:
+    """A pass id belongs to the account or API key that pays for it.
+
+    A guest's pass goes by its random id alone: the address that pays for it
+    changes when the phone moves from Wi-Fi to mobile data, and the retry sent
+    from there is still the same pass.
+    """
+
+    caller: _MeteredCaller
+    request_id: str
+
+    @property
+    def key(self) -> tuple[str, str]:
+        caller = self.caller
+        payer = "guest" if caller.source == "guest" else f"{caller.source}:{caller.identity}"
+        return payer, self.request_id
+
+
+@dataclass(slots=True)
+class _LivePass:
+    """What one pass id has bought so far."""
+
+    parts: set[str] = field(default_factory=set)
+    # The charge and its reservation, once the charge went through.
+    decision: account_entitlements.EntitlementDecision | None = None
+    reservation: _MeteredReservation | None = None
+    # A charge was sent and never answered, so a replayed one can be this pass's own.
+    charge_sent: bool = False
+    released: bool = False
+    lookup_tries: int = 0
+
+
+_live_passes: OrderedDict[tuple[str, str], _LivePass] = OrderedDict()
 _live_pass_locks = tuple(asyncio.Lock() for _ in range(64))
+_live_jobs = live_jobs.Jobs()
 
 
-def _live_pass_conflict(decision: account_entitlements.EntitlementDecision) -> HTTPException:
+def _live_pass_id(
+    request: Request, principal: account_auth.AccountPrincipal | None,
+) -> _LivePassId:
+    return _LivePassId(_metered_caller(request, principal), _quota_request_id(request))
+
+
+def _live_pass_record(live_pass: _LivePassId) -> _LivePass:
+    """The pass's one record. Its two requests may run side by side, so both write to it."""
+    record = _live_passes.get(live_pass.key)
+    if record is None:
+        while len(_live_passes) >= _MAX_LIVE_PASSES:
+            _live_passes.popitem(last=False)
+        record = _live_passes[live_pass.key] = _LivePass()
+    return record
+
+
+def _live_pass_conflict(live_pass: _LivePassId) -> HTTPException:
+    record = _live_passes.get(live_pass.key)
+    return _already_consumed(record.decision if record is not None else None)
+
+
+def _already_consumed(
+    decision: account_entitlements.EntitlementDecision | None,
+) -> HTTPException:
     return HTTPException(
         status_code=409,
         detail="operation_already_consumed",
@@ -1049,43 +1154,64 @@ def _live_pass_conflict(decision: account_entitlements.EntitlementDecision) -> H
             "X-Quota-Limit": str(decision.limit),
             "X-Quota-Remaining": str(decision.remaining),
             "X-Quota-Reset-At": decision.reset_at,
-        },
+        } if decision is not None else None,
     )
+
+
+def _require_open_live_pass(live_pass: _LivePassId, *, part: str) -> None:
+    """409 when the pass has already used ``part``, before any work is done for it."""
+    record = _live_passes.get(live_pass.key)
+    if record is not None and (
+        part in record.parts
+        or record.released
+        or (part == "identify" and record.lookup_tries >= _MAX_LIVE_LOOKUP_TRIES)
+    ):
+        raise _already_consumed(record.decision)
+
+
+def _count_live_lookup_try(live_pass: _LivePassId) -> None:
+    _live_pass_record(live_pass).lookup_tries += 1
 
 
 async def _authorize_live_pass(
     request: Request,
+    live_pass: _LivePassId,
     *,
     part: str,
 ) -> account_entitlements.EntitlementDecision:
-    """Charge the pass's one ``live_scan`` unit and claim ``part`` of it."""
+    """Charge the pass's one ``live_scan`` unit and claim ``part`` of it.
+
+    A pass charged by this process is not charged again, whatever the day is by
+    then. A retry of the same photos never gets here (``live_jobs``).
+    """
     if part not in _LIVE_PASS_PARTS:
         raise ValueError(part)
-    pass_id = _quota_request_id(request)
     # Serialize one pass id: its two requests may arrive together, and the
-    # first to be charged must record the pass before the replay is judged.
-    async with _live_pass_locks[hash(pass_id) % len(_live_pass_locks)]:
-        decision = await _authorize_metered_feature(
-            request, feature="live_scan", allow_replay=True,
-        )
-        reservation = request.state.metered_reservations["live_scan"]
-        key = (f"{reservation.source}:{reservation.identity}", reservation.request_id)
-        parts = _live_passes.get(key)
-        if parts is None:
-            if decision.replayed:
-                raise _live_pass_conflict(decision)
-            while len(_live_passes) >= _MAX_LIVE_PASSES:
-                _live_passes.popitem(last=False)
-            _live_passes[key] = {part}
-        elif part in parts or "released" in parts:
-            raise _live_pass_conflict(decision)
-        else:
-            parts.add(part)
-    return decision
+    # first to be charged must record the pass before the other is judged.
+    async with _live_pass_locks[hash(live_pass.request_id) % len(_live_pass_locks)]:
+        _require_open_live_pass(live_pass, part=part)
+        record = _live_pass_record(live_pass)
+        if record.decision is None:
+            try:
+                decision = await _authorize_metered_feature(
+                    request, feature="live_scan", live_pass=live_pass,
+                )
+            except HTTPException as refused:
+                if refused.status_code == 503:
+                    # The account service may have charged before it went silent.
+                    record.charge_sent = True
+                raise
+            if decision.replayed and not record.charge_sent:
+                raise _already_consumed(decision)
+            record.decision = decision
+            record.reservation = request.state.metered_reservations["live_scan"]
+        record.parts.add(part)
+        return record.decision
 
 
 async def _release_live_pass_if_no_upstream_attempt(
     request: Request,
+    live_pass: _LivePassId,
     *,
     upstream_attempted: bool | None,
 ) -> bool:
@@ -1094,15 +1220,17 @@ async def _release_live_pass_if_no_upstream_attempt(
     A pass that also confirmed frames keeps its charge. A refunded pass id is
     closed: it cannot be charged or used again.
     """
-    reservations = getattr(request.state, "metered_reservations", None)
-    reservation = reservations.get("live_scan") if isinstance(reservations, dict) else None
-    if upstream_attempted is not False or not isinstance(reservation, _MeteredReservation):
+    record = _live_passes.get(live_pass.key)
+    if (
+        upstream_attempted is not False
+        or record is None
+        or record.reservation is None
+        or record.released
+        or record.parts != {"identify"}
+    ):
         return False
-    key = (f"{reservation.source}:{reservation.identity}", reservation.request_id)
-    parts = _live_passes.get(key)
-    if parts != {"identify"}:
-        return False
-    parts.add("released")
+    record.released = True
+    _remember_metered_reservation(request, record.reservation)
     return await _release_metered_feature_if_no_upstream_attempt(
         request, feature="live_scan", upstream_attempted=upstream_attempted,
     )
@@ -1265,6 +1393,15 @@ class _DailyQuota:
             self._counts[key] = used + 1
             return True
 
+    def exhausted(self, key: str) -> bool:
+        """Whether ``try_consume`` would refuse now. Spends nothing."""
+        with self._lock:
+            return (
+                self.limit > 0
+                and self._day == time.strftime("%Y-%m-%d", time.gmtime())
+                and self._counts.get(key, 0) >= self.limit
+            )
+
     def reset(self) -> None:
         with self._lock:
             self._day = ""
@@ -1285,14 +1422,18 @@ _DAILY_QUOTAS = (
 )
 
 
-def _require_daily_quota(quota: _DailyQuota, request: Request) -> None:
+def _require_daily_quota(quota: _DailyQuota, request: Request, *, spend: bool = True) -> None:
     """429 once the caller has used up ``quota`` for today (UTC).
+
+    ``spend=False`` only checks: a live scan is counted once it is known to be
+    new work and paid for.
 
     No ``Retry-After``: the app's RetryInterceptor retries a refused POST once
     either way, and with the header it would sleep up to 30 s first only to
     hit the same refusal; without it the retry comes after a 1 s backoff.
     """
-    if not quota.try_consume(_client_key(_client_ip(request))):
+    client = _client_key(_client_ip(request))
+    if (not quota.try_consume(client)) if spend else quota.exhausted(client):
         logger.warning("Daily %s quota reached for %s", quota.name, request.url.path)
         raise HTTPException(
             status_code=429,
@@ -1443,6 +1584,26 @@ class _InferenceSlot:
             _release_inference(self._key)
 
 
+def _inference_busy(request: Request) -> HTTPException:
+    logger.warning(
+        "Inference busy: rejected %s %s (inflight=%d)",
+        request.method, request.url.path, _inference_inflight,
+    )
+    return HTTPException(
+        status_code=503,
+        detail="Server busy - try again in a few seconds",
+        headers={"Retry-After": str(INFER_BUSY_RETRY_AFTER_SECONDS)},
+    )
+
+
+def _claim_inference_slot(request: Request) -> _InferenceSlot:
+    """A slot the caller has to release, or 503."""
+    client_ip = _client_key(_client_ip(request))
+    if not _try_admit_inference(client_ip):
+        raise _inference_busy(request)
+    return _InferenceSlot(client_ip)
+
+
 @asynccontextmanager
 async def _inference_slot(request: Request):
     """Hold one inference slot for the block (or until ``release()``), or 503.
@@ -1451,18 +1612,7 @@ async def _inference_slot(request: Request):
     before any wait on an external service, so a slow upstream cannot turn
     into 503s for everyone while the inference executor sits idle.
     """
-    client_ip = _client_key(_client_ip(request))
-    if not _try_admit_inference(client_ip):
-        logger.warning(
-            "Inference busy: rejected %s %s (inflight=%d)",
-            request.method, request.url.path, _inference_inflight,
-        )
-        raise HTTPException(
-            status_code=503,
-            detail="Server busy - try again in a few seconds",
-            headers={"Retry-After": str(INFER_BUSY_RETRY_AFTER_SECONDS)},
-        )
-    slot = _InferenceSlot(client_ip)
+    slot = _claim_inference_slot(request)
     try:
         yield slot
     finally:
@@ -1648,12 +1798,15 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "/api/internal/account-deletions",
             "/api/internal/account-nicknames",
         }
-        # Both staff operations and the live scan test use the account JWT.
+        # Live scan is a staff route until it is opened, then a metered one.
+        live_path = path.startswith("/api/live/")
+        live_open = LIVE_SCAN_ACCESS == "all"
         protected_account_path = bool(
             (path.startswith("/api/community/") and not public_community_read)
-            or path.startswith(("/api/admin/", "/api/live/"))
+            or path.startswith("/api/admin/")
+            or (live_path and not live_open)
         )
-        metered_account_path = path in {
+        metered_account_path = (live_path and live_open) or path in {
             "/api/analyze",
             "/api/identify",
             "/api/chat",
@@ -2028,6 +2181,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         logger.info("Server shutting down")
+        await _live_jobs.close()
         prune_task.cancel()
         if warm_task is not None:
             warm_task.cancel()

@@ -284,6 +284,13 @@ services:
       MODELS_DIR: /app/models
       AQUA_STATIC_DIR: /app/models/aqua
       LIVE_STATIC_DIR: /app/models/live
+      # Live scan: "admin" keeps it with staff admins, "all" opens it to every
+      # member and guest (deploy/README.md §8.6). Apps follow without a release.
+      LIVE_SCAN_ACCESS: ${PROD_LIVE_SCAN_ACCESS-admin}
+      # Live scan requests a day from one public address, two for each scan.
+      LIVE_DAILY_QUOTA: ${PROD_LIVE_DAILY_QUOTA:-60}
+      # Fitted in server/train_notebook.ipynb §7b. 1.0 changes nothing.
+      LIVE_TRACK_TEMPERATURE: ${PROD_LIVE_TRACK_TEMPERATURE:-1.0}
       # Frontier reads its own bundle from frontier/ inside PROD_MODELS_DIR
       # (FRONTIER_MODELS_DIR defaults to /app/models/frontier). Off unless the env
       # file sets PROD_FRONTIER_ENABLED=true (deploy/README.md §4).

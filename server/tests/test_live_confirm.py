@@ -114,25 +114,19 @@ def test_unfinished_multipart_never_charges_for_completed_prefix(client, ready):
 def test_inclusive_frame_limits_and_replay_of_same_batch(client, ready, monkeypatch):
     seen = []
     analyze = main.pipeline.analyze
-    consume = ready.consume
-
-    def once(**kwargs):
-        replayed = bool(ready.calls)
-        return replace(consume(**kwargs), replayed=replayed)
 
     def track(image):
         seen.append(image.width)
         return analyze(image)
 
-    monkeypatch.setattr(ready, "consume", once)
     monkeypatch.setattr(main.pipeline, "analyze", track)
     headers = {**_auth("admin"), "X-Idempotency-Key": str(uuid4())}
     files = [_frame(_jpeg(main.MIN_IMAGE_DIMENSION)), _frame(_jpeg(1024).ljust(1024 * 1024, b"\0"))]
-    assert client.post(PATH, files=files, headers=headers).status_code == 200
+    first = client.post(PATH, files=files, headers=headers)
+    assert first.status_code == 200
     replay = client.post(PATH, files=files, headers=headers)
-    assert replay.status_code == 409
-    assert replay.json()["detail"] == "operation_already_consumed"
-    assert ready.calls[0] == ready.calls[1]
+    assert replay.status_code == 200 and replay.json() == first.json()
+    assert len(ready.calls) == 1
     assert seen == [main.MIN_IMAGE_DIMENSION, 1024]
 
 

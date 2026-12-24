@@ -1,4 +1,4 @@
-"""The closed test checks the community role even when no detector is available."""
+"""Until live scan is opened, its routes check the role even with no detector available."""
 
 from types import SimpleNamespace
 

@@ -1,5 +1,7 @@
 """One live pass: one ``live_scan`` unit for its batch, second opinions and name."""
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from io import BytesIO
 from uuid import uuid4
@@ -9,6 +11,7 @@ from PIL import Image
 
 import account_entitlements
 import live_confirm
+import live_jobs
 import main
 import plantnet
 from tests.conftest import FakePipeline, _test_actor_id
@@ -61,16 +64,16 @@ def _frames(*widths):
     return [("frames", ("leaf.jpg", _jpeg(w), "image/jpeg")) for w in widths]
 
 
-def _wide():
-    return {"image": ("plant.jpg", _jpeg(), "image/jpeg")}
+def _wide(width=240):
+    return {"image": ("plant.jpg", _jpeg(width), "image/jpeg")}
 
 
 def _pass(pass_id=None):
     return {**_auth("admin"), "X-Idempotency-Key": pass_id or str(uuid4())}
 
 
-@pytest.fixture
-def authority(client, monkeypatch):
+def _install_authority(monkeypatch):
+    """The account side of a pass, with the live bundle taken as verified."""
     fake = _Authority()
     monkeypatch.setattr(main, "community_roles", FakeRoles({"admin": [("admin", "*")]}))
     monkeypatch.setattr(main.account_entitlements, "account_entitlement_client", fake)
@@ -79,7 +82,11 @@ def authority(client, monkeypatch):
 
 
 @pytest.fixture
-def lookups(monkeypatch):
+def authority(client, monkeypatch):
+    return _install_authority(monkeypatch)
+
+
+def _install_plantnet(monkeypatch):
     """PlantNet configured, uncached, answering from a counter."""
     calls = []
 
@@ -95,6 +102,19 @@ def lookups(monkeypatch):
     monkeypatch.setattr(plantnet, "plantnet_cache_lookup", lambda *_a, **_kw: None)
     monkeypatch.setattr(plantnet, "identify_species", identify)
     return calls
+
+
+@pytest.fixture
+def lookups(monkeypatch):
+    return _install_plantnet(monkeypatch)
+
+
+def _reject_photos(monkeypatch):
+    """Every photo is not a plant, so none reaches PlantNet."""
+    analyze = main.pipeline.analyze
+    monkeypatch.setattr(
+        main.pipeline, "analyze", lambda img: {**analyze(img), "class_name": "not_a_plant"},
+    )
 
 
 def _uncertain_for(monkeypatch, widths, *, abstain=()):
@@ -128,8 +148,7 @@ def _count_inference(monkeypatch):
     return seen
 
 
-@pytest.fixture
-def frontier(monkeypatch):
+def _install_frontier(monkeypatch):
     seen = []
     fake = FakePipeline()
     fake.classifier.model_family = "frontier"
@@ -142,6 +161,11 @@ def frontier(monkeypatch):
     fake.analyze = record
     monkeypatch.setattr(main, "pipeline_frontier", fake)
     return seen
+
+
+@pytest.fixture
+def frontier(monkeypatch):
+    return _install_frontier(monkeypatch)
 
 
 def test_one_unit_covers_the_batch_and_the_identification(client, authority, lookups):
@@ -159,17 +183,24 @@ def test_one_unit_covers_the_batch_and_the_identification(client, authority, loo
 
 def test_a_pass_id_buys_each_part_once(client, authority, lookups, monkeypatch):
     headers = _pass()
-    assert client.post(IDENTIFY, files=_wide(), headers=headers).status_code == 200
-    assert client.post(CONFIRM, files=_frames(200), headers=headers).status_code == 200
+    named = client.post(IDENTIFY, files=_wide(), headers=headers)
+    confirmed = client.post(CONFIRM, files=_frames(200), headers=headers)
+    assert named.status_code == confirmed.status_code == 200
     gate = _count_inference(monkeypatch)
-    for path, files in ((CONFIRM, _frames(200)), (IDENTIFY, _wide())):
+    # The same photos get their answer again, other photos get nothing.
+    for path, files, other, answer in (
+        (CONFIRM, _frames(200), _frames(201), confirmed),
+        (IDENTIFY, _wide(), _wide(241), named),
+    ):
         repeat = client.post(path, files=files, headers=headers)
-        assert repeat.status_code == 409
-        assert repeat.json()["detail"] == "operation_already_consumed"
-        assert repeat.headers["x-quota-limit"] == "3"
-    # Only the identification's not-a-plant gate ran; no batch, no lookup.
-    assert gate == [240]
-    assert authority.used == 1 and lookups == ["auto"]
+        assert repeat.status_code == 200 and repeat.json() == answer.json()
+        assert repeat.headers["cache-control"] == "no-store"
+        refused = client.post(path, files=other, headers=headers)
+        assert refused.status_code == 409
+        assert refused.json()["detail"] == "operation_already_consumed"
+        assert refused.headers["x-quota-limit"] == "3"
+    assert gate == []
+    assert authority.used == 1 and len(authority.consumes) == 1 and lookups == ["auto"]
 
 
 def test_a_charged_id_without_a_pass_record_is_refused(client, authority, monkeypatch):
@@ -177,9 +208,138 @@ def test_a_charged_id_without_a_pass_record_is_refused(client, authority, monkey
     headers = _pass()
     assert client.post(CONFIRM, files=_frames(200), headers=headers).status_code == 200
     main._live_passes.clear()
+    monkeypatch.setattr(main, "_live_jobs", live_jobs.Jobs())
     gate = _count_inference(monkeypatch)
-    assert client.post(CONFIRM, files=_frames(200), headers=headers).status_code == 409
+    for _ in range(2):
+        assert client.post(CONFIRM, files=_frames(200), headers=headers).status_code == 409
     assert gate == [] and authority.used == 1
+
+
+def test_a_charge_that_was_never_answered_is_not_paid_twice(client, authority, monkeypatch):
+    """The account service charged and went silent: the retry owns that charge."""
+    consume = authority.consume
+
+    def silent(**kwargs):
+        consume(**kwargs)
+        raise account_entitlements.EntitlementUnavailable
+
+    headers = _pass()
+    monkeypatch.setattr(authority, "consume", silent)
+    gate = _count_inference(monkeypatch)
+    lost = client.post(CONFIRM, files=_frames(200), headers=headers)
+    assert lost.status_code == 503 and gate == []
+    monkeypatch.setattr(authority, "consume", consume)
+    assert client.post(CONFIRM, files=_frames(200), headers=headers).status_code == 200
+    assert authority.used == 1 and gate == [200]
+
+
+def test_a_refused_charge_leaves_nothing_to_repeat(client, authority, monkeypatch):
+    authority.limit = 0
+    gate = _count_inference(monkeypatch)
+    headers = _pass()
+    for _ in range(2):
+        denied = client.post(CONFIRM, files=_frames(200), headers=headers)
+        assert denied.status_code == 429 and denied.json()["detail"] == "quota_exhausted"
+    assert len(main._live_jobs) == 0 and gate == []
+    assert main._inference_inflight == 0
+
+
+def test_identify_refuses_a_used_pass_before_any_analysis(client, authority, lookups, monkeypatch):
+    headers = _pass()
+    assert client.post(IDENTIFY, files=_wide(), headers=headers).status_code == 200
+    # Past its 15 minutes the answer is gone, the lookup stays spent.
+    monkeypatch.setattr(main, "_live_jobs", live_jobs.Jobs())
+    gate = _count_inference(monkeypatch)
+    monkeypatch.setattr(main, "_try_admit_inference", lambda ip: pytest.fail("claimed a slot"))
+    repeat = client.post(IDENTIFY, files=_wide(), headers=headers)
+    assert repeat.status_code == 409
+    assert gate == [] and lookups == ["auto"]
+
+
+def test_photos_that_are_no_plant_use_up_the_lookup_at_the_third_try(
+    client, authority, lookups, monkeypatch,
+):
+    headers = _pass()
+    _reject_photos(monkeypatch)
+    gate = _count_inference(monkeypatch)
+    for width in (240, 241, 242):
+        # A repeat of one photo is the same try.
+        for _ in range(2):
+            rejected = client.post(IDENTIFY, files=_wide(width), headers=headers)
+            assert rejected.json()["source"] == "skipped_nap"
+    assert client.post(IDENTIFY, files=_wide(243), headers=headers).status_code == 409
+    assert gate == [240, 241, 242]
+    # Each of them cost an analysis, so each one counts for the address.
+    assert sum(main._live_quota._counts.values()) == 3
+    assert authority.used == 0 and lookups == []
+    # The leaves are judged on their own.
+    assert client.post(CONFIRM, files=_frames(200), headers=headers).status_code == 200
+
+
+def test_a_better_photo_may_follow_one_that_was_no_plant(client, authority, lookups, monkeypatch):
+    headers = _pass()
+    with monkeypatch.context() as rejecting:
+        _reject_photos(rejecting)
+        rejected = client.post(IDENTIFY, files=_wide(240), headers=headers)
+    assert rejected.json()["source"] == "skipped_nap"
+    named = client.post(IDENTIFY, files=_wide(241), headers=headers)
+    assert named.json()["available"] is True
+    # From here the pass has its lookup, and only this photo has the answer.
+    assert client.post(IDENTIFY, files=_wide(241), headers=headers).json() == named.json()
+    assert client.post(IDENTIFY, files=_wide(240), headers=headers).status_code == 409
+    assert authority.used == 1 and lookups == ["auto"]
+
+
+def test_a_failed_gate_leaves_the_lookup_open(client, authority, lookups, monkeypatch):
+    headers = _pass()
+    analyze = main.pipeline.analyze
+
+    def crash(img):
+        raise RuntimeError("do not expose")
+
+    monkeypatch.setattr(main.pipeline, "analyze", crash)
+    failed = client.post(IDENTIFY, files=_wide(), headers=headers)
+    assert failed.status_code == 500 and "do not expose" not in failed.text
+    monkeypatch.setattr(main.pipeline, "analyze", analyze)
+    assert client.post(IDENTIFY, files=_wide(), headers=headers).json()["available"] is True
+    assert authority.used == 1 and lookups == ["auto"]
+
+
+def test_a_lookup_that_was_spent_is_not_repeated_after_a_crash(client, authority, lookups, monkeypatch):
+    def crash(*_args, **_kwargs):
+        lookups.append("crashed")
+        raise RuntimeError("do not expose")
+
+    monkeypatch.setattr(plantnet, "identify_species", crash)
+    headers = _pass()
+    failed = client.post(IDENTIFY, files=_wide(), headers=headers)
+    assert failed.status_code == 500 and "do not expose" not in failed.text
+    gate = _count_inference(monkeypatch)
+    assert client.post(IDENTIFY, files=_wide(), headers=headers).status_code == 409
+    assert gate == [] and lookups == ["crashed"] and authority.used == 1
+
+
+def test_a_lookup_beside_an_unfinished_charge_shares_the_record(client, authority, monkeypatch):
+    """The tries a lookup counts while the batch is being charged are not lost."""
+    _reject_photos(monkeypatch)
+    consume = authority.consume
+    asked, answer = threading.Event(), threading.Event()
+
+    def slow(**kwargs):
+        asked.set()
+        assert answer.wait(10)
+        return consume(**kwargs)
+
+    monkeypatch.setattr(authority, "consume", slow)
+    headers = _pass()
+    with ThreadPoolExecutor(1) as phone:
+        confirmed = phone.submit(client.post, CONFIRM, files=_frames(200), headers=headers)
+        assert asked.wait(10)
+        assert client.post(IDENTIFY, files=_wide(), headers=headers).status_code == 200
+        answer.set()
+        assert confirmed.result(10).status_code == 200
+    (record,) = main._live_passes.values()
+    assert record.parts == {"confirm"} and record.lookup_tries == 1
 
 
 def test_passes_are_limited_per_day_and_the_record_is_bounded(client, authority, monkeypatch):
@@ -307,9 +467,11 @@ def test_identification_alone_is_refunded_when_plantnet_was_never_reached(
     response = client.post(IDENTIFY, files=_wide(), headers=headers)
     assert response.status_code == 200 and response.json()["source"] == "budget_exhausted"
     assert authority.used == 0 and len(authority.releases) == 1
-    # A refunded pass id is closed.
+    # A refunded pass id is closed: the answer is repeated, nothing new is done.
+    repeat = client.post(IDENTIFY, files=_wide(), headers=headers)
+    assert repeat.status_code == 200 and repeat.json() == response.json()
     assert client.post(CONFIRM, files=_frames(200), headers=headers).status_code == 409
-    assert authority.used == 0
+    assert authority.used == 0 and len(authority.releases) == 1
 
     # A pass that confirmed frames keeps its charge.
     headers = _pass()
@@ -333,10 +495,7 @@ def test_identification_keeps_the_gate_cache_and_plantnet_cap(client, authority,
     assert capped.json()["source"] == "quota"
     assert authority.used == 1
 
-    analyze = main.pipeline.analyze
-    monkeypatch.setattr(
-        main.pipeline, "analyze", lambda img: {**analyze(img), "class_name": "not_a_plant"},
-    )
+    _reject_photos(monkeypatch)
     rejected = client.post(IDENTIFY, files=_wide(), headers=_pass())
     assert rejected.json()["source"] == "skipped_nap"
     assert authority.used == 1 and lookups == ["auto"]

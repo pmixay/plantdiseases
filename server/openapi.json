@@ -26,7 +26,7 @@
     "/api/capabilities": {
       "get": {
         "summary": "Capabilities",
-        "description": "Model-family availability for the scan-screen picker.\n\nThe client calls this once when opening the picker to decide which\ntiers to offer. It greys out / blocks any family reported unavailable —\nnotably ``frontier`` when ``FRONTIER_ENABLED`` is false or its bundle\nfailed to load. ``aqua`` is always offered because it runs on-device\n(its real capability depends on the app shipping the tflite student).\nTolerates a not-yet-ready pipeline so the app can call it during boot.",
+        "description": "Model-family availability for the scan-screen picker.\n\nThe client calls this once when opening the picker to decide which\ntiers to offer. It greys out / blocks any family reported unavailable —\nnotably ``frontier`` when ``FRONTIER_ENABLED`` is false or its bundle\nfailed to load. ``aqua`` is always offered because it runs on-device\n(its real capability depends on the app shipping the tflite student).\nTolerates a not-yet-ready pipeline so the app can call it during boot.\n\n``live_scan`` says whether the live scan can run and who may use it\n(``admin`` or ``all``): the app shows its entry by it.",
         "operationId": "capabilities_api_capabilities_get",
         "responses": {
           "200": {
@@ -429,7 +429,7 @@
     "/api/live/manifest": {
       "get": {
         "summary": "Live Manifest",
-        "description": "Describe the immutable detector bundle available to an admin.",
+        "description": "Describe the immutable detector bundle, and how to read its verdicts.\n\n``tuning.track_temperature`` is a server setting, not part of the bundle:\nphones raise a leaf's fused probabilities to ``1 / temperature`` and\nrenormalise.",
         "operationId": "live_manifest_api_live_manifest_get",
         "responses": {
           "200": {
@@ -501,7 +501,7 @@
     "/api/live/confirm": {
       "post": {
         "summary": "Live Confirm",
-        "description": "Confirm 1–8 ordered JPEG frames of one live pass.\n\nGamma analyses every frame. The frames it was least sure of, at most\ntwo, are analysed again by Frontier and its answer replaces Gamma's\nin ``results``; ``frontier`` reports which and why. The pass costs\none ``live_scan`` unit, shared with ``/live/identify`` through the\npass id in ``X-Idempotency-Key``. A second batch for a pass is 409.",
+        "description": "Confirm 1–8 ordered JPEG frames of one live pass.\n\nGamma analyses every frame. The frames it was least sure of, at most\ntwo, are analysed again by Frontier and its answer replaces Gamma's\nin ``results``; ``frontier`` reports which and why. The pass costs\none ``live_scan`` unit, shared with ``/live/identify`` through the\npass id in ``X-Idempotency-Key``.\n\nWith ``Accept: application/x-ndjson`` the answer is a stream of\nevents: ``accepted``, a ``leaf`` per answer (a later one for the same\n``index`` replaces it), ``wait`` in a long silence, then ``done`` or\n``error``. A refusal is an ordinary HTTP status in both forms.\n\nThe same frames under the same pass id join the work that is running,\nrepeat a finished answer for 15 minutes, or run again after a failure\non the server's side, twice at most, all without a new charge. Other\nframes are 409.",
         "operationId": "live_confirm_api_live_confirm_post",
         "security": [
           {
@@ -510,15 +510,20 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "The answers as JSON, or one event per line with Accept: application/x-ndjson.",
             "content": {
               "application/json": {
                 "schema": {}
+              },
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
               }
             }
           },
           "409": {
-            "description": "This pass was already confirmed."
+            "description": "This pass was already used, and there is no answer for these photos to repeat."
           }
         },
         "requestBody": {
@@ -556,7 +561,7 @@
               "type": "string",
               "format": "uuid"
             },
-            "description": "The pass id: one UUID per live pass, reused across a 401 token refresh."
+            "description": "The pass id: one UUID per live pass, kept across every retry of it."
           }
         ]
       }
@@ -564,7 +569,7 @@
     "/api/live/identify": {
       "post": {
         "summary": "Live Identify",
-        "description": "Name the plant of one live pass from its wide frame.\n\nThe PlantNet path of ``/api/identify`` (not-a-plant gate, cache,\nper-IP PlantNet allowance), charged to the pass's ``live_scan`` unit\ninstead of ``plant_identification``. A cache hit claims nothing; one\nPlantNet lookup per pass id, 409 for a second.",
+        "description": "Name the plant of one live pass from its wide frame.\n\nThe PlantNet path of ``/api/identify`` (not-a-plant gate, cache,\nper-IP PlantNet allowance), charged to the pass's ``live_scan`` unit\ninstead of ``plant_identification``. A cache hit claims nothing. One\nPlantNet lookup per pass id: the same photo gets the same answer again\nfor 15 minutes, another photo is 409. A photo that is not a plant\nleaves the lookup open, for at most three analyses per pass.",
         "operationId": "live_identify_api_live_identify_post",
         "security": [
           {
