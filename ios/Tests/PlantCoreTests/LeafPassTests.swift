@@ -399,9 +399,10 @@ final class LeafPassTests: XCTestCase {
 
   func testLeavesSideBySideHaveNoBandHoweverCloseTheCamera() {
     let p = LeafPass()
-    let row = (0..<4).map { i in
-      LiveBox(left: 0.05 + Float(i) * 0.23, top: i == 3 ? 0.3 : 0.36, right: 0.25 + Float(i) * 0.23,
-              bottom: i == 3 ? 0.6 : 0.66, score: 1)
+    let row = (0..<4).map { i -> LiveBox in
+      let left: Float = 0.05 + Float(i) * 0.23
+      let top: Float = i == 3 ? 0.3 : 0.36
+      return LiveBox(left: left, top: top, right: left + 0.2, bottom: top + 0.3, score: 1)
     }
     for t in [0, 100, 200] { see(p, t, row) }
     XCTAssertEqual(p.selected.map(\.band), [nil, nil, nil, nil])
@@ -415,12 +416,14 @@ final class LeafPassTests: XCTestCase {
       for t in stride(from: 0, through: 400, by: 100) {
         let tracks = p.begin(Array(dense.prefix(4)), at: t, shift: LeafShift(), locate: { box in
           let i = (box.left - 0.05) / 0.22
-          return LeafPoint(i, t == 400 && i > 2.5 ? -2 : -i.rounded() * step, 0)
+          let height: Float = t == 400 && i > 2.5 ? -2 : -i.rounded() * step
+          return LeafPoint(i, height, 0)
         })
         _ = p.finish(Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, look()) }), centred: true,
                      photo: { id, _ in LeafPhoto(id: id, time: t, target: self.target, jpeg: Data([1])) }, wide: { nil })
       }
-      XCTAssertEqual(p.selected.sorted { $0.id < $1.id }.map(\.band), step == 0 ? [nil, nil, nil, nil] : [0, 1, 2, 2])
+      let expected: [Int?] = step == 0 ? [nil, nil, nil, nil] : [0, 1, 2, 2]
+      XCTAssertEqual(p.selected.sorted { $0.id < $1.id }.map(\.band), expected)
     }
   }
 
