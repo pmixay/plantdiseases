@@ -1,57 +1,132 @@
-# Auditing Android live scans
+# Auditing live scans and fitting the track temperature
 
-Export one image-free JSON per completed pass before restarting or closing.
-If sending to Gamma, wait for the result first. A pre-send and a post-send
-export of the same pass can differ and count twice. Keep the files private.
-Use a short local key for each physical plant, and put repeat passes of
-that plant in the same split. Keep this key separate from accounts and devices.
-Label physical leaves before scanning. During the pass, map on-screen IDs
-to those leaves by hand. The live colours already reveal predictions and
-the review shows only selected tracks. If a track switches leaves, record
-that error separately and exclude the ambiguous pass from calibration.
-Report excluded and abandoned passes separately when measuring usability.
+Labelled reports answer two questions about the [live scan](LIVE_SCAN.md): how often a
+plant gets a red leaf it should not have, and whether the phone is as sure of a leaf as
+it has a right to be. The first is only measured. The second also has a correction, one
+number for all phones called the track temperature.
 
-Put the reports and a plan like this in a private folder. Each label key is a
-track ID from its report. Use the class keys from `classifier.DEFAULT_CLASS_NAMES`.
-Label every judged track in the pass, even when the server could not confirm it.
+| Step | Where |
+|---|---|
+| Record and label passes | phones of staff admins, by hand |
+| Check the reports, measure errors and loss | `server/tools/audit_live_scan.py` |
+| Fit the track temperature | `server/train_notebook.ipynb`, §7b, the last cell |
+| Apply it | `PROD_LIVE_TRACK_TEMPERATURE` ([deploy](../deploy/README.md) §8.6) |
+
+The tool never fits anything. Fitting belongs to the notebook, like every other
+calibration of this project.
+
+Set acceptance targets before testing, as described in [the closed-test
+design](LIVE_SCAN.md). Nothing here makes a release decision.
+
+## 1. Record
+
+- Share one image-free JSON per completed pass from the result page, as a staff admin.
+  Wait for the answer first. Exports from before and after the answer differ, so the
+  same pass would count twice. Keep the files private.
+- Keep models, thresholds, app version and capture protocol fixed. The report's
+  `model_version` identifies the detector only, so write down the app version, the
+  detector and Aqua bundle identities, the Gamma release and the conditions separately.
+- Do not change `LIVE_TRACK_TEMPERATURE` while recording. Each report says in
+  `track_temperature` which value its phone applied, and **all reports of one plan need
+  the same value**. After a change, phones follow with their next detector check, so
+  look at that field before starting a new plan.
+- Count excluded and abandoned passes too. They matter for usability.
+
+## 2. Label
+
+- Label the physical leaves before scanning, not from what the phone says.
+- A label belongs to a track ID of the report, and the camera screen shows no IDs. So
+  record passes where one label is right for every leaf in view: a plant whose leaves
+  all share one condition, or one leaf held apart from the rest. Give a plant with
+  healthy and sick leaves separate passes for each. Leave out a pass where the label of
+  any judged track is in doubt, and write down when the tracker switched leaves.
+- Label every judged track, also when the server could not confirm it. Tracks in state
+  `SCANNING` need no label.
+- Give each physical plant a short local key that has nothing to do with accounts or
+  devices. All passes of a plant stay in one split, also across plans.
+
+## 3. Write the plan
+
+Put the reports and a plan like this in a private folder. The labels are the class keys
+of `classifier.DEFAULT_CLASS_NAMES`.
 
 ```json
 [
-  {"plant":"p01","split":"calibration","report":"first.json","labels":{"1":"healthy","2":"pests"}},
-  {"plant":"p02","split":"audit","report":"second.json","labels":{"1":"healthy"}}
+  {"plant":"p01","split":"calibration","report":"first.json","labels":{"1":"healthy","2":"healthy"}},
+  {"plant":"p02","split":"audit","report":"second.json","labels":{"1":"pests"}}
 ]
 ```
 
-From `server/`, run `python tools/audit_live_scan.py /path/to/plan.json`.
-Keep each plan to one model version and one detector resolution. The tool rejects
-identical report contents, incomplete or camera-only passes, passes without a
-judged track and plants shared between splits. Use separate plans for 320 px
-and 640 px. Keep a plant in the same split across plans. The report's
-`model_version` identifies the detector version only. Record the app revision,
-detector and Aqua bundle identities, Gamma release and capture conditions
-separately. Keep models, thresholds and capture protocol fixed.
+- **calibration** plants fit the track temperature. Aim for 300 to 500 passes. The fit
+  refuses fewer than 50 plants.
+- **audit** plants only judge. Use at least 50 independently labelled ones for the
+  closed-test safety check. Proving a gain of the track temperature can take 100 or
+  more.
+- One plan holds one detector version, one detector resolution and one applied track
+  temperature. Use separate plans for 320 px (2D) and 640 px (AR).
 
-The tool counts calibration passes separately. Reserve 300 to 500 labelled
-passes for fitting the track temperature on the exported model. The audit
-split stays held out. The command only measures the recorded probabilities.
+## 4. Measure
 
-- A confirmed disease that disagrees with the human label counts as a false red.
-  A plant with several false reds counts once across all its passes. The rate
-  and Wilson 95% interval use only plants with an accepted confirmation.
-  Check the denominator against all audit plants, including those with no
-  accepted reply. A missing rate means zero eligible plants. Use at least 50
-  independently labelled plants for the closed-test safety check.
-- The healthy audit compares human labels with up to two randomly ranked
-  retained green tracks per pass, subject to spare slots and distinct frames.
-  The report marks these audits only after a complete Gamma response,
-  even if an individual answer remains unresolved. Divide `healthy_audit_errors`
-  by `healthy_audit_tracks` when the count is positive. Phone and server
-  agreement compares the phone's top class with accepted server results,
-  including the healthy audits. Track counts are descriptive because
-  several tracks may come from the same plant.
-- For track calibration diagnostics the tool computes negative log likelihood
-  from each track's fused phone vector, with probabilities floored at 1e-12.
-  It averages first within each physical plant, then across plants.
+From `server/`, with `requirements-dev.txt` installed:
 
-Set acceptance targets before testing, as described in [the closed-test
-design](LIVE_SCAN.md). The report contains no automatic release decision.
+```bash
+python tools/audit_live_scan.py /path/to/plan.json
+python tools/audit_live_scan.py /path/to/plan.json --track-temperature 1.6
+```
+
+The tool rejects identical reports, unfinished or camera-only passes, passes without a
+judged track, plants in both splits, and reports that mix the things above or do not say
+which track temperature was applied. Apart from the counts and the loss under
+`calibration`, all numbers come from the audit split.
+
+- `incorrect_red_per_confirmed_plant`: a confirmed disease that disagrees with the human
+  label is a false red. A plant with several counts once across all its passes. The rate
+  and its Wilson 95% interval cover only plants with an accepted confirmation, so
+  compare that number with all audit plants. No rate means no eligible plants.
+- `healthy_audit_errors` of `healthy_audit_tracks`: leaves the phone called healthy,
+  sent to the server, and a human calls sick. Healthy leaves get the upload slots that
+  suspicious, unclear and tapped leaves leave free, best photos first. On a plant with
+  more than eight leaves they are therefore not a random sample. The report marks them
+  only after a complete server answer, even if a single leaf stays unresolved.
+- `phone_gamma_agreements` of `confirmed_tracks`: the phone's top class equals the
+  accepted server answer. Several tracks may come from one plant, so track counts only
+  describe.
+- `mean_per_plant_track_nll`: the negative log likelihood of the human label under each
+  track's fused phone probabilities, as the phone showed them, floored at 1e-12.
+  Averaged within each plant first, then over plants. Lower is better, and being sure
+  and wrong costs most.
+- `track_temperature`, with `--track-temperature VALUE` only: the same loss on both
+  splits with the applied temperature (`nll_applied`) and with yours (`nll`). The tool
+  undoes the applied one before it tries another, so the numbers do not depend on what
+  the server had set.
+
+## 5. Fit the track temperature
+
+A phone fuses up to four views of a leaf that are not fully independent, so its
+probabilities can be too sure of themselves. With track temperature T it raises each one
+to `1/T` and renormalises. Above 1 softens, below 1 sharpens, 1 changes nothing. The top
+class stays the same, but fewer or more leaves reach the phone's own green or need a
+closer look, and that decides which photos are sent first. The server's answer for a
+photo is not touched.
+
+1. Open `server/train_notebook.ipynb` with Jupyter in a checkout of the repository, on
+   any computer. No GPU and no other cell is needed.
+2. In the last cell (§7b) set `LIVE_TRACK_PLAN` to the path of the plan and run that
+   cell alone. With an empty path it is skipped, so a training run never fits it.
+3. It undoes the applied temperature, fits one value between 0.5 and 5 on the
+   calibration plants, each with the same weight, and prints the loss before and after
+   on both splits. The audit plants never influence the value. Fewer than 50 calibration
+   plants stop it. `LIVE_TRACK_ALLOW_SMALL` lets a trial run through, but a trial's
+   value is not for the server.
+4. Follow its last line. It names a new value only when the audit loss falls and the 95%
+   interval of that change, resampled by plant, stays below zero. Otherwise it says why
+   the present value should stay. A fit that ends at 0.5 or 5 usually means wrong
+   labels.
+5. The server has one value for both detector resolutions. Fit it on the 320 px plan and
+   check it on the 640 px plan with `--track-temperature`.
+6. Clear the cell's output and the path before saving the notebook.
+
+To apply it, set `PROD_LIVE_TRACK_TEMPERATURE` in the env file and restart the app API
+([deploy](../deploy/README.md) §8.6). Then record a few new passes: their
+`track_temperature` must show the new value, and they belong in a new plan. Fitting such
+a plan later gives the full value again, not a correction on top of the old one.

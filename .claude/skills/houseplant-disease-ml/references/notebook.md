@@ -20,6 +20,7 @@ Constants below are orientation. **Read the live value before relying on one:**
 | 5 | 12 | shared teacher export helper, combined distillation, FLOAT32 TFLite and Aqua OOD floor | §1 `KD_OVERLAP_DRIFT`, `KD_CACHE_VALIDATION`, `KD_TEACHER`, `KD_T`, `KD_ALPHA`, `KD_BETA`, `KD_EPOCHS`, `KD_PATIENCE` |
 | 6 | 14 | ONNX export, INT8 + drift gate, temperature, conformal, OOD, served gate, ship gate, diagnostic, persist, manifests, served pass | §1 `S6_OVERLAP_CUDA_EVAL`, `USE_TTA_HFLIP`, `PREFER_FP32`, `WARN_DRIFT`/`FAIL_DRIFT`, `TARGET_PLANT_FPR`, `MIN_DISEASE_F1`, `REQUIRE_OOD_BENCHMARK` |
 | 6b | 15 | pack `models/plantvision_<RUN_ID>.tar` (deploy files at the root, evidence under `analysis/`, `aqua/`) | none |
+| 7b | 18 | live scan track temperature from labelled phone reports (skipped by default) | `LIVE_TRACK_PLAN`, `LIVE_TRACK_ALLOW_SMALL` |
 
 `TRAIN_MODE`: `gamma` (ViT-S/14 at 336 px, server bundle only), `combined` (default:
 gamma bundle + distilled aqua TFLite, the student at 224 px), `frontier` (ViT-B/14 at

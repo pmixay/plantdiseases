@@ -1,4 +1,8 @@
-"""Audit human-labelled, image-free live reports. Run offline, see docs/LIVE_SCAN_AUDIT.md."""
+"""Audit human-labelled, image-free live reports. Run offline, see docs/LIVE_SCAN_AUDIT.md.
+
+This measures. The track temperature itself is fitted in server/train_notebook.ipynb (§7b),
+which reads its passes through ``load_plan`` and scores them with ``plant_nll``.
+"""
 
 import argparse
 import json
@@ -6,12 +10,78 @@ import math
 import statistics
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from classifier import DEFAULT_CLASS_NAMES  # noqa: E402
 
 CLASSES = set(DEFAULT_CLASS_NAMES)
+# The range the server accepts for LIVE_TRACK_TEMPERATURE.
+TEMPERATURES = (0.5, 5.0)
+
+# The fused phone vector, before any temperature, and the human label of each
+# judged track, by plant.
+Votes = dict[str, list[tuple[dict[str, float], str]]]
+
+
+class Pass(NamedTuple):
+    plant: str
+    split: str
+    # Every judged track of the report with its human label.
+    tracks: list[tuple[dict, str]]
+
+
+class Plan(NamedTuple):
+    """Validated passes that share one instrument."""
+
+    model_version: str
+    input_size: int
+    # What the phones had already applied to the vectors in their reports.
+    track_temperature: float
+    passes: list[Pass]
+
+    def votes(self, split: str) -> Votes:
+        votes: Votes = {}
+        for row in self.passes:
+            if row.split == split:
+                votes.setdefault(row.plant, []).extend(
+                    (_unsoftened(track["probabilities"], self.track_temperature), truth)
+                    for track, truth in row.tracks
+                )
+        return votes
+
+
+def _is_temperature(value: object) -> bool:
+    return type(value) in (int, float) and TEMPERATURES[0] <= value <= TEMPERATURES[1]
+
+
+def _unsoftened(probs: dict[str, float], temperature: float) -> dict[str, float]:
+    """The phone's fused vector before it applied ``temperature``."""
+    if temperature == 1:
+        return probs
+    raw = {name: p ** temperature for name, p in probs.items()}
+    total = sum(raw.values())
+    return {name: p / total for name, p in raw.items()}
+
+
+def plant_nll(votes: Votes, temperature: float = 1.0) -> float | None:
+    """Negative log likelihood after the phone's ``p ** (1 / T)``, renormalised.
+
+    Averaged within each plant first, so a plant with many leaves or passes
+    weighs as much as any other.
+    """
+    if not votes:
+        return None
+
+    def loss(probs: dict[str, float], truth: str) -> float:
+        scaled = {name: math.log(max(1e-12, p)) / temperature for name, p in probs.items()}
+        top = max(scaled.values())
+        return top - scaled[truth] + math.log(sum(math.exp(s - top) for s in scaled.values()))
+
+    return statistics.fmean(
+        statistics.fmean(loss(probs, truth) for probs, truth in tracks) for tracks in votes.values()
+    )
 
 
 def _plant_rate(flags: dict[str, bool]) -> dict:
@@ -68,17 +138,15 @@ def _labelled_tracks(report: dict, labels: dict):
         raise ValueError("label for an absent track")
 
 
-def audit(path: Path) -> dict:
-    plans = json.loads(path.read_text())
-    if not isinstance(plans, list) or not plans:
+def load_plan(path: Path) -> Plan:
+    rows = json.loads(path.read_text())
+    if not isinstance(rows, list) or not rows:
         raise ValueError("expected a non-empty list of passes")
     splits: dict[str, str] = {}
     seen = set()
-    flags: dict[str, bool] = {}
-    nll: dict[str, list[float]] = {}
-    calibration = audit_scans = confirmed = agreements = audits = misses = 0
+    passes = []
     instrument = None
-    for row in plans:
+    for row in rows:
         plant, split = row["plant"], row["split"]
         if not isinstance(plant, str) or not plant.strip() or split not in {"audit", "calibration"}:
             raise ValueError("invalid plant key or split")
@@ -91,21 +159,41 @@ def audit(path: Path) -> dict:
         seen.add(key)
         if report["completed"] is not True or report["inference"] is not True:
             raise ValueError("only completed inference passes are eligible")
-        config = report["model_version"], report["input_size"]
-        if (not isinstance(config[0], str) or not config[0].strip()
-                or config[1] not in (320, 640) or config != (instrument or config)):
-            raise ValueError("missing or mixed model version or detector resolution")
+        config = report["model_version"], report["input_size"], report.get("track_temperature")
+        if (not isinstance(config[0], str) or not config[0].strip() or config[1] not in (320, 640)
+                or not _is_temperature(config[2]) or config != (instrument or config)):
+            raise ValueError("missing or mixed model version, detector resolution or track temperature")
         instrument = config
         tracks = list(_labelled_tracks(report, row["labels"]))
         if not tracks:
             raise ValueError("no judged tracks in report")
-        if split == "calibration":
-            calibration += 1
-            continue
-        audit_scans += 1
-        for track, truth in tracks:
+        passes.append(Pass(plant, split, tracks))
+    return Plan(*instrument, passes)
+
+
+def _track_loss(plan: Plan, temperature: float) -> dict:
+    """The loss with a given temperature beside the loss with the one the phones applied."""
+    if not _is_temperature(temperature):
+        raise ValueError(f"the track temperature must be between {TEMPERATURES[0]} and {TEMPERATURES[1]}")
+    result: dict = {"temperature": temperature}
+    for split in ("calibration", "audit"):
+        votes = plan.votes(split)
+        result[split] = {
+            "plants": len(votes),
+            "nll_applied": plant_nll(votes, plan.track_temperature),
+            "nll": plant_nll(votes, temperature),
+        }
+    return result
+
+
+def audit(path: Path, *, track_temperature: float | None = None) -> dict:
+    plan = load_plan(path)
+    held_out = [row for row in plan.passes if row.split == "audit"]
+    flags: dict[str, bool] = {}
+    confirmed = agreements = audits = misses = 0
+    for row in held_out:
+        for track, truth in row.tracks:
             probs = track["probabilities"]
-            nll.setdefault(plant, []).append(-math.log(max(1e-12, probs[truth])))
             if track["audit"]:
                 audits += 1
                 misses += truth != "healthy"
@@ -115,24 +203,35 @@ def audit(path: Path) -> dict:
             confirmed += 1
             agreements += max(probs, key=probs.get) == answer
             wrong_red = answer != "healthy" and answer != truth
-            flags[plant] = flags.get(plant, False) or wrong_red
-    return {
-        "model_version": instrument[0], "input_size": instrument[1],
-        "calibration_passes": calibration,
-        "calibration_plants": sum(split == "calibration" for split in splits.values()),
-        "audit_passes": audit_scans,
-        "audit_plants": len(nll),
-        "mean_per_plant_track_nll": statistics.fmean(map(statistics.fmean, nll.values())) if nll else None,
+            flags[row.plant] = flags.get(row.plant, False) or wrong_red
+    votes = plan.votes("audit")
+    result = {
+        "model_version": plan.model_version, "input_size": plan.input_size,
+        "applied_track_temperature": plan.track_temperature,
+        "calibration_passes": len(plan.passes) - len(held_out),
+        "calibration_plants": len(plan.votes("calibration")),
+        "audit_passes": len(held_out),
+        "audit_plants": len(votes),
+        "mean_per_plant_track_nll": plant_nll(votes, plan.track_temperature),
         "phone_gamma_agreements": agreements, "confirmed_tracks": confirmed,
         "healthy_audit_tracks": audits, "healthy_audit_errors": misses,
         "incorrect_red_per_confirmed_plant": _plant_rate(flags),
     }
+    if track_temperature is not None:
+        result["track_temperature"] = _track_loss(plan, track_temperature)
+    return result
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plan", type=Path)
+    parser.add_argument(
+        "--track-temperature", type=float, metavar="VALUE",
+        help="also measure the loss with this LIVE_TRACK_TEMPERATURE on both splits; "
+             "server/train_notebook.ipynb §7b fits one",
+    )
+    args = parser.parse_args()
     try:
-        print(json.dumps(audit(parser.parse_args().plan), indent=2))
+        print(json.dumps(audit(args.plan, track_temperature=args.track_temperature), indent=2))
     except (OSError, KeyError, TypeError, ValueError) as error:
         parser.error(str(error))
