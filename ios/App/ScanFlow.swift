@@ -67,15 +67,24 @@ extension Store {
   }
 
   /// Where the plant doctor keeps its conversation about a scan.
-  func doctorFile(_ scan: Scan) -> URL {
+  func doctorFile(_ scan: UUID) -> URL {
     root.appendingPathComponent("doctor", isDirectory: true)
-      .appendingPathComponent(scan.id.uuidString + ".json")
+      .appendingPathComponent(scan.uuidString + ".json")
+  }
+
+  /// Deletes live scans from this phone, with the doctor's conversations about them.
+  func deleteLive(_ ids: [UUID]) async throws {
+    for id in ids {
+      try await leafArchive.delete(id)
+      try? FileManager.default.removeItem(at: doctorFile(id))
+    }
+    liveChanges += 1
   }
 
   /// Removes what a deleted scan left on the phone.
   func removeFiles(of scan: Scan) {
     try? FileManager.default.removeItem(at: photo(scan))
-    try? FileManager.default.removeItem(at: doctorFile(scan))
+    try? FileManager.default.removeItem(at: doctorFile(scan.id))
   }
 
   /// True when the blur gate would refuse the photo: the same statistic as the server's.

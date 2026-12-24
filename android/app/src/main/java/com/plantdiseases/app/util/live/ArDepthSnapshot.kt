@@ -59,7 +59,12 @@ class ArDepthSnapshot internal constructor(
 
     internal fun relativePose(point: ArWorldPoint): LeafPose? {
         val pose = ArCoverageGrid.relativePose(point, view.position) ?: return null
-        return LeafPose(pose.azimuthDegrees, pose.distanceMeters, leafRelative = true)
+        return LeafPose(
+            pose.azimuthDegrees,
+            pose.distanceMeters,
+            leafRelative = true,
+            elevationDegrees = pose.elevationDegrees,
+        )
     }
 
     private fun project(): FloatArray {

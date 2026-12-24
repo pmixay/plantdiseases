@@ -20,10 +20,14 @@ device" below for the earlier device run and the remaining checks.
 
 ## Live scan
 
-On the Scan tab the live button appears only after the signed-in member's
-`community/admin/me` response says that roles are available and include admin.
-Entering or restarting checks again. The server authorizes the detector and each
-upload. Aqua is public and shared with offline photo scans. Metrics and the image-free JSON attachment have separate admin checks.
+`live_scan` in `/api/capabilities` decides who sees the entry on the Scan tab, on a
+plant's page and on a plant's own camera. With `access: "all"` it is there for guests
+and members, and the phone remembers that between launches. Otherwise it appears only
+after the signed-in member's `community/admin/me` response says that roles are available
+and include admin, and entering or restarting checks again (`LeafAccess`). The server
+authorizes the detector and each upload: the app sends the account token when it has
+one. Aqua is public and shared with offline photo scans. Metrics and the image-free JSON
+attachment keep their own admin checks in both cases.
 A guest can read, share as text or delete a saved result on this phone.
 
 Point the camera at the leaves. Tap a leaf to prioritise it and tap again to
@@ -32,16 +36,39 @@ A steady phone can take a higher-resolution still when at least three leaves
 are too small. On supported phones AR starts a new pass, sets the centre from
 the leaves and records directions around the plant. Resetting the centre
 preserves the collected photos. If tracking fails, the screen restarts in 2D.
+The blur check scales each crop with Pillow's antialiased filter (`PilResize.plane`), as
+the server does, so noise does not pass for sharpness. The detector manifest carries the
+temperature for a track's class probabilities (`tuning.track_temperature`).
 
 Closing while collecting discards the pass. It finishes automatically or with
 Check leaves. The server receives up to eight metadata-free crops in one
 `live/confirm` request, then one available overview through `live/identify`
-for PlantNet, both carrying the same operation UUID. Only authentication
-refresh can repeat a request. Closing after submission can still cost the
-live scan. Only attributable, accepted server answers supply diagnoses.
-The sample fraction counts submitted leaves, including unresolved ones.
-My scans interleaves live and ordinary results. Confirmation saves the result before species lookup. The live archive in private
-Application Support is excluded from backup. No saved result is resubmitted.
+for PlantNet, both carrying the same operation UUID. A crop the server would
+refuse is left out, and a pass without any crop is not sent.
+
+`live/confirm` streams NDJSON: each leaf appears as its answer arrives, the plant
+gets its verdict after the last one. A plain JSON answer is read too. `LeafUpload`
+repeats a request with the same UUID, which costs nothing more for 15 minutes: after
+a lost connection, 500, 502, 503, 504, a short 429, `available: false`, a stream that
+ends early or an error that allows it, waiting 1, 2, 4 and 8 seconds or what
+`Retry-After` names, up to 30. Then the page offers Send again, and it sends by itself
+when the network returns. Other refusals are final. A used-up allowance opens the usual
+limit dialog; a guest can sign in and send the same pass again. A pass started by an
+account is dropped when that account is no longer signed in. Closing after submission
+can still cost the live scan.
+
+Only attributable, accepted server answers supply diagnoses. The sample fraction
+counts submitted leaves, including unresolved ones. An uncertain finding keeps that
+word and an amber tone everywhere, and counts as neither healthy nor diseased. The
+result says where on the plant the damage is when the affected leaves agree
+(`LeafBand`), leads to the plant doctor and joins a garden plant. A scan started from a
+plant joins it by itself. The plant's timeline lists its live scans, and the result
+compares itself with the plant's previous one (`LeafComparison`). Deleting the plant
+clears the link and keeps the scan. Live scans do not count towards plant health.
+
+My scans interleaves live and ordinary results. Confirmation saves the result before
+species lookup. The live archive in private Application Support is excluded from backup.
+No saved result is resubmitted.
 
 ### Inference and verification
 
@@ -53,7 +80,7 @@ At nominal thermal state the requested interval is 33 ms on a Neural Engine
 configuration measured at 15 ms or faster, otherwise 66 ms. Fair and serious
 states slow the worker. Critical heat suspends inference.
 
-The public `/api/aqua/coreml/` and admin `/api/live/coreml/` routes each
+The `/api/aqua/coreml/` and `/api/live/coreml/` routes each
 provide a `manifest` and `pack`. The app checks sizes, paths, SHA-256,
 release bindings and golden predictions before activating each compiled
 model. Live scan needs a matching installed Aqua and detector. If Aqua

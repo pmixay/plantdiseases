@@ -265,6 +265,8 @@ internal class LeafTracker(
             val stale = now - motion.track.lastSeenMs >= IMAGE_TTL_MS
             if (stale && detections === weak) continue
             val predicted = motion.predict(now)
+            // Where the camera went is known, so a similar box farther away is another leaf.
+            val reach = if (motion.carried != null && !motion.adrift) MOVE_ERROR else MAX_JUMP
             for ((index, detection) in detections.withIndex()) {
                 val before = motion.track.world
                 val point = positions[index]
@@ -294,7 +296,7 @@ internal class LeafTracker(
                 } else if (detections === strong && predicted.similarSize(detection.box)) {
                     val dx = abs(predicted.centerX - detection.box.centerX)
                     val dy = abs(predicted.centerY - detection.box.centerY)
-                    val near = dx <= minOf(0.12f, predicted.width * 0.85f) && dy <= minOf(0.12f, predicted.height * 0.85f)
+                    val near = dx <= minOf(reach, predicted.width * 0.85f) && dy <= minOf(reach, predicted.height * 0.85f)
                     if (near && (!stale || overlap >= minimumIou)) recovery.add(Match(id, index, 0f))
                 }
             }
@@ -345,5 +347,9 @@ internal class LeafTracker(
         private const val DEPTH_TTL_MS = 5_000L
         private const val MAX_DRIFT_METERS = 0.025f
         private const val SAME_PLACE_IOU = 0.6f
+
+        /** How far a missed leaf may turn up from its place, in shares of the view. */
+        private const val MAX_JUMP = 0.12f
+        private const val MOVE_ERROR = 1f / 16
     }
 }

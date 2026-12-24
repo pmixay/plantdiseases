@@ -25,18 +25,26 @@ struct PlantHistorySection: View {
   var open: ([String], Int) -> Void
   @State private var editing: PlantJournalEntry?
   @State private var deleting: PlantJournalEntry?
+  @State private var live = [LeafCard]()
+  @State private var opened: LeafRecord?
 
   var body: some View {
     let scans = s.garden.acceptedScans(of: plant.id)
+    let timeline = HistoryScan.list(scans, live, filter: .all)
     let journal = s.garden.journal(of: plant.id)
     VStack(alignment: .leading, spacing: Space.md) {
       PlantSectionLabel(text: s.r("timeline"))
-      if scans.isEmpty {
+      if timeline.isEmpty {
         EmptyState(
           illustration: "illustration_empty_scans", title: s.r("empty_plant_scans_title"),
           text: s.r("empty_plant_scans_hint"))
       } else {
-        ForEach(scans) { scan in timelineRow(scan, all: scans) }
+        ForEach(timeline) { item in
+          switch item {
+          case .photo(let scan): timelineRow(scan, all: scans)
+          case .live(let card): liveRow(card)
+          }
+        }
       }
       PlantSectionLabel(text: s.r("plant_journal")).padding(.top, Space.lg)
       if journal.isEmpty {
@@ -46,6 +54,10 @@ struct PlantHistorySection: View {
       } else {
         ForEach(journal) { entry in journalRow(entry) }
       }
+    }
+    .task(id: s.liveChanges) { await loadLive() }
+    .fullScreenCover(item: $opened) { record in
+      NavigationStack { LeafResultPage(record: record, close: { opened = nil }) }
     }
     .sheet(item: $editing) { entry in
       PlantJournalEditor(edit: entry) { text in
@@ -70,6 +82,40 @@ struct PlantHistorySection: View {
     } message: {
       Text(s.r("delete_entry_confirm"))
     }
+  }
+
+  private func loadLive() async {
+    live = ((try? await s.leafArchive.list()) ?? []).filter { $0.plant == plant.id }
+  }
+
+  /// A live scan of the timeline (`item_plant_live_scan`): its first leaf, the verdict, how many
+  /// leaves it rests on and the day. The card opens the result.
+  private func liveRow(_ card: LeafCard) -> some View {
+    Button {
+      Task {
+        do { opened = try await s.leafArchive.open(card.id) } catch { message = s.r("live_scan_open_error") }
+      }
+    } label: {
+      HStack(spacing: Space.md) {
+        if let data = card.thumbnails.first, let image = UIImage(data: data) {
+          Image(uiImage: image).resizable().scaledToFill().frame(width: 72, height: 72)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        VStack(alignment: .leading, spacing: Space.xs) {
+          Text(s.leafTitle(card.verdict, certain: card.certain))
+            .appFont(size: TextSize.titleSmall, weight: .medium).lineLimit(2)
+          if card.verdict != nil { Text(s.leafShare(card.share, of: card.checked)).appFont(.bodySmall) }
+          Text(s.r("live_scan_saved_line", s.relativeDay(card.date))).appFont(.caption)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .foregroundStyle(ink).multilineTextAlignment(.leading).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .padding(14)
+    .background(tone("surface"), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    .shadow(color: Color.black.opacity(0.06), radius: 2, y: 1)
+    .accessibilityIdentifier("plantLive")
   }
 
   /// A scan of the timeline: its photo (opens the viewer), the verdict and "3 days ago -

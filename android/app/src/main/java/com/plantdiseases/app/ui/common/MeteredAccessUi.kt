@@ -91,6 +91,10 @@ object MeteredAccessUi {
     }
 }
 
+/** The request was made without an account, so signing in may bring another allowance. */
+internal fun Throwable.refusedAGuest(): Boolean =
+    (this is QuotaExhaustedException && guest) || (this is ProRequiredException && guest)
+
 internal data class MeteredDialogPolicy(
     @StringRes val title: Int,
     @StringRes val message: Int,

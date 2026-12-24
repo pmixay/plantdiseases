@@ -5,6 +5,8 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import com.plantdiseases.app.data.local.AppDatabase
+import com.plantdiseases.app.data.local.LiveScanCard
+import com.plantdiseases.app.data.local.PlantEntity
 import com.plantdiseases.app.data.model.AnalysisResponse
 import com.plantdiseases.app.data.model.LiveScanRecord
 import com.plantdiseases.app.util.live.LiveSpecies
@@ -129,6 +131,85 @@ class LiveScanStoreTest {
         store.clearAll()
         assertThat(store.history()).isEmpty()
         assertThat(root.exists()).isFalse()
+    }
+
+    @Test
+    fun aLeafRemembersItsPartOfThePlantAndOlderRecordsHaveNone() = runBlocking<Unit> {
+        val placed = leaves.mapIndexed { index, leaf -> leaf.copy(band = index.takeIf { it > 0 }) }
+        assertThat(store.save(liveScanEntity(passId, placed, null, 1000L), null, photos)).isTrue()
+        val data = requireNotNull(store.find(passId)?.toResultData(store))
+        assertThat(data.leaves).isEqualTo(placed)
+        assertThat(data.rows.map { it.band }).containsExactly(null, 1, 2).inOrder()
+
+        val json = """{"version":1,"leaves":[{"id":4,"left":0.1,"top":0.1,"right":0.9,"bottom":0.9,"confirmed":false}]}"""
+        assertThat(requireNotNull(LiveScanRecord.fromJson(json)).leaves.single().band).isNull()
+    }
+
+    @Test
+    fun anUncertainVerdictIsNeverStoredAsAFact() = runBlocking<Unit> {
+        suspend fun card(vararg answers: AnalysisResponse): LiveScanCard {
+            val id = UUID.randomUUID().toString()
+            val weak = answers.mapIndexed { index, answer -> liveScanLeaf(index, resultBox, answer, false) }
+            store.save(liveScanEntity(id, weak, null, 1000L), null, answers.map { { byteArrayOf(1) } })
+            return store.history().single { it.card.passId == id }.card
+        }
+
+        val disease = card(liveAnswer("pests", 0.6f))
+        assertThat(disease.uncertain).isTrue()
+        assertThat(disease.hasDisease).isTrue()
+        assertThat(disease.isDiseased).isFalse()
+        val doubt = listOf("uncertain_healthy")
+        val healthy = card(liveAnswer("healthy").copy(warnings = doubt), liveAnswer("healthy").copy(warnings = doubt))
+        assertThat(healthy.classKey).isEqualTo("healthy")
+        assertThat(healthy.uncertain).isTrue()
+        assertThat(healthy.isHealthy).isFalse()
+        store.save(entity(), null, photos)
+        assertThat(store.history().single { it.card.passId == passId }.card.uncertain).isFalse()
+    }
+
+    @Test
+    fun aPlantKeepsItsLiveScansUntilItIsDeleted() = runBlocking<Unit> {
+        val plant = db.plantDao().insert(PlantEntity(name = "Ficus"))
+        val other = db.plantDao().insert(PlantEntity(name = "Monstera"))
+        val ids = List(3) { UUID.randomUUID().toString() }
+        store.save(liveScanEntity(ids[0], leaves, null, 1000L, plantId = plant), null, photos)
+        store.save(entity(ids[1], 2000L), null, photos)
+        store.save(entity(ids[2], 3000L), null, photos)
+        assertThat(store.attach(ids[1], plant)).isTrue()
+        assertThat(store.attach(ids[2], other)).isTrue()
+        assertThat(store.attach(UUID.randomUUID().toString(), plant)).isFalse()
+        assertThat(store.forPlant(plant).map { it.card.passId }).containsExactly(ids[1], ids[0]).inOrder()
+        assertThat(store.forPlant(plant).map { it.card.plantId }.distinct()).containsExactly(plant)
+        assertThat(store.previousFor(plant, 2000L)?.passId).isEqualTo(ids[0])
+        assertThat(store.previousFor(plant, 1000L)).isNull()
+
+        db.plantDao().deleteById(plant)
+        assertThat(store.forPlant(plant)).isEmpty()
+        assertThat(store.history()).hasSize(3)
+        assertThat(store.find(ids[0])?.plantId).isNull()
+        assertThat(store.attach(ids[2], plant)).isFalse()
+        assertThat(store.find(ids[2])?.plantId).isEqualTo(other)
+    }
+
+    @Test
+    fun aScanOfAPlantDeletedMeanwhileIsStillSaved() = runBlocking<Unit> {
+        assertThat(store.save(liveScanEntity(passId, leaves, null, 1000L, plantId = 77L), null, photos)).isTrue()
+        assertThat(store.find(passId)?.plantId).isNull()
+    }
+
+    @Test
+    fun aScanThatCannotBeAttachedIsNotHalfSaved() = runBlocking<Unit> {
+        val plant = db.plantDao().insert(PlantEntity(name = "Ficus"))
+        val scan = liveScanEntity(passId, leaves, null, 1000L, plantId = plant)
+        val sql = db.openHelper.writableDatabase
+        sql.execSQL("CREATE TRIGGER disk_full BEFORE UPDATE ON live_scans BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+        assertThat(store.save(scan, null, photos)).isFalse()
+        assertThat(store.find(passId)).isNull()
+        assertThat(File(root, passId).exists()).isFalse()
+
+        sql.execSQL("DROP TRIGGER disk_full")
+        assertThat(store.save(scan, null, photos)).isTrue()
+        assertThat(store.forPlant(plant).single().leaves.first().isFile).isTrue()
     }
 
     @Test

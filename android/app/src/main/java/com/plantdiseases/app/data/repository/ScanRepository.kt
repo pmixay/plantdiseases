@@ -60,6 +60,8 @@ class ScanRepository(
     private val feedbackReceiptStore: FeedbackReceiptStore = NoOpFeedbackReceiptStore,
     authRepository: AuthRepository? = null,
     private val liveScans: LiveScanStore? = null,
+    /** Keeps whether the server lets everybody run a live scan, see [fetchCapabilities]. */
+    private val rememberLiveScanOpen: (Boolean) -> Unit = {},
 ) {
     companion object {
         internal const val RETAINED_ANALYSIS_IMAGE_TTL_MS = 30L * 24 * 60 * 60 * 1000
@@ -208,16 +210,19 @@ class ScanRepository(
     }
 
     /**
-     * Fetch per-family availability for the scan-screen model picker.
-     * Best-effort: on any failure the caller keeps its last-known state
-     * (frontier stays disabled, aqua/gamma stay available).
+     * Fetch what the server can do right now: the model families, and whether
+     * everybody may run a live scan. Best-effort: on any failure the last-known
+     * state stands (frontier stays disabled, aqua/gamma stay available, the
+     * live scan entry stays as it was).
      */
     suspend fun fetchCapabilities(): Result<CapabilitiesResponse> =
         withContext(Dispatchers.IO) {
             try {
                 val response = apiClient.httpClient.get("api/capabilities")
                 when (response.status.value) {
-                    in 200..299 -> Result.success(response.body<CapabilitiesResponse>())
+                    in 200..299 -> Result.success(
+                        response.body<CapabilitiesResponse>().also { rememberLiveScanOpen(it.liveScan.open) },
+                    )
                     else -> Result.failure(Exception("Server error: ${response.status.value}"))
                 }
             } catch (e: Exception) {

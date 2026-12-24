@@ -13,8 +13,23 @@ data class LiveConfirmation(
 )
 
 /**
- * [status] is `ran`, `partial`, `failed`, `not_needed` or `unavailable`. Each
- * entry of [frames] names a result that now holds the Frontier answer.
+ * One line of the streamed answer. [event] is `accepted`, `leaf`, `wait`,
+ * `done` or `error`. A later `leaf` for the same [index] replaces the earlier
+ * one. After an `error` with [retry] the same photos may go out again.
+ */
+@Serializable
+data class LiveEvent(
+    @SerialName("event") val event: String,
+    @SerialName("index") val index: Int = -1,
+    @SerialName("result") val result: AnalysisResponse? = null,
+    @SerialName("frontier") val frontier: LiveFrontier? = null,
+    @SerialName("retry") val retry: Boolean = false,
+)
+
+/**
+ * [status] is `ran`, `partial`, `failed`, `timeout`, `not_needed` or
+ * `unavailable`. Each entry of [frames] names a result that now holds the
+ * Frontier answer.
  */
 @Serializable
 data class LiveFrontier(

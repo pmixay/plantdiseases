@@ -8,13 +8,15 @@ struct ResultGardenSheet: View {
   @EnvironmentObject var s: Store
   @Environment(\.dismiss) private var dismiss
   let scan: Scan
+  /// Links a live scan, which the garden file does not hold. False when that failed.
+  var link: ((UUID) async -> Bool)? = nil
   let added: (String) -> Void
   @State private var creating = false
 
   var body: some View {
     Group {
       if creating || s.garden.plants.isEmpty {
-        ResultCreatePlant(scan: scan) {
+        ResultCreatePlant(scan: scan, link: link) {
           added(s.r("scan_added_to_garden"))
           dismiss()
         } cancel: {
@@ -52,6 +54,13 @@ struct ResultGardenSheet: View {
   }
 
   private func attach(_ id: UUID) {
+    if let link {
+      Task {
+        if await link(id) { added(s.r("scan_added_to_garden")) }
+        dismiss()
+      }
+      return
+    }
     if s.update({ g in
       if let i = g.scans.firstIndex(where: { $0.id == scan.id }) { g.scans[i].plantID = id }
     }) {
@@ -67,6 +76,8 @@ struct ResultGardenSheet: View {
 struct ResultCreatePlant: View {
   @EnvironmentObject var s: Store
   let scan: Scan
+  /// Links a live scan. Its species was looked up with the scan, so there is no second lookup.
+  var link: ((UUID) async -> Bool)? = nil
   let saved: () -> Void
   let cancel: () -> Void
   @State private var name = ""
@@ -108,7 +119,7 @@ struct ResultCreatePlant: View {
 
   @ViewBuilder private var speciesSuggest: some View {
     VStack(alignment: .leading, spacing: 6) {
-      if !prefilled && candidates.isEmpty {
+      if !prefilled && candidates.isEmpty && link == nil {
         Button(action: identify) {
           ButtonLabel(s.r("species_suggest_button"), icon: "ic_scan")
         }
@@ -266,7 +277,10 @@ struct ResultCreatePlant: View {
       if let i = g.scans.firstIndex(where: { $0.id == scan.id }) { g.scans[i].plantID = id }
     }) {
       s.scheduleCare(id)
-      saved()
+      guard let link else { return saved() }
+      Task {
+        if await link(id) { saved() } else { cancel() }
+      }
     }
   }
 }

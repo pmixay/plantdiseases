@@ -25,7 +25,7 @@ enum LeafDemo {
       return d
     }
     return LeafRecord(id: batch.id, date: Date(), photos: batch.photos, overview: batch.overview,
-                      outlines: [], results: answers, metrics: batch.metrics)
+                      outlines: [], results: answers, metrics: batch.metrics, plant: batch.plant)
   }
 }
 #endif

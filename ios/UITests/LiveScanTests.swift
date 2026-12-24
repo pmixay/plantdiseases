@@ -1,12 +1,12 @@
 import XCTest
 
 final class LiveScanTests: XCTestCase {
-  private func launch(admin: Bool) -> XCUIApplication {
+  private func launch(admin: Bool, tab: String = "Scan") -> XCUIApplication {
     let app = XCUIApplication()
     app.launchArguments = ["-UITest", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
     if admin { app.launchArguments.append("-LiveAdmin") }
     app.launch()
-    tap(app.tabBars.buttons["Scan"])
+    tap(app.tabBars.buttons[tab])
     return app
   }
 
@@ -19,6 +19,22 @@ final class LiveScanTests: XCTestCase {
     let app = launch(admin: false)
     XCTAssertTrue(app.buttons["demoScan"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["openLive"].exists)
+  }
+
+  func testPlantScanJoinsItsPlant() {
+    let app = launch(admin: true, tab: "Garden")
+    tap(app.buttons["addPlant"])
+    let name = app.textFields["plantName"]
+    tap(name)
+    name.typeText("Monstera\n")
+    tap(app.buttons["savePlant"])
+    tap(app.buttons["plantOpenLive"])
+    tap(app.buttons["liveFinish"])
+    let garden = app.buttons["liveGarden"]
+    XCTAssertTrue(garden.waitForExistence(timeout: 8))
+    XCTAssertEqual(garden.label, "In garden")
+    tap(app.buttons["liveDone"])
+    XCTAssertTrue(app.buttons["plantLive"].waitForExistence(timeout: 5))
   }
 
   func testCloseWithoutSavingThenFinishReopenAndDelete() {
@@ -35,6 +51,8 @@ final class LiveScanTests: XCTestCase {
     tap(app.buttons["liveFinish"])
     XCTAssertTrue(app.buttons["liveJSON"].waitForExistence(timeout: 8))
     XCTAssertTrue(app.buttons["liveShare"].exists)
+    XCTAssertTrue(app.buttons["liveDoctor"].exists)
+    XCTAssertTrue(app.buttons["liveGarden"].exists)
     let first = app.buttons["liveLeaf0"]
     for _ in 0..<6 where !first.isHittable { app.swipeUp() }
     tap(first)

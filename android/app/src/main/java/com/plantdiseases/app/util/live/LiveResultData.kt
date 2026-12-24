@@ -16,17 +16,30 @@ internal data class LiveSpecies(val scientific: String?, val common: String?)
 internal class LiveResultData(
     val leaves: List<LiveScanLeaf>,
     val photos: List<LivePhoto>,
+    /** Every leaf has been checked. Until then the page shows the answers so far and no plant verdict. */
+    val complete: Boolean = true,
+    /** The check still runs, so a leaf without an answer waits for one. */
+    checking: Boolean = false,
 ) {
-    val rows = leaves.map { it.row() }
+    val rows = leaves.map { it.row(checking) }
     val combined = combineLiveVerdict(rows)
+
+    /** Where most of the damage sits: 0 upper, 1 middle, 2 lower leaves. Null when nothing can be said. */
+    val band = affectedBand(rows)
 }
 
 internal val LiveScanLeaf.box get() = Box(left, top, right, bottom)
 
-internal fun LiveScanLeaf.row() = LiveLeafRow(id, response, confirmed, box)
+internal fun LiveScanLeaf.row(pending: Boolean = false) = LiveLeafRow(id, response, confirmed, box, band, pending)
 
 /** Only what the pages show: no timing, feedback receipt or community capability. */
-internal fun liveScanLeaf(id: Int, box: Box, response: AnalysisResponse?, confirmed: Boolean) = LiveScanLeaf(
+internal fun liveScanLeaf(
+    id: Int,
+    box: Box,
+    response: AnalysisResponse?,
+    confirmed: Boolean,
+    band: Int? = null,
+) = LiveScanLeaf(
     id = id,
     left = box.left,
     top = box.top,
@@ -34,6 +47,7 @@ internal fun liveScanLeaf(id: Int, box: Box, response: AnalysisResponse?, confir
     bottom = box.bottom,
     confirmed = confirmed,
     response = response?.copy(elapsedMs = null, scanId = null, feedbackReceipt = null),
+    band = band,
 )
 
 internal fun liveScanEntity(
@@ -41,6 +55,7 @@ internal fun liveScanEntity(
     leaves: List<LiveScanLeaf>,
     species: LiveSpecies?,
     timestamp: Long,
+    plantId: Long? = null,
 ): LiveScanEntity {
     val combined = combineLiveVerdict(leaves.map { it.row() })
     // Uncertain diseases beside a healthy verdict stay on the page, off the gallery card.
@@ -59,7 +74,15 @@ internal fun liveScanEntity(
         affected = diseases.firstOrNull()?.count ?: 0,
         diseaseCount = diseases.size,
         resultJson = LiveScanRecord(leaves = leaves).toJson(),
+        uncertain = combined.uncertain,
+        plantId = plantId,
     )
+}
+
+/** What [liveScanEntity] would say about stored answers. False for answers this build cannot read. */
+internal fun liveVerdictIsUncertain(resultJson: String): Boolean {
+    val leaves = LiveScanRecord.fromJson(resultJson)?.leaves ?: return false
+    return combineLiveVerdict(leaves.map { it.row() }).uncertain
 }
 
 /** Null when the stored result cannot be read by this build. */
@@ -72,3 +95,33 @@ internal fun LiveScanEntity.species() =
     LiveSpecies(speciesScientific, speciesCommon).takeIf { it.scientific != null || it.common != null }
 
 internal fun File.asLivePhoto(): LivePhoto = { runCatching { readBytes() }.getOrNull() }
+
+/**
+ * Leaves with a certain disease answer, out of the [clear] ones: those with any certain answer. The
+ * [unclear] rest may be sick too, so a page that shows the counts has to name them as well.
+ */
+internal data class LiveLeafShare(val affected: Int, val clear: Int, val unclear: Int)
+
+/**
+ * Two scans of one plant side by side. They may have looked at different leaves, so this
+ * supports a statement about the two counts and none about a single leaf.
+ */
+internal data class LiveComparison(
+    val now: LiveLeafShare,
+    val before: LiveLeafShare,
+    val beforeTimestamp: Long,
+)
+
+/** Null when most leaves of one of the scans are unclear: the difference could be in the photos alone. */
+internal fun compareLiveScans(rows: List<LiveLeafRow>, previous: LiveScanEntity): LiveComparison? {
+    val now = rows.affectedShare() ?: return null
+    val before = LiveScanRecord.fromJson(previous.resultJson)?.leaves?.map { it.row() }?.affectedShare()
+        ?: return null
+    return LiveComparison(now, before, previous.timestamp)
+}
+
+private fun List<LiveLeafRow>.affectedShare(): LiveLeafShare? {
+    val (clear, unclear) = partition { it.certain }
+    if (clear.isEmpty() || clear.size < unclear.size) return null
+    return LiveLeafShare(clear.count { it.state == LeafState.DISEASED }, clear.size, unclear.size)
+}

@@ -198,6 +198,7 @@ struct PlantDeleteConfirm: ViewModifier {
     let cover = gone.cover
     guard s.update({ $0.removePlant(gone.id) }) else { return }
     s.scheduleCare(gone.id)
+    Task { try? await s.leafArchive.detach(gone.id) }
     if let cover, !cover.isEmpty { try? FileManager.default.removeItem(at: s.gardenFile(cover)) }
     deleted()
   }

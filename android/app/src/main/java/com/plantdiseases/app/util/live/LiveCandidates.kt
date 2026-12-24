@@ -9,6 +9,8 @@ class LiveCandidate internal constructor(
     val box: Box,
     /** The phone saw nothing wrong on this leaf. The report compares that with the server's answer. */
     val audit: Boolean,
+    /** The third of the collected leaves it sits in: 0 upper, 1 middle, 2 lower. Null when unknown. */
+    val band: Int?,
     private val bytes: ByteArray,
     private val merge: (AnalysisResponse) -> Boolean,
 ) {
@@ -36,6 +38,13 @@ class LiveCandidates {
 
     private val photos = LinkedHashMap<Int, Photo>()
     private val chosen = mutableSetOf<Int>()
+    private var bands = emptyMap<Int, Int>()
+
+    /** Where the collected leaves sit, by their id. Known when the pass is over. */
+    @Synchronized
+    internal fun place(bands: Map<Int, Int>) {
+        this.bands = bands
+    }
 
     /** A tapped leaf goes first, whether it was tapped before or after it was collected. */
     @Synchronized
@@ -78,7 +87,7 @@ class LiveCandidates {
         .map { photo ->
             val snapshot = photo.verdict
             val audit = snapshot.state == LeafState.SEEN || snapshot.state == LeafState.HEALTHY
-            LiveCandidate(photo.id, photo.timestampMs, photo.box, audit, photo.bytes) { analysis ->
+            LiveCandidate(photo.id, photo.timestampMs, photo.box, audit, bands[photo.id], photo.bytes) { analysis ->
                 synchronized(this) {
                     photos[photo.id] === photo &&
                         photo.verdict === snapshot &&
@@ -91,10 +100,12 @@ class LiveCandidates {
     fun clear() {
         photos.clear()
         chosen.clear()
+        bands = emptyMap()
     }
 
     internal companion object {
         const val MAX_PHOTOS = 8
         const val MAX_PHOTO_BYTES = 1024 * 1024
+        const val MAX_PHOTO_SIDE = 1024
     }
 }

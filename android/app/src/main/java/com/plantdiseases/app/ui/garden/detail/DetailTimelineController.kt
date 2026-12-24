@@ -10,12 +10,18 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.setPadding
 import androidx.lifecycle.lifecycleScope
 import com.bumptech.glide.Glide
+import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.bumptech.glide.load.resource.bitmap.CenterCrop
 import com.bumptech.glide.load.resource.bitmap.RoundedCorners
 import com.plantdiseases.app.R
 import com.plantdiseases.app.data.local.ScanEntity
+import com.plantdiseases.app.data.repository.LiveScanHistoryItem
 import com.plantdiseases.app.data.repository.PlantRepository
+import com.plantdiseases.app.databinding.ItemPlantLiveScanBinding
 import com.plantdiseases.app.ui.garden.PhotoViewerActivity
+import com.plantdiseases.app.ui.live.LiveResultActivity
+import com.plantdiseases.app.ui.live.share
+import com.plantdiseases.app.ui.live.title
 import com.plantdiseases.app.ui.result.ResultActivity
 import com.plantdiseases.app.util.Haptics
 import com.plantdiseases.app.util.ImageUtils
@@ -26,7 +32,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Scan timeline tab: the per-scan cards plus the long-press "share this
+ * Scan timeline tab: photo scans and live scans in one list, plus the long-press "share this
  * diagnosis" flow (a branded composed image + bilingual caption handed to the
  * OS share sheet).
  */
@@ -41,11 +47,12 @@ class DetailTimelineController(
         timelineContainer: LinearLayout,
         plantId: Long,
         scans: List<ScanEntity>,
+        liveScans: List<LiveScanHistoryItem>,
     ) {
         this.plantId = plantId
         val acceptedScans = scans.filterNot(plantRepository::isAbstainedScan)
         timelineContainer.removeAllViews()
-        if (acceptedScans.isEmpty()) {
+        if (acceptedScans.isEmpty() && liveScans.isEmpty()) {
             timelineContainer.addView(
                 activity.emptyState(
                     R.drawable.illustration_empty_scans,
@@ -55,7 +62,36 @@ class DetailTimelineController(
             )
             return
         }
-        acceptedScans.forEach { scan -> timelineContainer.addView(scanCard(scan)) }
+        val photoCards = acceptedScans.map { scan -> scan.timestamp to { scanCard(scan) } }
+        val liveCards = liveScans.map { scan -> scan.card.timestamp to { liveCard(scan) } }
+        (photoCards + liveCards)
+            .sortedByDescending { (timestamp, _) -> timestamp }
+            .forEach { (_, card) -> timelineContainer.addView(card()) }
+    }
+
+    /** The verdict of a live scan as on its gallery card: a share of leaves in place of a confidence. */
+    private fun liveCard(scan: LiveScanHistoryItem): View {
+        val title = scan.card.title(activity)
+        val share = scan.card.share(activity)
+        val date = ImageUtils.formatRelativeDate(activity, scan.card.timestamp)
+        val card = activity.baseCard()
+        val binding = ItemPlantLiveScanBinding.inflate(activity.layoutInflater, card, true)
+        binding.liveTitle.text = title
+        binding.liveShare.text = share
+        binding.liveDate.text = activity.getString(R.string.live_scan_saved_line, date)
+        card.contentDescription = activity.getString(R.string.live_scan_card_label, title, share, date)
+        Glide.with(activity)
+            .load(scan.cover)
+            // A deleted live scan must leave no copy of its photos behind.
+            .diskCacheStrategy(DiskCacheStrategy.NONE)
+            .transform(CenterCrop(), RoundedCorners(16.dp()))
+            .placeholder(R.drawable.ic_plant_placeholder)
+            .error(R.drawable.ic_plant_placeholder)
+            .into(binding.livePhoto)
+        card.setOnClickListener {
+            activity.startActivity(LiveResultActivity.intent(activity, scan.card.passId, plantId))
+        }
+        return card
     }
 
     private fun scanCard(scan: ScanEntity): View {

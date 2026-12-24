@@ -364,4 +364,94 @@ final class LeafPassTests: XCTestCase {
     XCTAssertEqual(LeafAdvice.choose([sight(0,.steady,tap: true)], still: true, move: true,
                                      patient: false, zoom: true, held: nil).hint, .angle)
   }
+
+  func testPhotosCarryTheThirdOfTheirLeaf() {
+    let p = LeafPass()
+    for t in stride(from: 0, through: 400, by: 100) { see(p, t, [dense[0], dense[4], dense[8]]) }
+    XCTAssertEqual(p.selected.sorted { $0.id < $1.id }.map(\.band), [0, 1, 2])
+    let flat = LeafPass()
+    for t in [0, 100] { see(flat, t, [dense[0], dense[1]]) }
+    XCTAssertEqual(flat.selected.map(\.band), [nil, nil])
+  }
+
+  /// The camera moves down the plant: the leaf at the top of the picture is not an upper leaf.
+  func testBandsFollowTheCameraAndASwingLeavesTheLeafWithoutOne() {
+    for shift in [LeafShift(dy: -0.3), nil] {
+      let p = LeafPass()
+      for t in [0, 100] { see(p, t, [dense[0], dense[4]]) }
+      see(p, 200, [], shift: shift)
+      for t in [300, 400] { see(p, t, [dense[5]]) }
+      let bands = p.selected.sorted { $0.id < $1.id }.map(\.band)
+      XCTAssertEqual(bands, shift == nil ? [0, 2, nil] : [0, 1, 2])
+    }
+  }
+
+  func testARBandsAreHeightsInSpace() {
+    let p = LeafPass(ar: true)
+    let row = [dense[0], dense[1], dense[2]]
+    for t in [0, 100, 200] {
+      let tracks = p.begin(row, at: t, shift: LeafShift(), locate: { LeafPoint(0, -$0.x, 0) })
+      _ = p.finish(Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, look()) }), centred: true,
+                   photo: { id, _ in LeafPhoto(id: id, time: t, target: self.target, jpeg: Data([1])) }, wide: { nil })
+    }
+    XCTAssertEqual(p.selected.sorted { $0.id < $1.id }.map(\.band), [0, 1, 2])
+  }
+
+  func testLeavesSideBySideHaveNoBandHoweverCloseTheCamera() {
+    let p = LeafPass()
+    let row = (0..<4).map { i in
+      LiveBox(left: 0.05 + Float(i) * 0.23, top: i == 3 ? 0.3 : 0.36, right: 0.25 + Float(i) * 0.23,
+              bottom: i == 3 ? 0.6 : 0.66, score: 1)
+    }
+    for t in [0, 100, 200] { see(p, t, row) }
+    XCTAssertEqual(p.selected.map(\.band), [nil, nil, nil, nil])
+    see(p, 300, [], shift: LeafShift(scale: 6))
+    XCTAssertEqual(p.selected.map(\.band), [nil, nil, nil, nil])
+  }
+
+  func testOneDepthReadingOfTheFloorMovesNoLeaf() {
+    for step: Float in [0, 0.3] {
+      let p = LeafPass(ar: true)
+      for t in stride(from: 0, through: 400, by: 100) {
+        let tracks = p.begin(Array(dense.prefix(4)), at: t, shift: LeafShift(), locate: { box in
+          let i = (box.left - 0.05) / 0.22
+          return LeafPoint(i, t == 400 && i > 2.5 ? -2 : -i.rounded() * step, 0)
+        })
+        _ = p.finish(Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, look()) }), centred: true,
+                     photo: { id, _ in LeafPhoto(id: id, time: t, target: self.target, jpeg: Data([1])) }, wide: { nil })
+      }
+      XCTAssertEqual(p.selected.sorted { $0.id < $1.id }.map(\.band), step == 0 ? [nil, nil, nil, nil] : [0, 1, 2, 2])
+    }
+  }
+
+  /// The detector misses a collected leaf once, its photo goes over to a neighbour that looks the
+  /// same, and the leaf comes back as itself.
+  func testALeafThatLostItsPhotoToANeighbourComesBackUnderItsOwnId() throws {
+    let p = LeafPass(), a = dense[0], b = dense[2]
+    var same = look()
+    same.hash = 0
+    for (i, boxes) in [[a], [a], [a, b], [b], [a, b], [a, b]].enumerated() {
+      let tracks = p.begin(boxes, at: i * 100, shift: LeafShift())
+      let slots = tracks.filter { !p.recognize($0, appearance: same.hash) }
+      _ = p.finish(Dictionary(uniqueKeysWithValues: slots.map { ($0.id, same) }), photo: { id, _ in
+        LeafPhoto(id: id, time: i * 100, target: self.target, jpeg: LeafFake.jpeg(tag: id))
+      }, wide: { nil })
+      XCTAssertEqual(Set(p.selected.map(\.id)).count, p.collected.count)
+    }
+    XCTAssertEqual(p.collected.count, 2)
+    XCTAssertNoThrow(try LeafSubmission(photos: p.selected, overview: nil, outlines: [], metrics: LeafMetrics()).confirm())
+  }
+
+  func testTemperatureSoftensTheFusedVotesAndKeepsTheirOrder() {
+    func fused(_ temperature: Double) -> [String: Float] {
+      let leaf = LeafEvidence(1, temperature: temperature)
+      leaf.observe(look(healthy: 0.9), at: 1) { LeafPhoto(id: 1, time: 1, target: self.target, jpeg: Data([1])) }
+      return leaf.fused
+    }
+    XCTAssertEqual(fused(1)["healthy"] ?? 0, 0.9, accuracy: 0.0001)
+    let soft = fused(2)
+    XCTAssertEqual(soft["healthy"] ?? 0, 0.75, accuracy: 0.0001)
+    XCTAssertEqual(soft.values.reduce(0, +), 1, accuracy: 0.0001)
+    XCTAssertGreaterThan(fused(0.5)["healthy"] ?? 0, 0.98)
+  }
 }

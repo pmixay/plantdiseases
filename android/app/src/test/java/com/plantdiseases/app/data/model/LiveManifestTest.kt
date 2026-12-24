@@ -56,6 +56,25 @@ class LiveManifestTest {
     }
 
     @Test
+    fun aTrackTemperatureOutsideItsRangeChangesNothing() {
+        fun served(tuning: String) =
+            AppJson.decodeFromString<LiveManifest>("""{"available":true$tuning}""").trackTemperature
+        assertEquals(1.7f, served(""","tuning":{"track_temperature":1.7}"""), 0f)
+        assertEquals(0.5f, served(""","tuning":{"track_temperature":0.5}"""), 0f)
+        assertEquals(5f, served(""","tuning":{"track_temperature":5}"""), 0f)
+        for (nothing in listOf(
+            "",
+            ""","tuning":null""",
+            ""","tuning":{}""",
+            ""","tuning":{"track_temperature":null}""",
+            ""","tuning":{"track_temperature":0.49}""",
+            ""","tuning":{"track_temperature":5.1}""",
+        )) {
+            assertEquals(1f, served(nothing), 0f)
+        }
+    }
+
+    @Test
     fun realLive3ManifestAndClassesSidecarParseAndExposeBothGraphs() {
         val realManifest = AppJson.decodeFromString<LiveManifest>(REAL_MANIFEST)
         val realClasses = AppJson.parseToJsonElement(REAL_CLASSES).jsonObject

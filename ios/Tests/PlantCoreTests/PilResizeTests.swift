@@ -73,4 +73,48 @@ final class PilResizeTests: XCTestCase {
     let out = PilResize.resize(board, channels: 3, width: size, height: size, outWidth: 10, outHeight: 10)
     XCTAssertEqual(Set(out), [127, 128])
   }
+
+  /// Leaf crops in luma and the server's blur value of each (its floor is 50), so the gate on
+  /// the camera lets the same crops through. "Checker" is in focus, "ramp" is not.
+  func testLiveQualityViewAgreesWithTheServersBlurGate() {
+    let crops: [(checker: Bool, w: Int, h: Int, period: Int, low: Int, high: Int, noise: Int, seed: Int, server: Double)] = [
+      (true, 640, 480, 24, 90, 150, 0, 7, 500.888), (true, 901, 673, 40, 100, 132, 0, 7, 103.323),
+      (false, 800, 600, 200, 60, 180, 0, 7, 4.253), (false, 960, 720, 240, 60, 180, 11, 7, 36.483),
+      (false, 1013, 611, 200, 60, 180, 13, 21, 38.111), (true, 700, 900, 48, 80, 160, 10, 3, 631.753),
+      (true, 300, 200, 20, 100, 130, 2, 5, 221.714),
+    ]
+    for crop in crops {
+      var state = crop.seed
+      var luma = [UInt8]()
+      for y in 0..<crop.h {
+        for x in 0..<crop.w {
+          let phase = (x + y) % crop.period
+          var gray = crop.checker
+            ? ((x / crop.period + y / crop.period) % 2 == 0 ? crop.low : crop.high)
+            : crop.low + (crop.high - crop.low) * min(phase, crop.period - phase) * 2 / crop.period
+          if crop.noise > 0 {
+            state = (state * 1_103_515_245 + 12_345) & 0x7fff_ffff
+            gray += (state >> 16) % (2 * crop.noise + 1) - crop.noise
+          }
+          luma.append(UInt8(min(max(gray, 0), 255)))
+        }
+      }
+      let (w, h) = LeafQuality.view(crop.w, crop.h)
+      var view = [UInt8](repeating: 0, count: w * h)
+      PilResize.plane(luma, stride: crop.w, width: crop.w, height: crop.h, outWidth: w, outHeight: h, into: &view)
+      let phone = LeafQuality(view, width: w, height: h, side: min(crop.w, crop.h))
+      XCTAssertEqual(phone.variance >= 50, crop.server >= 50)
+      XCTAssertEqual(phone.variance, crop.server, accuracy: crop.server * 0.15)
+    }
+  }
+
+  func testPlaneMatchesTheColourResizeOnAPaddedCrop() {
+    let width = 97, height = 61, stride = 113
+    let padded = (0..<stride * height).map { UInt8(($0 * 31 + $0 / 7) % 251) }
+    let rgb = (0..<height).flatMap { y in (0..<width).flatMap { x in [UInt8](repeating: padded[y * stride + x], count: 3) } }
+    var out = [UInt8](repeating: 0, count: 40 * 90)
+    PilResize.plane(padded, stride: stride, width: width, height: height, outWidth: 40, outHeight: 90, into: &out)
+    let expected = PilResize.resize(rgb, channels: 3, width: width, height: height, outWidth: 40, outHeight: 90)
+    XCTAssertEqual(out, (0..<40 * 90).map { expected[$0 * 3] })
+  }
 }

@@ -133,6 +133,14 @@ struct LeafMetrics: Codable {
   var elapsedMS = 0.0, prepareMS = 0.0, detectorMS = 0.0, decodeMS = 0.0, aquaMS = 0.0
   var local = [Local]()
   var frontierStatus: String?
+  /// `LiveRelease.trackTemperature` as applied. Missing in older scans, which used 1.
+  var track_temperature: Double? = 1
+  /// As exported: the report always names the temperature.
+  var report: LeafMetrics {
+    var copy = self
+    copy.track_temperature = track_temperature ?? 1
+    return copy
+  }
   var fps: Double { elapsedMS > 0 ? Double(frames) * 1000 / elapsedMS : 0 }
 }
 
@@ -146,31 +154,36 @@ struct LeafRecord: Identifiable, Codable {
   var species: String?
   var common: String?
   var metrics: LeafMetrics
+  /// The garden plant. `LeafArchive` keeps it on the card.
+  var plant: UUID?
   var rows: [LeafAnswer] { zip(photos, results).map { LeafAnswer($0.0, $0.1) } }
   var summary: LeafSummary { LeafSummary(rows) }
 }
 
-/// Freeze both the bytes and their targets. There is no retry state and no mutable ledger after this point.
+/// Freeze both the bytes and their targets. The id is the server's key for the pass: a repeated
+/// request gets the same answers and is not charged again.
 final class LeafSubmission: Identifiable {
   let id = UUID()
   let photos: [LeafPhoto]
   let overview: Data?
   let outlines: [LiveBox]
   let metrics: LeafMetrics
+  /// The plant whose page started the scan.
+  var plant: UUID?
   private var sent = false
   private var consumed = false
   private var answered = false
   private var identified = false
 
   init(photos: [LeafPhoto], overview: Data?, outlines: [LiveBox], metrics: LeafMetrics) {
-    self.photos = photos
+    self.photos = photos.filter(\.sendable)
     self.overview = overview
     self.outlines = outlines
     self.metrics = metrics
   }
 
   func confirm() throws -> URLRequest {
-    guard !sent, (1...8).contains(photos.count), photos.allSatisfy(\.usable),
+    guard !consumed, (1...8).contains(photos.count),
       Set(photos.map(\.id)).count == photos.count else { throw APIError.invalid }
     sent = true
     let boundary = UUID().uuidString
@@ -183,6 +196,9 @@ final class LeafSubmission: Identifiable {
     data.append(Data("--\(boundary)--\r\n".utf8))
     var request = API.request("live/confirm", body: data, type: "multipart/form-data; boundary=\(boundary)")
     request.setValue(id.uuidString, forHTTPHeaderField: "X-Idempotency-Key")
+    request.setValue("application/x-ndjson", forHTTPHeaderField: "Accept")
+    // Longer than the server's silence: it sends a line every eight seconds.
+    request.timeoutInterval = 60
     return request
   }
 
@@ -202,11 +218,11 @@ final class LeafSubmission: Identifiable {
       }
     }
     return LeafRecord(id: id, date: Date(), photos: photos, overview: overview,
-                      outlines: outlines, results: results, metrics: report)
+                      outlines: outlines, results: results, metrics: report, plant: plant)
   }
 
   func identify(locale: String) -> URLRequest? {
-    guard sent, answered, !identified, let overview, (1...1048576).contains(overview.count) else { return nil }
+    guard sent, answered, !identified, let overview, LeafPhoto.accepted(overview) else { return nil }
     identified = true
     let part = ScanRequests.multipart(image: overview)
     var request = API.request("live/identify", query: ["locale": locale, "organ": "auto"],

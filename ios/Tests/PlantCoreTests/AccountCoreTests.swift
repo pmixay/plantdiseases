@@ -35,7 +35,7 @@ enum AccountSamples {
     {"sessions":[{"session_id":"ed9c7046-d523-4127-ba01-8f744105dbf5","installation_id":"5babdc57-3002-40af-91a4-e7bfd572d151","device_label":"Android device","created_at":"2030-01-02T03:04:05Z","last_used_at":"2030-01-02T03:04:05Z","idle_expires_at":"2030-02-01T03:04:05Z","absolute_expires_at":"2030-07-01T03:04:05Z","current":false},\(device)]}
     """
   static let entitlements = """
-    {"plan":"plus","status":"active","valid_until":"2027-01-14T00:00:00.123456Z","auto_renewing":false,"billing_available":false,"billing_external_id":"b8b1b300-2dcf-423b-bbcf-3b459d1c9b23","products":[],"rustore_restore_products":[],"rustore_active":false,"quota_policy_version":"launch-2026-11-v3","quotas":[{"feature":"care_plan","daily_limit":60,"remaining":58,"reset_at":"2026-12-15T00:00:00Z"},{"feature":"gamma_analysis","daily_limit":30,"remaining":29,"reset_at":"2026-12-15T00:00:00Z"},{"feature":"frontier_analysis","daily_limit":10,"remaining":10,"reset_at":"2026-12-15T00:00:00Z"},{"feature":"plant_identification","daily_limit":60,"remaining":60,"reset_at":"2026-12-15T00:00:00Z"},{"feature":"ai_doctor","daily_limit":30,"remaining":30,"reset_at":"2026-12-15T00:00:00Z"}]}
+    {"plan":"plus","status":"active","valid_until":"2027-01-14T00:00:00.123456Z","auto_renewing":false,"billing_available":false,"billing_external_id":"b8b1b300-2dcf-423b-bbcf-3b459d1c9b23","products":[],"rustore_restore_products":[],"rustore_active":false,"quota_policy_version":"launch-2026-11-v3","quotas":[{"feature":"care_plan","daily_limit":60,"remaining":58,"reset_at":"2026-12-15T00:00:00Z"},{"feature":"gamma_analysis","daily_limit":30,"remaining":29,"reset_at":"2026-12-15T00:00:00Z"},{"feature":"frontier_analysis","daily_limit":10,"remaining":10,"reset_at":"2026-12-15T00:00:00Z"},{"feature":"plant_identification","daily_limit":60,"remaining":60,"reset_at":"2026-12-15T00:00:00Z"},{"feature":"ai_doctor","daily_limit":30,"remaining":30,"reset_at":"2026-12-15T00:00:00Z"},{"feature":"live_scan","daily_limit":7,"remaining":6,"reset_at":"2026-12-15T00:00:00Z"}]}
     """
   static let reauth = #"{"reauth_token":"7SyiJPb9_WI9-7aAQkfG","scope":"deletion","expires_in":300}"#
   static let reset = #"{"status":"code_sent_if_registered","expires_in":900}"#
@@ -87,7 +87,7 @@ final class AccountModelTests: XCTestCase {
     let entitlements = try decode(Entitlements.self, AccountSamples.entitlements)
     XCTAssertEqual(entitlements.tier, .plus)
     XCTAssertEqual(entitlements.orderedQuotas.map(\.feature), PlanCatalog.featureOrder)
-    XCTAssertEqual(entitlements.orderedQuotas.last?.remaining, 58)
+    XCTAssertEqual(entitlements.orderedQuotas.suffix(2).map(\.remaining), [58, 6])
     XCTAssertNotNil(entitlements.valid_until.flatMap(AccountDate.parse))
     XCTAssertEqual(try decode(ReauthAnswer.self, AccountSamples.reauth).reauth_token, "7SyiJPb9_WI9-7aAQkfG")
     XCTAssertEqual(try decode(PasswordResetAnswer.self, AccountSamples.reset).expires_in, 900)
@@ -435,11 +435,16 @@ final class AccountContentTests: XCTestCase {
       catalog.price(.plus, yearly: false), Decimal(Int(table["plus.month"] ?? "") ?? 0) / 100)
     XCTAssertNil(catalog.price(.free, yearly: false))
     XCTAssertEqual(catalog.features, PlanCatalog.featureOrder)
-    // Plus is twice Free and Pro twice Plus (entitlements.py), and Free beats a guest.
+    // Plus is twice Free and Pro twice Plus (entitlements.py), and Free beats a guest. Live
+    // scans have their own ladder.
+    XCTAssertEqual([.free, .plus, .pro].map { catalog.limit($0, "live_scan") }, [3, 7, 15])
+    XCTAssertEqual(catalog.guest?["live_scan"], 1)
     for feature in catalog.features {
       let free = try XCTUnwrap(catalog.limit(.free, feature))
-      XCTAssertEqual(catalog.limit(.plus, feature), free * 2)
-      XCTAssertEqual(catalog.limit(.pro, feature), free * 4)
+      if feature != "live_scan" {
+        XCTAssertEqual(catalog.limit(.plus, feature), free * 2)
+        XCTAssertEqual(catalog.limit(.pro, feature), free * 4)
+      }
       XCTAssertLessThan(try XCTUnwrap(catalog.guest?[feature]), free)
     }
     XCTAssertFalse(catalog.paymentsOpen)

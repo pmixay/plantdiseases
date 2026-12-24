@@ -7,6 +7,8 @@ struct LeafCard: Identifiable, Codable {
   let certain: Bool
   let checked, share: Int
   let thumbnails: [Data]
+  /// The garden plant this scan belongs to. A plant that is gone counts as none.
+  var plant: UUID?
 
   init(_ record: LeafRecord, thumbnails: [Data]) {
     id = record.id
@@ -16,6 +18,7 @@ struct LeafCard: Identifiable, Codable {
     certain = summary.main?.certain == true
     checked = summary.checked
     share = summary.share
+    plant = record.plant
     self.thumbnails = thumbnails
   }
 }
@@ -36,8 +39,9 @@ enum HistoryScan: Identifiable {
     let cards = live.filter { card in
       switch filter {
       case .all: return true
-      case .healthy: return card.verdict?.is_healthy == true
-      case .diseased: return card.verdict?.is_healthy == false
+      // An uncertain finding is neither.
+      case .healthy: return card.certain && card.verdict?.is_healthy == true
+      case .diseased: return card.certain && card.verdict?.is_healthy == false
       }
     }
     return (ordinary + cards.map(Self.live)).sorted { $0.date > $1.date }
@@ -56,6 +60,14 @@ actor LeafArchive {
     encoder.outputFormat = .binary
   }
 
+  private var options: Data.WritingOptions {
+    #if os(iOS)
+    return [.atomic, .completeFileProtection]
+    #else
+    return .atomic
+    #endif
+  }
+
   private func folder(_ id: UUID) -> URL { root.appendingPathComponent(id.uuidString, isDirectory: true) }
 
   func save(_ record: LeafRecord, thumbnails: [Data]) throws {
@@ -72,10 +84,6 @@ actor LeafArchive {
     let temp = root.appendingPathComponent(".stage-" + UUID().uuidString)
     try files.createDirectory(at: temp, withIntermediateDirectories: false)
     defer { try? files.removeItem(at: temp) }
-    var options: Data.WritingOptions = [.atomic]
-    #if os(iOS)
-    options.insert(.completeFileProtection)
-    #endif
     try encoder.encode(record).write(to: temp.appendingPathComponent("result-v1"), options: options)
     try encoder.encode(LeafCard(record, thumbnails: thumbnails))
       .write(to: temp.appendingPathComponent("card-v1"), options: options)
@@ -89,11 +97,31 @@ actor LeafArchive {
     var record = try open(id)
     record.species = species
     record.common = common
-    var options: Data.WritingOptions = [.atomic]
-    #if os(iOS)
-    options.insert(.completeFileProtection)
-    #endif
     try encoder.encode(record).write(to: folder(id).appendingPathComponent("result-v1"), options: options)
+  }
+
+  /// Links a scan to a garden plant. The card holds the link: the photos stay untouched.
+  func attach(_ id: UUID, to plant: UUID?) throws {
+    var card = try card(id)
+    card.plant = plant
+    try encoder.encode(card).write(to: folder(id).appendingPathComponent("card-v1"), options: options)
+  }
+
+  /// A deleted plant leaves its scans behind.
+  func detach(_ plant: UUID) throws {
+    for card in try list() where card.plant == plant { try attach(card.id, to: nil) }
+  }
+
+  /// The live scan of the same plant before this one.
+  func previous(_ record: LeafRecord) throws -> LeafRecord? {
+    guard let plant = record.plant else { return nil }
+    return try list().first { $0.plant == plant && $0.id != record.id && $0.date < record.date }.map { try open($0.id) }
+  }
+
+  private func card(_ id: UUID) throws -> LeafCard {
+    let card = try decoder.decode(LeafCard.self, from: Data(contentsOf: folder(id).appendingPathComponent("card-v1")))
+    guard card.id == id else { throw APIError.invalid }
+    return card
   }
 
   func list() throws -> [LeafCard] {
@@ -102,19 +130,17 @@ actor LeafArchive {
     for name in try files.contentsOfDirectory(atPath: root.path) {
       if name.hasPrefix(".stage-") { try? files.removeItem(at: root.appendingPathComponent(name)) }
       guard let id = UUID(uuidString: name) else { continue }
-      let data = try Data(contentsOf: folder(id).appendingPathComponent("card-v1"))
-      let card = try decoder.decode(LeafCard.self, from: data)
-      guard card.id == id else { throw APIError.invalid }
-      cards.append(card)
+      cards.append(try card(id))
     }
     return cards.sorted { $0.date > $1.date }
   }
 
   func open(_ id: UUID) throws -> LeafRecord {
     let data = try Data(contentsOf: folder(id).appendingPathComponent("result-v1"))
-    let record = try decoder.decode(LeafRecord.self, from: data)
+    var record = try decoder.decode(LeafRecord.self, from: data)
     guard record.id == id, (1...8).contains(record.photos.count),
       record.results.count == record.photos.count else { throw APIError.invalid }
+    record.plant = try card(id).plant
     return record
   }
 

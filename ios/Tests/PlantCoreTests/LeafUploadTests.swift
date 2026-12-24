@@ -1,0 +1,314 @@
+import XCTest
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+@testable import PlantCore
+
+@MainActor
+private final class FakeLink: LeafLink {
+  enum Turn {
+    case lines([String], type: String = "application/x-ndjson")
+    case cut([String])
+    case plain(Int, String, [String: String] = [:])
+    case fail(Error)
+  }
+  var account: AccountPhase
+  var turns: [Turn]
+  var tokens = ["a": "token-a", "b": "token-b"]
+  private(set) var sent = [URLRequest]()
+  private(set) var waits = [Int]()
+  private(set) var renewals = 0
+  var slept: () -> Void = {}
+  var renewed: () -> Void = {}
+
+  init(_ account: AccountPhase, _ turns: [Turn]) {
+    self.account = account
+    self.turns = turns
+  }
+
+  func token(_ fresh: Bool) async -> String? {
+    if fresh {
+      renewals += 1
+      renewed()
+    }
+    guard let id = account.member?.community_actor_id, let token = tokens[id] else { return nil }
+    return fresh ? token + "-new" : token
+  }
+
+  func send(_ request: URLRequest, line: (Data) throws -> Bool) async throws -> LeafReply {
+    sent.append(request)
+    guard !turns.isEmpty else { throw URLError(.notConnectedToInternet) }
+    switch turns.removeFirst() {
+    case .lines(let lines, _):
+      for text in lines where try line(Data(text.utf8)) { break }
+      return LeafReply(status: 200, header: { _ in nil })
+    case .cut(let lines):
+      for text in lines where try line(Data(text.utf8)) { return LeafReply(status: 200, header: { _ in nil }) }
+      throw URLError(.networkConnectionLost)
+    case .plain(let status, let body, let headers):
+      return LeafReply(status: status, header: { headers[$0] }, body: Data(body.utf8))
+    case .fail(let error): throw error
+    }
+  }
+
+  func sleep(_ seconds: Int) async throws {
+    waits.append(seconds)
+    slept()
+    try Task.checkCancellation()
+  }
+}
+
+@MainActor
+final class LeafUploadTests: XCTestCase {
+  nonisolated static func profile(_ id: String) -> AccountProfile {
+    AccountProfile(nickname: "Fern", community_actor_id: id)
+  }
+  private let member = AccountPhase.member(LeafUploadTests.profile("a"))
+  private let quota = ["X-PlantDiseases-Plan": "free", "X-Quota-Limit": "3", "X-Quota-Remaining": "0",
+                       "X-Quota-Reset-At": "2026-12-25T00:00:00Z"]
+  private let whole = [#"{"event":"accepted","frames":2}"#, LeafUploadTests.leaf(0), #"{"event":"wait"}"#,
+                       LeafUploadTests.leaf(1, "healthy"), #"{"event":"done","frontier":{"status":"not_needed"}}"#]
+
+  nonisolated private static func json(_ value: Diagnosis) -> String {
+    String(decoding: (try? JSONEncoder().encode(value)) ?? Data(), as: UTF8.self)
+  }
+  nonisolated private static func leaf(_ index: Int, _ key: String = "pests", _ score: Float = 0.9) -> String {
+    #"{"event":"leaf","index":\#(index),"result":\#(json(LeafFake.answer(key, score)))}"#
+  }
+  private func upload(_ link: FakeLink, owner: String? = nil, leaves: Int = 2) -> LeafUpload {
+    let photos = (0..<leaves).map { LeafPhoto(id: $0, time: 0, target: LeafFake.box, jpeg: LeafFake.jpeg(tag: $0)) }
+    let batch = LeafSubmission(photos: photos, overview: LeafFake.jpeg(), outlines: [], metrics: LeafMetrics())
+    return LeafUpload(batch, owner: owner, link: link)
+  }
+  private func trouble(_ upload: LeafUpload) async -> LeafTrouble? {
+    do {
+      _ = try await upload.confirm {}
+      return nil
+    } catch { return error as? LeafTrouble }
+  }
+  private func isLost(_ trouble: LeafTrouble?) -> Bool {
+    if case .lost? = trouble { return true }
+    return false
+  }
+  private func refusal(_ trouble: LeafTrouble?) -> Error? {
+    if case .refused(let error)? = trouble { return error }
+    return nil
+  }
+
+  func testRowsFillInAndTheRecordComesWithDone() async throws {
+    let link = FakeLink(.guest, [.lines(whole)])
+    let upload = upload(link)
+    var seen = [Int]()
+    let record = try await upload.confirm { seen.append(upload.answers.compactMap { $0 }.count) }
+    XCTAssertEqual(seen, [1, 2])
+    XCTAssertEqual(record.rows.map(\.certain), [true, true])
+    XCTAssertEqual(record.metrics.frontierStatus, "not_needed")
+    XCTAssertNil(link.sent[0].value(forHTTPHeaderField: "Authorization"))
+    XCTAssertEqual(link.sent[0].value(forHTTPHeaderField: "Accept"), "application/x-ndjson")
+    XCTAssertTrue(link.waits.isEmpty)
+  }
+
+  func testLaterAnswerReplacesUnknownEventsPassAndUnreadableRowIsNoAnswer() async throws {
+    let link = FakeLink(.guest, [.lines([
+      Self.leaf(0, "pests", 0.6), #"{"event":"news","index":"x9"}"#.replacingOccurrences(of: #""x9""#, with: "9"),
+      #"{"event":"leaf","index":1,"result":{"confidence":"wrong"}}"#, Self.leaf(0, "healthy"),
+      #"{"event":"done"}"#])])
+    let record = try await upload(link).confirm {}
+    XCTAssertEqual(record.results[0].class_name, "healthy")
+    XCTAssertNil(record.rows[1].answer)
+  }
+
+  func testCutStreamKeepsItsRowsAndGoesAgainWithTheSameId() async throws {
+    let link = FakeLink(.guest, [.cut([whole[0], whole[1]]), .lines([whole[0]]), .fail(URLError(.timedOut)),
+                                 .lines([whole[0], #"{"event":"error","detail":"busy","retry":true}"#]),
+                                 .lines(whole)])
+    let upload = upload(link)
+    var least = 2
+    link.slept = { least = min(least, upload.answers.compactMap { $0 }.count) }
+    _ = try await upload.confirm {}
+    XCTAssertEqual(least, 1)
+    XCTAssertEqual(link.waits, [1, 2, 4, 8])
+    XCTAssertEqual(Set(link.sent.map { $0.value(forHTTPHeaderField: "X-Idempotency-Key") }).count, 1)
+  }
+
+  func testDroppedConnectionAfterDoneIsAnAnswer() async throws {
+    let record = try await upload(FakeLink(.guest, [.cut(whole)])).confirm {}
+    XCTAssertEqual(record.summary.checked, 2)
+  }
+
+  func testRetriesStopAfterFourWaitsAndTheSamePassGoesAgain() async throws {
+    let link = FakeLink(.guest, [])
+    let upload = upload(link)
+    let first = await trouble(upload)
+    XCTAssertTrue(isLost(first))
+    XCTAssertEqual(link.sent.count, 5)
+    link.turns = [.lines(whole)]
+    let record = try await upload.confirm {}
+    XCTAssertEqual(record.id.uuidString, link.sent[0].value(forHTTPHeaderField: "X-Idempotency-Key"))
+  }
+
+  func testServerErrorsWaitAsLongAsTheServerSaysUpToThirtySeconds() async throws {
+    let link = FakeLink(.guest, [
+      .plain(503, "{}", ["Retry-After": "5"]), .plain(429, "{}", ["Retry-After": "3600"]),
+      .plain(500, "oops"), .plain(504, "", ["Retry-After": "soon"]), .lines(whole)])
+    _ = try await upload(link).confirm {}
+    XCTAssertEqual(link.waits, [5, 30, 4, 8])
+  }
+
+  func testFinalRefusalsAreNotRepeated() async {
+    for status in [400, 401, 403, 404, 409, 413, 422, 429, 501] {
+      let link = FakeLink(.guest, [.plain(status, #"{"detail":"no"}"#)])
+      let result = await trouble(upload(link))
+      XCTAssertNotNil(refusal(result), "\(status)")
+      XCTAssertEqual(link.sent.count, 1)
+    }
+    for body in [#"{"available":true,"results":[]}"#, "text"] {
+      let result = await trouble(upload(FakeLink(.guest, [.plain(200, body)])))
+      XCTAssertNotNil(refusal(result), body)
+    }
+    let ended = [#"{"event":"error","detail":"no","retry":false}"#, "text", #"{"event":"leaf","index":7}"#]
+    for line in ended {
+      let result = await trouble(upload(FakeLink(.guest, [.lines([line])])))
+      XCTAssertNotNil(refusal(result), line)
+    }
+  }
+
+  /// The server says so before it reads the photos, while its models are being replaced.
+  func testAServerThatCannotCheckNowGetsTheSamePassAgain() async throws {
+    let away = FakeLink.Turn.plain(200, #"{"available":false}"#)
+    let link = FakeLink(.guest, Array(repeating: away, count: 5) + [.lines(whole)])
+    let upload = upload(link)
+    guard case .busy? = await trouble(upload) else { return XCTFail("Not a passing trouble") }
+    XCTAssertEqual(link.waits, [1, 2, 4, 8])
+    _ = try await upload.confirm {}
+    XCTAssertEqual(Set(link.sent.map { $0.value(forHTTPHeaderField: "X-Idempotency-Key") }).count, 1)
+  }
+
+  func testPlainAnswerIsStillRead() async throws {
+    let body = #"{"available":true,"results":[\#(Self.json(LeafFake.answer())),\#(Self.json(LeafFake.answer("healthy")))]}"#
+    let record = try await upload(FakeLink(.guest, [.plain(200, body)])).confirm {}
+    XCTAssertEqual(record.summary.main?.certain, true)
+  }
+
+  func testGuestOutOfScansSendsTheSamePassAfterSigningIn() async throws {
+    let link = FakeLink(.guest, [.plain(429, "{}", quota), .lines(whole)])
+    let upload = upload(link)
+    guard case .denied(let denial)? = await trouble(upload) else { return XCTFail("Not a limit") }
+    XCTAssertTrue(denial.guest)
+    XCTAssertEqual(denial.feature, .live)
+    link.account = member
+    _ = try await upload.confirm {}
+    XCTAssertEqual(link.sent.map { $0.value(forHTTPHeaderField: "Authorization") }, [nil, "Bearer token-a"])
+    XCTAssertEqual(link.sent[0].value(forHTTPHeaderField: "X-Idempotency-Key"),
+                   link.sent[1].value(forHTTPHeaderField: "X-Idempotency-Key"))
+  }
+
+  func testASignInBetweenAttemptsDoesNotChargeASecondScan() async throws {
+    let link = FakeLink(.guest, [.cut([whole[0]]), .lines(whole)])
+    link.slept = { link.account = self.member }
+    let upload = upload(link)
+    _ = try await upload.confirm {}
+    XCTAssertEqual(link.sent.map { $0.value(forHTTPHeaderField: "Authorization") }, [nil, nil])
+  }
+
+  func testAMembersPassNeverGoesOutWithoutTheMember() async throws {
+    var link = FakeLink(.unavailable, [.lines(whole)])
+    let offline = await trouble(upload(link, owner: "a"))
+    XCTAssertTrue(isLost(offline))
+    XCTAssertTrue(link.sent.isEmpty)
+    for account in [AccountPhase.guest, .member(Self.profile("b"))] {
+      link = FakeLink(account, [.lines(whole)])
+      let gone = await trouble(upload(link, owner: "a"))
+      XCTAssertTrue(refusal(gone) is LeafPayerGone)
+      XCTAssertTrue(link.sent.isEmpty)
+    }
+  }
+
+  /// Nobody was turned away, so the live scan stays on the Scan tab.
+  func testAPayerWhoSignedOutIsNoRefusalByTheServer() async throws {
+    let link = FakeLink(member, [.fail(URLError(.timedOut)), .lines(whole)])
+    link.slept = { link.account = .guest }
+    let gone = await trouble(upload(link))
+    let error = try XCTUnwrap(refusal(gone))
+    XCTAssertEqual(link.sent.count, 1)
+    XCTAssertFalse(LeafAccess.refused(error, owner: nil, account: link.account))
+    // The token ended first, and the server was the one to notice.
+    let late = FakeLink(member, [.plain(401, "{}"), .lines(whole)])
+    late.renewed = { late.account = .guest }
+    let ended = await trouble(upload(late))
+    XCTAssertTrue(refusal(ended) is LeafPayerGone)
+    XCTAssertEqual(late.sent.count, 1)
+  }
+
+  func testAnExpiredTokenIsRenewedOnce() async throws {
+    var link = FakeLink(member, [.plain(401, "{}"), .lines(whole)])
+    _ = try await upload(link, owner: "a").confirm {}
+    XCTAssertEqual(link.sent.last?.value(forHTTPHeaderField: "Authorization"), "Bearer token-a-new")
+    link = FakeLink(member, [.plain(401, "{}"), .plain(401, "{}")])
+    let result = await trouble(upload(link, owner: "a"))
+    XCTAssertNotNil(refusal(result))
+    XCTAssertEqual(link.renewals, 1)
+    // Only a settled account can be told that the live scan is not for it.
+    link = FakeLink(.restoring, [.plain(403, "{}"), .lines(whole)])
+    _ = try await upload(link).confirm {}
+    XCTAssertEqual(link.waits, [1])
+  }
+
+  func testSpeciesFollowsTheLeavesWithTheSamePayer() async throws {
+    let link = FakeLink(member, [])
+    let upload = upload(link, owner: "a")
+    let early = try await upload.identify(locale: "en")
+    XCTAssertNil(early)
+    link.turns = [.lines(whole), .plain(200, #"{"available":true,"results":[{"scientific_name":"Ficus"}]}"#)]
+    _ = try await upload.confirm {}
+    let species = try await upload.identify(locale: "en")
+    XCTAssertEqual(species?.results?.first?.scientific_name, "Ficus")
+    XCTAssertEqual(link.sent.last?.url?.path, "/api/live/identify")
+    XCTAssertEqual(link.sent.last?.value(forHTTPHeaderField: "Authorization"), "Bearer token-a")
+  }
+
+  func testEveryTroubleHasAnAndroidTextAndOnlyPassingOnesRepeat() throws {
+    let denial = try XCTUnwrap(MeteredDenial.read(
+      status: 429, header: { self.quota[$0] }, url: URL(string: "https://x/api/live/confirm"), guest: true))
+    let all: [LeafTrouble] = [
+      .lost, .busy(after: nil), .busy(after: 9), .denied(denial), .refused(APIError.server(409)),
+      .refused(APIError.quota), .refused(APIError.invalid)]
+    XCTAssertEqual(all.map { $0.pause(2) }, [2, 2, 9, nil, nil, nil, nil])
+    var names = Set<String>()
+    for trouble in all {
+      for accepted in [false, true] {
+        let text = trouble.text(accepted: accepted)
+        names.formUnion([text.title, text.body])
+      }
+    }
+    XCTAssertEqual(names.count, 14)
+    let known = try GeneratedResources.strings()
+    for name in names {
+      XCTAssertNotNil(known.en.strings[name], name)
+      XCTAssertNotNil(known.ru.strings[name], name)
+    }
+  }
+
+  func testCancellationStopsTheRetries() async {
+    let link = FakeLink(.guest, [])
+    let upload = upload(link)
+    let task = Task { try await upload.confirm {} }
+    link.slept = { task.cancel() }
+    do {
+      _ = try await task.value
+      XCTFail("Answered")
+    } catch { XCTAssertTrue(error is CancellationError) }
+    XCTAssertEqual(link.sent.count, 1)
+  }
+
+  func testLinesAreCutAtTheLineFeedAndHaveALimit() throws {
+    var lines = LeafLines()
+    var out = [String]()
+    for byte in Data("{\"a\":1}\n\n{\"b\":2}".utf8) {
+      if let line = try lines.add(byte) { out.append(String(decoding: line, as: UTF8.self)) }
+    }
+    XCTAssertEqual(out, ["{\"a\":1}", ""])
+    lines = LeafLines()
+    XCTAssertThrowsError(try (0...LeafLines.limit).forEach { _ in _ = try lines.add(1) })
+  }
+}

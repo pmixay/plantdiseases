@@ -26,6 +26,26 @@ struct PlantPhotoPair: Identifiable {
   let after: String
 }
 
+/// `plant_live_scan_button`, under the action tiles: shown only to whom the live scan is open.
+private struct PlantLiveButton: View {
+  @EnvironmentObject private var s: Store
+  let plantID: UUID
+  @State private var admin = false
+  @State private var live = false
+
+  var body: some View {
+    VStack(spacing: 0) {
+      if LeafAccess(open: s.liveOpen, admin: admin).scan {
+        Button { live = true } label: { ButtonLabel(s.r("live_scan_badge"), icon: "ic_live_scan") }
+          .appButton(.tonal, fullWidth: true).padding(.top, Space.sm)
+          .accessibilityIdentifier("plantOpenLive")
+      }
+    }
+    .leafStaff($admin, shown: !live)
+    .fullScreenCover(isPresented: $live) { LeafLiveScreen(plantID: plantID) }
+  }
+}
+
 struct PlantDetail: View {
   @EnvironmentObject var s: Store
   @Environment(\.dismiss) var dismiss
@@ -68,6 +88,7 @@ struct PlantDetail: View {
         PlantDetailHeader(plant: plant, open: { openHero() }, chooseCover: { chooseCover(plant) })
         PlantActionTiles { action in run(action) }
           .padding(.top, Space.md)
+        PlantLiveButton(plantID: plant.id)
         SegmentedChoice(
           options: PlantDetailTab.allCases, selection: $tab, label: { tabTitle($0) }
         )

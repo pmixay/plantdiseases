@@ -45,6 +45,39 @@ enum PilResize {
       : columns
   }
 
+  /// One 8-bit plane with the same filter, for the blur statistic: the server measures it on a
+  /// picture shrunk this way. Any sharper filter lets sensor noise count as focus.
+  static func plane(
+    _ pixels: UnsafePointer<UInt8>, stride: Int, width: Int, height: Int,
+    outWidth: Int, outHeight: Int, into out: inout [UInt8]
+  ) {
+    let across = Kernel(inSize: width, outSize: outWidth)
+    let down = Kernel(inSize: height, outSize: outHeight)
+    withUnsafeTemporaryAllocation(of: UInt8.self, capacity: outWidth * height) { rows in
+      across.bounds.withUnsafeBufferPointer { bounds in
+        across.weights.withUnsafeBufferPointer { weights in
+          for y in 0..<height {
+            let row = pixels + y * stride
+            for x in 0..<outWidth {
+              var sum = half
+              let first = row + bounds[x * 2], base = x * across.size
+              for i in 0..<bounds[x * 2 + 1] { sum += Int(first[i]) * weights[base + i] }
+              rows[y * outWidth + x] = clip8(sum)
+            }
+          }
+        }
+      }
+      for y in 0..<outHeight {
+        let start = down.bounds[y * 2], taps = down.bounds[y * 2 + 1], base = y * down.size
+        for x in 0..<outWidth {
+          var sum = half
+          for i in 0..<taps { sum += Int(rows[(start + i) * outWidth + x]) * down.weights[base + i] }
+          out[y * outWidth + x] = clip8(sum)
+        }
+      }
+    }
+  }
+
   private static func rgb(_ pixels: [UInt8], channels: Int, count: Int) -> [UInt8] {
     if channels == 3 { return Array(pixels.prefix(count * 3)) }
     var out = [UInt8](repeating: 0, count: count * 3)

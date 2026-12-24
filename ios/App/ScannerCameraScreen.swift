@@ -10,7 +10,6 @@ import UIKit
 /// photo, taken or picked, goes to `photo` for cropping.
 struct ScannerCameraScreen: View {
   @EnvironmentObject var s: Store
-  @EnvironmentObject private var session: Session
   @State private var liveAdmin = false
   @State private var live = false
   @StateObject private var camera = ScannerCamera()
@@ -29,6 +28,8 @@ struct ScannerCameraScreen: View {
   /// shows `close` and "For <plant>" at the top, the scan always runs on the server, and
   /// offline the photo is refused, as on Android. Nil on the scan tab and in identification.
   var plant: String? = nil
+  /// The plant itself: a live scan started here joins it.
+  var plantID: UUID? = nil
   /// The close button of a plant's scan (`close_scan`).
   var close: (() -> Void)? = nil
   let photo: (UIImage) -> Void
@@ -53,12 +54,10 @@ struct ScannerCameraScreen: View {
       VStack(spacing: 0) {
         if !network.online { OfflineNotice(text: offlineText) }
         if let plant { targetRow(plant) }
-        if liveAdmin && eligible {
+        if eligible && LeafAccess(open: s.liveOpen, admin: liveAdmin).scan {
           HStack {
             if !s.demo { Spacer() }
-            scrimButton(size: 48) { camera.stop(); live = true } label: { Icon("ic_live_scan") }
-              .accessibilityLabel(Text(s.r("live_scan_badge")))
-              .accessibilityIdentifier("openLive")
+            livePill
             if s.demo { Spacer() }
           }.padding(Space.md)
         }
@@ -77,13 +76,8 @@ struct ScannerCameraScreen: View {
     }
     .background(Color.black.ignoresSafeArea())
     .snackbar($toast)
-    .task(id: eligible ? session.member?.actorID ?? "demo" : "") {
-      liveAdmin = false
-      guard eligible else { return }
-      let allowed = await session.leafAdmin()
-      if !Task.isCancelled { liveAdmin = allowed }
-    }
-    .fullScreenCover(isPresented: $live, onDismiss: { activate() }) { LeafLiveScreen() }
+    .leafStaff($liveAdmin, shown: eligible)
+    .fullScreenCover(isPresented: $live, onDismiss: liveClosed) { LeafLiveScreen(plantID: plantID) }
     .photosPicker(isPresented: $picking, selection: $item, matching: .images)
     .onAppear { activate() }
     .onDisappear { camera.stop() }
@@ -104,8 +98,32 @@ struct ScannerCameraScreen: View {
   // MARK: pieces
 
   private var eligible: Bool {
-    !identify && plant == nil && active && !live && s.tab == 2 && phase == .active
-      && (session.leafDemo || (network.online && session.signedIn))
+    !identify && active && !live && (plantID != nil || s.tab == 2) && phase == .active
+  }
+
+  /// A plant's live scan ends on the plant's page, as its photo scan does.
+  private func liveClosed() {
+    if plantID == nil { activate() } else { close?() }
+  }
+
+  /// `btn_live_scan`: the icon and its name on the camera pill.
+  private var livePill: some View {
+    Button {
+      guard !busy else { return }
+      camera.stop()
+      live = true
+    } label: {
+      HStack(spacing: Space.sm) {
+        Icon("ic_live_scan", size: 22)
+        Text(s.r("live_scan_open")).appFont(.bodyMedium)
+      }
+      .foregroundStyle(Color.white)
+      .padding(.horizontal, Space.lg).frame(minHeight: 48)
+      .contentShape(Capsule())
+    }
+    .glassCapsule(tint: tone("camera_control_scrim"), interactive: true)
+    .environment(\.colorScheme, .dark)
+    .accessibilityIdentifier("openLive")
   }
 
   private var needsPermission: Bool { !s.demo && camera.access == .denied }

@@ -5,6 +5,7 @@ import com.plantdiseases.app.data.model.AnalysisResponse
 import com.plantdiseases.app.data.model.CANONICAL_ANALYSIS_CLASS_KEYS
 import com.plantdiseases.app.data.model.Detection
 import com.plantdiseases.app.data.model.DetectionRegion
+import com.plantdiseases.app.data.model.LiveScanRecord
 import com.plantdiseases.app.data.model.PredictionSet
 import com.plantdiseases.app.data.model.TopKEntry
 import org.junit.Assert.assertEquals
@@ -199,6 +200,83 @@ class LiveResultModelTest {
         assertNull(LiveLeafRow(1, crowded, true, Box(0.1f, 0.1f, 0.8f, 0.8f)).answer)
         assertNull(LiveLeafRow(1, healthy, false, resultBox).answer)
         assertNull(LiveLeafRow(2, spots, true, Box(0f, 0f, 0.1f, 0.1f)).answer)
+    }
+
+    @Test
+    fun anAnswerAboutANeighbourNamesNoSuspectAndIsNotBlamedOnItsWarning() {
+        val away = Box(0f, 0f, 0.1f, 0.1f)
+        val row = LiveLeafRow(1, healthy.copy(warnings = listOf("disease_suspected:pests")), false, away)
+        assertNull(row.answer)
+        assertFalse(row.showSuspected)
+        assertEquals(UnresolvedReason.UNCONFIRMED, row.reason)
+    }
+
+    @Test
+    fun aLeafWithoutAnAnswerWaitsOnlyWhileTheCheckRuns() {
+        val leaves = listOf(liveScanLeaf(1, resultBox, spots, true), liveScanLeaf(2, resultBox, null, false))
+        val photos = List(2) { { null } }
+        val running = LiveResultData(leaves, photos, complete = false, checking = true).rows
+        assertEquals(listOf(false, true), running.map { it.waiting })
+        assertNull(running[1].reason)
+        assertNull(running[1].outline)
+        val ended = LiveResultData(leaves, photos).rows[1]
+        assertFalse(ended.waiting)
+        assertEquals(UnresolvedReason.MISSING, ended.reason)
+        assertEquals(LeafState.UNSURE, ended.outline)
+    }
+
+    @Test
+    fun onlyACertainAnswerColoursALeafRedOrGreen() {
+        fun outline(key: String, score: Float, sure: Boolean) = LiveLeafRow(1, liveAnswer(key, score), sure, resultBox).outline
+        assertEquals(LeafState.DISEASED, outline("pests", 0.9f, true))
+        assertEquals(LeafState.HEALTHY, outline("healthy", 0.9f, true))
+        assertEquals(LeafState.UNSURE, outline("pests", 0.6f, false))
+        assertEquals(LeafState.UNSURE, outline("healthy", 0.6f, false))
+    }
+
+    private fun placed(vararg leaves: Pair<AnalysisResponse, Int?>) = leaves.mapIndexed { index, (answer, band) ->
+        LiveLeafRow(index, answer, answer.confidence >= 0.75f, resultBox, band)
+    }
+
+    @Test
+    fun theDamagedPartNeedsThreeAffectedLeavesMostlyInItAndACheckedLeafElsewhere() {
+        val sick = spots to 2
+        assertEquals(2, affectedBand(placed(sick, sick, sick, healthy to 0)))
+        assertEquals(2, affectedBand(placed(sick, sick, sick, spots to 0)))
+        assertNull(affectedBand(placed(sick, sick, healthy to 0)))
+        assertNull(affectedBand(placed(sick, sick, sick, healthy to 2)))
+        assertNull(affectedBand(placed(sick, sick, sick, healthy to null)))
+        assertNull(affectedBand(placed(sick, sick, spots to 0, spots to 1)))
+        val weak = liveAnswer("leaf_spot", 0.6f) to 2
+        assertNull(affectedBand(placed(sick, sick, weak, healthy to 0)))
+        assertNull(affectedBand(placed(sick, sick, sick, liveAnswer("healthy", 0.6f) to 0)))
+        // A leaf of unknown place is no support for the part it may not be in.
+        assertNull(affectedBand(placed(sick, sick, spots to null, healthy to 0)))
+    }
+
+    private fun scan(sick: Int, well: Int, unclear: Int) = liveScanEntity(
+        passId = "before",
+        leaves = (List(sick) { spots } + List(well) { healthy } + List<AnalysisResponse?>(unclear) { null })
+            .mapIndexed { index, answer -> liveScanLeaf(index, resultBox, answer, answer != null) },
+        species = null,
+        timestamp = 5L,
+    )
+
+    private fun rows(sick: Int, well: Int, unclear: Int) =
+        requireNotNull(LiveScanRecord.fromJson(scan(sick, well, unclear).resultJson)).leaves.map { it.row() }
+
+    @Test
+    fun twoScansAreComparedByTheirCertainAnswersOnly() {
+        val comparison = requireNotNull(compareLiveScans(rows(3, 5, 1), scan(2, 4, 0)))
+        assertEquals(LiveLeafShare(3, 8, 1), comparison.now)
+        assertEquals(LiveLeafShare(2, 6, 0), comparison.before)
+        assertEquals(5L, comparison.beforeTimestamp)
+        // As many unclear leaves as clear ones still compare, more do not.
+        assertEquals(LiveLeafShare(1, 2, 2), compareLiveScans(rows(1, 1, 2), scan(1, 1, 0))?.now)
+        assertNull(compareLiveScans(rows(1, 1, 3), scan(2, 4, 0)))
+        assertNull(compareLiveScans(rows(3, 5, 0), scan(1, 1, 3)))
+        assertNull(compareLiveScans(rows(3, 5, 0), scan(0, 0, 0)))
+        assertNull(compareLiveScans(rows(3, 5, 0), scan(2, 4, 0).copy(resultJson = "{")))
     }
 
     @Test

@@ -40,6 +40,7 @@ import com.plantdiseases.app.data.repository.ScanRepository
 import com.plantdiseases.app.databinding.SheetDoctorChatBinding
 import com.plantdiseases.app.ui.common.MeteredAccessUi
 import com.plantdiseases.app.ui.guide.GuideDetailSheet
+import com.plantdiseases.app.ui.live.LiveDoctorContext
 import com.plantdiseases.app.util.Haptics
 import com.plantdiseases.app.util.LocaleHelper
 import com.plantdiseases.app.util.localizedSpeciesName
@@ -70,15 +71,19 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
     @Inject
     lateinit var assistantRepository: AssistantRepository
 
-    // The chat runs in one of two modes:
+    // The chat runs in one of three modes:
     //   * plant mode — launched from the Garden plant detail; chat history
     //     is persisted in Room (chat_messages), keyed by the plant id.
     //   * scan mode — launched from the after-scan result screen before the
     //     plant is in the garden; history is persisted in Room
     //     (scan_chat_messages), keyed by the scan id, so reopening the chat
     //     for the same scan restores the transcript.
+    //   * live mode — launched from a live scan. With a garden plant it is that
+    //     plant's session, about this scan. Without one the transcript lives in
+    //     [liveTranscripts] until the app is closed: a live scan has no chat table.
     private var plant: PlantEntity? = null
     private var scan: ScanEntity? = null
+    private var live: LiveDoctorContext? = null
 
     /** Plant id to persist chat under, or null for a scan session. */
     private val persistPlantId: Long?
@@ -88,9 +93,15 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
     private val persistScanId: Long?
         get() = if (plant == null) scan?.id else null
 
+    /** The live scan that keeps its own transcript, or null. */
+    private val liveOwner: String?
+        get() = if (plant == null) live?.passId else null
+
     /** Stable per-owner key — also the base of the server session id. */
     private val ownerKey: String
-        get() = plant?.let { "plant_${it.id}" } ?: "scan_${scan?.id ?: 0L}"
+        get() = plant?.let { "plant_${it.id}" }
+            ?: live?.let { "live_${it.passId}" }
+            ?: "scan_${scan?.id ?: 0L}"
 
     /**
      * Stable per-session id sent to the server for turn/token budgeting.
@@ -193,12 +204,14 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
         behavior.setShouldRemoveExpandedCorners(false)
         behavior.state = BottomSheetBehavior.STATE_EXPANDED
 
+        live = LiveDoctorContext.from(arguments)
         // Resolve the session. Normal path: show() set plant/scan directly.
         // After process death the system recreates the fragment WITHOUT
         // calling show(), so fall back to the ids stashed in arguments and
         // reload from Room (both plant and scan chat history are persisted,
         // so either restores).
-        if (plant != null || scan != null) {
+        val savedPlant = arguments?.containsKey(ARG_PLANT_ID) == true
+        if (plant != null || scan != null || (live != null && !savedPlant)) {
             bindSession()
         } else {
             val savedPlantId = arguments?.getLong(ARG_PLANT_ID, -1L) ?: -1L
@@ -212,7 +225,8 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
                     savedPlantId > 0L -> plant = plantRepository.getPlant(savedPlantId)
                     savedScanId > 0L -> scan = scanRepository.getScanById(savedScanId)
                 }
-                if ((plant == null && scan == null) || _binding == null) {
+                // The plant of a live scan can be deleted meanwhile. The scan keeps its own chat then.
+                if ((plant == null && scan == null && live == null) || _binding == null) {
                     dismissAllowingStateLoss()
                     return@launch
                 }
@@ -229,12 +243,12 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
         _binding = null
     }
 
-    /** Bind session-dependent views. Safe once [plant] or [scan] is set. */
+    /** Bind session-dependent views. Safe once [plant], [scan] or [live] is set. */
     private fun bindSession() {
         binding.chatPlantName.text = if (scan?.let(scanRepository::isAbstainedScan) == true) {
             getString(R.string.inconclusive_diagnosis_name)
         } else {
-            resolveSubtitle(plant, scan, requireContext())
+            live?.takeIf { plant == null }?.title ?: resolveSubtitle(plant, scan, requireContext())
         }
         loadMessages()
     }
@@ -242,8 +256,10 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
     private fun loadMessages() {
         val pid = persistPlantId
         val sid = persistScanId
+        val pass = liveOwner
         lifecycleScope.launch {
             val msgs: List<Triple<String, String, Long>> = when {
+                pass != null -> liveTranscripts[pass].orEmpty()
                 pid != null -> plantRepository.getChatMessages(pid)
                     .map { Triple(it.role, it.content, it.timestamp) }
                 sid != null -> assistantRepository.getChatMessages(sid)
@@ -306,7 +322,7 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
         // Guard the brief window during a process-death restore where the
         // view exists but the session hasn't finished reloading yet — and
         // never allow a second send while a reply is still in flight.
-        if (plant == null && scan == null) return
+        if (plant == null && scan == null && live == null) return
         if (isSending) return
         setSending(true)
         inputField.setText("")
@@ -333,6 +349,7 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
 
         val pid = persistPlantId
         val sid = persistScanId
+        val pass = liveOwner
         // Freeze the server session for this turn. Clear-chat may bump the
         // persisted epoch while this job is suspended, but an older request
         // must never migrate into (and consume budget from) the new session.
@@ -345,6 +362,7 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
                 // Persist the user message before the network round-trip so it
                 // survives a server timeout / process death.
                 when {
+                    pass != null -> rememberLive(pass, "user", text, now)
                     pid != null -> plantRepo.saveChatMessage(
                         ChatMessageEntity(plantId = pid, role = "user", content = text, timestamp = now),
                     )
@@ -355,8 +373,9 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
 
                 // Build a compact diagnosis context. The server caps this dict at
                 // 8 KB on the wire — we keep it tiny on purpose. Plant mode pulls
-                // the latest scan for the plant; scan mode uses the scan directly.
-                val diagnosis: Map<String, Any?>? = plant?.let { p ->
+                // the latest scan for the plant; scan mode uses the scan directly, and
+                // a live scan brings its own, whichever session it runs in.
+                val diagnosis: Map<String, Any?>? = live?.diagnosis(plant) ?: plant?.let { p ->
                     val latestScan = plantRepo.getLatestScanForPlant(p.id)
                     latestScan?.let {
                         val classKey = scanRepo.topClassKey(it)
@@ -435,6 +454,7 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
                     scrollToBottom()
                 }
                 when {
+                    pass != null -> rememberLive(pass, "bot", replyText, replyTime)
                     pid != null -> plantRepo.saveChatMessage(
                         ChatMessageEntity(
                             plantId = pid,
@@ -618,9 +638,10 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
     }
 
     private fun clearChat() {
-        if (plant == null && scan == null) return
+        if (plant == null && scan == null && live == null) return
         val pid = persistPlantId
         val sid = persistScanId
+        val pass = liveOwner
         val inFlight = sendJob
         activeSendToken = null
         sendJob = null
@@ -640,6 +661,7 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
                     // clear even if the sheet is dismissed while this is running.
                     inFlight?.cancelAndJoin()
                     when {
+                        pass != null -> liveTranscripts.remove(pass)
                         pid != null -> plantRepository.clearChat(pid)
                         sid != null -> assistantRepository.clearChat(sid)
                     }
@@ -681,6 +703,13 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
             context.getString(R.string.doctor_q2),
             context.getString(R.string.doctor_q3),
         )
+
+        /** Role, text and time of each message, by pass id. */
+        private val liveTranscripts = mutableMapOf<String, List<Triple<String, String, Long>>>()
+
+        private fun rememberLive(passId: String, role: String, text: String, timestamp: Long) {
+            liveTranscripts[passId] = liveTranscripts[passId].orEmpty() + Triple(role, text, timestamp)
+        }
 
         /** Next line in the loop; wraps around, safe for an empty list. */
         internal fun nextHintIndex(current: Int, size: Int): Int =
@@ -748,6 +777,15 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
             val sheet = DoctorChatSheet().apply {
                 this.scan = scan
                 arguments = Bundle().apply { putLong(ARG_SCAN_ID, scan.id) }
+            }
+            sheet.show(fm, TAG)
+        }
+
+        /** Chat about a live scan, in the session of its garden plant when it has one. */
+        internal fun show(fm: FragmentManager, live: LiveDoctorContext, plant: PlantEntity?) {
+            val sheet = DoctorChatSheet().apply {
+                this.plant = plant
+                arguments = live.toBundle().apply { plant?.let { putLong(ARG_PLANT_ID, it.id) } }
             }
             sheet.show(fm, TAG)
         }

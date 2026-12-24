@@ -13,6 +13,27 @@ extension Store {
     rq("live_scan_leaf_share", total, count, total)
   }
 
+  func leafBand(_ band: Int) -> String {
+    switch band {
+    case 0: return r("live_scan_band_upper")
+    case 1: return r("live_scan_band_middle")
+    default: return r("live_scan_band_lower")
+    }
+  }
+
+  func leafComparison(_ both: LeafComparison) -> String {
+    let format = DateFormatter()
+    format.locale = Locale(identifier: locale)
+    let thisYear = Calendar.current.isDate(both.date, equalTo: Date(), toGranularity: .year)
+    format.setLocalizedDateFormatFromTemplate(thisYear ? "dMMM" : "dMMMy")
+    let date = format.string(from: both.date)
+    let now = both.now, before = both.before
+    let counts = now.unclear == 0
+      ? r("live_scan_compare", now.affected, now.clear, date, before.affected, before.clear)
+      : r("live_scan_compare_unclear", now.affected, now.clear, now.unclear, date, before.affected, before.clear)
+    return counts + "\n" + r("live_scan_compare_note")
+  }
+
   func leafReason(_ row: LeafAnswer) -> String? {
     guard !row.certain else { return nil }
     guard let response = row.response, response.available != false else { return r("live_scan_unknown_reason") }
@@ -46,8 +67,8 @@ struct LeafResultPage: View {
   @ObservedObject private var network = ScannerConnectivity.shared
   @Environment(\.scenePhase) private var phase
   let record: LeafRecord
-  var again: (() -> Void)? = nil
-  var saved = true
+  let again: (() -> Void)?
+  let saved: Bool
   let close: () -> Void
   @State private var deleting = false
   @State private var admin = false
@@ -55,7 +76,25 @@ struct LeafResultPage: View {
   @State private var open: Int?
   @State private var appearance: LeafAnswer?
   @State private var message: String?
+  @State private var plant: UUID?
+  @State private var comparison: LeafComparison?
+  @State private var linking = false
+  @State private var doctor: Scan?
 
+  init(record: LeafRecord, again: (() -> Void)? = nil, saved: Bool = true, close: @escaping () -> Void) {
+    self.record = record
+    self.again = again
+    self.saved = saved
+    self.close = close
+    _plant = State(initialValue: record.plant)
+  }
+
+  /// The scan with the garden plant it belongs to now. A deleted plant counts as none.
+  private var scan: Scan? {
+    var copy = record
+    copy.plant = plant.flatMap { s.garden.plant($0)?.id }
+    return copy.asScan
+  }
   private var allowed: Bool { admin && (session.leafDemo || (session.signedIn && network.online)) }
 
   var body: some View {
@@ -67,6 +106,7 @@ struct LeafResultPage: View {
           LeafPicture(data: data, boxes: record.overview == nil ? [] : record.outlines, color: .white)
         }
         status(summary)
+        if let scan { actions(scan) }
         if !summary.diseases.isEmpty {
           VStack(alignment: .leading, spacing: Space.md) {
             Text(s.r("live_scan_diseases_found")).appFont(.title)
@@ -111,7 +151,7 @@ struct LeafResultPage: View {
       Button(s.r("delete"), role: .destructive) {
         Task {
           do {
-            try await s.leafArchive.delete(record.id)
+            try await s.deleteLive([record.id])
             close()
           } catch { message = s.t("Could not delete the live scan", "Не удалось удалить живой скан") }
         }
@@ -135,7 +175,20 @@ struct LeafResultPage: View {
       admin = false
       if phase == .active { admin = await session.leafAdmin() }
     }
+    .task(id: saved ? plant : nil) {
+      comparison = nil
+      guard saved, let plant, s.garden.plant(plant) != nil else { return }
+      var linked = record
+      linked.plant = plant
+      if let old = try? await s.leafArchive.previous(linked) { comparison = LeafComparison(record, before: old) }
+    }
     .onChange(of: session.member?.actorID) { _, _ in report = nil; admin = false }
+    .sheet(item: $doctor) { scan in DoctorView(scan: scan).signInGate() }
+    .sheet(isPresented: $linking) {
+      if let scan {
+        ResultGardenSheet(scan: scan, link: link) { text in message = text }.signInGate().sheetMessages()
+      }
+    }
     .sheet(item: $report) { item in
       if allowed { LeafReportSheet(data: item.data) }
     }
@@ -149,12 +202,38 @@ struct LeafResultPage: View {
     .snackbar($message)
   }
 
+  /// The way on from a verdict, as from a photo's: the garden and the plant doctor.
+  private func actions(_ scan: Scan) -> some View {
+    AdaptiveRow {
+      if saved {
+        Button { linking = true } label: {
+          ButtonLabel(s.r(scan.plantID == nil ? "add_to_garden" : "added_to_garden"), icon: "ic_garden")
+        }.appButton(.tonal, fullWidth: true).accessibilityIdentifier("liveGarden")
+      }
+      Button { doctor = scan } label: {
+        ButtonLabel(s.r("doctor_open_cta"), icon: "ic_doctor_chat").multilineTextAlignment(.center)
+      }.appButton(.tonal, fullWidth: true).accessibilityIdentifier("liveDoctor")
+    }
+  }
+
+  private func link(_ id: UUID) async -> Bool {
+    do {
+      try await s.leafArchive.attach(record.id, to: id)
+      plant = id
+      s.liveChanges += 1
+      return true
+    } catch {
+      message = s.r("live_scan_save_error")
+      return false
+    }
+  }
+
   private func export() async {
     guard allowed, await session.leafAdmin() else { admin = false; return }
     // Construct the attachment only after a fresh role check. Never serialize the record.
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    guard let data = try? encoder.encode(record.metrics) else { message = s.r("live_scan_share_error"); return }
+    guard let data = try? encoder.encode(record.metrics.report) else { message = s.r("live_scan_share_error"); return }
     report = LeafReport(data: data)
   }
 
@@ -164,16 +243,19 @@ struct LeafResultPage: View {
     return VStack(alignment: .leading, spacing: Space.sm) {
       Text(s.leafTitle(v.main?.answer, certain: certain)).appFont(.headline)
       if let main = v.main {
-        Text(s.r(main.healthy ? "live_scan_row_healthy" : "live_scan_row_affected")).appFont(.bodyMedium)
+        Text(s.r(certain ? (main.healthy ? "live_scan_row_healthy" : "live_scan_row_affected")
+          : main.healthy ? "status_uncertain_healthy" : "status_uncertain_disease")).appFont(.bodyMedium)
         Text(s.leafShare(v.share, of: v.checked)).appFont(.title)
         ResultBar(value: Double(v.share) / Double(max(1, v.checked)), fill: style.strong)
         if !certain { Text(s.r("live_scan_likely")).appFont(.body) }
+        if let band = LeafBand.affected(record.rows) { Text(s.leafBand(band)).appFont(.body) }
       } else {
         Text(s.r("live_scan_retake_plant")).appFont(.body)
       }
       if v.unresolved > 0 {
         Text(s.rq("live_scan_unresolved", v.unresolved)).appFont(.body)
       }
+      if let comparison { Text(s.leafComparison(comparison)).appFont(.body) }
       Text(record.date, style: .date).appFont(.caption)
     }.frame(maxWidth: .infinity, alignment: .leading).statusPanel(style).accessibilityIdentifier("liveVerdict")
   }
@@ -228,10 +310,13 @@ private struct LeafPicture: View {
   }
 }
 
-private struct LeafRowView: View {
+struct LeafRowView: View {
   @EnvironmentObject var s: Store
   let row: LeafAnswer
   let detail: String
+  /// The check still runs: the row opens nothing yet, and one without an answer waits for it.
+  var checking = false
+  private var waiting: Bool { checking && row.response == nil }
   @State private var image: UIImage?
   var body: some View {
     HStack(spacing: Space.md) {
@@ -240,12 +325,13 @@ private struct LeafRowView: View {
           .clipShape(RoundedRectangle(cornerRadius: Radius.small))
       }
       VStack(alignment: .leading, spacing: Space.xs) {
-        Text(row.answer == nil ? s.r("live_scan_could_not_judge") : s.leafTitle(row.answer, certain: row.certain))
+        Text(waiting ? s.r("live_scan_checking_label") : row.answer == nil ? s.r("live_scan_could_not_judge")
+          : s.leafTitle(row.answer, certain: row.certain))
           .appFont(.bodyMedium)
-        Text(detail).appFont(.bodySmall)
+        if !waiting { Text(detail).appFont(.bodySmall) }
       }
       Spacer()
-      Image(systemName: "chevron.right")
+      if waiting { ProgressView() } else if !checking { Image(systemName: "chevron.right") }
     }.foregroundStyle(ink).contentShape(Rectangle())
     .task(id: row.photo.jpeg) {
       let bytes = row.photo.jpeg

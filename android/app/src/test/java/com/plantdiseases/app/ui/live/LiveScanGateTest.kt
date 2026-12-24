@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import com.plantdiseases.app.data.model.StaffMe
 import com.plantdiseases.app.data.model.StaffRole
+import com.plantdiseases.app.util.ModelFamilyPrefs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -19,7 +20,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class)
 class LiveScanGateTest {
-    private val button = ImageButton(ApplicationProvider.getApplicationContext<Application>())
+    private val context = ApplicationProvider.getApplicationContext<Application>()
+    private val button = ImageButton(context)
     private var now = 0L
     private val gate = LiveScanGate { now }
     private val admin = StaffMe(true, listOf(StaffRole("admin")))
@@ -80,6 +82,41 @@ class LiveScanGateTest {
             Result.success(admin)
         }
         assertThat(button.visibility).isEqualTo(View.VISIBLE)
+    }
+
+    @Test
+    fun anOpenServerShowsTheButtonToEverybodyUntilItSaysOtherwise() = runTest {
+        ModelFamilyPrefs.setLiveScanOpen(context, true)
+        for (session in listOf(null, "signed-in")) {
+            button.visibility = View.GONE
+            gate.refresh(button, session) { error("Nobody needs a role on an open server") }
+            assertThat(button.visibility).isEqualTo(View.VISIBLE)
+        }
+        ModelFamilyPrefs.setLiveScanOpen(context, false)
+        gate.refresh(button, null) { error("A guest has no role") }
+        assertThat(button.visibility).isEqualTo(View.GONE)
+        gate.refresh(button, "signed-in") { Result.success(StaffMe()) }
+        assertThat(button.visibility).isEqualTo(View.GONE)
+    }
+
+    @Test
+    fun staffAdminsCanScanOnAnyServerAndOthersOnAnOpenOne() {
+        val moderator = StaffMe(true, listOf(StaffRole("moderator")))
+        for (person in listOf(null, StaffMe(), moderator, admin.copy(available = false))) {
+            assertThat(LiveAccess(open = false, person).canScan).isFalse()
+            assertThat(LiveAccess(open = true, person).canScan).isTrue()
+            // Its metrics are for the staff, whoever can scan.
+            assertThat(person.seesLiveReport()).isFalse()
+        }
+        assertThat(LiveAccess(open = false, admin).canScan).isTrue()
+    }
+
+    @Test
+    fun theLastWordOfTheServerIsRemembered() {
+        assertThat(LiveAccess.remembered(context).canScan).isFalse()
+        assertThat(LiveAccess.remembered(context, admin).canScan).isTrue()
+        ModelFamilyPrefs.setLiveScanOpen(context, true)
+        assertThat(LiveAccess.remembered(context).canScan).isTrue()
     }
 
     @Test

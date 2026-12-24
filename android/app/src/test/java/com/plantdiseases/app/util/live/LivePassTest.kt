@@ -59,7 +59,9 @@ class LivePassTest {
     }
     private var photos = 0
 
-    private fun scan(ar: Boolean = false) = LivePass(ar) { LeafPhoto(byteArrayOf((++photos).toByte()), target) }
+    private fun scan(ar: Boolean = false) = LivePass(ar) { photo(byteArrayOf((++photos).toByte())) }
+
+    private fun photo(jpeg: ByteArray, width: Int = 800, height: Int = 600) = LeafPhoto(jpeg, target, width, height)
 
     private fun LivePass.see(
         time: Long,
@@ -280,12 +282,50 @@ class LivePassTest {
     @Test
     fun aFailedPhotoLeavesNoVoteAndTheNextLookTriesAgain() {
         var ready = false
-        val scan = LivePass { if (ready) LeafPhoto(byteArrayOf(7), target) else null }
+        val scan = LivePass { if (ready) photo(byteArrayOf(7)) else null }
         assertTrue(scan.watch(0L, 500L, dense.take(1)).collected.isEmpty())
         assertEquals(0, scan.snapshot(metrics).viewsPerTrack[1])
         ready = true
         assertEquals(1, scan.see(600L, dense.take(1)).newlyCollected)
         assertArrayEquals(byteArrayOf(7), scan.finish(metrics).frames.single().jpeg)
+    }
+
+    @Test
+    fun aPhotoTheServerWouldNotTakeIsNeverUploaded() {
+        val refused = listOf(
+            photo(byteArrayOf()),
+            photo(ByteArray(LiveCandidates.MAX_PHOTO_BYTES + 1)),
+            photo(byteArrayOf(7), width = LiveCandidates.MAX_PHOTO_SIDE + 1),
+            photo(byteArrayOf(7), height = LiveCandidates.MAX_PHOTO_SIDE + 1),
+            LeafPhoto(byteArrayOf(7), Box(0.5f, 0.1f, 0.5f, 0.9f), 800, 600),
+        )
+        for (bad in refused) {
+            val scan = LivePass { bad }
+            assertTrue(scan.watch(0L, 500L, dense.take(1)).collected.isEmpty())
+            assertTrue(scan.finish(metrics).frames.isEmpty())
+        }
+        val largest = photo(ByteArray(LiveCandidates.MAX_PHOTO_BYTES), LiveCandidates.MAX_PHOTO_SIDE, 1)
+        assertEquals(1, LivePass { largest }.watch(0L, 500L, dense.take(1)).collected.size)
+    }
+
+    @Test
+    fun eachPhotoSaysWhichThirdOfThePlantItIsFrom() {
+        val column = listOf(dense[8], dense[0], dense[4])
+        pass.watch(0L, 400L, column)
+        assertEquals(mapOf(1 to 2, 2 to 0, 3 to 1), pass.finish(metrics).frames.associate { it.id to it.band })
+        // Side by side no leaf is higher than another.
+        val row = scan().apply { watch(0L, 400L, dense.take(3)) }.finish(metrics)
+        assertEquals(listOf(null, null, null), row.frames.map { it.band })
+    }
+
+    @Test
+    fun theReportNamesTheTrackTemperatureOfThePass() {
+        val scan = LivePass(trackTemperature = 2f) { photo(byteArrayOf(7)) }
+        scan.watch(0L, 200L, dense.take(1)) { suspected.copy(probabilities = mapOf("healthy" to 0.1f, "pests" to 0.9f)) }
+        val report = scan.finish(metrics).report
+        assertEquals(2f, report.trackTemperature, 0f)
+        assertEquals(0.75f, report.tracks.single().probabilities.getValue("pests"), 0.0001f)
+        assertEquals(1f, pass.finish(metrics).report.trackTemperature, 0f)
     }
 
     @Test

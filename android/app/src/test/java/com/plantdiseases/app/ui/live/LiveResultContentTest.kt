@@ -14,7 +14,9 @@ import com.plantdiseases.app.data.model.LiveScanRecord
 import com.plantdiseases.app.data.model.PredictionSet
 import com.plantdiseases.app.databinding.ActivityLiveResultBinding
 import com.plantdiseases.app.util.DiseaseLabels
+import com.plantdiseases.app.util.live.LiveComparison
 import com.plantdiseases.app.util.live.LiveLeafRow
+import com.plantdiseases.app.util.live.LiveLeafShare
 import com.plantdiseases.app.util.live.LiveProblem
 import com.plantdiseases.app.util.live.LiveResultData
 import com.plantdiseases.app.util.live.LiveSpecies
@@ -111,6 +113,8 @@ class LiveResultContentTest {
         content.leaf(leaf, saved.rows[1])
         assertThat(leaf.description.text.toString()).isEqualTo(context.getString(R.string.warning_blurry_image))
         val text = content.shareText(saved, LiveSpecies("Ficus lyrata", null))
+        assertThat(text).contains("Ficus lyrata")
+        assertThat(text).doesNotContain("not certain")
         assertThat(text).contains("Leaf spot, 1 of 2 leaves")
         assertThat(text).contains("1. Treatment step")
     }
@@ -124,7 +128,9 @@ class LiveResultContentTest {
         assertThat(leaf.status.noticeTitle.text.toString()).isEqualTo(context.getString(R.string.live_scan_ambiguous))
         assertThat(leaf.status.noticeBody.text.toString()).contains(requireNotNull(DiseaseLabels.displayName("pests", false)))
         assertThat(leaf.treatmentCard.visibility).isEqualTo(View.VISIBLE)
+        assertThat(leaf.status.statusLabel.text.toString()).isEqualTo(context.getString(R.string.status_uncertain_disease))
         content.plant(plant, combineLiveVerdict(listOf(row)))
+        assertThat(plant.status.statusLabel.text.toString()).isEqualTo(context.getString(R.string.status_uncertain_disease))
         assertThat(plant.status.finding.text.toString()).isEqualTo("Leaf spot")
         assertThat(plant.status.noticeTitle.text.toString()).isEqualTo(context.getString(R.string.live_scan_likely))
     }
@@ -208,6 +214,92 @@ class LiveResultContentTest {
         }
         // The account limit normally brings its own text, so it may share the general one.
         assertThat(titles.toSet()).hasSize(LiveProblem.entries.size - 1)
+    }
+
+    /** Leaves 8 and 9 of a pass that is still being checked. Leaf 8 has its answer. */
+    private fun halfChecked(checking: Boolean) = LiveResultData(
+        leaves = listOf(liveScanLeaf(8, resultBox, spots, true), liveScanLeaf(9, resultBox, null, false)),
+        photos = List(2) { { null } },
+        complete = false,
+        checking = checking,
+    )
+
+    @Test
+    fun theFirstAnswerReplacesTheWaitingPhotosWithAMeasuredCountOfLeaves() {
+        content.checking(plant, ReviewStage.CHECKING, 2, answered = 1)
+        assertThat(plant.status.finding.text.toString()).isEqualTo("Checked 1 of 2")
+        assertThat(plant.status.measureBar.isVisible).isTrue()
+        assertThat(plant.status.measureBar.progress).isEqualTo(50)
+        assertThat(plant.status.checkProgress.isVisible).isFalse()
+        assertThat(plant.waitingCard.isVisible).isFalse()
+        assertThat(plant.leavesCard.isVisible).isTrue()
+        for (view in listOf(plant.status.measureRow, plant.status.facts, plant.status.notice, plant.symptomChecker)) {
+            assertThat(view.isVisible).isFalse()
+        }
+
+        content.failed(plant, LiveProblem.NOT_SENT, "Not sent", "Send again")
+        assertThat(plant.leavesCard.isVisible).isTrue()
+        assertThat(plant.waitingCard.isVisible).isFalse()
+    }
+
+    @Test
+    fun aLeafWaitsForItsAnswerWithoutBeingCalledUnclear() {
+        val rows = halfChecked(checking = true).rows
+        assertThat(content.title(0, rows[0])).isEqualTo("Leaf 1, Leaf spot")
+        assertThat(content.title(1, rows[1]))
+            .isEqualTo(context.getString(R.string.live_scan_leaf, 2, context.getString(R.string.live_scan_checking_label)))
+        assertThat(content.detail(rows[1])).isEmpty()
+        content.leaf(leaf, rows[1])
+        assertThat(leaf.status.checkProgress.isVisible).isTrue()
+        assertThat(leaf.status.notice.isVisible).isFalse()
+        assertThat(leaf.symptomChecker.isVisible).isFalse()
+
+        val ended = halfChecked(checking = false).rows[1]
+        assertThat(content.title(1, ended)).contains(context.getString(R.string.live_scan_could_not_judge))
+        content.leaf(leaf, ended)
+        assertThat(leaf.status.checkProgress.isVisible).isFalse()
+        assertThat(leaf.status.noticeTitle.text.toString()).isEqualTo(context.getString(R.string.live_scan_unknown_reason))
+        assertThat(leaf.symptomChecker.isVisible).isTrue()
+    }
+
+    @Test
+    fun aServerWarningIsShownOnlyBesideAnAnswer() {
+        content.leaf(leaf, rejected)
+        assertThat(leaf.warningCard.isVisible).isFalse()
+        content.leaf(leaf, LiveLeafRow(8, spots.copy(warnings = listOf("viral_variegation_caveat")), false, resultBox))
+        assertThat(leaf.warningCard.isVisible).isTrue()
+        assertThat(leaf.status.notice.isVisible).isFalse()
+    }
+
+    @Test
+    fun anUncertainDiseaseBesideACertainOneIsMarkedInTheSharedText() {
+        val weak = liveAnswer("pests", 0.6f).copy(diseaseName = "Pests")
+        val leaves = listOf(liveScanLeaf(1, resultBox, spots, true)) + (2..4).map { liveScanLeaf(it, resultBox, weak, false) }
+        val lines = content.shareText(LiveResultData(leaves, leaves.map { { null } }), null).lines()
+        assertThat(lines).contains("Leaf spot, 1 of 4 leaves")
+        assertThat(lines).contains("Pests, 3 of 4 leaves, not certain")
+        assertThat(lines).doesNotContain(context.getString(R.string.live_scan_likely))
+    }
+
+    @Test
+    fun theFactsNameTheDamagedPartAndCompareTwoScansWithTheirUnclearLeaves() {
+        val leaves = (1..3).map { liveScanLeaf(it, resultBox, spots, true, band = 2) } +
+            liveScanLeaf(4, resultBox, liveAnswer("healthy"), true, band = 0)
+        val data = LiveResultData(leaves, leaves.map { { null } })
+        content.plant(plant, data.combined)
+        assertThat(plant.status.facts.isVisible).isFalse()
+        content.facts(plant, data, null)
+        assertThat(plant.status.facts.text.toString()).isEqualTo(context.getString(R.string.live_scan_band_lower))
+
+        val one = LiveResultData(leaves.take(1), listOf({ null }))
+        content.facts(plant, one, LiveComparison(LiveLeafShare(3, 8, 1), LiveLeafShare(2, 6, 0), 0L))
+        val lines = plant.status.facts.text.toString().lines()
+        assertThat(lines).hasSize(2)
+        assertThat(Regex("\\d+").findAll(lines[0]).map { it.value }.toList()).containsAtLeast("3", "8", "1", "2", "6")
+        assertThat(lines[1]).isEqualTo(context.getString(R.string.live_scan_compare_note))
+
+        content.facts(plant, one, null)
+        assertThat(plant.status.facts.isVisible).isFalse()
     }
 
     @Test

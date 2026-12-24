@@ -231,7 +231,7 @@ struct DoctorView: View {
 
   // MARK: data
 
-  private var file: URL { s.doctorFile(scan) }
+  private var file: URL { s.doctorFile(scan.id) }
 
   private func load() {
     guard !loaded else { return }

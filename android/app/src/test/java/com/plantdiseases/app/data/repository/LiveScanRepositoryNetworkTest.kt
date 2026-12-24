@@ -11,9 +11,11 @@ import com.plantdiseases.app.data.remote.PlantApiClient
 import com.plantdiseases.app.data.remote.RetryInterceptor
 import com.plantdiseases.app.testutil.FakeAccountApi
 import com.plantdiseases.app.testutil.FakeScanDao
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -97,7 +99,7 @@ class LiveScanRepositoryNetworkTest {
             MockResponse().setHeader("Content-Type", "application/json")
                 .setBody("""{"available":true,"organ":"auto","results":[{"scientific_name":"Ficus elastica","score":0.92}]}"""),
         )
-        val live = LiveScanRepository(client, authRepository)
+        val live = LiveScanRepository(client, authRepository, flowOf(true))
         val session = FakeAccountApi.session().sessionId
         val result = runBlocking { live.identifyWholePlant(sanitizedBytes, passId, "ru-RU", session).getOrThrow() }
         assertThat(result.available).isTrue()
@@ -120,20 +122,17 @@ class LiveScanRepositoryNetworkTest {
     }
 
     @Test
-    fun liveIdentifyNeverUploadsForGuestsStaleSessionsOrOutOfBoundsImages() {
-        val live = LiveScanRepository(client, authRepository)
+    fun liveIdentifyNeverUploadsForStaleSessionsOrOutOfBoundsImages() {
+        val live = LiveScanRepository(client, authRepository, flowOf(true))
         val session = FakeAccountApi.session().sessionId
-        val guestAuth = AuthRepository(accountApi, FakeVault(), FakeInstallationId)
-        runBlocking { guestAuth.restore() }
-        val guest = LiveScanRepository(client, guestAuth)
         for (bytes in listOf(byteArrayOf(), ByteArray(1024 * 1024 + 1))) {
             val result = runBlocking { live.identifyWholePlant(bytes, passId, "en", session) }
             assertThat(result.exceptionOrNull()).isInstanceOf(IllegalArgumentException::class.java)
         }
         val stale = runBlocking { live.identifyWholePlant(sanitizedBytes, passId, "en", "previous-session") }
-        val unsigned = runBlocking { guest.identifyWholePlant(sanitizedBytes, passId, "en", session) }
+        val signedOut = runBlocking { guest().identifyWholePlant(sanitizedBytes, passId, "en", session) }
         assertThat(stale.exceptionOrNull()).isInstanceOf(AuthenticationRequiredException::class.java)
-        assertThat(unsigned.exceptionOrNull()).isInstanceOf(AuthenticationRequiredException::class.java)
+        assertThat(signedOut.exceptionOrNull()).isInstanceOf(AuthenticationRequiredException::class.java)
         val unnamed = runBlocking { live.identifyWholePlant(sanitizedBytes, "not-a-uuid", "en", session) }
         assertThat(unnamed.exceptionOrNull()).isInstanceOf(IllegalArgumentException::class.java)
         assertThat(server.requestCount).isEqualTo(0)
@@ -141,7 +140,7 @@ class LiveScanRepositoryNetworkTest {
 
     @Test
     fun liveIdentifyKeepsUnavailableDistinctFromLiveScanQuotaDenial() {
-        val live = LiveScanRepository(client, authRepository)
+        val live = LiveScanRepository(client, authRepository, flowOf(true))
         val session = FakeAccountApi.session().sessionId
         server.enqueue(
             MockResponse().setHeader("Content-Type", "application/json")
@@ -178,7 +177,7 @@ class LiveScanRepositoryNetworkTest {
             MockResponse().setHeader("Content-Type", "application/json")
                 .setBody("""{"available":true,"organ":"auto","results":[]}"""),
         )
-        val live = LiveScanRepository(client, authRepository)
+        val live = LiveScanRepository(client, authRepository, flowOf(true))
         val session = FakeAccountApi.session().sessionId
         val confirmed = runBlocking { live.confirm(listOf(sanitizedBytes), passId, session).getOrThrow() }
         runBlocking { live.identifyWholePlant(sanitizedBytes, passId, "en", session).getOrThrow() }
@@ -199,10 +198,11 @@ class LiveScanRepositoryNetworkTest {
             MockResponse().setHeader("Content-Type", "application/json")
                 .setBody("""{"available":true,"results":[${validAnalysisBody()},${validAnalysisBody()}]}"""),
         )
-        val live = LiveScanRepository(client, authRepository)
+        val live = LiveScanRepository(client, authRepository, flowOf(true))
+        val session = FakeAccountApi.session().sessionId
         val frames = listOf("first-frame".encodeToByteArray(), "second-frame".encodeToByteArray())
         val sent = Collections.synchronizedList(mutableListOf<Float>())
-        val result = runBlocking { live.confirm(frames, passId) { sent += it }.getOrThrow() }
+        val result = runBlocking { live.confirm(frames, passId, session, onSent = { sent += it }).getOrThrow() }
         assertThat(result.results).hasSize(2)
         // The refused attempt does not count as sent, and the second one starts at zero.
         assertThat(sent.first()).isEqualTo(0f)
@@ -231,20 +231,21 @@ class LiveScanRepositoryNetworkTest {
             MockResponse().setHeader("Content-Type", "application/json")
                 .setBody("""{"available":true,"results":[${validAnalysisBody()},{}]}"""),
         )
-        val live = LiveScanRepository(client, authRepository)
-        val result = runBlocking { live.confirm(listOf(sanitizedBytes, sanitizedBytes), passId).getOrThrow() }
+        val live = LiveScanRepository(client, authRepository, flowOf(true))
+        val session = FakeAccountApi.session().sessionId
+        val result = runBlocking { live.confirm(listOf(sanitizedBytes, sanitizedBytes), passId, session).getOrThrow() }
         assertThat(result.results.map { it.available }).containsExactly(true, false).inOrder()
         assertThat(result.results.first().classKey).isEqualTo("leaf_spot")
     }
 
     @Test
     fun aLostTokenRefreshKeepsThePassAndTheNextAttemptRestoresTheAccount() {
-        val live = LiveScanRepository(client, authRepository)
+        val live = LiveScanRepository(client, authRepository, flowOf(true))
         val session = FakeAccountApi.session().sessionId
         val sent = Collections.synchronizedList(mutableListOf<Float>())
         accountApi.onRefresh = { throw IOException("No network") }
         server.enqueue(MockResponse().setResponseCode(401).setBody("{}"))
-        val lost = runBlocking { live.confirm(listOf(sanitizedBytes), passId, session) { sent += it } }
+        val lost = runBlocking { live.confirm(listOf(sanitizedBytes), passId, session, onSent = { sent += it }) }
         assertThat(lost.isFailure).isTrue()
         assertThat(sent.last()).isEqualTo(0f)
         assertThat(authRepository.state.value).isInstanceOf(AuthState.Unavailable::class.java)
@@ -263,22 +264,188 @@ class LiveScanRepositoryNetworkTest {
     }
 
     @Test
-    fun aBurstLimitIsNotADailyLimit() {
-        val live = LiveScanRepository(client, authRepository)
-        server.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "2").setBody("{}"))
-        val burst = runBlocking { live.confirm(listOf(sanitizedBytes), passId) }.exceptionOrNull()
-        assertThat(burst).isInstanceOf(RateLimitException::class.java)
-        server.enqueue(MockResponse().setResponseCode(429).setBody("{}"))
-        val daily = runBlocking { live.confirm(listOf(sanitizedBytes), passId) }.exceptionOrNull()
-        assertThat((daily as CommunityRequestException).statusCode).isEqualTo(429)
+    fun aGuestSendsBothUploadsWithoutAnAccount() {
+        val guest = guest()
+        assertThat(runBlocking { guest.payer() }).isNull()
+        server.enqueue(stream(leaf(0), DONE))
+        server.enqueue(json("""{"available":true,"results":[]}"""))
+        assertThat(runBlocking { guest.confirm(listOf(sanitizedBytes), passId, null) }.isSuccess).isTrue()
+        assertThat(runBlocking { guest.identifyWholePlant(sanitizedBytes, passId, "en", null) }.isSuccess).isTrue()
+        repeat(2) {
+            val request = server.takeRequest()
+            assertThat(request.getHeader("Authorization")).isNull()
+            assertThat(request.getHeader("X-Idempotency-Key")).isEqualTo(passId)
+        }
+        // A closed server asks for an account. That is final.
+        server.enqueue(MockResponse().setResponseCode(401).setBody("{}"))
+        val closed = runBlocking { guest.confirm(listOf(sanitizedBytes), passId, null) }.exceptionOrNull()
+        assertThat((closed as CommunityRequestException).statusCode).isEqualTo(401)
+        assertThat(accountApi.refreshCalls).isEqualTo(0)
+        assertThat(server.requestCount).isEqualTo(3)
     }
 
     @Test
-    fun liveConfirmRejectsInvalidBatchesAndGuestBeforeUploading() {
-        val live = LiveScanRepository(client, authRepository)
-        val guestAuth = AuthRepository(accountApi, FakeVault(), FakeInstallationId)
-        runBlocking { guestAuth.restore() }
-        val guest = LiveScanRepository(client, guestAuth)
+    fun aGuestsLimitOffersTheSignIn() {
+        server.enqueue(
+            MockResponse().setResponseCode(429)
+                .setHeader("X-PlantDiseases-Plan", "guest")
+                .setHeader("X-Quota-Limit", "1")
+                .setHeader("X-Quota-Remaining", "0")
+                .setHeader("X-Quota-Reset-At", "2026-08-27T00:00:00Z"),
+        )
+        val error = runBlocking { guest().confirm(listOf(sanitizedBytes), passId, null) }.exceptionOrNull()
+        assertThat((error as QuotaExhaustedException).feature).isEqualTo(MeteredFeature.LIVE_SCAN)
+        assertThat(error.guest).isTrue()
+    }
+
+    @Test
+    fun onlyAnAccountThatSignedOutLosesItsPass() {
+        val live = LiveScanRepository(client, authRepository, flowOf(true))
+        val session = FakeAccountApi.session().sessionId
+        assertThat(runBlocking { live.payer() }).isEqualTo(session)
+        assertThat(live.isCurrent(session)).isTrue()
+        assertThat(live.isCurrent("previous-session")).isFalse()
+        // A guest's pass may be sent after signing in.
+        assertThat(live.isCurrent(null)).isTrue()
+        assertThat(guest().isCurrent(null)).isTrue()
+        assertThat(guest().isCurrent(session)).isFalse()
+    }
+
+    @Test
+    fun theStreamedAnswerReportsEveryLeafAndEndsAsOneBatch() {
+        val live = LiveScanRepository(client, authRepository, flowOf(true))
+        val better = validAnalysisBody().replace("\"abstained\"", "\"family\":\"frontier\",\"abstained\"")
+        server.enqueue(
+            stream(
+                ACCEPTED,
+                leaf(1),
+                """{"event":"wait"}""",
+                """{"event":"something_new","value":1}""",
+                leaf(0),
+                leaf(1, better),
+                """{"event":"done","frontier":{"status":"ran","requested":1,"frames":[{"index":1}]}}""",
+            ),
+        )
+        val seen = mutableListOf<Pair<Int, String>>()
+        val answer = runBlocking {
+            live.confirm(
+                listOf(sanitizedBytes, sanitizedBytes),
+                passId,
+                FakeAccountApi.session().sessionId,
+                onLeaf = { index, leaf -> seen += index to leaf.family },
+            ).getOrThrow()
+        }
+        val plain = answer.results.first().family
+        assertThat(seen).containsExactly(1 to plain, 0 to plain, 1 to "frontier").inOrder()
+        assertThat(plain).isNotEqualTo("frontier")
+        assertThat(answer.available).isTrue()
+        assertThat(answer.results.last().family).isEqualTo("frontier")
+        assertThat(answer.frontier?.status).isEqualTo("ran")
+        assertThat(server.takeRequest().getHeader("Accept")).contains("application/x-ndjson")
+    }
+
+    @Test
+    fun aBrokenOrMissingLeafOfTheStreamKeepsTheOthers() {
+        val live = LiveScanRepository(client, authRepository, flowOf(true))
+        server.enqueue(stream(ACCEPTED, leaf(0), """{"event":"leaf","index":1,"result":{}}""", leaf(7), DONE))
+        val seen = mutableListOf<Pair<Int, Boolean>>()
+        val answer = runBlocking {
+            live.confirm(
+                List(3) { sanitizedBytes },
+                passId,
+                FakeAccountApi.session().sessionId,
+                onLeaf = { index, leaf -> seen += index to leaf.available },
+            ).getOrThrow()
+        }
+        assertThat(seen).containsExactly(0 to true, 1 to false).inOrder()
+        assertThat(answer.results.map { it.available }).containsExactly(true, false, false).inOrder()
+    }
+
+    @Test
+    fun aPlainAnswerIsStillRead() {
+        val live = LiveScanRepository(client, authRepository, flowOf(true))
+        val session = FakeAccountApi.session().sessionId
+        server.enqueue(json("""{"available":false}"""))
+        val closed = runBlocking { live.confirm(listOf(sanitizedBytes), passId, session).getOrThrow() }
+        assertThat(closed.available).isFalse()
+        server.enqueue(json("""{"available":true,"results":[${validAnalysisBody()}]}"""))
+        val seen = mutableListOf<Int>()
+        val whole = runBlocking {
+            live.confirm(listOf(sanitizedBytes), passId, session, onLeaf = { index, _ -> seen += index }).getOrThrow()
+        }
+        assertThat(whole.results.single().classKey).isEqualTo("leaf_spot")
+        assertThat(seen).isEmpty()
+    }
+
+    @Test
+    fun aBusyServerSaysWhenThePassMayComeBack() {
+        val live = LiveScanRepository(client, authRepository, flowOf(true))
+        val session = FakeAccountApi.session().sessionId
+        val temporary = listOf(
+            stream(ACCEPTED, """{"event":"error","detail":"live_analysis_failed","retry":true}""") to null,
+            MockResponse().setResponseCode(500) to null,
+            MockResponse().setResponseCode(502) to null,
+            MockResponse().setResponseCode(503).setHeader("Retry-After", "3") to 3_000L,
+            MockResponse().setResponseCode(504) to null,
+            MockResponse().setResponseCode(503).setHeader("Retry-After", "900") to 30_000L,
+            MockResponse().setResponseCode(429).setHeader("Retry-After", "2") to 2_000L,
+        )
+        temporary.forEachIndexed { index, (response, wait) ->
+            server.enqueue(response)
+            val error = runBlocking { live.confirm(listOf(sanitizedBytes), passId, session) }.exceptionOrNull()
+            assertThat(error).isInstanceOf(LiveRetryException::class.java)
+            assertThat((error as LiveRetryException).retryAfterMs).isEqualTo(wait)
+            // The caller decides about another attempt. No layer below repeats the upload.
+            assertThat(server.requestCount).isEqualTo(index + 1)
+        }
+        server.enqueue(MockResponse().setResponseCode(503))
+        val unnamed = runBlocking { live.identifyWholePlant(sanitizedBytes, passId, "en", session) }.exceptionOrNull()
+        assertThat(unnamed).isInstanceOf(LiveRetryException::class.java)
+    }
+
+    @Test
+    fun aStreamWithoutItsEndIsALostConnection() {
+        val live = LiveScanRepository(client, authRepository, flowOf(true))
+        val session = FakeAccountApi.session().sessionId
+        val lost = listOf(
+            // First, on a fresh connection: OkHttp itself repeats a request that died on a reused one.
+            MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST),
+            stream(ACCEPTED, leaf(0)),
+            stream(ACCEPTED, leaf(0), DONE).setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY),
+        )
+        for (response in lost) {
+            server.enqueue(response)
+            val error = runBlocking { live.confirm(listOf(sanitizedBytes), passId, session) }.exceptionOrNull()
+            assertThat(error).isInstanceOf(IOException::class.java)
+        }
+        assertThat(server.requestCount).isEqualTo(lost.size)
+    }
+
+    @Test
+    fun aRefusedOrFailedPassIsFinal() {
+        val live = LiveScanRepository(client, authRepository, flowOf(true))
+        val session = FakeAccountApi.session().sessionId
+        val refusals = listOf(400, 403, 409, 413, 422).map { MockResponse().setResponseCode(it) } + listOf(
+            // The daily limit of one network: a 429 without a wait.
+            MockResponse().setResponseCode(429),
+            stream(ACCEPTED, """{"event":"error","detail":"live_analysis_failed","retry":false}"""),
+            stream(ACCEPTED, DONE),
+            stream(ACCEPTED, "not json"),
+        )
+        for (response in refusals) {
+            server.enqueue(response)
+            val error = runBlocking { live.confirm(listOf(sanitizedBytes), passId, session) }.exceptionOrNull()
+            assertThat(error).isNotNull()
+            assertThat(error).isNotInstanceOf(LiveRetryException::class.java)
+            assertThat(error).isNotInstanceOf(IOException::class.java)
+        }
+        assertThat(server.requestCount).isEqualTo(refusals.size)
+    }
+
+    @Test
+    fun liveConfirmRejectsInvalidBatchesAndStaleSessionsBeforeUploading() {
+        val live = LiveScanRepository(client, authRepository, flowOf(true))
+        val session = FakeAccountApi.session().sessionId
         val badBatches = listOf(
             emptyList(),
             listOf(byteArrayOf()),
@@ -286,24 +453,25 @@ class LiveScanRepositoryNetworkTest {
             listOf(ByteArray(1024 * 1024 + 1)),
         )
         for (batch in badBatches) {
-            val result = runBlocking { live.confirm(batch, passId) }
+            val result = runBlocking { live.confirm(batch, passId, session) }
             assertThat(result.exceptionOrNull()).isInstanceOf(IllegalArgumentException::class.java)
         }
-        val stale = runBlocking { live.confirm(listOf(sanitizedBytes), passId, expectedSessionId = "previous-session") }
+        val stale = runBlocking { live.confirm(listOf(sanitizedBytes), passId, "previous-session") }
         assertThat(stale.exceptionOrNull()).isInstanceOf(AuthenticationRequiredException::class.java)
-        val error = runBlocking { guest.confirm(listOf(sanitizedBytes), passId) }.exceptionOrNull()
-        assertThat(error).isInstanceOf(AuthenticationRequiredException::class.java)
-        val unnamed = runBlocking { live.confirm(listOf(sanitizedBytes), "") }.exceptionOrNull()
+        val signedOut = runBlocking { guest().confirm(listOf(sanitizedBytes), passId, session) }.exceptionOrNull()
+        assertThat(signedOut).isInstanceOf(AuthenticationRequiredException::class.java)
+        val unnamed = runBlocking { live.confirm(listOf(sanitizedBytes), "", session) }.exceptionOrNull()
         assertThat(unnamed).isInstanceOf(IllegalArgumentException::class.java)
         assertThat(server.requestCount).isEqualTo(0)
     }
 
     @Test
     fun liveConfirmRejectsMismatchedOrPartialResponsesAndDoesNotRetryQuotaDenials() {
-        val live = LiveScanRepository(client, authRepository)
+        val live = LiveScanRepository(client, authRepository, flowOf(true))
+        val session = FakeAccountApi.session().sessionId
         for (body in listOf("""{"available":true,"results":[]}""", """{"available":true,"results":[{}]}""")) {
             server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(body))
-            val error = runBlocking { live.confirm(listOf(sanitizedBytes), passId) }.exceptionOrNull()
+            val error = runBlocking { live.confirm(listOf(sanitizedBytes), passId, session) }.exceptionOrNull()
             assertThat(error).isInstanceOf(InvalidAnalysisResponseException::class.java)
         }
         server.enqueue(
@@ -313,9 +481,30 @@ class LiveScanRepositoryNetworkTest {
                 .setHeader("X-Quota-Remaining", "0")
                 .setHeader("X-Quota-Reset-At", "2026-08-27T00:00:00Z"),
         )
-        val error = runBlocking { live.confirm(listOf(sanitizedBytes), passId) }.exceptionOrNull()
+        val error = runBlocking { live.confirm(listOf(sanitizedBytes), passId, session) }.exceptionOrNull()
         assertThat((error as QuotaExhaustedException).feature).isEqualTo(MeteredFeature.LIVE_SCAN)
         assertThat(server.requestCount).isEqualTo(3)
+    }
+
+    /** The same server, seen by a phone nobody is signed in on. */
+    private fun guest(): LiveScanRepository {
+        val auth = AuthRepository(accountApi, FakeVault(), FakeInstallationId)
+        runBlocking { auth.restore() }
+        return LiveScanRepository(client, auth, flowOf(true))
+    }
+
+    private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
+
+    private fun stream(vararg lines: String) = MockResponse()
+        .setHeader("Content-Type", "application/x-ndjson")
+        .setChunkedBody(lines.joinToString("") { "$it\n" }, 100)
+
+    private fun leaf(index: Int, body: String = validAnalysisBody()) =
+        """{"event":"leaf","index":$index,"result":${body.replace("\n", "")}}"""
+
+    private companion object {
+        const val ACCEPTED = """{"event":"accepted","frames":1}"""
+        const val DONE = """{"event":"done","frontier":{"status":"not_needed","requested":0,"frames":[]}}"""
     }
 
     private class FakeVault : RefreshTokenVault {

@@ -157,6 +157,8 @@ struct LeafTracker {
         let stale = now - m.track.seen >= 1000
         if stale && !high { continue }
         let p = m.predicted(now)
+        // Where the camera went is known, so a similar box farther away is another leaf.
+        let reach: Float = m.carried != nil && !m.adrift ? 1 / 16 : 0.12
         for (i, b) in detections.enumerated() {
           let overlap = p.iou(b)
           if let a = m.track.world, let c = points[i] {
@@ -171,8 +173,8 @@ struct LeafTracker {
           if !stale && rank >= 0.25 {
             normal.append(Match(id: id, index: i, rank: rank))
           } else if high && p.similar(b) && (!stale || overlap >= 0.25)
-            && abs(p.x - b.x) <= min(0.12, p.width * 0.85)
-            && abs(p.y - b.y) <= min(0.12, p.height * 0.85) {
+            && abs(p.x - b.x) <= min(reach, p.width * 0.85)
+            && abs(p.y - b.y) <= min(reach, p.height * 0.85) {
             recovery.append(Match(id: id, index: i, rank: 0))
           }
         }

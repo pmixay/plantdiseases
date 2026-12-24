@@ -5,10 +5,13 @@ import android.os.Looper
 import com.plantdiseases.app.data.model.AnalysisResponse
 import com.plantdiseases.app.data.model.LiveConfirmation
 import com.plantdiseases.app.data.model.SpeciesCandidate
+import com.plantdiseases.app.data.repository.LiveRetryException
 import com.plantdiseases.app.data.repository.LiveScanRepository
 import com.plantdiseases.app.data.repository.LiveScanStore
 import com.plantdiseases.app.ui.common.MeteredAccessUi
+import com.plantdiseases.app.ui.common.refusedAGuest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
@@ -16,6 +19,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -25,11 +30,12 @@ internal object LiveSessionHolder {
     private const val HANDOFF_TIMEOUT_MS = 30_000L
     private var active: LiveResultSession? = null
 
-    fun publish(review: LiveReview, owner: String) {
+    /** See [LiveResultSession] for [owner] and [plantId]. */
+    fun publish(review: LiveReview, owner: String?, plantId: Long? = null) {
         require(review.report.covered)
         if (active?.review === review) return
         active?.clear()
-        active = LiveResultSession(review, owner)
+        active = LiveResultSession(review, owner, plantId)
         // Android can silently suppress a launch as the camera moves into the background.
         // Capture only the ID. An attached session synchronously leaves WAITING in start().
         val id = review.passId
@@ -85,11 +91,29 @@ internal enum class ReviewStage {
 internal enum class SaveState { NONE, SAVED, FAILED }
 
 /** One owner for in-flight work across configuration changes. Never holds a view or activity. */
-internal class LiveResultSession(val review: LiveReview, val owner: String) {
+internal class LiveResultSession(
+    val review: LiveReview,
+    /** The account session that ran the pass. A guest has none. */
+    val owner: String?,
+    /** The garden plant whose page started the scan. The saved scan belongs to it. */
+    val plantId: Long? = null,
+) {
     private val scope = MainScope()
     private var batch = emptyList<LiveCandidate>()
     private var responses = emptyMap<Int, AnalysisResponse>()
+
+    /** Fixed by the first request: for the server another one is another customer. */
+    private var payer = owner?.let(::Payer)
+    private var networkWatch: Job? = null
     val stage = MutableStateFlow(ReviewStage.WAITING)
+    private val answeredLeaves = MutableStateFlow(0)
+    private val offline = MutableStateFlow(false)
+
+    /** How many leaves the server has answered. It also grows during the check, see [leaves]. */
+    val answered: StateFlow<Int> = answeredLeaves.asStateFlow()
+
+    /** The check ended without a network. It goes on by itself when that is back. */
+    val waitingForNetwork: StateFlow<Boolean> = offline.asStateFlow()
 
     /** The share of the batch handed to the network. */
     val sent = MutableStateFlow(0f)
@@ -113,8 +137,15 @@ internal class LiveResultSession(val review: LiveReview, val owner: String) {
     var species: SpeciesCandidate? = null
         private set
 
+    /** Every leaf of the batch, with its answer as soon as there is one. */
     fun leaves() = review.frames.map { frame ->
-        liveScanLeaf(frame.id, frame.box, responses[frame.id], review.answer(frame.id) != null)
+        val response = responses[frame.id]
+        val confirmed = if (review.awaiting) {
+            response?.canConfirmLeaf(frame.box) == true
+        } else {
+            review.answer(frame.id) != null
+        }
+        liveScanLeaf(frame.id, frame.box, response, confirmed, frame.band)
     }
 
     fun start(repository: LiveScanRepository, store: LiveScanStore, locale: String) {
@@ -128,15 +159,22 @@ internal class LiveResultSession(val review: LiveReview, val owner: String) {
         send(repository, store, locale)
     }
 
-    /** The same batch under the same pass id, only where the server cannot have taken it before. */
+    /** The same batch under the same pass id. A refused guest may send it as the account signed in since. */
     fun resend(repository: LiveScanRepository, store: LiveScanStore, locale: String) {
-        if (stage.value != ReviewStage.DONE || problem?.canResend != true) return
+        if (stage.value != ReviewStage.DONE) return
+        when {
+            denial?.refusedAGuest() == true -> payer = null
+            problem?.canResend != true -> return
+        }
         send(repository, store, locale)
     }
 
     private fun send(repository: LiveScanRepository, store: LiveScanStore, locale: String) {
+        networkWatch?.cancel()
+        offline.value = false
         problem = null
         denial = null
+        limitShown = false
         sent.value = 0f
         stage.value = ReviewStage.SENDING
         scope.launch {
@@ -150,7 +188,17 @@ internal class LiveResultSession(val review: LiveReview, val owner: String) {
                 if (repository.isCurrent(owner)) saveSpecies(store)
             }
             stage.value = ReviewStage.DONE
+            if (problem?.canResend == true) awaitNetwork(repository, store, locale)
             if (!watched) LiveSessionHolder.leave(this@LiveResultSession)
+        }
+    }
+
+    /** The network that comes back sends the batch again. One that was there all along does not. */
+    private fun awaitNetwork(repository: LiveScanRepository, store: LiveScanStore, locale: String) {
+        networkWatch = scope.launch {
+            repository.online.collect { online ->
+                if (online && offline.value) resend(repository, store, locale) else offline.value = !online
+            }
         }
     }
 
@@ -166,9 +214,11 @@ internal class LiveResultSession(val review: LiveReview, val owner: String) {
             }
         }
         val frames = withContext(Dispatchers.Default) { batch.map { it.jpeg } }
-        val response = repository.confirm(frames, review.passId, owner) { sent.value = it }
+        val from = payer ?: Payer(repository.payer()).also { payer = it }
+        val response = repeated(CHECK_WAITS_MS) {
+            repository.confirm(frames, review.passId, from.session, ::receive) { sent.value = it }
+        }
         progress.cancel()
-        currentCoroutineContext().ensureActive()
         val error = response.exceptionOrNull()
         denial = error?.takeIf(MeteredAccessUi::handles)
         return when {
@@ -180,10 +230,21 @@ internal class LiveResultSession(val review: LiveReview, val owner: String) {
         }
     }
 
+    private suspend fun receive(index: Int, answer: AnalysisResponse) {
+        withContext(Dispatchers.Main.immediate) {
+            batch.getOrNull(index)?.let { leaf ->
+                responses = responses + (leaf.id to answer)
+                answeredLeaves.value = responses.size
+            }
+        }
+    }
+
     private suspend fun identify(repository: LiveScanRepository, locale: String) {
         val wide = overview ?: return
-        val response = repository.identifyWholePlant(wide, review.passId, locale, owner)
-        currentCoroutineContext().ensureActive()
+        val from = payer ?: return
+        val response = repeated(IDENTIFY_WAITS_MS) {
+            repository.identifyWholePlant(wide, review.passId, locale, from.session)
+        }
         species = response.getOrNull()?.takeIf { it.available }?.results
             ?.filter { !it.scientificName.isNullOrBlank() && it.score in 0f..1f && it.score > 0f }
             ?.maxByOrNull { it.score }
@@ -203,7 +264,7 @@ internal class LiveResultSession(val review: LiveReview, val owner: String) {
         val report = review.report
         val now = System.currentTimeMillis()
         val done = withContext(NonCancellable + Dispatchers.IO) {
-            store.save(liveScanEntity(review.passId, leaves, plant, now), wide, photos) { report.toJson() }
+            store.save(liveScanEntity(review.passId, leaves, plant, now, plantId), wide, photos) { report.toJson() }
         }
         savedAt = now
         saved.value = if (done) SaveState.SAVED else SaveState.FAILED
@@ -221,6 +282,7 @@ internal class LiveResultSession(val review: LiveReview, val owner: String) {
     internal fun merge(batch: LiveConfirmation?): Boolean {
         if (!review.awaiting || !review.merge(batch) || batch == null) return false
         responses = review.frames.zip(batch.results).associate { (frame, response) -> frame.id to response }
+        answeredLeaves.value = responses.size
         return true
     }
 
@@ -236,8 +298,26 @@ internal class LiveResultSession(val review: LiveReview, val owner: String) {
         stage.value = ReviewStage.CLOSED
     }
 
+    /** The account session that pays for the pass, or a guest without one. */
+    private class Payer(val session: String?)
+
     private companion object {
         /** The server usually answers within half a minute. */
         const val LONG_CHECK_MS = 35_000L
+        val CHECK_WAITS_MS = listOf(1_000L, 2_000L, 4_000L, 8_000L)
+
+        /** The name of the plant is worth less waiting. */
+        val IDENTIFY_WAITS_MS = CHECK_WAITS_MS.take(2)
+
+        /** Repeats [call] after each of [waits], or after the server's own wait, while its failure may pass. */
+        suspend fun <T> repeated(waits: List<Long>, call: suspend () -> Result<T>): Result<T> {
+            for (wait in waits) {
+                val result = call()
+                currentCoroutineContext().ensureActive()
+                val error = result.exceptionOrNull()?.takeIf { it.passesByItself } ?: return result
+                delay((error as? LiveRetryException)?.retryAfterMs ?: wait)
+            }
+            return call().also { currentCoroutineContext().ensureActive() }
+        }
     }
 }

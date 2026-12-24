@@ -64,18 +64,28 @@ internal data class LiveFrame(
 )
 
 /** An upright JPEG of one leaf, with the leaf's box normalized to that photo. */
-internal class LeafPhoto(val jpeg: ByteArray, val box: Box) {
-    val usable get() = box.valid && jpeg.size in 1..LiveCandidates.MAX_PHOTO_BYTES
+internal class LeafPhoto(val jpeg: ByteArray, val box: Box, val width: Int, val height: Int) {
+    /** One photo the server would not take costs the pass all of its answers. */
+    val usable
+        get() = box.valid &&
+            jpeg.size in 1..LiveCandidates.MAX_PHOTO_BYTES &&
+            width in 1..LiveCandidates.MAX_PHOTO_SIDE &&
+            height in 1..LiveCandidates.MAX_PHOTO_SIDE
 }
 
 /**
  * One instance per pass, confined to one worker until [finish]. [photograph] cuts one leaf out of
  * the image being observed. The vote, the box and the photo of a look always share that image.
  */
-internal class LivePass(private val ar: Boolean = false, private val photograph: (Box) -> LeafPhoto?) {
+internal class LivePass(
+    private val ar: Boolean = false,
+    /** See [EvidenceLedger]. */
+    private val trackTemperature: Float = 1f,
+    private val photograph: (Box) -> LeafPhoto?,
+) {
     /** [id] is the first track id of the leaf. It names the leaf in the report and in the upload. */
-    private class ActiveLeaf(val id: Int) {
-        val ledger = EvidenceLedger()
+    private class ActiveLeaf(val id: Int, trackTemperature: Float) {
+        val ledger = EvidenceLedger(trackTemperature)
         var sightings = 0
         var attempted: Long? = null
         var quality: Quality? = null
@@ -96,6 +106,7 @@ internal class LivePass(private val ar: Boolean = false, private val photograph:
     private val candidates = LiveCandidates()
     private val plan = ScanPlan()
     private val memory = LeafMemory<ActiveLeaf>()
+    private val heights = LeafHeights(ar)
     private val advice = AdviceHold()
     private val active = mutableMapOf<Int, ActiveLeaf>()
     private val collected = LinkedHashMap<Int, CollectedLeaf>()
@@ -123,6 +134,7 @@ internal class LivePass(private val ar: Boolean = false, private val photograph:
         totalTracks = reports.size,
         viewsPerTrack = histogram.toList(),
         sampleTarget = plan.goal.takeIf { it > 0 },
+        trackTemperature = trackTemperature,
     )
 
     /** [encode] gives the whole image as a JPEG, at most once per update, for the wide photo. */
@@ -139,6 +151,10 @@ internal class LivePass(private val ar: Boolean = false, private val photograph:
         val shown = tracks + held(tracks, now)
         val before = collected.size
         look(tracks, update, inspect, encode)
+        heights.update(
+            update.shift,
+            tracks.filter { active.getValue(it.id).collected }.associateBy { active.getValue(it.id).id },
+        )
         val gained = collected.size > before
 
         val sights = shown.map { sight(it) }
@@ -199,7 +215,7 @@ internal class LivePass(private val ar: Boolean = false, private val photograph:
             val leaf = active.getOrPut(track.id) {
                 val known = memory.find(track, inView)
                 if (known == null) appeared = true
-                (known ?: ActiveLeaf(track.id)).also { inView.add(it) }
+                (known ?: ActiveLeaf(track.id, trackTemperature)).also { inView.add(it) }
             }
             if (track.id !in reports) {
                 reports[track.id] = LiveTrackReport(track.id, 0, emptyMap(), LeafState.SCANNING)
@@ -446,6 +462,7 @@ internal class LivePass(private val ar: Boolean = false, private val photograph:
     fun finish(metrics: LiveSessionReport): LiveReview {
         check(!finished)
         finished = true
+        candidates.place(heights.bands(collected.keys))
         val report = snapshot(metrics).copy(tracks = reports.values.toList(), completed = true)
         return LiveReview(report, candidates, overview).also { overview = null }
     }

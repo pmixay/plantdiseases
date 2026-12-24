@@ -17,6 +17,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.bumptech.glide.Glide
+import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions
 import com.plantdiseases.app.R
 import com.plantdiseases.app.databinding.ActivityPhotoViewerBinding
@@ -151,6 +152,7 @@ class PhotoViewerActivity : AppCompatActivity() {
             holder.image.reset()
             Glide.with(holder.image.context)
                 .load(items[position])
+                .diskCacheStrategy(diskCache(items[position]))
                 .transition(DrawableTransitionOptions.withCrossFade(PHOTO_FADE_MS))
                 .into(holder.image)
         }
@@ -166,6 +168,10 @@ class PhotoViewerActivity : AppCompatActivity() {
         const val EXTRA_START_INDEX = "extra_start_index"
 
         private const val PHOTO_FADE_MS = 180
+
+        /** A photo from this phone needs no copy, and none may be left behind once its scan is deleted. */
+        internal fun diskCache(source: String): DiskCacheStrategy =
+            if (source.startsWith("http")) DiskCacheStrategy.AUTOMATIC else DiskCacheStrategy.NONE
 
         /**
          * Open the viewer. With [from] (the thumbnail that was tapped) the

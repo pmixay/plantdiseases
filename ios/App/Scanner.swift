@@ -102,7 +102,7 @@ struct PlantScanView: View {
   var body: some View {
     ZStack {
       ScannerCameraScreen(
-        active: onCamera && s.selected == nil, plant: s.garden.plant(plantID)?.name ?? "",
+        active: onCamera && s.selected == nil, plant: s.garden.plant(plantID)?.name ?? "", plantID: plantID,
         close: { dismiss() }
       ) { image in
         round += 1

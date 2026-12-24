@@ -23,8 +23,7 @@ struct LeafLook {
     if let a = pose, let b = old.pose, a.relativeToLeaf == b.relativeToLeaf,
       a.angle.isFinite, b.angle.isFinite, a.distance.isFinite, b.distance.isFinite,
       a.distance > 0, b.distance > 0 {
-      let d = abs(a.angle - b.angle).truncatingRemainder(dividingBy: 360)
-      return min(d, 360 - d) >= 15 || abs(a.distance - b.distance) / b.distance >= 0.25
+      return a.turn(to: b) >= 15 || abs(a.distance - b.distance) / b.distance >= 0.25
     }
     guard let hash, let other = old.hash else { return false }
     return (hash ^ other).nonzeroBitCount >= 10 && abs(Float(quality.side) / Float(old.quality.side) - 1) >= 0.15
@@ -35,7 +34,34 @@ struct LeafPhoto: Codable {
   let id, time: Int
   let target: LiveBox
   let jpeg: Data
+  /// Which part of the plant the leaf is in (`LeafBand`). Nil when unknown, as in older scans.
+  var band: Int?
   var usable: Bool { target.valid && (1...1048576).contains(jpeg.count) }
+  /// One photo the server refuses would fail the whole pass.
+  var sendable: Bool { target.valid && Self.accepted(jpeg) }
+
+  /// The server's limits for one picture: 1 MiB, 48 to 1024 pixels a side.
+  static func accepted(_ jpeg: Data) -> Bool {
+    guard (1...1048576).contains(jpeg.count), let size = pixels(jpeg) else { return false }
+    return min(size.width, size.height) >= 48 && max(size.width, size.height) <= 1024
+  }
+
+  /// The size in the frame header, found without decoding the picture.
+  static func pixels(_ jpeg: Data) -> (width: Int, height: Int)? {
+    jpeg.withUnsafeBytes { (b: UnsafeRawBufferPointer) -> (width: Int, height: Int)? in
+      func word(_ i: Int) -> Int { Int(b[i]) << 8 | Int(b[i + 1]) }
+      guard b.count > 10, word(0) == 0xFFD8 else { return nil }
+      var i = 2
+      while i + 8 < b.count, b[i] == 0xFF {
+        let marker = b[i + 1]
+        if (0xC0...0xCF).contains(marker) && ![0xC4, 0xC8, 0xCC].contains(marker) {
+          return (word(i + 7), word(i + 5))
+        }
+        i += marker == 0xFF ? 1 : 2 + word(i + 2)
+      }
+      return nil
+    }
+  }
 }
 
 /// The local rank is deliberately incapable of representing confirmed disease.
@@ -50,6 +76,11 @@ final class LeafEvidence {
   var position: LiveBox?
   var lastSeen = 0
   var world: LeafPoint?
+  /// The leaf in the current picture, carried with the camera however far it goes, and in the
+  /// overview.
+  var place, wide: LiveBox?
+  /// AR: metres, upwards.
+  private var heights = [Float]()
   private(set) var appearance: UInt64?
   private(set) var photo: LeafPhoto?
   private(set) var rank = Rank.unclear
@@ -57,10 +88,16 @@ final class LeafEvidence {
   private var votes = [LeafLook]()
   private var best: Float = 0
   private var last = -1
+  private let temperature: Double
   var views: Int { votes.count }
   var collected: Bool { photo != nil }
+  /// The median, since one depth reading can be of the floor behind a thin leaf.
+  var height: Float? { heights.isEmpty ? nil : heights.sorted()[heights.count / 2] }
 
-  init(_ id: Int) { self.id = id }
+  init(_ id: Int, temperature: Double = 1) {
+    self.id = id
+    self.temperature = temperature
+  }
 
   func precedes(_ other: LeafEvidence) -> Bool {
     if chosen != other.chosen { return chosen }
@@ -90,6 +127,11 @@ final class LeafEvidence {
       let sum = votes.reduce(Float(0)) { $0 + ($1.probabilities[key] ?? 0) * $1.quality.weight }
       fused[key] = sum / weight
     }
+    if temperature != 1 {
+      let soft = fused.mapValues { pow(Double($0), 1 / temperature) }
+      let total = soft.values.reduce(0, +)
+      fused = soft.mapValues { Float($0 / total) }
+    }
     let healthy = fused["healthy"] ?? 0
     let alternative = fused.filter { $0.key != "healthy" }.values.max() ?? 0
     if alternative >= 0.12 || votes.contains(where: { ($0.probabilities["healthy"] ?? 0) <= 0.5 }) {
@@ -103,8 +145,15 @@ final class LeafEvidence {
 
   func remember(_ track: LeafTrack) {
     position = track.box
+    place = track.box
     lastSeen = track.seen
     world = track.world ?? world
+  }
+
+  /// A track without a new reading keeps its last place, which must not count again.
+  func measure(_ track: LeafTrack) {
+    guard let y = track.world?.y, y != heights.last, heights.count < 99 else { return }
+    heights.append(y)
   }
 
   func matches(_ track: LeafTrack, hash: UInt64? = nil) -> Bool {
@@ -142,16 +191,35 @@ final class LeafPass {
   private var still = false
   private var stillSince: Int?
   private var emptyStills = 0
+  private var lastID = 0
   private var overviewRank: Float = 0
+  private let temperature: Double
   private(set) var overview: Data?
   private(set) var outlines = [LiveBox]()
   private(set) var collected = [LeafEvidence]()
   private(set) var snapshot = LeafSnapshot()
   private(set) var locked: Int?
   var total: Int { tracker.total }
-  var selected: [LeafPhoto] { collected.sorted { $0.precedes($1) }.compactMap(\.photo) }
+  var selected: [LeafPhoto] {
+    zip(collected, bands).sorted { $0.0.precedes($1.0) }.compactMap { leaf, band in
+      var photo = leaf.photo
+      photo?.band = band
+      return photo
+    }
+  }
 
-  init(ar: Bool = false) { plan.ar = ar }
+  /// By height in space, or in 2D by the picture that knows more leaves: a quick swing loses the
+  /// carried ones, and the overview need not show every leaf.
+  private var bands: [Int?] {
+    if plan.ar { return LeafBand.thirds(heights: collected.map(\.height)) }
+    let carried = collected.map(\.place), wide = collected.map(\.wide)
+    return LeafBand.thirds(carried.compactMap { $0 }.count >= wide.compactMap { $0 }.count ? carried : wide)
+  }
+
+  init(ar: Bool = false, temperature: Double = 1) {
+    self.temperature = temperature
+    plan.ar = ar
+  }
 
   func centreAgain() {
     plan.resetDirections()
@@ -171,7 +239,8 @@ final class LeafPass {
 
   private func bind(_ leaf: LeafEvidence, to track: LeafTrack) {
     // The tracker can still hold the old ID after a jump. If it later
-    // reappears next to this track, it must earn its own evidence.
+    // reappears next to this track, it must earn its own evidence, with
+    // an ID of its own: this leaf keeps the one it was collected under.
     active = active.filter { $0.value !== leaf }
     active[track.id] = leaf
     if track.id == locked { leaf.chosen = true }
@@ -202,6 +271,7 @@ final class LeafPass {
       if let box = leaf.position, let shift, now - leaf.lastSeen < 10000 {
         leaf.position = shift.apply(box)
       } else { leaf.position = nil }
+      leaf.place = shift.flatMap { move in leaf.place.map(move.apply) }
     }
     appeared = false
     for t in tracks {
@@ -209,9 +279,14 @@ final class LeafPass {
         if let old = known(t) {
           bind(old, to: t)
           old.attempted = now
-        } else { active[t.id] = LeafEvidence(t.id); appeared = true }
+        } else {
+          lastID += 1
+          active[t.id] = LeafEvidence(lastID, temperature: temperature)
+          appeared = true
+        }
       }
       let leaf = active[t.id]!
+      leaf.measure(t)
       leaf.sightings += still ? 2 : 1
       if leaf.collected { leaf.remember(t) }
     }
@@ -305,6 +380,8 @@ final class LeafPass {
       overview = data
       overviewRank = rank
       outlines = tracks.map(\.box)
+      for leaf in collected + active.values { leaf.wide = nil }
+      for t in tracks { active[t.id]?.wide = t.box }
     }
     let held = tracker.held(at: time).filter { t in !tracks.contains { active[$0.id] === active[t.id] } }
     let shown = (tracks + held).compactMap { t -> LeafSight? in

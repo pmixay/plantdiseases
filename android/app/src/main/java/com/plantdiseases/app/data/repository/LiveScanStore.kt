@@ -11,7 +11,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** A saved live scan as the gallery shows it. [cover] is the wide photo, or the first leaf without one. */
+/** A saved live scan as a list shows it. [cover] is the wide photo, or the first leaf without one. */
 data class LiveScanHistoryItem(
     val card: LiveScanCard,
     val cover: File,
@@ -48,7 +48,7 @@ class LiveScanStore(
                     overview?.let { File(directory, OVERVIEW).writeBytes(it) }
                     leaves.forEachIndexed { index, jpeg -> File(directory, leafName(index)).writeBytes(jpeg()) }
                     report()?.let { File(directory, REPORT).writeText(it) }
-                    dao.insert(scan)
+                    dao.insertWithPlant(scan)
                     true
                 } catch (error: Exception) {
                     Log.w(TAG, "Live scan not saved: ${error.javaClass.simpleName}")
@@ -63,12 +63,24 @@ class LiveScanStore(
         withContext(Dispatchers.IO) { dao.setSpecies(passId, scientific, common) }
     }
 
-    suspend fun history(): List<LiveScanHistoryItem> = withContext(Dispatchers.IO) {
-        dao.getCards().map { card ->
-            val leaves = List(card.checked) { leafPhoto(card.passId, it) }
-            val overview = overviewPhoto(card.passId)
-            LiveScanHistoryItem(card, overview.takeIf { it.isFile } ?: leaves.firstOrNull() ?: overview, leaves)
-        }
+    suspend fun history(): List<LiveScanHistoryItem> = withContext(Dispatchers.IO) { dao.getCards().map(::item) }
+
+    /** The live scans attached to one garden plant, newest first. */
+    suspend fun forPlant(plantId: Long): List<LiveScanHistoryItem> =
+        withContext(Dispatchers.IO) { dao.getCardsForPlant(plantId).map(::item) }
+
+    /** The plant's latest live scan taken before the time [before], to compare a newer one with. */
+    suspend fun previousFor(plantId: Long, before: Long): LiveScanEntity? =
+        withContext(Dispatchers.IO) { dao.getPrevious(plantId, before) }
+
+    /** Attach a saved scan to a garden plant. Returns false when the scan or the plant is gone. */
+    suspend fun attach(passId: String, plantId: Long): Boolean =
+        withContext(Dispatchers.IO) { mutex.withLock { dao.attach(passId, plantId) > 0 } }
+
+    private fun item(card: LiveScanCard): LiveScanHistoryItem {
+        val leaves = List(card.checked) { leafPhoto(card.passId, it) }
+        val overview = overviewPhoto(card.passId)
+        return LiveScanHistoryItem(card, overview.takeIf { it.isFile } ?: leaves.firstOrNull() ?: overview, leaves)
     }
 
     suspend fun find(passId: String): LiveScanEntity? = withContext(Dispatchers.IO) { dao.getByPassId(passId) }

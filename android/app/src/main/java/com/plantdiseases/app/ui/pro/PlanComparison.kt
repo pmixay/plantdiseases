@@ -39,6 +39,7 @@ internal fun buildPlanComparison(header: LinearLayout, rows: LinearLayout) {
     }
 
     feature(R.string.compare_scans, "15", "30", "60")
+    feature(R.string.compare_live, "3", "7", "15")
     feature(R.string.compare_doctor, "15", "30", "60")
     feature(R.string.compare_identify, "30", "60", "120")
     feature(R.string.compare_frontier, "5", "10", "20")

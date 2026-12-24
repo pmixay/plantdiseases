@@ -39,6 +39,7 @@ import com.plantdiseases.app.util.ConnectivityObserver
 import com.plantdiseases.app.ui.onboarding.guidance.OnboardingStateStore
 import com.plantdiseases.app.util.DefaultUploadImageSanitizer
 import com.plantdiseases.app.util.FeedbackReceiptStore
+import com.plantdiseases.app.util.ModelFamilyPrefs
 import com.plantdiseases.app.util.PrivacyConsentPrefs
 import com.plantdiseases.app.util.ReachabilityReporter
 import com.plantdiseases.app.util.SharedPreferencesFeedbackReceiptStore
@@ -230,6 +231,7 @@ object AppModule {
     @Provides
     @Singleton
     fun provideScanRepository(
+        @ApplicationContext context: Context,
         database: AppDatabase,
         apiClient: PlantApiClient,
         imageSanitizer: UploadImageSanitizer,
@@ -243,6 +245,7 @@ object AppModule {
         feedbackReceiptStore,
         authRepository,
         liveScans,
+        rememberLiveScanOpen = { open -> ModelFamilyPrefs.setLiveScanOpen(context, open) },
     )
 
     @Provides

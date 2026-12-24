@@ -7,7 +7,7 @@ import FoundationNetworking
 final class LeafReviewTests: XCTestCase {
   private let box = LiveBox(left: 0.1, top: 0.1, right: 0.9, bottom: 0.9, score: 1)
   private func photo(_ id: Int = 1, at time: Int = 10) -> LeafPhoto {
-    LeafPhoto(id: id, time: time, target: box, jpeg: Data([UInt8(id)]))
+    LeafPhoto(id: id, time: time, target: box, jpeg: LeafFake.jpeg(tag: id))
   }
   private func answer(_ key: String = "pests", _ score: Float = 0.85, family: String = "gamma") -> Diagnosis {
     var d = Diagnosis(class_name: key, disease_name: "Leaf", confidence: score, verdict_status: "accepted",
@@ -22,7 +22,7 @@ final class LeafReviewTests: XCTestCase {
     return d
   }
   private func batch(_ count: Int = 2) -> LeafSubmission {
-    LeafSubmission(photos: (0..<count).map { photo($0+1) }, overview: Data([99]), outlines: [],
+    LeafSubmission(photos: (0..<count).map { photo($0+1) }, overview: LeafFake.jpeg(tag: 99), outlines: [],
                    metrics: LeafMetrics())
   }
 
@@ -104,23 +104,24 @@ final class LeafReviewTests: XCTestCase {
     XCTAssertEqual(combine([rejected,weak]).diseases.first?.count, 1)
   }
 
-  func testSingleUseRequestsBatchOrderAndNoPartialMerge() throws {
+  func testOneIdForEveryRequestBatchOrderAndNoPartialMerge() throws {
     let review = batch()
     XCTAssertNil(review.identify(locale: "ru"))
     let confirm = try review.confirm()
     XCTAssertEqual(confirm.url?.path, "/api/live/confirm")
     let text = String(decoding: try XCTUnwrap(confirm.httpBody), as: UTF8.self)
     XCTAssertEqual(text.components(separatedBy: "name=\"frames\"").count, 3)
-    XCTAssertThrowsError(try review.confirm())
+    let again = try review.confirm()
     let response = LeafBatch(available: true, results: [answer(family: "frontier"),answer("healthy")])
     let record = try review.merge(response)
     XCTAssertEqual(record.rows.map(\.certain), [true,true])
     XCTAssertEqual(record.rows.first?.answer?.family, "frontier")
     XCTAssertThrowsError(try review.merge(response))
+    XCTAssertThrowsError(try review.confirm())
     let identify = try XCTUnwrap(review.identify(locale: "ru"))
     XCTAssertEqual(identify.url?.path, "/api/live/identify")
     XCTAssertEqual(MeteredDenial.feature(of: identify.url), .live)
-    for request in [confirm,identify] {
+    for request in [confirm,again,identify] {
       XCTAssertEqual(request.value(forHTTPHeaderField: "X-Idempotency-Key"), review.id.uuidString)
     }
     XCTAssertNil(review.identify(locale: "ru"))
@@ -130,9 +131,33 @@ final class LeafReviewTests: XCTestCase {
     XCTAssertThrowsError(try partial.merge(LeafBatch(available: true, results: [answer()])))
     XCTAssertThrowsError(try partial.merge(response))
     XCTAssertNil(partial.identify(locale: "en"))
+    XCTAssertEqual(again.value(forHTTPHeaderField: "Accept"), "application/x-ndjson")
     XCTAssertThrowsError(try batch(0).confirm())
     XCTAssertThrowsError(try batch(9).confirm())
     XCTAssertFalse(LeafPhoto(id: 1, time: 0, target: box, jpeg: Data(count: 1048577)).usable)
+  }
+
+  func testOnlyPhotosTheServerTakesAreSent() throws {
+    let off = LiveBox(left: 0.5, top: 0.5, right: 1.2, bottom: 0.9, score: 1)
+    let bad = [LeafFake.jpeg(1025, 600), LeafFake.jpeg(600, 1025), LeafFake.jpeg(47, 600), Data([1]),
+               Data(), LeafFake.jpeg() + Data(count: 1048576)]
+    var photos = bad.enumerated().map { LeafPhoto(id: $0.offset, time: 0, target: box, jpeg: $0.element) }
+    photos.append(LeafPhoto(id: 20, time: 0, target: off, jpeg: LeafFake.jpeg()))
+    let none = LeafSubmission(photos: photos, overview: nil, outlines: [], metrics: LeafMetrics())
+    XCTAssertTrue(none.photos.isEmpty)
+    XCTAssertThrowsError(try none.confirm())
+    photos.append(photo(30))
+    let one = LeafSubmission(photos: photos, overview: Data([1]), outlines: [], metrics: LeafMetrics())
+    XCTAssertEqual(one.photos.map(\.id), [30])
+    _ = try one.confirm()
+    _ = try one.merge(LeafBatch(available: true, results: [answer()]))
+    XCTAssertNil(one.identify(locale: "en"))
+    XCTAssertEqual(LeafPhoto.pixels(LeafFake.jpeg(1024, 48))?.width, 1024)
+    // Tables before the frame header, and a file cut inside them.
+    let table = Data([0xFF, 0xC4, 0, 4, 9, 9])
+    let late = Data([0xFF, 0xD8]) + table + LeafFake.jpeg(320, 240).dropFirst(2)
+    XCTAssertEqual(LeafPhoto.pixels(late)?.height, 240)
+    XCTAssertNil(LeafPhoto.pixels(late.prefix(12)))
   }
 
   func testMalformedRowCannotShiftAnAnswerToAnotherLeaf() throws {
@@ -180,6 +205,13 @@ final class LeafReviewTests: XCTestCase {
       observe(other, i, 240, 1, nil, pose: LeafPose(angle: Float(angle), distance: 1))
     }
     XCTAssertEqual(other.views, 4)
+    let above = LeafEvidence(3)
+    for i in 0..<4 {
+      observe(above, i, 240, 1, nil, pose: LeafPose(angle: Float(i * 90), distance: 1, elevation: 85))
+    }
+    XCTAssertEqual(above.views, 1)
+    observe(above, 4, 240, 1, nil, pose: LeafPose(angle: 0, distance: 1, elevation: 65))
+    XCTAssertEqual(above.views, 2)
     XCTAssertTrue(leaf.precedes(other))
     other.chosen = true
     XCTAssertTrue(other.precedes(leaf))

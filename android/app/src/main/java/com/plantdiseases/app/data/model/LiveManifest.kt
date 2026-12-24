@@ -13,7 +13,12 @@ data class LiveManifest(
     @SerialName("version") val version: String = "",
     @SerialName("bundle_schema_version") val bundleSchemaVersion: Int = 0,
     @SerialName("models") val models: Map<String, LiveModelGraph> = emptyMap(),
+    @SerialName("tuning") val tuning: LiveTuning? = null,
 ) {
+    /** How much to soften the fused verdict of a leaf. 1 changes nothing. */
+    val trackTemperature: Float
+        get() = tuning?.trackTemperature?.takeIf { it in 0.5f..5f } ?: 1f
+
     fun modelFor(size: Int): LiveModelGraph? {
         if (!available || bundleSchemaVersion != 1 || version.isBlank() || size !in setOf(320, 640)) return null
         if (models.keys != setOf("320", "640")) return null
@@ -40,6 +45,12 @@ data class LiveManifest(
         return models[size.toString()]
     }
 }
+
+/** Server settings of a pass. They are not part of the model bundle. */
+@Serializable
+data class LiveTuning(
+    @SerialName("track_temperature") val trackTemperature: Float? = null,
+)
 
 @Serializable
 data class LiveModelGraph(

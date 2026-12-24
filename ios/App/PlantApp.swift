@@ -15,6 +15,11 @@ final class Store: ObservableObject {
   @Published var newResult = false
   @Published var busy = false
   @Published var frontier = false
+  /// The server's last word on whether the live scan is open to everyone, kept so the entry
+  /// does not blink in at launch.
+  @Published private(set) var liveOpen = false
+  /// Goes up when the live scans of a plant may have changed.
+  @Published var liveChanges = 0
   let aqua = AquaDownload(installed: Aqua.installed, version: Aqua.version)
   @Published var russian =
     UserDefaults.standard.object(forKey: "ru") as? Bool
@@ -28,6 +33,7 @@ final class Store: ObservableObject {
   /// A UI test asked for the first-launch pages, which demo mode otherwise skips.
   let demoIntro: Bool
   private var readable = true
+  private static let liveKey = "liveScanOpen"
   var locale: String { russian ? "ru" : "en" }
   func t(_ en: String, _ ru: String) -> String { russian ? ru : en }
   var manifest: URL { root.appendingPathComponent("garden.json") }
@@ -41,6 +47,7 @@ final class Store: ObservableObject {
       demoIntro = false
     #endif
     root = URL.applicationSupportDirectory.appendingPathComponent(demo ? "simulation" : "garden")
+    liveOpen = !demo && UserDefaults.standard.bool(forKey: Self.liveKey)
     do {
       try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
       if demo { russian = false }
@@ -134,7 +141,14 @@ final class Store: ObservableObject {
   func refresh() async {
     if !demo, let caps: Capabilities = try? await API.fetch(API.request("capabilities")) {
       frontier = caps.frontier
+      setLiveOpen(caps.liveScanOpen)
     }
+  }
+
+  func setLiveOpen(_ open: Bool) {
+    guard !demo else { return }
+    if liveOpen != open { liveOpen = open }
+    UserDefaults.standard.set(open, forKey: Self.liveKey)
   }
 }
 
@@ -219,9 +233,10 @@ struct RootTabs: View {
       .badge(s.newResult ? 1 : 0)
     }
     .tabBarShrinksOnScroll()
-    .task { await s.refresh() }
     .onChange(of: phase == .active && network.online, initial: true) { _, ready in
-      if ready { s.downloadAqua(automatic: true) }
+      guard ready else { return }
+      s.downloadAqua(automatic: true)
+      Task { await s.refresh() }
     }
     .task { await offerAccount() }
     // New answers for the member: asked at launch, after sign-in or sign-out and each time

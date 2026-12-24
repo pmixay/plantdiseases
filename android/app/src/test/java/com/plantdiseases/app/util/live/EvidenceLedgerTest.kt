@@ -54,6 +54,26 @@ class EvidenceLedgerTest {
     }
 
     @Test
+    fun aTremorAboveALeafIsNoNewDirection() {
+        fun above(azimuth: Float) = LeafPose(azimuth, 1f, elevationDegrees = 85f)
+        for (step in 0..3) ledger.observe(step.toLong(), healthy, sharp, false, pose = above(step * 90f))
+        assertEquals(1, ledger.verdict.independentViews)
+        ledger.observe(4, healthy, sharp, false, pose = LeafPose(0f, 1f, elevationDegrees = 65f))
+        assertEquals(2, ledger.verdict.independentViews)
+    }
+
+    @Test
+    fun theTrackTemperatureSoftensTheMean() {
+        val soft = EvidenceLedger(2f).observe(0, healthy, sharp, false)
+        assertEquals(0.8134f, soft.probabilities.getValue("healthy"), 0.0001f)
+        assertEquals(1f, soft.probabilities.values.sum(), 0.0001f)
+        assertEquals(LeafState.UNSURE, soft.state)
+        val plain = ledger.observe(0, healthy, sharp, false)
+        assertEquals(healthy, plain.probabilities)
+        assertEquals(LeafState.SEEN, plain.state)
+    }
+
+    @Test
     fun lowerQualityGetsLessWeightAndDiseaseNeverTurnsRed() {
         ledger.observe(0, healthy, sharp.copy(cropShortSidePx = 160), false, 0L)
         val disease = mapOf("healthy" to 0.05f, "pests" to 0.95f)

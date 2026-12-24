@@ -473,6 +473,32 @@ class ScanRepositoryNetworkTest {
     }
 
     @Test
+    fun capabilities_sayWhetherEverybodyMayRunALiveScan() {
+        val remembered = mutableListOf<Boolean>()
+        val scans = ScanRepository(FakeScanDao(), client, rememberLiveScanOpen = { remembered += it })
+        val answers = listOf(
+            ""","live_scan":{"available":true,"access":"all"}""" to true,
+            ""","live_scan":{"available":true,"access":"admin"}""" to false,
+            ""","live_scan":{"available":false,"access":"all"}""" to false,
+            ""","live_scan":{"available":true,"access":"beta"}""" to false,
+            // A server from before the field.
+            "" to false,
+        )
+        for ((field, open) in answers) {
+            server.enqueue(
+                MockResponse().setHeader("Content-Type", "application/json")
+                    .setBody("""{"default":"gamma","families":[]$field}"""),
+            )
+            assertThat(runBlocking { scans.fetchCapabilities() }.getOrNull()?.liveScan?.open).isEqualTo(open)
+        }
+        assertThat(remembered).isEqualTo(answers.map { it.second })
+        // No answer changes nothing.
+        server.enqueue(MockResponse().setResponseCode(500))
+        assertThat(runBlocking { scans.fetchCapabilities() }.isFailure).isTrue()
+        assertThat(remembered).hasSize(answers.size)
+    }
+
+    @Test
     fun capabilities_500_mapsToGenericFailure() {
         // 500 isn't retried (RetryInterceptor only replays 429/503), so one response.
         server.enqueue(MockResponse().setResponseCode(500))

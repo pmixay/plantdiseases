@@ -32,6 +32,7 @@ class LiveModelRepositoryTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
     private val server = MockWebServer()
     private val live = ConcurrentLinkedQueue<String>()
+    private val tokens = ConcurrentLinkedQueue<String>()
     private val graphs = mapOf(320 to "small graph", 640 to "large graph")
     private lateinit var client: PlantApiClient
 
@@ -46,7 +47,10 @@ class LiveModelRepositoryTest {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty()
-                if (path.startsWith("/api/live/")) live += path.removePrefix("/api/live/")
+                if (path.startsWith("/api/live/")) {
+                    live += path.removePrefix("/api/live/")
+                    tokens += request.getHeader("Authorization").orEmpty()
+                }
                 return when {
                     path == "/api/live/manifest" -> manifest
                     path.startsWith("/api/live/model") -> graph(path.substringAfter("size=").toInt())
@@ -84,7 +88,7 @@ class LiveModelRepositoryTest {
 
     private fun bytes(hex: String) = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
-    private fun manifestBody(): String {
+    private fun manifestBody(tuning: String = ""): String {
         val shas = graphs.mapValues { (_, graph) -> sha(graph.toByteArray()) }
         val models = graphs.entries.joinToString(",") { (size, graph) ->
             // The digest covers sorted keys without spaces, so the text is written that way.
@@ -102,7 +106,7 @@ class LiveModelRepositoryTest {
             """"$size":{"sha256":"${shas[size]}","size_bytes":${graph.length},"filename":"detector_$size.tflite",
                 "classes_sha256":"$classesSha","bundle_sha256":"$bundle","classes":$classes}"""
         }
-        return """{"available":true,"version":"1","bundle_schema_version":1,"models":{$models}}"""
+        return """{"available":true,"version":"1","bundle_schema_version":1$tuning,"models":{$models}}"""
     }
 
     @Test
@@ -142,8 +146,29 @@ class LiveModelRepositoryTest {
         manifest = MockResponse().setResponseCode(403)
         assertThat(runBlocking { models.prepare(context) }).isNull()
         live.clear()
+        tokens.clear()
         runBlocking { auth.logout() }
         assertThat(runBlocking { models.prepare(context) }).isNull()
-        assertThat(live).isEmpty()
+        // Nobody is signed in now, so the phone asks as a guest and is refused.
+        assertThat(live).containsExactly("manifest")
+        assertThat(tokens).containsExactly("")
+    }
+
+    @Test
+    fun aGuestGetsTheModelsOfAnOpenServerWithoutAToken() {
+        val auth = signedInAuth()
+        runBlocking { auth.logout() }
+        assertThat(runBlocking { repository(auth).prepare(context) }?.sizes).containsExactly(320, 640)
+        assertThat(tokens).containsExactly("", "", "")
+        tokens.clear()
+        assertThat(runBlocking { repository().prepare(context) }?.sizes).containsExactly(320, 640)
+        assertThat(tokens).containsExactly("Bearer access-1")
+    }
+
+    @Test
+    fun theTrackTemperatureOfTheManifestComesWithTheModels() {
+        assertThat(runBlocking { repository().prepare(context) }?.trackTemperature).isEqualTo(1f)
+        manifest = json(manifestBody(""","tuning":{"track_temperature":1.5}"""))
+        assertThat(runBlocking { repository().prepare(context) }?.trackTemperature).isEqualTo(1.5f)
     }
 }

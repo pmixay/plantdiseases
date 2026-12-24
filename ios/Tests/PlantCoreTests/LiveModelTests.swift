@@ -82,6 +82,13 @@ final class LiveModelTests: XCTestCase {
                                    "models": ["640": slot, "320": slot]]
     let release = try XCTUnwrap(LiveRelease.parse(JSONSerialization.data(withJSONObject: manifest)))
     XCTAssertEqual(release.thresholds, LiveThresholds(score: 0.6, iou: 0.5, limit: 7))
+    XCTAssertEqual(release.trackTemperature, 1)
+    for (value, expected) in [(1.6, 1.6), (0.5, 0.5), (5, 5), (0.4, 1), (5.1, 1), ("2", 1), (NSNull(), 1)] as [(Any, Double)] {
+      var tuned = manifest
+      tuned["tuning"] = ["track_temperature": value]
+      let parsed = try LiveRelease.parse(JSONSerialization.data(withJSONObject: tuned))
+      XCTAssertEqual(parsed?.trackTemperature, expected)
+    }
     let off = Data(#"{"available":false}"#.utf8)
     XCTAssertNil(try LiveRelease.parse(off))
     XCTAssertNil(try LivePack.parse(off, release: release))

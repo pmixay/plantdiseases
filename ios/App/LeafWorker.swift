@@ -74,8 +74,9 @@ final class LeafWorker {
   init(camera: LeafCamera, models: LiveModels) {
     self.camera = camera
     self.models = models
-    pass = LeafPass(ar: camera.ar != nil)
+    pass = LeafPass(ar: camera.ar != nil, temperature: models.trackTemperature)
     metrics.version = models.version
+    metrics.track_temperature = models.trackTemperature
     metrics.thermalStart = ProcessInfo.processInfo.thermalState.rawValue
   }
 

@@ -153,7 +153,7 @@ internal class LiveScanController(
             } catch (_: Exception) {
                 null
             }
-            if (next === pass) next.load(allowed?.sizes.orEmpty())
+            if (next === pass) next.load(allowed)
         }
         return next
     }
@@ -272,25 +272,27 @@ internal class LiveScanController(
         }
 
         /** The manifest allowed these graphs just now. Both models open while the camera already runs. */
-        fun load(sizes: Set<Int>) {
+        fun load(allowed: LiveModels?) {
+            val sizes = allowed?.sizes.orEmpty()
+            val temperature = allowed?.trackTemperature ?: 1f
             cpu.execute { if (!ended && sizes.isNotEmpty()) runCatching { openClassifier() } }
             gpu.execute {
                 if (ended) return@execute
                 val opened = runCatching { LeafDetector.create(activity.applicationContext, sizes, detector) }.getOrNull()
                 detector = opened
                 val thread = Process.myTid()
-                cpu.execute { if (!ended) connect(opened, thread) }
+                cpu.execute { if (!ended) connect(opened, thread, temperature) }
             }
         }
 
-        private fun connect(opened: LeafDetector?, detectorThread: Int) {
+        private fun connect(opened: LeafDetector?, detectorThread: Int, trackTemperature: Float) {
             if (opened == null) {
                 models = Models.NONE
                 // An AR view without leaves says nothing that the 2D camera cannot say better.
                 if (ar) onCameraError() else sample(null)
                 return
             }
-            val next = LiveFrameAnalyzer(opened, classifier, movement, this, ar) { headroom }
+            val next = LiveFrameAnalyzer(opened, classifier, movement, this, ar, trackTemperature) { headroom }
             val threads = intArrayOf(Process.myTid(), detectorThread)
             hints = runCatching {
                 activity.getSystemService(PerformanceHintManager::class.java)?.createHintSession(threads, TARGET_WORK_NANOS)

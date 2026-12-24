@@ -48,7 +48,12 @@ internal class ArScanGuide {
         if (centre == null || camera == null) return null
         val relative = ArCoverageGrid.relativePose(centre, camera) ?: return null
         val sector = ArCoverageGrid.sector(relative) ?: return null
-        return LeafPose(relative.azimuthDegrees, relative.distanceMeters, cameraSector = sector)
+        return LeafPose(
+            relative.azimuthDegrees,
+            relative.distanceMeters,
+            cameraSector = sector,
+            elevationDegrees = relative.elevationDegrees,
+        )
     }
 
     /** [camera] is null while tracking is lost. [visible] is whether the detector sees a leaf now. */

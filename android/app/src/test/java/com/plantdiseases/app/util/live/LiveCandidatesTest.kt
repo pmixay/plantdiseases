@@ -63,6 +63,18 @@ class LiveCandidatesTest {
         selector.offer(id, ledger, time, box, jpeg, selected)
 
     @Test
+    fun aLeafKeepsItsThirdOfThePlant() {
+        offer(1, unsure())
+        offer(2, healthy())
+        assertTrue(selector.select().all { it.band == null })
+        selector.place(mapOf(1 to 2, 7 to 0))
+        assertEquals(mapOf(1 to 2, 2 to null), selector.select().associate { it.id to it.band })
+        selector.clear()
+        offer(1, unsure())
+        assertEquals(null, selector.select().single().band)
+    }
+
+    @Test
     fun tappedLeavesLeadThenSuspiciousOnesThenTheRest() {
         val unclear = EvidenceLedger().apply { observeUnclear(1L, Quality(320, 200.0, 0.5f)) }
         assertTrue(offer(1, unclear))

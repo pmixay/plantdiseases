@@ -30,6 +30,7 @@ import com.plantdiseases.app.data.repository.ForumRepository
 import com.plantdiseases.app.data.repository.LiveModelRepository
 import com.plantdiseases.app.data.repository.LiveModels
 import com.plantdiseases.app.data.repository.LiveScanRepository
+import com.plantdiseases.app.data.repository.ScanRepository
 import com.plantdiseases.app.databinding.ActivityLiveScanBinding
 import com.plantdiseases.app.util.LocaleHelper
 import com.plantdiseases.app.util.live.ArCoreCapability
@@ -50,6 +51,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -88,14 +90,17 @@ class LiveScanActivity : AppCompatActivity() {
 
     @Inject lateinit var auth: AuthRepository
 
+    @Inject lateinit var scans: ScanRepository
+
     private lateinit var binding: ActivityLiveScanBinding
     private lateinit var camera: LiveScanController
     private var stage = Stage.IDLE
     private var problem: Problem? = null
     private var resumed = false
 
-    /** The account session this screen was opened with. Another one never gets its photos. */
-    private var owner: String? = null
+    /** Who opened this screen, null until the stored account is read. Nobody else gets its photos. */
+    private var owner: LiveOwner? = null
+    private val plantId get() = if (intent.hasExtra(EXTRA_PLANT_ID)) intent.getLongExtra(EXTRA_PLANT_ID, 0L) else null
     private var access: Job? = null
     private var admitted = false
 
@@ -168,19 +173,16 @@ class LiveScanActivity : AppCompatActivity() {
         clearPass()
         lifecycleScope.launch {
             auth.state.collect { state ->
-                if (owner == null) {
-                    owner = when (state) {
-                        is AuthState.Authenticated -> state.session.sessionId
-                        is AuthState.Unavailable -> state.lastAuthenticated?.session?.sessionId
-                        // After Android removed the app, the account is still being read.
-                        AuthState.Restoring -> return@collect
-                        else -> null
-                    }
-                    startIfReady()
-                }
-                if (!isSameAccount()) finish()
+                settle(state)
+                if (owner != null && !isSameAccount()) finish()
             }
         }
+    }
+
+    private fun settle(state: AuthState) {
+        if (owner != null) return
+        owner = LiveOwner.of(state) ?: return
+        startIfReady()
     }
 
     private fun setUpWindow() {
@@ -247,30 +249,38 @@ class LiveScanActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private fun isSameAccount() = owner?.let(liveScans::isCurrent) == true
+    private fun isSameAccount() = owner?.let { liveScans.isCurrent(it.session) } == true
 
-    /** The role is asked again for every visit, while the camera is already on. */
+    /** Access is asked again for every visit, while the camera is already on. */
     private fun checkAccess() {
         if (admitted || access?.isActive == true) return
         access = lifecycleScope.launch {
-            auth.restoreIfUnavailable()
-            var staff = forum.staffMe().getOrNull()
-            if (staff == null) {
+            var answer = askAccess()
+            if (answer == null) {
                 delay(ACCESS_RETRY_MS)
-                auth.restoreIfUnavailable()
-                staff = forum.staffMe().getOrNull()
+                answer = askAccess()
             }
             ensureActive()
-            if (staff == null) {
+            if (answer == null) {
                 if (stage == Stage.RUNNING) fail(Problem.OFFLINE) else showProblem(problem ?: Problem.OFFLINE)
-            } else if (!staff.admitsLiveScan()) {
+            } else if (!answer.canScan) {
                 finish()
             } else {
                 admitted = true
-                setSeesReport(staff.seesLiveReport())
+                setSeesReport(answer.staff.seesLiveReport())
                 deliver()
             }
         }
+    }
+
+    /** Null while nobody can say: the server does not answer, or the account cannot be read. */
+    private suspend fun askAccess(): LiveAccess? {
+        auth.restoreIfUnavailable()
+        val state = auth.state.first { it != AuthState.Restoring }
+        settle(state)
+        val open = scans.fetchCapabilities().getOrNull()?.liveScan?.open
+        val role = if (state is AuthState.Authenticated) forum.staffMe() else null
+        return LiveAccess.decide(owner, state, open, role)
     }
 
     private fun setSeesReport(allowed: Boolean) {
@@ -508,7 +518,7 @@ class LiveScanActivity : AppCompatActivity() {
     /** Hands the pass over once, when this screen is in front and the account is known to be allowed. */
     private fun deliver() {
         val review = finished ?: return
-        val session = owner ?: return
+        val passOwner = owner ?: return
         if (!resumed || isFinishing || !isSameAccount()) return
         if (!admitted) {
             // Usually the answer is on its way. If there was none, ask again.
@@ -516,8 +526,8 @@ class LiveScanActivity : AppCompatActivity() {
             return
         }
         finished = null
-        LiveSessionHolder.publish(review, session)
-        startActivity(LiveResultActivity.intent(this, review.passId))
+        LiveSessionHolder.publish(review, passOwner.session, plantId)
+        startActivity(LiveResultActivity.intent(this, review.passId, plantId))
         finish()
     }
 
@@ -620,14 +630,21 @@ class LiveScanActivity : AppCompatActivity() {
         return listOf(camera, models, tracks, speed).joinToString("\n")
     }
 
-    private companion object {
-        const val ASKED_FOR_CAMERA = "asked_for_camera"
+    companion object {
+        /** The garden plant this scan will belong to, a Long. */
+        const val EXTRA_PLANT_ID = "live_plant_id"
+        private const val ASKED_FOR_CAMERA = "asked_for_camera"
 
         /** Longer than checking installed models takes, so the notice means a download. */
-        const val DOWNLOAD_NOTICE_MS = 3_000L
+        private const val DOWNLOAD_NOTICE_MS = 3_000L
 
         /** The first start on a phone also compiles the detector for its graphics chip. */
-        const val FIRST_FRAME_MS = 30_000L
-        const val ACCESS_RETRY_MS = 1_500L
+        private const val FIRST_FRAME_MS = 30_000L
+        private const val ACCESS_RETRY_MS = 1_500L
+
+        fun intent(context: Context, plantId: Long? = null): Intent =
+            Intent(context, LiveScanActivity::class.java).apply {
+                plantId?.let { putExtra(EXTRA_PLANT_ID, it) }
+            }
     }
 }

@@ -6,6 +6,7 @@ struct LiveModels {
   let detector: any LeafDetecting
   let aqua: any LeafClassifying
   let iou: Float
+  let trackTemperature: Double
 }
 
 /// Only the public classifier stays warm between scans. The detector requires
@@ -53,7 +54,7 @@ actor LiveModelStore {
     })
     return LiveModels(version: release.version,
                       detector: LeafDetectorCoreML(program: program, thresholds: release.thresholds),
-                      aqua: aqua, iou: release.thresholds.iou)
+                      aqua: aqua, iou: release.thresholds.iou, trackTemperature: release.trackTemperature)
   }
 
   func sync() async throws -> AquaSync {
@@ -97,14 +98,16 @@ actor LiveModelStore {
   }
 
   // Stream to the session's temporary file, bound its size before mapping, and
-  // refresh the bearer once. Only fixed same-origin requests are passed here.
+  // refresh the bearer once. A guest has none: the server decides whether it needs one. Only
+  // fixed same-origin requests are passed here.
   private func download(_ pack: LivePack) async throws -> Data {
     var request = API.request(pack.model.route + "pack")
     request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
     for fresh in [false, true] {
       if pack.model == .detector {
-        guard let token = await API.token?(fresh) else { throw APIError.signInRequired }
-        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        let token = await API.token?(fresh)
+        if fresh && token == nil { break }
+        request.setValue(token.map { "Bearer " + $0 }, forHTTPHeaderField: "Authorization")
       }
       let (url, response) = try await URLSession.shared.download(for: request)
       defer { try? files.removeItem(at: url) }

@@ -18,14 +18,21 @@ final class LeafLuma {
   private(set) var steady = false
   private(set) var exposure: Float = 0.5
 
+  /// `quality` shrinks as the server does before its blur gate. vImage is faster but sharper.
   private static func scale(_ image: CVPixelBuffer, _ r: LiveRegion, into output: inout [UInt8],
-                            width: Int, height: Int) -> Bool {
+                            width: Int, height: Int, quality: Bool = false) -> Bool {
     guard CVPixelBufferGetPlaneCount(image) == 2,
       CVPixelBufferLockBaseAddress(image, .readOnly) == kCVReturnSuccess else { return false }
     defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
     guard let base = CVPixelBufferGetBaseAddressOfPlane(image, 0) else { return false }
     let stride = CVPixelBufferGetBytesPerRowOfPlane(image, 0)
-    var src = vImage_Buffer(data: base.advanced(by: r.y * stride + r.x), height: vImagePixelCount(r.height),
+    let start = base.advanced(by: r.y * stride + r.x)
+    if quality {
+      PilResize.plane(start.assumingMemoryBound(to: UInt8.self), stride: stride, width: r.width, height: r.height,
+                      outWidth: width, outHeight: height, into: &output)
+      return true
+    }
+    var src = vImage_Buffer(data: start, height: vImagePixelCount(r.height),
                             width: vImagePixelCount(r.width), rowBytes: stride)
     return output.withUnsafeMutableBytes { bytes in
       guard let data = bytes.baseAddress else { return false }
@@ -59,26 +66,9 @@ final class LeafLuma {
   func measure(_ image: CVPixelBuffer, crop: LiveRegion) throws -> LeafLook {
     let r = LiveRegion(x: crop.y, y: CVPixelBufferGetHeight(image) - crop.x - crop.width,
                        width: crop.height, height: crop.width)
-    let side = min(r.width, r.height)
-    let factor = min(1, (side < 160 ? 32.0 : 320.0) / Double(max(r.width, r.height)))
-    let w = max(1, Int((Double(r.width) * factor).rounded())), h = max(1, Int((Double(r.height) * factor).rounded()))
-    guard Self.scale(image, r, into: &scratch, width: w, height: h) else { throw APIError.invalid }
-    var light = 0, sum = 0, squares = 0
-    for i in 0..<(w*h) { light += Int(scratch[i]) }
-    if side >= 160 {
-      for y in 1..<(h-1) {
-        for x in 1..<(w-1) {
-          let i = y*w+x
-          let v = Int(scratch[i-w]) + Int(scratch[i+w]) + Int(scratch[i-1])
-            + Int(scratch[i+1]) - 4 * Int(scratch[i])
-          sum += v
-          squares += v * v
-        }
-      }
-    }
-    let n = Double(max(1, (w-2)*(h-2)))
-    let variance = Double(squares) / n - pow(Double(sum) / n, 2)
-    let quality = LeafQuality(side: side, variance: variance, exposure: Float(light) / Float(w*h*255))
+    let (w, h) = LeafQuality.view(r.width, r.height)
+    guard Self.scale(image, r, into: &scratch, width: w, height: h, quality: true) else { throw APIError.invalid }
+    let quality = LeafQuality(scratch, width: w, height: h, side: min(r.width, r.height))
     var look = LeafLook(quality: quality)
     if quality.problem == nil {
       look.hash = LeafAppearance.hash(scratch, width: w, height: h)

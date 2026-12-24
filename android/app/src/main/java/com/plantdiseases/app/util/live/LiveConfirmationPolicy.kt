@@ -34,6 +34,10 @@ internal fun AnalysisResponse.canConfirmLeaf(submitted: Box): Boolean =
  * result page shows it as uncertain, as a photo scan does. It never confirms a track.
  */
 internal fun AnalysisResponse.describesLeaf(submitted: Box): Boolean =
+    isAcceptedAnswer() && detection?.matches(submitted) == true
+
+/** An accepted answer about the photo. Whether it is about the target leaf is a separate question. */
+internal fun AnalysisResponse.isAcceptedAnswer(): Boolean =
     available &&
         family in CONFIRMING_FAMILIES &&
         requestedFamily == family &&
@@ -41,8 +45,7 @@ internal fun AnalysisResponse.describesLeaf(submitted: Box): Boolean =
         verdictStatus == "accepted" &&
         !isEffectivelyAbstained() &&
         diagnosticContractViolation() == null &&
-        isHealthy == (classKey == "healthy") &&
-        detection?.matches(submitted) == true
+        isHealthy == (classKey == "healthy")
 
 private val CONFIRMING_FAMILIES = setOf("gamma", "frontier")
 

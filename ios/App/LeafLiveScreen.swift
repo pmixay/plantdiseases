@@ -21,6 +21,38 @@ extension Session {
   }
 }
 
+/// Asks whether the member is an admin, who alone scans while the server keeps the live scan
+/// closed. Nothing is asked once it is open.
+private struct LeafStaff: ViewModifier {
+  @EnvironmentObject private var s: Store
+  @EnvironmentObject private var session: Session
+  @ObservedObject private var network = ScannerConnectivity.shared
+  @Environment(\.scenePhase) private var phase
+  @Binding var admin: Bool
+  let shown: Bool
+
+  private var member: String? {
+    guard shown, !s.liveOpen, phase == .active, session.leafDemo || (network.online && session.signedIn)
+    else { return nil }
+    return session.member?.actorID ?? "demo"
+  }
+
+  func body(content: Content) -> some View {
+    content.task(id: member) {
+      admin = false
+      guard member != nil else { return }
+      let allowed = await session.leafAdmin()
+      if !Task.isCancelled { admin = allowed }
+    }
+  }
+}
+
+extension View {
+  func leafStaff(_ admin: Binding<Bool>, shown: Bool) -> some View {
+    modifier(LeafStaff(admin: admin, shown: shown))
+  }
+}
+
 extension Store {
   func leafHint(_ hint: LeafHint) -> String {
     switch hint {
@@ -48,6 +80,8 @@ extension Store {
 }
 
 struct LeafLiveScreen: View {
+  /// The plant whose page started the scan: the result joins it.
+  var plantID: UUID? = nil
   @EnvironmentObject private var s: Store
   @EnvironmentObject private var session: Session
   @Environment(\.dismiss) private var dismiss
@@ -61,8 +95,13 @@ struct LeafLiveScreen: View {
   @State private var light = false
   @State private var metrics = false
   @State private var metricsAllowed = false
-  @State private var pending: LeafSubmission?
-  @State private var failure: String?
+  @State private var pending: LeafUpload?
+  /// The answers so far, in the order of the photos.
+  @State private var answers = [Diagnosis?]()
+  /// Why the pass has no answer, once the automatic attempts are over.
+  @State private var trouble: LeafTrouble?
+  @State private var attempt = 0
+  @State private var failure: (title: String, body: String)?
   @State private var message: String?
   @State private var closing = false
   @State private var result: LeafRecord?
@@ -72,6 +111,9 @@ struct LeafLiveScreen: View {
   @State private var tooHot = ProcessInfo.processInfo.thermalState == .critical
   @State private var permissionDenied = false
 
+  /// Nobody touches the screen while the camera moves around the plant and the leaves are checked.
+  private var working: Bool { result == nil && failure == nil && trouble == nil }
+
   var body: some View {
     NavigationStack {
       Group {
@@ -79,7 +121,8 @@ struct LeafLiveScreen: View {
           LeafResultPage(record: result, again: { restart(false) }, saved: saved, close: { dismiss() })
         } else if let failure {
           VStack(spacing: Space.lg) {
-            Text(failure).appFont(.title).multilineTextAlignment(.center)
+            Text(failure.title).appFont(.title).multilineTextAlignment(.center)
+            if !failure.body.isEmpty { Text(failure.body).appFont(.body).multilineTextAlignment(.center) }
             if permissionDenied {
               Button(s.r("live_scan_open_settings")) {
                 if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
@@ -90,19 +133,8 @@ struct LeafLiveScreen: View {
             Button(s.r("cancel")) { dismiss() }.appButton(.outlined)
           }.padding(Space.gutter).pageBackground()
         } else if let pending {
-          VStack(spacing: Space.lg) {
-            ProgressView()
-            Text(checkingSpecies ? s.r("live_scan_plant_wait") : s.rq("live_scan_checking_photos", pending.photos.count))
-              .appFont(.title)
-            Text(s.r("live_scan_checking_time"))
-              .appFont(.body).multilineTextAlignment(.center)
-            LeafSlots(photos: pending.photos, goal: pending.photos.count)
-            Button(s.r("cancel")) {
-              if saved { dismiss() } else { closing = true }
-            }.appButton(.outlined)
-          }
-          .padding(Space.gutter).pageBackground()
-          .task(id: pending.id) { await upload(pending) }
+          checking(pending)
+          .task(id: attempt) { await check(pending) }
           .alert(s.r("live_scan_check_in_progress_title"), isPresented: $closing) {
             Button(s.r("live_scan_keep_checking"), role: .cancel) {}
             Button(s.r("live_scan_close_anyway"), role: .destructive) { dismiss() }
@@ -119,10 +151,14 @@ struct LeafLiveScreen: View {
       .snackbar($message)
     }
     .signInGate()
-    .onChange(of: session.member?.actorID) { _, _ in stop(); dismiss() }
+    .onChange(of: session.phase) { _, account in
+      if !account.holds(ownerID) { stop(); dismiss() }
+    }
     .onChange(of: network.online) { _, online in
       if !online { metricsAllowed = false; metrics = false }
+      else if trouble?.pause(0) != nil { attempt += 1 }
     }
+    .onChange(of: working, initial: true) { _, on in UIApplication.shared.isIdleTimerDisabled = on }
     .onChange(of: phase) { _, value in
       if value == .background && pending == nil && result == nil {
         paused = true
@@ -132,7 +168,76 @@ struct LeafLiveScreen: View {
     .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
       tooHot = ProcessInfo.processInfo.thermalState == .critical
     }
-    .onDisappear { stop() }
+    .onDisappear {
+      stop()
+      UIApplication.shared.isIdleTimerDisabled = false
+    }
+  }
+
+  /// The sent pass: its leaves fill in as their answers arrive, the plant gets no verdict before
+  /// the last one. When the check stops, the page says why and what can be done about it.
+  private func checking(_ upload: LeafUpload) -> some View {
+    let photos = upload.batch.photos
+    let rows = zip(photos, answers).map { LeafAnswer($0.0, $0.1) }
+    let done = rows.filter { $0.response != nil }
+    let text = checkingText(upload, done: done.count)
+    return ScrollView {
+      VStack(spacing: Space.lg) {
+        if trouble == nil { ProgressView() }
+        Text(text.title).appFont(.title).accessibilityIdentifier("liveChecking")
+        Text(text.body).appFont(.body)
+        if done.isEmpty {
+          LeafSlots(photos: photos, goal: photos.count)
+        } else {
+          VStack(alignment: .leading, spacing: Space.md) {
+            ForEach(trouble == nil ? rows : done) { row in
+              LeafRowView(row: row, detail: s.leafReason(row) ?? s.r("confidence_format", row.answer?.percent ?? 0),
+                          checking: true)
+            }
+          }.card().multilineTextAlignment(.leading)
+        }
+      }.padding(Space.gutter).frame(maxWidth: .infinity).foregroundStyle(ink).multilineTextAlignment(.center)
+    }
+    .pageBackground()
+    .bottomBar {
+      ActionBar {
+        Button(s.r("cancel")) {
+          if saved || trouble != nil { dismiss() } else { closing = true }
+        }.glassButton()
+        if let trouble { next(trouble) }
+      }
+    }
+  }
+
+  /// Send again when that can help, sign in for a guest without scans left, or a new scan.
+  @ViewBuilder private func next(_ trouble: LeafTrouble) -> some View {
+    switch trouble {
+    case .denied(let denial) where !denial.guest: EmptyView()
+    case .denied where !session.signedIn:
+      Button(s.r("metered_sign_in")) { Task { _ = await session.requireAccount(.general) } }
+        .glassButton(prominent: true).accessibilityIdentifier("liveSignIn")
+    case .refused:
+      Button(s.r("live_scan_again")) { restart(false) }.glassButton(prominent: true)
+    default:
+      Button(s.r("live_scan_send_again")) { attempt += 1 }
+        .glassButton(prominent: true).accessibilityIdentifier("liveSendAgain")
+    }
+  }
+
+  private func checkingText(_ upload: LeafUpload, done: Int) -> (title: String, body: String) {
+    let total = upload.batch.photos.count
+    guard let trouble else {
+      let title = checkingSpecies ? s.r("live_scan_plant_wait")
+        : done > 0 ? s.r("live_scan_progress_leaves", done, total) : s.rq("live_scan_checking_photos", total)
+      return (title, s.r(network.online ? "live_scan_checking_time" : "live_scan_wait_network"))
+    }
+    let names = trouble.text(accepted: upload.accepted)
+    var body = s.r(names.body)
+    if !network.online && trouble.pause(0) != nil { body = s.r("live_scan_wait_network") }
+    if case .denied(let denial) = trouble, denial.guest {
+      body = session.signedIn ? s.r("live_scan_signed_in_note") : body + "\n" + s.r("live_scan_sign_in_note")
+    }
+    return (s.r(names.title), body)
   }
 
   private var capture: some View {
@@ -231,6 +336,8 @@ struct LeafLiveScreen: View {
     result = nil
     saved = false
     pending = nil
+    answers = []
+    trouble = nil
     checkingSpecies = false
     spatial = ar
     run = UUID()
@@ -243,14 +350,20 @@ struct LeafLiveScreen: View {
       message = s.r("live_scan_ar_failed")
     } else {
       stop()
-      failure = s.r("live_scan_no_finder_body")
+      failure = noFinder
     }
   }
 
+  private var noFinder: (title: String, body: String) {
+    (s.r("live_scan_no_finder_title"), s.r("live_scan_no_finder_body"))
+  }
+
   private func start(_ id: UUID) async {
-    let allowed = await session.leafAdmin()
-    guard id == run, !Task.isCancelled, !paused else { return }
-    guard allowed else { dismiss(); return }
+    if !s.liveOpen {
+      let admin = await session.leafAdmin()
+      guard id == run, !Task.isCancelled, !paused else { return }
+      guard admin else { dismiss(); return }
+    }
     ownerID = session.member?.actorID
     #if DEBUG
     if session.leafDemo { display = LeafDemo.display(); return }
@@ -260,7 +373,7 @@ struct LeafLiveScreen: View {
     guard !Task.isCancelled, !paused, id == run else { return }
     guard granted else {
       permissionDenied = true
-      failure = s.r("camera_permission_needed")
+      failure = (s.r("camera_permission_needed"), "")
       return
     }
     let source = LeafCamera(spatial: spatial) { Task { @MainActor in failed(id) } }
@@ -276,9 +389,11 @@ struct LeafLiveScreen: View {
       guard !s.aqua.busy, let models = try await LiveModelStore.shared.open() else {
         guard !Task.isCancelled, id == run, camera === source else { return }
         stop()
-        failure = Aqua.installed ? s.r("live_scan_no_finder_title") + " " + s.r("live_scan_no_finder_body")
-          : s.t("Live scan needs Aqua. Download it in Profile or use a photo scan.",
-                "Для живого скана нужна Aqua. Скачайте её в профиле или сделайте обычный снимок.")
+        if Aqua.installed { failure = noFinder }
+        else {
+          failure = (s.t("Live scan needs Aqua. Download it in Profile or use a photo scan.",
+                         "Для живого скана нужна Aqua. Скачайте её в профиле или сделайте обычный снимок."), "")
+        }
         return
       }
       guard !Task.isCancelled, id == run, !paused, camera === source else { return }
@@ -295,47 +410,73 @@ struct LeafLiveScreen: View {
       })
     } catch {
       if !Task.isCancelled, id == run, !paused, camera === source {
-        if let api = error as? APIError, case .server(404, _) = api {
+        if LeafAccess.refused(error, owner: ownerID, account: session.phase) { s.setLiveOpen(false) }
+        if case APIError.server(404, _) = error {
           stop()
-          failure = s.r("live_scan_no_finder_title") + " " + s.r("live_scan_no_finder_body")
+          failure = noFinder
         } else { failed(id) }
       }
     }
   }
 
   private func submit(_ batch: LeafSubmission) {
-    guard pending == nil, !batch.photos.isEmpty else { return }
+    guard pending == nil else { return }
+    guard !batch.photos.isEmpty else {
+      stop()
+      failure = (s.r("live_scan_no_photos_title"), s.r("live_scan_no_selection"))
+      return
+    }
     UINotificationFeedbackGenerator().notificationOccurred(.success)
-    pending = batch
+    batch.plant = plantID
+    answers = batch.photos.map { _ in nil }
+    pending = LeafUpload(batch, owner: ownerID, link: LeafNetwork(session: session))
     stop()
   }
 
-  private func upload(_ batch: LeafSubmission) async {
-    let owner = ownerID
-    guard owner == session.member?.actorID else { return }
+  /// Sends the pass, or sends it again. It stays on the page until its answer is complete.
+  private func check(_ upload: LeafUpload) async {
+    trouble = nil
     do {
-      var record: LeafRecord
-      #if DEBUG
-      if session.leafDemo {
-        record = try LeafDemo.record(batch)
-      } else {
-        record = try await send(batch, owner: owner)
+      var record = try await answer(upload)
+      guard session.phase.holds(upload.owner) else { return }
+      await saveConfirmed(record)
+      if let (species, common) = await lookUp(upload) {
+        record.species = species
+        record.common = common
+        if saved {
+          do {
+            try await s.leafArchive.replaceSpecies(record.id, species: species, common: common)
+          } catch { message = s.r("live_scan_save_error") }
+        }
       }
-      #else
-      record = try await send(batch, owner: owner)
-      #endif
-      if session.leafDemo { await saveConfirmed(record) }
-      if !Task.isCancelled && owner == session.member?.actorID { result = record }
-    } catch {
-      guard !Task.isCancelled else { return }
-      if s.showLimit(error) {
-        failure = s.r("live_scan_network_limit_title")
-      } else if error is URLError {
-        failure = s.r("live_scan_no_answer")
-      } else {
-        failure = s.r("live_scan_check_failed")
+      if !Task.isCancelled && session.phase.holds(upload.owner) { result = record }
+    } catch let problem as LeafTrouble {
+      trouble = problem
+      switch problem {
+      case .denied(let denial):
+        MeteredDenial.record(denial)
+        s.showLimit(APIError.quota)
+      case .refused(let error) where LeafAccess.refused(error, owner: upload.owner, account: session.phase):
+        s.setLiveOpen(false)
+      default: break
       }
-    }
+    } catch {}
+  }
+
+  private func answer(_ upload: LeafUpload) async throws -> LeafRecord {
+    #if DEBUG
+    if session.leafDemo { return try LeafDemo.record(upload.batch) }
+    #endif
+    guard !s.demo else { throw LeafTrouble.refused(APIError.unavailable) }
+    return try await upload.confirm { answers = upload.answers }
+  }
+
+  private func lookUp(_ upload: LeafUpload) async -> (String, String?)? {
+    guard !s.demo, !Task.isCancelled else { return nil }
+    checkingSpecies = true
+    guard let reply = try? await upload.identify(locale: s.locale), case .matches(let matches) = reply.outcome,
+      let best = matches.first, let name = best.scientific_name else { return nil }
+    return (name, best.common_names?.first)
   }
 
   private func saveConfirmed(_ record: LeafRecord) async {
@@ -348,37 +489,8 @@ struct LeafLiveScreen: View {
       }.value
       saved = true
       s.newResult = true
+      s.liveChanges += 1
     } catch { message = s.r("live_scan_save_error") }
-  }
-
-  private func send(_ batch: LeafSubmission, owner: String?) async throws -> LeafRecord {
-    guard !s.demo, let owner, owner == session.member?.actorID else { throw APIError.signInRequired }
-    let submission = batch
-    let request = try await Task.detached(priority: .userInitiated) { try submission.confirm() }.value
-    try Task.checkCancellation()
-    guard owner == session.member?.actorID else { throw APIError.signInRequired }
-    let response: LeafBatch = try await API.fetch(request)
-    var record = try submission.merge(response)
-    guard owner == session.member?.actorID else { throw APIError.signInRequired }
-    await saveConfirmed(record)
-    try Task.checkCancellation()
-    guard owner == session.member?.actorID else { throw APIError.signInRequired }
-    if let request = submission.identify(locale: s.locale) {
-      checkingSpecies = true
-      do {
-        let identity: SpeciesIdentification = try await API.fetch(request)
-        if case .matches(let matches) = identity.outcome {
-          record.species = matches.first?.scientific_name
-          record.common = matches.first?.common_names?.first
-          if saved, let species = record.species {
-            do {
-              try await s.leafArchive.replaceSpecies(record.id, species: species, common: record.common)
-            } catch { message = s.r("live_scan_save_error") }
-          }
-        }
-      } catch { s.showLimit(error) }
-    }
-    return record
   }
 }
 

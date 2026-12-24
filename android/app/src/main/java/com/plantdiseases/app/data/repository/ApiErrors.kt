@@ -28,6 +28,12 @@ class QuotaExhaustedException(
     val guest: Boolean = false,
 ) : Exception("Daily $plan quota exhausted")
 
+/**
+ * The server could not take or finish a live scan right now. The same photos may go out again under
+ * the same pass id. [retryAfterMs] is the wait the server asked for.
+ */
+class LiveRetryException(val retryAfterMs: Long? = null) : Exception("The live scan can be sent again")
+
 class ServerStartingException : Exception("Server is starting / pipeline unavailable")
 class ModelUnavailableException(
     val family: String,

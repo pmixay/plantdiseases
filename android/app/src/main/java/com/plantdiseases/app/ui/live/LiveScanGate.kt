@@ -7,17 +7,17 @@ import com.plantdiseases.app.data.model.StaffMe
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-internal fun StaffMe?.admitsLiveScan(): Boolean = this != null && available && isAdmin
-
-/** Not the entry rule: the session report with its metrics stays with admins once the scan is for everybody. */
-internal fun StaffMe?.seesLiveReport(): Boolean = this != null && available && isAdmin
-
 /** Only the shortcut can use the cache. The activity always checks again. */
 internal class LiveScanGate(private val nowMs: () -> Long = SystemClock::elapsedRealtime) {
     private var allowedSession: String? = null
     private var expiresAt = 0L
 
+    /** Asks for the role only while the server keeps the scan to its staff. */
     suspend fun refresh(button: View, session: String?, staffMe: suspend () -> Result<StaffMe>) {
+        if (LiveAccess.remembered(button.context).canScan) {
+            button.isVisible = true
+            return
+        }
         // The button stays while an admitted account is asked again, so it does not blink on each return.
         val known = !session.isNullOrBlank() && session == allowedSession
         button.isVisible = known

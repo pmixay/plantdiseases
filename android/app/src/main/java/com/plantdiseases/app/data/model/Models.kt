@@ -339,7 +339,17 @@ data class CapabilitiesResponse(
     @SerialName("default") val default: String = "gamma",
     @SerialName("families") val families: List<FamilyCapability> = emptyList(),
     @SerialName("server_version") val serverVersion: String? = null,
+    @SerialName("live_scan") val liveScan: LiveScanCapability = LiveScanCapability(),
 )
+
+/** Whether the server can run a live scan, and for whom: `admin` or `all`. */
+@Serializable
+data class LiveScanCapability(
+    @SerialName("available") val available: Boolean = false,
+    @SerialName("access") val access: String = "admin",
+) {
+    val open get() = available && access == "all"
+}
 
 @Serializable
 data class FamilyCapability(

@@ -33,18 +33,23 @@ import com.plantdiseases.app.data.model.StaffMe
 import com.plantdiseases.app.data.repository.ForumRepository
 import com.plantdiseases.app.data.repository.LiveScanRepository
 import com.plantdiseases.app.data.repository.LiveScanStore
+import com.plantdiseases.app.data.repository.PlantRepository
 import com.plantdiseases.app.databinding.ActivityLiveResultBinding
 import com.plantdiseases.app.databinding.LiveResultPageBinding
 import com.plantdiseases.app.databinding.LiveResultRowBinding
 import com.plantdiseases.app.databinding.LiveResultWaitingPhotoBinding
+import com.plantdiseases.app.ui.account.AccountActivity
 import com.plantdiseases.app.ui.common.MeteredAccessUi
+import com.plantdiseases.app.ui.common.refusedAGuest
 import com.plantdiseases.app.ui.garden.PhotoViewerActivity
 import com.plantdiseases.app.ui.result.DiseaseAppearanceDialog
 import com.plantdiseases.app.ui.result.slideCardsIn
 import com.plantdiseases.app.ui.symptom.SymptomCheckerActivity
+import com.plantdiseases.app.util.ConnectivityObserver
 import com.plantdiseases.app.util.Haptics
 import com.plantdiseases.app.util.ImageUtils
 import com.plantdiseases.app.util.LocaleHelper
+import com.plantdiseases.app.util.enableWhileOnline
 import com.plantdiseases.app.util.live.LiveProblem
 import com.plantdiseases.app.util.live.LiveResultData
 import com.plantdiseases.app.util.live.LiveResultSession
@@ -61,6 +66,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -84,14 +90,27 @@ class LiveResultActivity : AppCompatActivity() {
 
     @Inject lateinit var forum: ForumRepository
 
+    @Inject lateinit var plants: PlantRepository
+
+    @Inject lateinit var connectivity: ConnectivityObserver
+
     private lateinit var binding: ActivityLiveResultBinding
     private lateinit var images: LiveResultImages
     private val content by lazy { LiveResultContent(this) }
     private var session: LiveResultSession? = null
     private var passId = ""
 
-    /** Set once leaf answers can be shown. */
+    /** The plant whose page the scan was started or opened from. Another scan from here is of the same plant. */
+    private val plantId
+        get() = LiveScanActivity.EXTRA_PLANT_ID.let { if (intent.hasExtra(it)) intent.getLongExtra(it, 0L) else null }
+
+    /** Set once leaf answers can be shown. The plant has a verdict only when it is complete. */
     private var data: LiveResultData? = null
+    private val leafRows = mutableListOf<LiveResultRowBinding>()
+
+    /** What the leaf page shows. An update that leaves it unchanged keeps the photo and its highlights. */
+    private var shownLeaf: List<Any?>? = null
+    private lateinit var garden: LiveResultGarden
     private var species: LiveSpecies? = null
     private var selected = -1
     private var savedAt: Long? = null
@@ -126,6 +145,16 @@ class LiveResultActivity : AppCompatActivity() {
         setContentView(binding.root)
         applyInsets()
         images = LiveResultImages(this, binding.plantPage, binding.leafPage)
+        garden = LiveResultGarden(
+            this,
+            binding.plantPage,
+            content,
+            plants,
+            store,
+            passId,
+            species = { species },
+            canInteract = ::canInteract,
+        ).also { it.register() }
         selected = savedInstanceState?.getInt(LEAF_INDEX, -1) ?: -1
         bindActions()
         if (live != null) follow(live) else openSaved()
@@ -158,19 +187,25 @@ class LiveResultActivity : AppCompatActivity() {
             }
         }
         lifecycleScope.launch {
-            auth.state.collect { if (!ownsSession(live)) close(false) }
+            auth.state.collect {
+                if (!ownsSession(live)) {
+                    close(false)
+                } else if (live.denial != null) {
+                    // A refused guest may be back with an account.
+                    render(live, live.stage.value)
+                }
+            }
         }
         live.start(liveScans, store, LocaleHelper.getSavedLanguage(this))
         lifecycleScope.launch {
-            live.stage.collect { stage ->
-                if (!closing && !isFinishing) {
-                    if (stage == ReviewStage.CLOSED) finish() else render(live, stage)
-                }
+            combine(live.stage, live.answered, live.waitingForNetwork) { _, _, _ -> }.collect {
+                render(live, live.stage.value)
             }
         }
         lifecycleScope.launch {
             live.sent.collect { share ->
-                if (!live.stage.value.answered) binding.plantPage.status.measureBar.progress = (share * 100).toInt()
+                val measured = !live.stage.value.answered && live.answered.value == 0
+                if (measured) binding.plantPage.status.measureBar.progress = (share * 100).toInt()
             }
         }
         lifecycleScope.launch {
@@ -248,6 +283,7 @@ class LiveResultActivity : AppCompatActivity() {
         }
         binding.showLeaves.setOnClickListener { scrollTo(binding.plantPage.leavesCard) }
         binding.share.setOnClickListener { share() }
+        enableWhileOnline(connectivity.isOnline, binding.plantPage.askDoctor)
         for (page in listOf(binding.plantPage, binding.leafPage)) {
             page.symptomChecker.setOnClickListener {
                 startActivity(Intent(this, SymptomCheckerActivity::class.java))
@@ -271,16 +307,26 @@ class LiveResultActivity : AppCompatActivity() {
 
     private fun checkRunning() = session?.stage?.value?.running == true
 
+    /** The photos on this page can go out again: a paid check goes on, or a refused guest has signed in. */
+    private fun canResend(): Boolean {
+        val live = session ?: return false
+        return live.problem?.canResend == true || (live.denial?.refusedAGuest() == true && signedIn())
+    }
+
+    /** Closing the page now would end a check that can still give a result. */
+    private fun unfinished() = checkRunning() || canResend()
+
     private fun requestClose(restart: Boolean) {
         if (!canInteract() || dialog?.isShowing == true) return
-        if (!checkRunning()) {
+        if (!unfinished()) {
             close(restart)
             return
         }
         dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.live_scan_check_in_progress_title)
             .setMessage(R.string.live_scan_check_in_progress_body)
-            .setNegativeButton(R.string.live_scan_keep_checking, null)
+            // A check that has stopped goes on with this. A running one needs nothing.
+            .setNegativeButton(R.string.live_scan_keep_checking) { _, _ -> resend() }
             .setOnDismissListener { showLimit() }
             .setPositiveButton(if (restart) R.string.live_scan_new_scan else R.string.live_scan_close_anyway) { _, _ ->
                 close(restart)
@@ -294,38 +340,67 @@ class LiveResultActivity : AppCompatActivity() {
         val live = session
         val current = live == null || (ownsSession(live) && LiveSessionHolder.find(live.review.passId) === live)
         live?.let(LiveSessionHolder::close)
-        if (restart && current) startActivity(Intent(this, LiveScanActivity::class.java))
+        if (restart && current) startActivity(LiveScanActivity.intent(this, plantId))
         finish()
     }
 
     private fun render(live: LiveResultSession, stage: ReviewStage) {
+        if (closing || isFinishing) return
+        if (stage == ReviewStage.CLOSED) {
+            finish()
+            return
+        }
         val page = binding.plantPage
         val problem = live.problem
         // The person watches and does not touch the phone, and Android may stop an app in the background.
         binding.root.keepScreenOn = stage.running
-        // "The check is still running" must not outlive the check.
-        if (!stage.running) dialog?.dismiss()
+        // "The check is not finished" must not outlive the check.
+        if (!unfinished()) dialog?.dismiss()
         species = live.species?.let { LiveSpecies(it.scientificName, it.displayCommonName) }
         when {
             !stage.answered -> {
                 watchedCheck = true
                 page.photoCard.isVisible = live.overview != null
                 showWaitingPhotos(live)
-                content.checking(page, stage, live.review.frames.size)
+                content.checking(page, stage, live.review.frames.size, live.answered.value)
+                showAnswers(live)
             }
             problem != null -> {
                 page.photoCard.isVisible = live.overview != null
                 showWaitingPhotos(live)
+                showAnswers(live)
                 showFailure(live, problem)
+                // What happened is explained on the plant page.
+                if (selected >= 0) showPlant()
             }
-            data == null -> showResult(
-                LiveResultData(live.leaves(), live.review.frames.map { frame -> { frame.jpeg } }),
-                live.overview != null,
-            )
+            verdict() == null -> showResult(resultOf(live, complete = true), live.overview != null)
         }
-        if (data != null) showSpecies(searching = stage != ReviewStage.DONE)
+        if (verdict() != null) showSpecies(searching = stage != ReviewStage.DONE)
         showChrome()
     }
+
+    private fun resultOf(live: LiveResultSession, complete: Boolean) = LiveResultData(
+        leaves = live.leaves(),
+        photos = live.review.frames.map { frame -> { frame.jpeg } },
+        complete = complete,
+        checking = live.stage.value.running && !complete,
+    )
+
+    /** The leaves answered so far. The plant has no verdict before the last one. */
+    private fun showAnswers(live: LiveResultSession) {
+        val some = live.answered.value > 0
+        binding.plantPage.leavesCard.isVisible = some
+        data = if (some) resultOf(live, complete = false) else null
+        data?.let(::showRows)
+        when {
+            selected < 0 -> Unit
+            some -> showLeaf(selected)
+            else -> showPlant()
+        }
+    }
+
+    /** The plant's result, once every leaf is checked. */
+    private fun verdict() = data?.takeIf { it.complete }?.combined
 
     private fun showWaitingPhotos(live: LiveResultSession) {
         val container = binding.plantPage.waitingPhotos
@@ -344,9 +419,17 @@ class LiveResultActivity : AppCompatActivity() {
     private fun showFailure(live: LiveResultSession, problem: LiveProblem) {
         val denial = live.denial
         val title = denial?.let { getString(MeteredAccessUi.title(it)) } ?: content.problemTitle(problem)
-        val body = denial?.let { MeteredAccessUi.body(this, it) } ?: content.problemBody(problem)
+        val body = when {
+            live.waitingForNetwork.value -> getString(R.string.live_scan_wait_network)
+            denial == null -> content.problemBody(problem)
+            !denial.refusedAGuest() -> MeteredAccessUi.body(this, denial)
+            signedIn() -> getString(R.string.live_scan_signed_in_note)
+            else -> MeteredAccessUi.body(this, denial) + "\n" + getString(R.string.live_scan_sign_in_note)
+        }
         content.failed(binding.plantPage, problem, title, body)
     }
+
+    private fun signedIn() = auth.state.value is AuthState.Authenticated
 
     private fun showResult(result: LiveResultData, hasOverview: Boolean) {
         data = result
@@ -361,18 +444,15 @@ class LiveResultActivity : AppCompatActivity() {
             images.cover(result.photos[lead], result.leaves[lead].box, result.rows[lead])
         }
         bindFindings(page, result)
-        page.leaves.removeAllViews()
-        result.rows.forEachIndexed { index, row ->
-            val item = addRow(page.leaves, index, result)
-            item.rowTitle.text = getString(R.string.live_scan_leaf, index + 1, content.name(row.answer))
-            item.rowDetail.text = content.detail(row)
-            item.root.setOnClickListener { showLeaf(index) }
-        }
+        showRows(result)
+        garden.show(result, saved = false)
+        savedAt?.let(::markSaved)
         if (watchedCheck) {
             watchedCheck = false
             if (main != null) Haptics.success(this)
             listOf(
                 page.status.root,
+                page.actions,
                 page.diseasesCard,
                 page.plan,
                 page.treatmentCard,
@@ -381,6 +461,23 @@ class LiveResultActivity : AppCompatActivity() {
             ).slideCardsIn()
         }
         if (selected in result.rows.indices) showLeaf(selected) else showPlant()
+    }
+
+    /** One row for each leaf. Only its text changes when an answer comes in. */
+    private fun showRows(result: LiveResultData) {
+        if (leafRows.isEmpty()) {
+            result.rows.indices.mapTo(leafRows) { index ->
+                addRow(binding.plantPage.leaves, index, result).also { item ->
+                    item.root.setOnClickListener { showLeaf(index) }
+                }
+            }
+        }
+        for ((index, item) in leafRows.withIndex()) {
+            val row = result.rows[index]
+            item.rowTitle.text = content.title(index, row)
+            item.rowDetail.text = content.detail(row)
+            item.rowDetail.isVisible = item.rowDetail.text.isNotEmpty()
+        }
     }
 
     private fun addRow(container: LinearLayout, index: Int, result: LiveResultData): LiveResultRowBinding {
@@ -431,23 +528,23 @@ class LiveResultActivity : AppCompatActivity() {
     private fun showChrome() {
         val result = data
         val leaf = selected >= 0
-        val main = result?.combined?.main
+        val main = verdict()?.main
         val answered = session?.stage?.value?.answered != false
         binding.toolbar.title = if (leaf && result != null) {
             getString(R.string.live_scan_leaf_position, selected + 1, result.rows.size)
         } else {
             getString(R.string.result_title)
         }
-        val back = leaf || !checkRunning()
+        val back = leaf || !unfinished()
         binding.toolbar.setNavigationIcon(if (back) R.drawable.ic_back else R.drawable.ic_close)
         binding.toolbar.setNavigationContentDescription(if (leaf) R.string.live_scan_back else R.string.close)
         binding.toolbar.menu.findItem(R.id.action_delete).isVisible = savedAt != null && !leaf
         // Without a verdict the bottom bar already offers the new scan, unless it sends the photos again.
-        val otherStep = main != null || leaf || session?.problem?.canResend == true
+        val otherStep = main != null || leaf || canResend()
         binding.newScan.isVisible = answered && otherStep && mayScanLive()
         binding.leafActions.isVisible = leaf
         binding.plantActions.isVisible = !leaf
-        binding.bottomBar.isVisible = answered
+        binding.bottomBar.isVisible = answered || leaf
         placeBottomInset()
         if (leaf) {
             binding.previousLeaf.isVisible = selected > 0
@@ -457,13 +554,13 @@ class LiveResultActivity : AppCompatActivity() {
             bindNextStep(main)
             binding.showLeaves.isVisible = !result?.rows.isNullOrEmpty()
             // A failed check has nothing to read, only the report of the pass.
-            binding.share.isVisible = !checkRunning() && (result != null || (session != null && role.seesLiveReport()))
+            binding.share.isVisible = !checkRunning() && (verdict() != null || (session != null && role.seesLiveReport()))
         }
         updateSticky()
     }
 
     /** A pass in memory was started by somebody who may scan. A saved one opens for everybody. */
-    private fun mayScanLive() = session != null || role.admitsLiveScan()
+    private fun mayScanLive() = session != null || LiveAccess.remembered(this, role).canScan
 
     private fun bindNextStep(main: AnalysisResponse?) {
         val problem = session?.problem
@@ -475,7 +572,10 @@ class LiveResultActivity : AppCompatActivity() {
                 binding.plantPage.plan.expand()
                 scrollTo(binding.plantPage.plan)
             }
-            problem?.canResend == true -> nextStep(R.string.live_scan_send_again, R.drawable.ic_send) { resend() }
+            canResend() -> nextStep(R.string.live_scan_send_again, R.drawable.ic_send) { resend() }
+            session?.denial?.refusedAGuest() == true -> nextStep(R.string.metered_sign_in, R.drawable.ic_profile) {
+                if (canInteract()) startActivity(AccountActivity.intent(this))
+            }
             // Another live scan today would end the same way.
             problem == LiveProblem.LIMIT || problem == LiveProblem.NETWORK_LIMIT || !mayScanLive() ->
                 nextStep(R.string.live_scan_photo_scan, R.drawable.ic_scan) { openPhotoScan() }
@@ -513,11 +613,12 @@ class LiveResultActivity : AppCompatActivity() {
         val card = page.status
         binding.stickyName.text = card.finding.text
         binding.stickyValue.text = card.measureValue.text
-        binding.stickyHeader.isVisible = data != null && page.root.scrollY > card.root.bottom
+        binding.stickyHeader.isVisible = (verdict() != null || selected >= 0) && page.root.scrollY > card.root.bottom
     }
 
     private fun showPlant() {
         selected = -1
+        shownLeaf = null
         images.reset()
         binding.plantPage.root.isVisible = true
         binding.leafPage.root.isVisible = false
@@ -527,15 +628,20 @@ class LiveResultActivity : AppCompatActivity() {
     private fun showLeaf(index: Int) {
         val result = data ?: return
         val row = result.rows.getOrNull(index) ?: return
+        val opened = selected != index || shownLeaf == null
         selected = index
         binding.plantPage.root.isVisible = false
         binding.leafPage.root.isVisible = true
-        images.leaf(result.photos[index], result.leaves[index].box, row)
-        content.leaf(binding.leafPage, row)
+        val next = listOf(index, row.answer, row.certain, row.waiting, row.reason)
+        if (next != shownLeaf) {
+            shownLeaf = next
+            images.leaf(result.photos[index], result.leaves[index].box, row)
+            content.leaf(binding.leafPage, row)
+            bindAppearance(binding.leafPage, row.answer)
+        }
         content.species(binding.leafPage, acceptedSpecies(), null)
-        bindAppearance(binding.leafPage, row.answer)
         bindViewer()
-        binding.leafPage.root.scrollTo(0, 0)
+        if (opened) binding.leafPage.root.scrollTo(0, 0)
         showChrome()
     }
 
@@ -553,12 +659,15 @@ class LiveResultActivity : AppCompatActivity() {
         }
     }
 
+    /** Repeated by whichever comes last, the verdict or the saved row. */
     private fun markSaved(timestamp: Long) {
         savedAt = timestamp
+        if (verdict() == null) return
         val summary = binding.plantPage.status.summary
         summary.text = getString(R.string.live_scan_saved_line, ImageUtils.formatRelativeTime(this, timestamp))
         summary.isVisible = true
         bindViewer()
+        data?.let { garden.show(it, saved = true) }
     }
 
     /** The full-screen viewer reads files, so the photos open once the scan is saved. */
@@ -601,7 +710,7 @@ class LiveResultActivity : AppCompatActivity() {
 
     private fun share() {
         if (!canInteract() || sharing?.isActive == true) return
-        val text = data?.let { content.shareText(it, species) }
+        val text = data?.takeIf { it.complete }?.let { content.shareText(it, species) }
         sharing = lifecycleScope.launch {
             val report = if (askRole().seesLiveReport()) reportSource() else null
             when {
@@ -638,6 +747,8 @@ class LiveResultActivity : AppCompatActivity() {
         val live = session ?: return
         if (!canInteract() || dialog?.isShowing == true || live.limitShown) return
         val error = live.denial ?: return
+        // The guest is back with an account, so the page offers to send the photos again.
+        if (error.refusedAGuest() && signedIn()) return
         val popup = MeteredAccessUi.createDialog(this, error) ?: return
         limit = popup
         live.limitShown = true
@@ -675,8 +786,10 @@ class LiveResultActivity : AppCompatActivity() {
         private const val WAITING_COLUMNS = 4
         private const val ROLE_WAIT_MS = 2_000L
 
-        /** Opens the pass in memory, or the saved scan with this id. */
-        internal fun intent(context: Context, passId: String): Intent =
-            Intent(context, LiveResultActivity::class.java).putExtra(PASS_ID, passId)
+        /** Opens the pass in memory, or the saved scan with this id. [plantId] only from a plant's page. */
+        internal fun intent(context: Context, passId: String, plantId: Long? = null): Intent =
+            Intent(context, LiveResultActivity::class.java).putExtra(PASS_ID, passId).apply {
+                plantId?.let { putExtra(LiveScanActivity.EXTRA_PLANT_ID, it) }
+            }
     }
 }

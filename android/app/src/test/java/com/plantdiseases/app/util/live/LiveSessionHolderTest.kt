@@ -4,7 +4,10 @@ import android.app.Application
 import android.os.Looper
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.plantdiseases.app.auth.AuthRepository
+import com.plantdiseases.app.data.account.AuthProvider
 import com.plantdiseases.app.data.local.AppDatabase
+import com.plantdiseases.app.data.local.PlantEntity
 import com.plantdiseases.app.data.model.LiveConfirmation
 import com.plantdiseases.app.data.model.LiveScanRecord
 import com.plantdiseases.app.data.remote.PlantApiClient
@@ -13,8 +16,11 @@ import com.plantdiseases.app.data.repository.LiveScanStore
 import com.plantdiseases.app.testutil.FakeAccountApi
 import com.plantdiseases.app.testutil.awaitOnMainLooper
 import com.plantdiseases.app.testutil.signedInAuth
+import com.plantdiseases.app.ui.common.refusedAGuest
 import java.io.File
 import java.time.Duration
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -38,14 +44,17 @@ class LiveSessionHolderTest {
     private val holder = LiveSessionHolder
     private var current: LiveResultSession? = null
 
-    private fun publish(owner: String = "owner"): LiveResultSession {
+    private fun publish(owner: String? = "owner", leaves: List<Int> = listOf(42), plantId: Long? = null): LiveResultSession {
         val candidates = LiveCandidates()
-        val ledger = EvidenceLedger()
-        ledger.observe(123L, mapOf("healthy" to 0.1f, "pests" to 0.9f), Quality(320, 200.0, 0.5f), false)
-        candidates.offer(42, ledger, 123L, resultBox, byteArrayOf(7))
+        for (id in leaves) {
+            val ledger = EvidenceLedger()
+            ledger.observe(123L, mapOf("healthy" to 0.1f, "pests" to 0.9f), Quality(320, 200.0, 0.5f), false)
+            candidates.offer(id, ledger, 123L, resultBox, byteArrayOf(7))
+        }
+        candidates.place(mapOf(42 to 1))
         val report = LiveSessionReport("test", 500L, 3, 5.0, 0, covered = true)
         val review = LiveReview(report, candidates, byteArrayOf(1, 2))
-        holder.publish(review, owner)
+        holder.publish(review, owner, plantId)
         return requireNotNull(holder.find(review.passId)).also { current = it }
     }
 
@@ -128,108 +137,231 @@ class LiveSessionHolderTest {
         }
     }
 
-    @Test
-    fun aRefusedBatchGoesOutAgainUnderTheSamePassIdAndOnlyThenAsksForTheName() {
-        val context = ApplicationProvider.getApplicationContext<Application>()
-        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
-        val server = MockWebServer()
-        server.start()
-        try {
-            val live = LiveScanRepository(PlantApiClient(server.url("/").toString()), signedInAuth())
-            val store = LiveScanStore(db.liveScanDao(), File(context.filesDir, "resend_test"))
-            val session = publish(FakeAccountApi.session().sessionId)
-            val passId = session.review.passId
-            server.enqueue(MockResponse().setResponseCode(503).setBody("{}"))
-            session.start(live, store, "en")
-            assertEquals(ReviewStage.SENDING, session.stage.value)
-            awaitOnMainLooper { session.stage.value == ReviewStage.DONE }
-            assertEquals(LiveProblem.BUSY, session.problem)
-            assertEquals(SaveState.NONE, session.saved.value)
-            // A name alone would cost a live scan.
-            assertEquals(1, server.requestCount)
+    /** A server, an empty scan history and a phone whose network the test switches. */
+    private inner class Phone(auth: AuthRepository = signedInAuth()) : AutoCloseable {
+        private val context = ApplicationProvider.getApplicationContext<Application>()
+        private val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        val server = MockWebServer().apply { start() }
+        val online = MutableStateFlow(true)
+        val live = LiveScanRepository(PlantApiClient(server.url("/").toString()), auth, online)
+        val store = LiveScanStore(db.liveScanDao(), File(context.filesDir, "holder_network_test"))
 
-            server.enqueue(json("""{"available":true,"results":[$PESTS]}"""))
-            server.enqueue(json("""{"available":true,"results":[{"scientific_name":"Ficus elastica","score":0.9}]}"""))
-            session.resend(live, store, "en")
-            assertNull(session.problem)
-            awaitOnMainLooper { session.species != null && session.stage.value == ReviewStage.DONE }
-            assertNull(session.problem)
-            assertEquals(SaveState.SAVED, session.saved.value)
-            assertEquals("pests", session.leaves().single().response?.classKey)
-            assertEquals("Ficus elastica", session.species?.scientificName)
-            assertEquals("Ficus elastica", runBlocking { store.find(passId) }?.speciesScientific)
-            // Nothing more to send once the answers are here.
-            session.resend(live, store, "en")
-            assertEquals(ReviewStage.DONE, session.stage.value)
-            assertEquals(3, server.requestCount)
-            val requests = List(3) { server.takeRequest() }
-            assertEquals(listOf(passId), requests.map { it.getHeader("X-Idempotency-Key") }.distinct())
-            assertEquals(
-                listOf("/api/live/confirm", "/api/live/confirm", "/api/live/identify"),
-                requests.map { it.path?.substringBefore('?') },
-            )
-        } finally {
+        /** A garden plant that a scan can belong to. */
+        fun plant() = runBlocking { db.plantDao().insert(PlantEntity(name = "Ficus")) }
+
+        fun answer(vararg responses: MockResponse) = responses.forEach(server::enqueue)
+
+        fun requests() = List(server.requestCount) { server.takeRequest() }
+
+        override fun close() {
             current?.let(holder::close)
             server.shutdown()
             db.close()
         }
     }
 
-    @Test
-    fun closingThePageWhileTheNameIsLookedUpKeepsTheCheckedLeaves() {
-        val context = ApplicationProvider.getApplicationContext<Application>()
-        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
-        val server = MockWebServer()
-        server.start()
-        try {
-            val live = LiveScanRepository(PlantApiClient(server.url("/").toString()), signedInAuth())
-            val store = LiveScanStore(db.liveScanDao(), File(context.filesDir, "early_save_test"))
-            val session = publish(FakeAccountApi.session().sessionId)
-            val passId = session.review.passId
-            server.enqueue(json("""{"available":true,"results":[$PESTS]}"""))
-            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
-            session.start(live, store, "en")
-            awaitOnMainLooper { session.saved.value == SaveState.SAVED }
-            assertEquals(ReviewStage.IDENTIFYING, session.stage.value)
-            // Android taking the page away does not stop the lookup, the person does.
-            holder.leave(session)
-            assertSame(session, holder.find(passId))
-            holder.close(session)
-            val scan = requireNotNull(runBlocking { store.find(passId) })
-            val leaf = LiveScanRecord.fromJson(scan.resultJson)?.leaves?.single()
-            assertEquals("pests", leaf?.response?.classKey)
-            assertNull(scan.speciesScientific)
-        } finally {
-            current?.let(holder::close)
-            server.shutdown()
-            db.close()
-        }
+    /** Also lets the pauses between two attempts pass. */
+    private fun awaitAttempts(condition: () -> Boolean) = awaitOnMainLooper(10_000L) {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250))
+        condition()
     }
 
     private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
 
+    private fun stream(vararg lines: String) = MockResponse()
+        .setHeader("Content-Type", "application/x-ndjson")
+        .setBody(lines.joinToString("") { "$it\n" })
+
+    private fun busy() = MockResponse().setResponseCode(503).setBody("{}")
+
+    private fun usedUp(plan: String) = MockResponse().setResponseCode(429)
+        .setHeader("X-PlantDiseases-Plan", plan)
+        .setHeader("X-Quota-Limit", "1")
+        .setHeader("X-Quota-Remaining", "0")
+        .setHeader("X-Quota-Reset-At", "2026-08-27T00:00:00Z")
+
     @Test
-    fun aPassThatMayHaveBeenChargedIsNeverSentAgain() {
-        val context = ApplicationProvider.getApplicationContext<Application>()
-        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
-        val server = MockWebServer()
-        server.start()
-        try {
-            val live = LiveScanRepository(PlantApiClient(server.url("/").toString()), signedInAuth())
-            val store = LiveScanStore(db.liveScanDao(), File(context.filesDir, "charged_test"))
-            val session = publish(FakeAccountApi.session().sessionId)
-            server.enqueue(MockResponse().setResponseCode(500).setBody("{}"))
-            session.start(live, store, "en")
+    fun aBusyServerIsAskedFourMoreTimesUnderTheSamePassIdAndThenThePersonDecides() = Phone().use { phone ->
+        val plant = phone.plant()
+        val session = publish(FakeAccountApi.session().sessionId, plantId = plant)
+        val passId = session.review.passId
+        phone.answer(busy(), busy(), busy(), busy(), busy())
+        session.start(phone.live, phone.store, "en")
+        assertEquals(ReviewStage.SENDING, session.stage.value)
+        awaitAttempts { session.stage.value == ReviewStage.DONE }
+        assertEquals(LiveProblem.BUSY, session.problem)
+        assertEquals(SaveState.NONE, session.saved.value)
+        // A network that was there all along is no reason to go on, and a name alone would cost a live scan.
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(1))
+        assertFalse(session.waitingForNetwork.value)
+        assertEquals(5, phone.server.requestCount)
+
+        phone.answer(
+            json("""{"available":true,"results":[$PESTS]}"""),
+            json("""{"available":true,"results":[{"scientific_name":"Ficus elastica","score":0.9}]}"""),
+        )
+        session.resend(phone.live, phone.store, "en")
+        assertNull(session.problem)
+        awaitOnMainLooper { session.species != null && session.stage.value == ReviewStage.DONE }
+        assertNull(session.problem)
+        assertEquals(SaveState.SAVED, session.saved.value)
+        assertEquals("pests", session.leaves().single().response?.classKey)
+        assertEquals("Ficus elastica", session.species?.scientificName)
+        val saved = requireNotNull(runBlocking { phone.store.find(passId) })
+        assertEquals("Ficus elastica", saved.speciesScientific)
+        assertEquals(plant, saved.plantId)
+        // Nothing more to send once the answers are here.
+        session.resend(phone.live, phone.store, "en")
+        assertEquals(ReviewStage.DONE, session.stage.value)
+        val requests = phone.requests()
+        assertEquals(listOf(passId), requests.map { it.getHeader("X-Idempotency-Key") }.distinct())
+        assertEquals(
+            List(6) { "/api/live/confirm" } + "/api/live/identify",
+            requests.map { it.path?.substringBefore('?') },
+        )
+    }
+
+    @Test
+    fun anAnswerThatWasCutOffIsAskedForAgainByItself() = Phone().use { phone ->
+        val session = publish(FakeAccountApi.session().sessionId)
+        phone.answer(
+            stream(LEAF),
+            stream(LEAF, """{"event":"error","detail":"live_analysis_failed","retry":true}"""),
+            stream(LEAF, """{"event":"done"}"""),
+            json("""{"available":true,"results":[]}"""),
+        )
+        session.start(phone.live, phone.store, "en")
+        awaitAttempts { session.stage.value == ReviewStage.DONE }
+        assertNull(session.problem)
+        assertEquals(1, session.answered.value)
+        assertEquals("pests", session.leaves().single().response?.classKey)
+        assertEquals(SaveState.SAVED, session.saved.value)
+        assertEquals(4, phone.server.requestCount)
+    }
+
+    @Test
+    fun theLeavesFillInWhileTheCheckRuns() = Phone().use { phone ->
+        val session = publish(FakeAccountApi.session().sessionId, leaves = listOf(42, 43))
+        val first = listOf("""{"event":"accepted","frames":2}""", LEAF).joinToString("") { "$it\n" }
+        // The rest is shorter than the first part, so it comes after one pause.
+        val rest = listOf("""{"event":"leaf","index":1,"result":null}""", """{"event":"done"}""").joinToString("") { "$it\n" }
+        phone.answer(
+            stream().setBody(first + rest).throttleBody(first.toByteArray().size.toLong(), 2, TimeUnit.SECONDS),
+            json("""{"available":true,"results":[]}"""),
+        )
+        session.start(phone.live, phone.store, "en")
+        awaitOnMainLooper { session.answered.value == 1 && session.stage.value == ReviewStage.CHECKING }
+        assertEquals(SaveState.NONE, session.saved.value)
+        val (answered, open) = session.leaves()
+        assertEquals("pests", answered.response?.classKey)
+        assertEquals(1, answered.band)
+        assertNull(open.response)
+        assertNull(open.band)
+        awaitOnMainLooper(10_000L) { session.stage.value == ReviewStage.DONE }
+        assertNull(session.problem)
+        assertEquals(2, session.answered.value)
+        assertEquals(SaveState.SAVED, session.saved.value)
+    }
+
+    @Test
+    fun theNetworkThatComesBackSendsThePassByItself() = Phone().use { phone ->
+        val session = publish(FakeAccountApi.session().sessionId)
+        phone.online.value = false
+        phone.answer(busy(), busy(), busy(), busy(), busy())
+        session.start(phone.live, phone.store, "en")
+        awaitAttempts { session.waitingForNetwork.value }
+        assertEquals(ReviewStage.DONE, session.stage.value)
+        assertTrue(session.problem?.canResend == true)
+        phone.answer(
+            json("""{"available":true,"results":[$PESTS]}"""),
+            json("""{"available":true,"results":[]}"""),
+        )
+        phone.online.value = true
+        awaitOnMainLooper { session.saved.value == SaveState.SAVED && session.stage.value == ReviewStage.DONE }
+        assertNull(session.problem)
+        assertFalse(session.waitingForNetwork.value)
+        assertEquals(1, phone.requests().map { it.getHeader("X-Idempotency-Key") }.distinct().size)
+    }
+
+    @Test
+    fun aRefusedGuestSendsTheSamePassAfterSigningIn() {
+        val auth = signedInAuth()
+        runBlocking { auth.logout() }
+        Phone(auth).use { phone ->
+            val session = publish(owner = null)
+            phone.answer(usedUp("guest"))
+            session.start(phone.live, phone.store, "en")
             awaitOnMainLooper { session.stage.value == ReviewStage.DONE }
-            assertEquals(LiveProblem.FAILED, session.problem)
-            session.resend(live, store, "en")
-            assertEquals(ReviewStage.DONE, session.stage.value)
-            assertEquals(1, server.requestCount)
-        } finally {
-            current?.let(holder::close)
-            server.shutdown()
-            db.close()
+            assertEquals(LiveProblem.LIMIT, session.problem)
+            assertTrue(session.denial?.refusedAGuest() == true)
+
+            runBlocking { auth.signIn(AuthProvider.YANDEX, "synthetic-provider-token") }
+            phone.answer(
+                json("""{"available":true,"results":[$PESTS]}"""),
+                json("""{"available":true,"results":[]}"""),
+            )
+            session.resend(phone.live, phone.store, "en")
+            assertNull(session.denial)
+            awaitOnMainLooper { session.saved.value == SaveState.SAVED && session.stage.value == ReviewStage.DONE }
+            val requests = phone.requests()
+            assertEquals(1, requests.map { it.getHeader("X-Idempotency-Key") }.distinct().size)
+            assertEquals(
+                listOf(null, "Bearer access-1", "Bearer access-1"),
+                requests.map { it.getHeader("Authorization") },
+            )
         }
+    }
+
+    @Test
+    fun aFinalRefusalIsNeverSentAgain() = Phone().use { phone ->
+        val refusals = listOf(
+            MockResponse().setResponseCode(409) to LiveProblem.ALREADY_USED,
+            MockResponse().setResponseCode(413) to LiveProblem.FAILED,
+            MockResponse().setResponseCode(429) to LiveProblem.NETWORK_LIMIT,
+            usedUp("free") to LiveProblem.LIMIT,
+        )
+        refusals.forEachIndexed { index, (response, problem) ->
+            val session = publish(FakeAccountApi.session().sessionId)
+            phone.answer(response)
+            session.start(phone.live, phone.store, "en")
+            awaitAttempts { session.stage.value == ReviewStage.DONE }
+            assertEquals(problem, session.problem)
+            session.resend(phone.live, phone.store, "en")
+            assertEquals(ReviewStage.DONE, session.stage.value)
+            assertEquals(index + 1, phone.server.requestCount)
+        }
+    }
+
+    @Test
+    fun aPassWithoutAPhotoIsNotSent() = Phone().use { phone ->
+        val session = publish(leaves = emptyList())
+        session.start(phone.live, phone.store, "en")
+        assertEquals(ReviewStage.DONE, session.stage.value)
+        assertEquals(LiveProblem.NO_PHOTOS, session.problem)
+        session.resend(phone.live, phone.store, "en")
+        assertEquals(ReviewStage.DONE, session.stage.value)
+        assertEquals(0, phone.server.requestCount)
+    }
+
+    @Test
+    fun closingThePageWhileTheNameIsLookedUpKeepsTheCheckedLeaves() = Phone().use { phone ->
+        val session = publish(FakeAccountApi.session().sessionId)
+        val passId = session.review.passId
+        phone.answer(
+            json("""{"available":true,"results":[$PESTS]}"""),
+            MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE),
+        )
+        session.start(phone.live, phone.store, "en")
+        awaitOnMainLooper { session.saved.value == SaveState.SAVED }
+        assertEquals(ReviewStage.IDENTIFYING, session.stage.value)
+        // Android taking the page away does not stop the lookup, the person does.
+        holder.leave(session)
+        assertSame(session, holder.find(passId))
+        holder.close(session)
+        val scan = requireNotNull(runBlocking { phone.store.find(passId) })
+        val leaf = LiveScanRecord.fromJson(scan.resultJson)?.leaves?.single()
+        assertEquals("pests", leaf?.response?.classKey)
+        assertNull(scan.speciesScientific)
     }
 
     @Test
@@ -272,13 +404,15 @@ class LiveSessionHolderTest {
     }
 
     private companion object {
-        const val PESTS = """
+        /** In one line, as a line of the streamed answer has to be. */
+        val PESTS = """
             {"class_name":"pests","disease_name":"Pests","confidence":0.9,
              "all_probs":{"gray_mold_botrytis":0,"healthy":0.1,"leaf_scorch_underwatering":0,
               "leaf_spot":0,"not_a_plant":0,"nutrient_deficiency":0,"pests":0.9,
               "powdery_mildew":0,"viral_disease":0},
              "top_k":[{"class":"pests","confidence":0.9},{"class":"healthy","confidence":0.1}],
              "abstained":false,"verdict_status":"accepted"}
-        """
+        """.trimIndent().replace("\n", "")
+        val LEAF = """{"event":"leaf","index":0,"result":$PESTS}"""
     }
 }

@@ -40,13 +40,24 @@ struct LeafCentring {
 struct LeafPose {
   let angle, distance: Float
   var relativeToLeaf = false
+  var elevation: Float = 0
+
+  /// Degrees between the two lines of sight. Above a leaf the angle around it alone jumps with
+  /// every tremor of the hand.
+  func turn(to other: Self) -> Float {
+    let round = (angle - other.angle) * .pi / 180
+    let here = elevation * .pi / 180, there = other.elevation * .pi / 180
+    let cosine = sin(here) * sin(there) + cos(here) * cos(there) * cos(round)
+    return acos(min(1, max(-1, cosine))) * 180 / .pi
+  }
 
   static func from(_ centre: LeafPoint, camera: LeafPoint) -> Self? {
     let d = camera - centre
     let radius = hypot(d.x, d.z)
     guard (0.12...4).contains(radius), abs(atan2(d.y, radius)) <= 70 * Float.pi / 180 else { return nil }
     let degrees = atan2(d.x, -d.z) * 180 / Float.pi
-    return Self(angle: degrees < 0 ? degrees + 360 : degrees, distance: hypot(radius, d.y))
+    return Self(angle: degrees < 0 ? degrees + 360 : degrees, distance: hypot(radius, d.y),
+                elevation: atan2(d.y, radius) * 180 / Float.pi)
   }
 }
 
@@ -190,6 +201,33 @@ struct LeafQuality {
   var weight: Float {
     guard problem == nil else { return 0 }
     return min(Float(side) / 320, 1) * min(Float(sqrt(variance / 200)), 1) * (1 - abs(exposure - 0.5))
+  }
+}
+
+extension LeafQuality {
+  /// The size a crop is measured in. A crop too small to judge needs only its brightness.
+  static func view(_ width: Int, _ height: Int) -> (width: Int, height: Int) {
+    let factor = min(1, (min(width, height) < 160 ? 32.0 : 320.0) / Double(max(width, height)))
+    return (max(1, Int(Double(width) * factor)), max(1, Int(Double(height) * factor)))
+  }
+
+  /// The server's blur statistic over a crop of `side` camera pixels, shrunk to `view`.
+  init(_ luma: [UInt8], width w: Int, height h: Int, side: Int) {
+    var light = 0, sum = 0, squares = 0
+    for i in 0..<(w*h) { light += Int(luma[i]) }
+    if side >= 160 {
+      for y in 1..<(h-1) {
+        for x in 1..<(w-1) {
+          let i = y*w+x
+          let v = Int(luma[i-w]) + Int(luma[i+w]) + Int(luma[i-1]) + Int(luma[i+1]) - 4 * Int(luma[i])
+          sum += v
+          squares += v * v
+        }
+      }
+    }
+    let n = Double(max(1, (w-2)*(h-2)))
+    self.init(side: side, variance: Double(squares) / n - pow(Double(sum) / n, 2),
+              exposure: Float(light) / Float(w*h*255))
   }
 }
 

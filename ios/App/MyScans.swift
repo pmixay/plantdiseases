@@ -104,8 +104,9 @@ struct MyScansView: View {
   private func deleteLive(_ id: UUID?) {
     Task {
       do {
-        if let id { try await s.leafArchive.delete(id) }
+        if let id { try await s.deleteLive([id]) }
         else {
+          try await s.deleteLive(cards.map(\.id))
           try await s.leafArchive.clear()
           if s.garden.scans.isEmpty { message = s.r("history_cleared") }
         }

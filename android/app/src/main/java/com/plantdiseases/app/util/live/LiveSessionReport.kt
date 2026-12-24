@@ -108,6 +108,8 @@ data class LiveSessionReport(
     @SerialName("models_ready_ms") val modelsReadyMs: Long? = null,
     @SerialName("first_box_ms") val firstBoxMs: Long? = null,
     @SerialName("first_leaf_ms") val firstLeafMs: Long? = null,
+    /** The correction applied to the probabilities in [tracks]. 1 changed nothing. */
+    @SerialName("track_temperature") val trackTemperature: Float = 1f,
 ) {
     val inference: Boolean = inputSize != null
 

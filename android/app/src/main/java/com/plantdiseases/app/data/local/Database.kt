@@ -1,6 +1,7 @@
 package com.plantdiseases.app.data.local
 
 import androidx.room.*
+import com.plantdiseases.app.util.live.liveVerdictIsUncertain
 
 @Entity(
     tableName = "plants",
@@ -876,7 +877,7 @@ interface NotificationDao {
     // starts with an empty database, as does a downgrade or a developer
     // build that skipped a step. It does not rescue a migration that leaves
     // the schema drifted from the entities; that throws.
-    version = 10,
+    version = 11,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -1124,6 +1125,32 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** Live scans keep whether their verdict is uncertain, and the garden plant they belong to.
+         *  The first is worked out from the saved answers, as the page does, so that the list and the
+         *  page of an older scan agree. The key and index must match [LiveScanEntity] exactly (see
+         *  [MIGRATION_7_8]). */
+        val MIGRATION_10_11 = object : androidx.room.migration.Migration(10, 11) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `live_scans` ADD COLUMN `uncertain` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "ALTER TABLE `live_scans` ADD COLUMN `plant_id` INTEGER " +
+                        "REFERENCES `plants`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_live_scans_plant_id` ON `live_scans` (`plant_id`)"
+                )
+                val uncertain = mutableListOf<Long>()
+                db.query("SELECT `id`, `result_json` FROM `live_scans`").use { cursor ->
+                    while (cursor.moveToNext()) {
+                        if (liveVerdictIsUncertain(cursor.getString(1))) uncertain += cursor.getLong(0)
+                    }
+                }
+                uncertain.forEach { id ->
+                    db.execSQL("UPDATE `live_scans` SET `uncertain` = 1 WHERE `id` = ?", arrayOf<Any>(id))
+                }
+            }
+        }
+
         fun getInstance(context: android.content.Context): AppDatabase = databaseInstance ?: synchronized(this) {
             val instance = Room.databaseBuilder(
                 context.applicationContext,
@@ -1136,6 +1163,7 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_7_8,
                     MIGRATION_8_9,
                     MIGRATION_9_10,
+                    MIGRATION_10_11,
                 )
                 // Room 2.7 deprecated the no-arg overload; `dropAllTables =
                 // true` preserves the previous behaviour (wipe everything

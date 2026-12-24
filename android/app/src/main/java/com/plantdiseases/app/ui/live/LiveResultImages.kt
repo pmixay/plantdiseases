@@ -62,7 +62,7 @@ internal class LiveResultImages(
     /** Without a wide photo the leading leaf stands in for the plant. */
     fun cover(photo: LivePhoto, box: Box, row: LiveLeafRow) {
         scope.launch {
-            if (show(plant, photo, box) != null) plant.photo.outline(listOf(LeafOutline(box, row.state)))
+            if (show(plant, photo, box) != null) plant.photo.outline(listOf(LeafOutline(box, row.outline)))
         }
     }
 
@@ -124,7 +124,7 @@ internal class LiveResultImages(
         val shown = scope.async {
             show(leaf, photo, box).also { bitmap ->
                 if (bitmap != null) {
-                    leaf.photo.outline(listOf(LeafOutline(box, row.state)))
+                    leaf.photo.outline(listOf(LeafOutline(box, row.outline)))
                 } else {
                     leaf.explain.isVisible = false
                     leaf.photoLabel.isVisible = false

@@ -60,21 +60,48 @@ final class LeafTrackingTests: XCTestCase {
 
   func testUniqueRecoveryOnlyAmongUnmatchedEndpoints() {
     func small(_ x: Float) -> LiveBox { leaf(x, width: 0.1) }
-    let still = LeafShift()
     var tracker = LeafTracker()
     _ = tracker.update([small(0.1), small(0.25)], at: 0)
-    _ = tracker.update([], at: 200, shift: still)
-    XCTAssertEqual(tracker.update([small(0.25), small(0.175)], at: 400, shift: still).map(\.box),
+    _ = tracker.update([], at: 100)
+    XCTAssertEqual(tracker.update([small(0.25), small(0.175)], at: 200).map(\.box),
                    [small(0.175), small(0.25)])
     tracker = LeafTracker()
     _ = tracker.update([small(0.1)], at: 0)
-    _ = tracker.update([], at: 300, shift: still)
-    XCTAssertFalse(tracker.update([small(0.02), small(0.18)], at: 600, shift: still).contains { $0.id == 1 })
+    _ = tracker.update([], at: 100)
+    XCTAssertEqual(tracker.update([small(0.18)], at: 200).first?.id, 1)
     tracker = LeafTracker()
     _ = tracker.update([small(0.1)], at: 0)
-    XCTAssertTrue(tracker.update([leaf(0.18, 0.4, width: 0.1)], at: 600, shift: still).isEmpty)
+    _ = tracker.update([], at: 100)
+    XCTAssertFalse(tracker.update([small(0.02), small(0.18)], at: 240).contains { $0.id == 1 })
+    tracker = LeafTracker()
+    _ = tracker.update([small(0.1)], at: 0)
+    XCTAssertTrue(tracker.update([leaf(0.18, 0.4, width: 0.1)], at: 240).isEmpty)
     XCTAssertEqual(tracker.update([small(0.1)], at: 1300, locked: 1).first?.id, 1)
     XCTAssertEqual(tracker.update([small(0.1)], at: 3100, locked: 1).first?.id, 2)
+  }
+
+  func testAMissedLeafKeepsItsIDWhenAStillCameraFindsItsNeighbour() {
+    func at(_ left: Float, _ top: Float) -> LiveBox {
+      LiveBox(left: left, top: top, right: left + 0.14, bottom: top + 0.2, score: 0.9)
+    }
+    let missed = at(0.1, 0.1), neighbour = at(0.21, 0.1)
+    let others = [at(0.5, 0.1), at(0.1, 0.6), at(0.6, 0.65)]
+    // Measured in the picture, or voted by the three leaves that stay where they are.
+    for shift in [LeafShift(), nil] {
+      var tracker = LeafTracker()
+      XCTAssertEqual(tracker.update([missed] + others, at: 0, shift: shift).first?.id, 1)
+      let second = tracker.update([neighbour] + others, at: 100, shift: shift)
+      XCTAssertEqual(second.first { $0.box == neighbour }?.id, 5)
+      let third = tracker.update([missed, neighbour] + others, at: 200, shift: shift)
+      XCTAssertEqual(third.first { $0.box == missed }?.id, 1)
+      XCTAssertEqual(third.first { $0.box == neighbour }?.id, 5)
+    }
+  }
+
+  func testASmallErrorOfTheMeasuredMoveIsForgiven() {
+    var tracker = LeafTracker()
+    _ = tracker.update([leaf(0.1, width: 0.06)], at: 0)
+    XCTAssertEqual(tracker.update([leaf(0.35, width: 0.06)], at: 100, shift: LeafShift(dx: 0.2)).first?.id, 1)
   }
 
   func testExtendedLockRequiresStrongUniqueOverlapAndReleaseRestoresExpiry() {

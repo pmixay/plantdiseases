@@ -10,7 +10,22 @@ struct Capabilities: Decodable {
     let available: Bool
   }
   let families: [Family]
+  /// The live scan is open to everyone, guests included.
+  let liveScanOpen: Bool
   var frontier: Bool { families.contains { $0.id == "frontier" && $0.available } }
+
+  private struct LiveScan: Decodable {
+    var available: Bool?
+    var access: String?
+  }
+  private enum CodingKeys: String, CodingKey { case families, live_scan }
+
+  init(from decoder: Decoder) throws {
+    let fields = try decoder.container(keyedBy: CodingKeys.self)
+    families = try fields.decode([Family].self, forKey: .families)
+    let live = try? fields.decode(LiveScan.self, forKey: .live_scan)
+    liveScanOpen = live?.available == true && live?.access == "all"
+  }
 }
 
 struct Plan: Decodable {

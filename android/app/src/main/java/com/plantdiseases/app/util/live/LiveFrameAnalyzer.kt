@@ -21,6 +21,7 @@ internal class LiveFrameAnalyzer(
     private val listener: Listener,
     /** In 2D the camera thread measures the motion of every image. In AR it is done here. */
     private val ar: Boolean = false,
+    trackTemperature: Float = 1f,
     private val headroom: () -> Float? = { null },
 ) : LivePipeline.Stages {
     interface Listener {
@@ -40,7 +41,7 @@ internal class LiveFrameAnalyzer(
     }
 
     private var subject: Subject? = null
-    private val pass = LivePass(ar) { box -> subject?.let { encodeLeaf(it.image, it.place(box)) } }
+    private val pass = LivePass(ar, trackTemperature) { box -> subject?.let { encodeLeaf(it.image, it.place(box)) } }
     private val rule = TileRule()
     private var tiles = LeafTiles(1, 1)
     private var leaves = emptyList<LeafDetection>()
@@ -267,7 +268,8 @@ internal class LiveFrameAnalyzer(
     private fun encodeLeaf(image: LiveImage, box: Box): LeafPhoto? {
         val area = leafCrop(box, image.width, image.height)
         val jpeg = encode(image, LeafTile(area.left, area.top, area.right - area.left, area.bottom - area.top)) ?: return null
-        return LeafPhoto(jpeg, area.target)
+        val picture = scratch ?: return null
+        return LeafPhoto(jpeg, area.target, picture.width, picture.height)
     }
 
     private fun encode(image: LiveImage, area: LeafTile): ByteArray? {
@@ -276,7 +278,8 @@ internal class LiveFrameAnalyzer(
         var jpeg: ByteArray? = null
         for (quality in qualities) {
             buffer.reset()
-            if (picture.compress(Bitmap.CompressFormat.JPEG, quality, buffer) && buffer.size() in 1..MAX_JPEG_BYTES) {
+            val written = picture.compress(Bitmap.CompressFormat.JPEG, quality, buffer)
+            if (written && buffer.size() in 1..LiveCandidates.MAX_PHOTO_BYTES) {
                 jpeg = buffer.toByteArray()
                 break
             }
@@ -287,7 +290,7 @@ internal class LiveFrameAnalyzer(
 
     /** Worker-only bitmap. Neither a view nor the evidence ledger retains it. */
     private fun render(image: LiveImage, area: LeafTile): Bitmap {
-        val scale = minOf(1f, MAX_PHOTO_SIDE.toFloat() / maxOf(area.width, area.height))
+        val scale = minOf(1f, LiveCandidates.MAX_PHOTO_SIDE.toFloat() / maxOf(area.width, area.height))
         val width = (area.width * scale).roundToInt().coerceAtLeast(1)
         val height = (area.height * scale).roundToInt().coerceAtLeast(1)
         if (photo.size < width * height) photo = IntArray(width * height)
@@ -305,8 +308,6 @@ internal class LiveFrameAnalyzer(
     }
 
     companion object {
-        private const val MAX_PHOTO_SIDE = 1024
-        private const val MAX_JPEG_BYTES = 1_048_576
         private const val LEAF_MARGIN = 0.10f
 
         /** Two runs in one update must leave room for seven updates a second. */

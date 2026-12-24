@@ -28,6 +28,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -35,8 +36,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Input sizes whose graph passed this scan's manifest check, ready for `LeafDetector.create`. */
-internal data class LiveModels(val sizes: Set<Int>)
+/**
+ * Input [sizes] whose graph passed this scan's manifest check, ready for `LeafDetector.create`, and
+ * the server's correction for `EvidenceLedger`.
+ */
+internal data class LiveModels(val sizes: Set<Int>, val trackTemperature: Float = 1f)
 
 /**
  * Gets the live models ready while the camera starts. A cached graph can be used only after a
@@ -51,12 +55,15 @@ class LiveModelRepository @Inject constructor(
     private val auth: AuthRepository,
     private val scans: ScanRepository,
 ) {
-    private class Preparation(val owner: String) {
+    private class Preparation(val owner: String?) {
         /** Done with the first usable graph, or when there will be none. */
         val first = CompletableDeferred<Unit>()
 
         @Volatile
         var sizes: Set<Int> = emptySet()
+
+        @Volatile
+        var trackTemperature = 1f
 
         var work: List<Job> = emptyList()
 
@@ -73,21 +80,22 @@ class LiveModelRepository @Inject constructor(
     private var current: Preparation? = null
 
     /**
-     * The graphs this scan may open, or null when the account has no access or nothing is usable.
+     * The graphs this scan may open, or null when the server has none for this person or nothing is
+     * usable. It asks with the account when there is one that can be checked, otherwise as a guest.
      * Never call it before showing the camera. With one graph ready it waits only a little for the
      * rest, and what is still downloading then serves the next scan.
      */
     internal suspend fun prepare(context: Context): LiveModels? = withContext(Dispatchers.IO) {
         auth.restoreIfUnavailable()
-        val owner = (auth.state.value as? AuthState.Authenticated)?.session?.sessionId ?: return@withContext null
-        val run = join(context.applicationContext, owner)
+        val account = auth.state.first { it != AuthState.Restoring } as? AuthState.Authenticated
+        val run = join(context.applicationContext, account?.session?.sessionId)
         run.first.await()
         withTimeoutOrNull(REST_WAIT_MS) { run.work.joinAll() }
-        run.sizes.takeIf { it.isNotEmpty() }?.let(::LiveModels)
+        run.sizes.takeIf { it.isNotEmpty() }?.let { LiveModels(it, run.trackTemperature) }
     }
 
     @Synchronized
-    private fun join(context: Context, owner: String): Preparation {
+    private fun join(context: Context, owner: String?): Preparation {
         current?.takeIf { it.owner == owner && it.work.any(Job::isActive) }?.let { return it }
         val run = Preparation(owner)
         val graphs = scope.launch {
@@ -106,14 +114,30 @@ class LiveModelRepository @Inject constructor(
     }
 
     private suspend fun checkGraphs(context: Context, run: Preparation) {
-        auth.authenticatedCall(run.owner) { token ->
-            val manifest = api.httpClient.get("api/live/manifest") { bearer(token) }.protectedBody<LiveManifest>()
+        call(run.owner) { token ->
+            val manifest = api.httpClient.get("api/live/manifest") { token?.let { bearer(it) } }.protectedBody<LiveManifest>()
+            run.trackTemperature = manifest.trackTemperature
             val graphs = SIZES.mapNotNull { size -> manifest.modelFor(size)?.let { size to it } }
             val (ready, missing) = graphs.partition { (size, graph) -> isCurrent(context, size, graph, manifest.version) }
             ready.forEach { (size, _) -> run.ready(size) }
             for ((size, graph) in missing) {
                 if (fetch(context, token, size, graph, manifest.version)) run.ready(size)
             }
+        }
+    }
+
+    /** Whatever fails leaves the run without a graph. A new sign-in never inherits this one. */
+    private suspend fun call(owner: String?, request: suspend (token: String?) -> Unit) {
+        if (owner != null) {
+            auth.authenticatedCall(owner) { token -> request(token) }
+            return
+        }
+        try {
+            request(null)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            return
         }
     }
 
@@ -129,7 +153,7 @@ class LiveModelRepository @Inject constructor(
     /** A failed size must not take the other one with it. Only an expired token goes back for a refresh. */
     private suspend fun fetch(
         context: Context,
-        token: String,
+        token: String?,
         size: Int,
         graph: LiveModelGraph,
         version: String,
@@ -158,12 +182,12 @@ class LiveModelRepository @Inject constructor(
 
     /** Keep the wire size comparable to the verified graph length even behind gzip middleware. */
     internal suspend fun download(
-        token: String,
+        token: String?,
         inputSize: Int,
         expectedBytes: Long,
         install: (InputStream) -> Boolean,
     ): Boolean = api.httpClient.prepareGet("api/live/model") {
-        bearer(token)
+        token?.let { bearer(it) }
         header(HttpHeaders.AcceptEncoding, "identity")
         parameter("size", inputSize)
     }.execute { response ->

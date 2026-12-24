@@ -316,6 +316,7 @@ private struct PlanComparisonRows: View {
     }
     return [
       Row(feature: s.r("compare_scans"), values: limits("gamma_analysis")),
+      Row(feature: s.r("compare_live"), values: limits("live_scan")),
       Row(feature: s.r("compare_doctor"), values: limits("ai_doctor")),
       Row(feature: s.r("compare_identify"), values: limits("plant_identification")),
       Row(feature: s.r("compare_frontier"), values: limits("frontier_analysis")),

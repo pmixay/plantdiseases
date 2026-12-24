@@ -12,33 +12,41 @@ internal class LiveLeafRow(
     response: AnalysisResponse?,
     confirmed: Boolean,
     box: Box,
+    /** 0 upper, 1 middle, 2 lower part of the plant. Null when unknown. */
+    val band: Int? = null,
+    /** The check still runs, so a missing answer may yet come. */
+    pending: Boolean = false,
 ) {
     private val clear = response?.canConfirmLeaf(box) == true
     val certain = clear && confirmed
     val answer = response?.takeIf { certain || (!clear && it.describesLeaf(box)) }
     val family = response?.family?.takeIf { it == "gamma" || it == "frontier" }
     val confidence = answer?.confidence
+
+    /** No answer from the server yet. */
+    val waiting = pending && response == null
     val abstention = response?.effectiveAbstentionReason()
     val warnings = response?.warnings.orEmpty()
 
     /** Classes the server could not rule out. */
     val possible = response?.predictionSet?.classes.orEmpty()
-    val showSuspected = response?.available == true &&
-        response.verdictStatus == "accepted" &&
-        response.isHealthy &&
-        response.classKey == "healthy" &&
-        abstention == null
+    val showSuspected = answer?.isHealthy == true
     val state = when {
         answer == null -> LeafState.UNSURE
         answer.isHealthy -> LeafState.HEALTHY
         else -> LeafState.DISEASED
     }
 
+    /** The colour of the leaf: only a certain answer earns green or red. Null while there is no answer yet. */
+    val outline = if (certain) state else LeafState.UNSURE.takeUnless { waiting }
+
     /** Why the leaf has no answer, or why its answer is uncertain. */
     val reason = when {
-        certain -> null
+        certain || waiting -> null
         response == null || !response.available -> UnresolvedReason.MISSING
         abstention != null -> UnresolvedReason.ABSTAINED
+        // The photo has a usable answer, but not for this leaf. Its warnings may be about a neighbour.
+        answer == null && response.isAcceptedAnswer() -> UnresolvedReason.UNCONFIRMED
         warnings.isNotEmpty() -> UnresolvedReason.WARNING
         response.verdictStatus != "accepted" -> UnresolvedReason.REJECTED
         response.confidence < 0.75f -> UnresolvedReason.LOW_CONFIDENCE
@@ -121,4 +129,22 @@ internal fun combineLiveVerdict(rows: List<LiveLeafRow>): CombinedLiveVerdict {
         main = main?.answer,
         uncertain = main?.certain == false,
     )
+}
+
+/** Fewer affected leaves than this say nothing about where the damage sits. */
+private const val MIN_BAND_LEAVES = 3
+
+/**
+ * The part of the plant with at least three quarters of the affected leaves, or null. Healthy or
+ * sick, some checked leaf must sit elsewhere: a scan of the lower leaves alone cannot say that
+ * the damage is mostly there. Counts certain answers only.
+ */
+internal fun affectedBand(rows: List<LiveLeafRow>): Int? {
+    val checked = rows.filter { it.certain }
+    val affected = checked.filter { it.state == LeafState.DISEASED }
+    if (affected.size < MIN_BAND_LEAVES) return null
+    val (band, count) = affected.mapNotNull { it.band }.groupingBy { it }.eachCount().maxByOrNull { it.value }
+        ?: return null
+    val elsewhere = checked.any { it.band != null && it.band != band }
+    return band.takeIf { elsewhere && count * 4 >= affected.size * 3 }
 }

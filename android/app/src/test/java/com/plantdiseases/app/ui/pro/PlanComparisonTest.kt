@@ -48,10 +48,11 @@ class PlanComparisonTest {
         binding.root.layout(0, 0, binding.root.measuredWidth, binding.root.measuredHeight)
         val header = binding.comparisonHeader.getChildAt(0) as LinearLayout
         val rows = binding.comparisonRows.children.filterIsInstance<LinearLayout>().toList()
-        val limits = rows.single { (it.getChildAt(0) as TextView).text == activity.getString(R.string.compare_scans) }
-        assertThat(limits.children.drop(1).map { (it as TextView).text.toString() }.toList())
-            .containsExactly("15", "30", "60").inOrder()
-        assertThat(rows.first()).isSameInstanceAs(limits)
+        val table = rows.map { row -> row.children.map { (it as TextView).text.toString() }.toList() }
+        assertThat(table.first()).containsExactly(activity.getString(R.string.compare_scans), "15", "30", "60").inOrder()
+        // Live scans have their own ladder (account-server/app/services/entitlements.py).
+        assertThat(table).contains(listOf(activity.getString(R.string.compare_live), "3", "7", "15"))
+        assertThat(activity.getString(R.string.plan_free_guest_note)).contains("1 живой скан")
         assertThat(rows.flatMap { it.children.filterIsInstance<TextView>().map { cell -> cell.text.toString() } })
             .containsNoneOf("∞", "\u2014", "\u2013", "\u00b7")
         assertThat(binding.proScroll.height).isGreaterThan((100 * density).toInt())

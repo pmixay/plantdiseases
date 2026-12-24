@@ -27,6 +27,7 @@ struct PlanCatalog: Decodable, Equatable {
   /// The account service's feature order (`FEATURE_ORDER`).
   static let featureOrder = [
     "gamma_analysis", "frontier_analysis", "plant_identification", "ai_doctor", "care_plan",
+    "live_scan",
   ]
 
   func limit(_ tier: PlanTier, _ feature: String) -> Int? { limits[tier.rawValue]?[feature] }
@@ -51,6 +52,7 @@ struct PlanCatalog: Decodable, Equatable {
     case "plant_identification": return ru ? "Определение вида" : "Species identification"
     case "ai_doctor": return ru ? "Вопросы ИИ-врачу растений" : "AI Plant Doctor questions"
     case "care_plan": return ru ? "Планы ухода" : "Care plans"
+    case "live_scan": return ru ? "Живые сканы" : "Live scans"
     default: return feature.replacingOccurrences(of: "_", with: " ")
     }
   }

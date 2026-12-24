@@ -1,6 +1,10 @@
 package com.plantdiseases.app.util.live
 
 import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
 
 /** One camera position relative to a leaf, when an AR pose is available. */
 data class LeafPose(
@@ -8,13 +12,26 @@ data class LeafPose(
     val distanceMeters: Float,
     val leafRelative: Boolean = false,
     val cameraSector: Int? = null,
+    val elevationDegrees: Float = 0f,
 ) {
-    internal val valid get() = azimuthDegrees.isFinite() && distanceMeters.isFinite() && distanceMeters > 0f
+    internal val valid
+        get() = azimuthDegrees.isFinite() &&
+            elevationDegrees.isFinite() &&
+            distanceMeters.isFinite() &&
+            distanceMeters > 0f
 
     internal fun distinctFrom(other: LeafPose): Boolean {
-        val angle = abs(azimuthDegrees % 360f - other.azimuthDegrees % 360f) % 360f
         val distanceChange = abs(distanceMeters - other.distanceMeters) / other.distanceMeters
-        return minOf(angle, 360f - angle) >= 15f || distanceChange >= 0.25f
+        return angleTo(other) >= 15f || distanceChange >= 0.25f
+    }
+
+    /** Between the two lines of sight. Above a leaf the azimuth alone jumps with every tremor of the hand. */
+    private fun angleTo(other: LeafPose): Float {
+        val turn = Math.toRadians((azimuthDegrees - other.azimuthDegrees).toDouble())
+        val here = Math.toRadians(elevationDegrees.toDouble())
+        val there = Math.toRadians(other.elevationDegrees.toDouble())
+        val cosine = sin(here) * sin(there) + cos(here) * cos(there) * cos(turn)
+        return Math.toDegrees(acos(cosine.coerceIn(-1.0, 1.0))).toFloat()
     }
 }
 
@@ -38,9 +55,10 @@ data class LeafVerdict(
 /**
  * A ledger belongs to exactly one leaf. One good view is enough to send it, so the phone's own
  * votes only rank leaves. The caller keeps the leaf photo taken at bestTimestampMs, not one for
- * every vote. The mean is for ranking only, pending track-level calibration on labelled scans.
+ * every vote. The mean is for ranking only. The views of one leaf are not really independent, and
+ * [trackTemperature] is the server's correction for that: above 1 it softens the mean.
  */
-class EvidenceLedger {
+class EvidenceLedger(private val trackTemperature: Float = 1f) {
     private data class View(
         val quality: Quality,
         val probabilities: Map<String, Float>,
@@ -115,8 +133,16 @@ class EvidenceLedger {
             val total = views.sumOf { it.probabilities.getValue(key).toDouble() * it.quality.weight }
             (total / totalWeight).toFloat()
         }
-        verdict = LeafVerdict(stateFor(fused), views.size, fused, verdict.bestTimestampMs)
+        val judged = tempered(fused)
+        verdict = LeafVerdict(stateFor(judged), views.size, judged, verdict.bestTimestampMs)
         return verdict
+    }
+
+    private fun tempered(fused: Map<String, Float>): Map<String, Float> {
+        if (trackTemperature == 1f) return fused
+        val powers = fused.mapValues { (_, p) -> p.toDouble().pow(1.0 / trackTemperature) }
+        val total = powers.values.sum()
+        return powers.mapValues { (_, p) -> (p / total).toFloat() }
     }
 
     /**

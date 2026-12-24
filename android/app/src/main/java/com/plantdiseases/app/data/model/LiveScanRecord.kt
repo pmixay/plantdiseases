@@ -37,4 +37,6 @@ data class LiveScanLeaf(
     /** The review accepted [response] for this leaf. */
     @SerialName("confirmed") val confirmed: Boolean,
     @SerialName("response") val response: AnalysisResponse? = null,
+    /** The third of the plant's collected leaves it sits in: 0 upper, 1 middle, 2 lower. Null when unknown. */
+    @SerialName("band") val band: Int? = null,
 )

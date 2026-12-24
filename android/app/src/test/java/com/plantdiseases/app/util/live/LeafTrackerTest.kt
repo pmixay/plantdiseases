@@ -76,16 +76,16 @@ class LeafTrackerTest {
     fun recoveryNeedsOneCompatibleStrongNeighbourAndExpires() {
         fun small(left: Float) = LeafDetection(Box(left, 0.1f, left + 0.1f, 0.2f), 0.9f)
         val id = tracker.update(listOf(small(0.1f)), 0).single().id
-        assertTrue(tracker.update(emptyList(), 300, shift = still).isEmpty())
-        assertEquals(id, tracker.update(listOf(small(0.18f)), 600, shift = still).single().id)
+        assertTrue(tracker.update(emptyList(), 100).isEmpty())
+        assertEquals(id, tracker.update(listOf(small(0.18f)), 240).single().id)
         tracker.reset()
         tracker.update(listOf(small(0.1f)), 0)
-        tracker.update(emptyList(), 300, shift = still)
-        val ambiguous = tracker.update(listOf(small(0.02f), small(0.18f)), 600, shift = still)
+        tracker.update(emptyList(), 100)
+        val ambiguous = tracker.update(listOf(small(0.02f), small(0.18f)), 240)
         assertTrue(ambiguous.none { it.id == id })
         tracker.reset()
         tracker.update(listOf(small(0.1f)), 0)
-        assertTrue(tracker.update(listOf(small(0.18f).copy(score = 0.4f)), 600, shift = still).isEmpty())
+        assertTrue(tracker.update(listOf(small(0.18f).copy(score = 0.4f)), 240).isEmpty())
         assertEquals(id, tracker.update(listOf(small(0.1f)), 1_300, locked = id).single().id)
         assertTrue(tracker.update(listOf(small(0.1f)), 3_100, locked = id).single().id != id)
     }
@@ -117,10 +117,35 @@ class LeafTrackerTest {
     fun anAlreadyMatchedNeighbourCannotBlockUniqueRecovery() {
         fun small(left: Float) = LeafDetection(Box(left, 0.1f, left + 0.1f, 0.2f), 0.9f)
         val first = tracker.update(listOf(small(0.1f), small(0.25f)), 0)
-        tracker.update(emptyList(), 200, shift = still)
-        val next = tracker.update(listOf(small(0.25f), small(0.175f)), 400, shift = still)
+        tracker.update(emptyList(), 100)
+        val next = tracker.update(listOf(small(0.25f), small(0.175f)), 200)
         assertEquals(first.map { it.id }, next.map { it.id })
         assertEquals(small(0.175f).box, next.first().box)
+    }
+
+    @Test
+    fun aMissedLeafKeepsItsIdWhenAStillCameraFindsItsNeighbour() {
+        fun leaf(left: Float, top: Float) = LeafDetection(Box(left, top, left + 0.14f, top + 0.2f), 0.9f)
+        val missed = leaf(0.10f, 0.1f)
+        val neighbour = leaf(0.21f, 0.1f)
+        val others = listOf(leaf(0.5f, 0.1f), leaf(0.1f, 0.6f), leaf(0.6f, 0.65f))
+        // Measured in the picture, or voted by the three leaves that stay where they are.
+        for (shift in listOf(still, null)) {
+            tracker.reset()
+            assertEquals(1, tracker.update(listOf(missed) + others, 0, shift = shift).first().id)
+            val second = tracker.update(listOf(neighbour) + others, 100, shift = shift)
+            assertEquals(5, second.single { it.box == neighbour.box }.id)
+            val third = tracker.update(listOf(missed, neighbour) + others, 200, shift = shift)
+            assertEquals(1, third.single { it.box == missed.box }.id)
+            assertEquals(5, third.single { it.box == neighbour.box }.id)
+        }
+    }
+
+    @Test
+    fun aSmallErrorOfTheMeasuredMoveIsForgiven() {
+        fun tiny(left: Float) = LeafDetection(Box(left, 0.1f, left + 0.06f, 0.16f), 0.9f)
+        val id = tracker.update(listOf(tiny(0.1f)), 0).single().id
+        assertEquals(id, tracker.update(listOf(tiny(0.35f)), 100, shift = FrameShift(dx = 0.2f)).single().id)
     }
 
     @Test
