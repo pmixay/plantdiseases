@@ -35,12 +35,16 @@ jobs:
           # project generation, and ios/android_resources.py reads every values file (texts
           # and colours) and every vector drawable, so a change to one of them changes the
           # app. The Gradle file names the Yandex library whose redirect the iPhone sign-in
-          # borrows (a core test).
+          # borrows (a core test). The live scan rules exist on both platforms: a core test
+          # compares their numbers with the Kotlin file and replays the shared passes.
           filters: |
             ios:
               - 'ios/**'
               - 'android/app/build.gradle.kts'
               - 'android/app/src/test/resources/health.csv'
+              - 'android/app/src/test/resources/live_*.json'
+              - 'android/app/src/main/**/util/live/*.kt'
+              - 'android/app/src/main/**/ui/live/LiveScanRules.kt'
               - 'android/app/src/main/**/OfflineScanContent.kt'
               - 'android/app/src/main/**/SymptomCheckerActivity.kt'
               - 'android/app/src/main/**/billing/ProUi.kt'

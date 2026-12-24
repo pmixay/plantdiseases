@@ -8,9 +8,45 @@ enum MyScansModel {
     case all, healthy, diseased
   }
 
-  /// The status colour of a card (`GalleryAdapter`): healthy green, disease red.
+  /// The status colour of a card (`GalleryAdapter`): healthy green, disease red, or the neutral
+  /// blue of a live scan that settled nothing.
   enum Status: Equatable {
-    case healthy, disease
+    case healthy, disease, inconclusive
+  }
+
+  /// One card of the history: a photo scan, or a live scan of a whole plant.
+  enum Item: Identifiable {
+    case photo(Scan)
+    case live(LiveScanCard)
+
+    var id: UUID {
+      switch self {
+      case .photo(let scan): return scan.id
+      case .live(let card): return card.passID
+      }
+    }
+    var date: Date {
+      switch self {
+      case .photo(let scan): return scan.date
+      case .live(let card): return card.date
+      }
+    }
+    var status: Status {
+      switch self {
+      case .photo(let scan): return MyScansModel.status(scan)
+      case .live(let card): return MyScansModel.status(card)
+      }
+    }
+  }
+
+  /// The count line of a live scan's card, by Android's string names.
+  enum LiveCount: Equatable {
+    /// `live_scan_leaf_share`: the leaves behind the verdict, out of the checked ones.
+    case share(Int, of: Int)
+    /// `live_scan_one_unresolved`
+    case oneUnresolved
+    /// `live_scan_unresolved_count`
+    case unresolved(Int)
   }
 
   /// Rejections never belong in the gallery: a scan is listed only when it gave a verdict
@@ -30,6 +66,33 @@ enum MyScansModel {
     case .all: return scans
     case .healthy: return scans.filter { isHealthy($0) }
     case .diseased: return scans.filter { !isHealthy($0) }
+    }
+  }
+
+  static func status(_ card: LiveScanCard) -> Status {
+    card.isDiseased ? .disease : card.isHealthy ? .healthy : .inconclusive
+  }
+
+  /// Both kinds in one list, newest first.
+  static func merged(_ scans: [Scan], _ live: [LiveScanCard]) -> [Item] {
+    (listed(scans).map(Item.photo) + live.map(Item.live)).sorted { $0.date > $1.date }
+  }
+
+  /// An inconclusive live scan is neither healthy nor diseased, and shows under All.
+  static func filtered(_ items: [Item], _ filter: Filter) -> [Item] {
+    switch filter {
+    case .all: return items
+    case .healthy: return items.filter { $0.status == .healthy }
+    case .diseased: return items.filter { $0.status == .disease }
+    }
+  }
+
+  static func count(_ card: LiveScanCard) -> LiveCount {
+    switch status(card) {
+    case .disease: return .share(card.affected, of: card.checked)
+    case .healthy: return .share(card.healthy, of: card.checked)
+    case .inconclusive:
+      return card.unresolved == 1 ? .oneUnresolved : .unresolved(card.unresolved)
     }
   }
 

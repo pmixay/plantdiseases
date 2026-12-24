@@ -41,6 +41,8 @@ final class LimitDialogTests: XCTestCase {
     XCTAssertEqual(feature("identify?organ=auto"), .identify)
     XCTAssertEqual(feature("chat"), .chat)
     XCTAssertEqual(feature("care-plan"), .carePlan)
+    XCTAssertEqual(feature("live/confirm"), .liveScan)
+    XCTAssertEqual(feature("live/identify?locale=en&organ=auto"), .liveScan)
     XCTAssertEqual(feature("species-info"), .other)
   }
 
@@ -159,7 +161,9 @@ final class LimitDialogTests: XCTestCase {
       XCTAssertNotNil(strings.ru.strings[name], name)
     }
     let images = try GeneratedResources.names("imageset")
-    let features: [MeteredFeature] = [.analysis, .frontier, .identify, .chat, .carePlan, .other]
+    let features: [MeteredFeature] = [
+      .analysis, .frontier, .identify, .chat, .carePlan, .liveScan, .other,
+    ]
     for feature in features {
       let icon = LimitDialog.FeatureCopy.of(feature).icon
       XCTAssertTrue(images.contains(icon), icon)

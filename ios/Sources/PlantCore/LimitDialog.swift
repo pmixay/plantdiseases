@@ -54,6 +54,8 @@ struct MeteredDenial: Equatable {
   /// The allowance a request draws on, from its path (and the model family of a scan).
   static func feature(of url: URL?) -> MeteredFeature {
     guard let url else { return .other }
+    // Both uploads of a live pass draw on its one unit, the identification too.
+    if url.deletingLastPathComponent().lastPathComponent == "live" { return .liveScan }
     switch url.lastPathComponent {
     case "analyze":
       let family = URLComponents(url: url, resolvingAgainstBaseURL: false)?
@@ -172,6 +174,10 @@ struct LimitDialog: Equatable, Identifiable {
         return FeatureCopy(
           title: "metered_quota_title_care_plan", body: "metered_quota_body_care_plan",
           icon: "ic_care")
+      case .liveScan:
+        return FeatureCopy(
+          title: "metered_quota_title_live_scan", body: "metered_quota_body_live_scan",
+          icon: "ic_live_scan")
       case .other:
         return FeatureCopy(
           title: "metered_quota_title", body: "metered_quota_body", icon: "ic_clock")
@@ -188,7 +194,9 @@ struct LimitDialog: Equatable, Identifiable {
       "metered_quota_pro_body", "metered_quota_plus_body", "metered_quota_free_body",
       "metered_quota_guest_hint",
     ]
-    let features: [MeteredFeature] = [.analysis, .frontier, .identify, .chat, .carePlan, .other]
+    let features: [MeteredFeature] = [
+      .analysis, .frontier, .identify, .chat, .carePlan, .liveScan, .other,
+    ]
     for feature in features {
       let copy = FeatureCopy.of(feature)
       names += [copy.title, copy.body]

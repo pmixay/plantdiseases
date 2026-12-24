@@ -24,7 +24,7 @@ struct Diagnosis: Codable {
   }
   /// The leaf boxes of Stage 1, in the pixel space of the image the server saw.
   struct Detection: Codable {
-    struct Region: Codable {
+    struct Region: Codable, Equatable {
       let x: Int
       let y: Int
       let width: Int

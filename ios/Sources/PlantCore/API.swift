@@ -9,8 +9,16 @@ struct Capabilities: Decodable {
     let id: String
     let available: Bool
   }
+  /// Whether the server can run a live scan, and for whom: `admin` or `all`.
+  struct LiveScan: Decodable {
+    var available: Bool?
+    var access: String?
+  }
   let families: [Family]
+  var live_scan: LiveScan?
   var frontier: Bool { families.contains { $0.id == "frontier" && $0.available } }
+  /// Everyone may run a live scan, guests included.
+  var liveScanOpen: Bool { live_scan?.available == true && live_scan?.access == "all" }
 }
 
 struct Plan: Decodable {
