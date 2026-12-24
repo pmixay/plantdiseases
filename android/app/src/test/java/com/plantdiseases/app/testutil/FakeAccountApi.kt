@@ -291,13 +291,6 @@ open class FakeAccountApi : AccountApi {
         orderId: String,
     ): YooKassaCheckout = error("Unexpected checkout status")
 
-    override suspend fun verifyRustorePurchase(
-        accessToken: String,
-        productId: String,
-        purchaseId: String,
-        sandbox: Boolean,
-    ): EntitlementsResponse = EntitlementsResponse()
-
     override suspend fun changeNickname(accessToken: String, nickname: String): NicknameResponse =
         NicknameResponse(nickname, "new-access", "Bearer", 300)
 

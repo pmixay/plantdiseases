@@ -19,8 +19,8 @@ struct GuidedTour: View {
   let finish: () -> Void
 
   private var still: Bool { reduceMotion || voiceOver }
-  private var photo: String { flow.alternate ? "tour_canopy.jpg" : "onboarding_intro_leaf.jpg" }
-  private var extra: String { flow.alternate ? "onboarding_intro_leaf.jpg" : "tour_canopy.jpg" }
+  private var photo: String { flow.alternate ? "tour_canopy.webp" : "onboarding_intro_leaf.webp" }
+  private var extra: String { flow.alternate ? "onboarding_intro_leaf.webp" : "tour_canopy.webp" }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -179,7 +179,7 @@ struct GuidedTour: View {
   @ViewBuilder private func page(height: CGFloat) -> some View {
     switch flow.page {
     case .welcome:
-      art("tour_worry.jpg", height: max(180, height - 160), animated: true)
+      art("tour_worry.webp", height: max(180, height - 160), animated: true)
       heading(s.r("tour_hello"), s.r("tour_story"))
     case .camera:
       EmptyView()
@@ -188,27 +188,27 @@ struct GuidedTour: View {
       Text(s.r("tour_possible")).appFont(.bodyMedium).foregroundStyle(leaf)
       heading(s.r("tour_finding"), s.r("tour_detail"))
     case .doctor:
-      art("tour_glass.jpg", height: max(130, height - 245), badge: s.r("tour_context"))
+      art("tour_glass.webp", height: max(130, height - 245), badge: s.r("tour_context"))
       heading(s.r("tour_choose"), s.r("tour_advice"))
       choice(s.r("tour_question1"), selected: !flow.water, id: "introQuestion1") { flow.water = false }
       choice(s.r("tour_question2"), selected: flow.water, id: "introQuestion2") { flow.water = true }
     case .advice:
-      art("tour_glass.jpg", height: max(115, height - 260), badge: s.r("tour_sample_reply"))
+      art("tour_glass.webp", height: max(115, height - 260), badge: s.r("tour_sample_reply"))
       advice
     case .room:
-      art("tour_window.jpg", height: max(155, height - 210), animated: true)
+      art("tour_window.webp", height: max(155, height - 210), animated: true)
       heading(s.r("tour_where"), s.r("tour_where_body"))
       HStack(spacing: Space.sm) {
         choice(s.r("tour_living"), selected: !flow.study, id: "introLiving") { flow.study = false }
         choice(s.r("tour_study"), selected: flow.study, id: "introStudy") { flow.study = true }
       }
     case .garden:
-      art("tour_window.jpg", height: max(125, height - 230), badge: s.r("tour_example"), animated: true)
+      art("tour_window.webp", height: max(125, height - 230), badge: s.r("tour_example"), animated: true)
       garden
     case .draft:
       draft
     case .thread:
-      art("tour_relief.jpg", height: max(130, height - 330), animated: true)
+      art("tour_relief.webp", height: max(130, height - 330), animated: true)
       thread
     }
   }
@@ -368,9 +368,9 @@ struct GuidedTour: View {
               Image(systemName: "chevron.right")
             }
             HStack(spacing: Space.sm) {
-              thumb("tour_tree.jpg", side: 54)
-              thumb("tour_neighbor04.jpg", side: 54)
-              thumb("tour_neighbor03.jpg", side: 54)
+              thumb("tour_tree.webp", side: 54)
+              thumb("tour_neighbor04.webp", side: 54)
+              thumb("tour_neighbor03.webp", side: 54)
             }
           }
         }

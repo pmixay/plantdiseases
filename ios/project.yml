@@ -3,26 +3,22 @@ options:
   deploymentTarget:
     iOS: "18.0"
   createIntermediateGroups: true
-packages:
-  # Google's on-device runtime, the successor of the TensorFlowLiteC pod. Aqua is checked
-  # against one runtime, so the version is exact.
-  LiteRT:
-    url: https://github.com/google-ai-edge/LiteRT-Swift
-    exactVersion: 2.4.1
 settings:
   base:
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1"
     GENERATE_INFOPLIST_FILE: YES
-    MARKETING_VERSION: "0.2"
-    CURRENT_PROJECT_VERSION: 2
+    MARKETING_VERSION: "2.0"
+    CURRENT_PROJECT_VERSION: 20
 targets:
   PlantDiseases:
     type: application
     platform: iOS
     sources:
       - path: App
-        excludes: [Resources]
+        excludes: [Resources, PrivacyInfo.xcprivacy]
+      - path: App/PrivacyInfo.xcprivacy
+        buildPhase: resources
       - path: App/Resources/tour_morning.m4a
         buildPhase: resources
       - Sources/PlantCore
@@ -34,70 +30,37 @@ targets:
       - path: ../android/app/src/main/assets/privacy_policy.html
         buildPhase: resources
       # The same bundled photos and artwork as the Android guided tour.
-      - path: ../android/app/src/main/res/drawable-nodpi/onboarding_intro_leaf.jpg
+      - path: ../android/app/src/main/res/drawable-nodpi/onboarding_intro_leaf.webp
         buildPhase: resources
-      - path: ../android/app/src/main/res/drawable-nodpi/tour_canopy.jpg
+      - path: ../android/app/src/main/res/drawable-nodpi/tour_canopy.webp
         buildPhase: resources
-      - path: ../android/app/src/main/res/drawable-nodpi/tour_glass.jpg
+      - path: ../android/app/src/main/res/drawable-nodpi/tour_glass.webp
         buildPhase: resources
-      - path: ../android/app/src/main/res/drawable-nodpi/tour_neighbor03.jpg
+      - path: ../android/app/src/main/res/drawable-nodpi/tour_neighbor03.webp
         buildPhase: resources
-      - path: ../android/app/src/main/res/drawable-nodpi/tour_neighbor04.jpg
+      - path: ../android/app/src/main/res/drawable-nodpi/tour_neighbor04.webp
         buildPhase: resources
-      - path: ../android/app/src/main/res/drawable-nodpi/tour_relief.jpg
+      - path: ../android/app/src/main/res/drawable-nodpi/tour_relief.webp
         buildPhase: resources
-      - path: ../android/app/src/main/res/drawable-nodpi/tour_tree.jpg
+      - path: ../android/app/src/main/res/drawable-nodpi/tour_tree.webp
         buildPhase: resources
-      - path: ../android/app/src/main/res/drawable-nodpi/tour_window.jpg
+      - path: ../android/app/src/main/res/drawable-nodpi/tour_window.webp
         buildPhase: resources
-      - path: ../android/app/src/main/res/drawable-nodpi/tour_worry.jpg
+      - path: ../android/app/src/main/res/drawable-nodpi/tour_worry.webp
         buildPhase: resources
     dependencies:
-      - package: LiteRT
-        product: TensorFlowLite
-      - sdk: libc++.tbd
       - sdk: Accelerate.framework
-    postBuildScripts:
-      # LiteRT 2.4.1 ships TensorFlowLiteC as a static framework without an Info.plist. The
-      # runtime is linked into the app; Xcode still embeds a codeless stub of the framework,
-      # and an embedded framework without an Info.plist fails validation and installation.
-      # The embedded stub is named as an input so that this runs after Xcode has copied it:
-      # a second build copies the stub again, and without that order the copy came last and
-      # left an app that could not be installed.
-      - name: Complete the LiteRT stub framework
-        basedOnDependencyAnalysis: false
-        inputFiles:
-          - $(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/TensorFlowLiteC.framework
-        script: |
-          stub="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH/TensorFlowLiteC.framework"
-          if [ -d "$stub" ] && [ ! -f "$stub/Info.plist" ]; then
-            /usr/libexec/PlistBuddy \
-              -c "Add :CFBundleIdentifier string org.tensorflow.TensorFlowLiteC" \
-              -c "Add :CFBundleExecutable string TensorFlowLiteC" \
-              -c "Add :CFBundleName string TensorFlowLiteC" \
-              -c "Add :CFBundlePackageType string FMWK" \
-              -c "Add :CFBundleInfoDictionaryVersion string 6.0" \
-              -c "Add :CFBundleShortVersionString string 2.4.1" \
-              -c "Add :CFBundleVersion string 2.4.1" \
-              -c "Add :MinimumOSVersion string $IPHONEOS_DEPLOYMENT_TARGET" \
-              "$stub/Info.plist"
-          fi
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.plantdiseases.ios
-        ENABLE_USER_SCRIPT_SANDBOXING: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # The generated catalog holds Android's names (a colour named "primary" and the like),
         # and Swift symbols generated for them could collide with the system's.
         ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS: NO
         ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: NO
+        INFOPLIST_FILE: Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: PlantDiseases
-        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
-        INFOPLIST_KEY_NSCameraUsageDescription: Photograph a leaf to check its condition.
-        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: Shows shared scans near you on the community map.
-        INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
-        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_UIRequiresFullScreen: YES
   PlantUITests:
     type: bundle.ui-testing

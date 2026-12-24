@@ -160,6 +160,7 @@ private struct AccountMemberCards: View {
   @State private var asking = false
   @State private var choosing = false
   @State private var password = false
+  @State private var deletionProof: String?
   @State private var busy = false
 
   var body: some View {
@@ -207,10 +208,13 @@ private struct AccountMemberCards: View {
       }
       Button(s.r("cancel"), role: .cancel) {}
     }
-    .sheet(isPresented: $password) {
-      AccountPasswordProof { proof in
+    .sheet(isPresented: $password, onDismiss: {
+      if let proof = deletionProof {
+        deletionProof = nil
         delete(proof)
       }
+    }) {
+      AccountPasswordProof { proof in deletionProof = proof }
     }
   }
 
@@ -221,6 +225,11 @@ private struct AccountMemberCards: View {
   }
 
   private func chooseProof() {
+    guard me != nil else {
+      s.message = s.r("account_temporarily_unavailable")
+      Task { await reload() }
+      return
+    }
     switch proofs.count {
     case 0:
       s.message = s.t(
@@ -314,8 +323,8 @@ private struct AccountPasswordProof: View {
       do {
         let proof = try await session.reauthenticate(password: typed)
         password = ""
-        dismiss()
         proved(proof)
+        dismiss()
       } catch {
         self.error = s.text(AccountMessage.of(AccountError.from(error), action: .reauth))
       }
@@ -430,7 +439,9 @@ private struct AccountDevicesCard: View {
   private func title(_ device: AccountDevice) -> String {
     if device.current { return s.r("account_device_current") }
     let label = device.device_label ?? ""
-    if label.isEmpty || label == "Android device" { return s.r("account_device_android") }
+    if label.isEmpty || label == "Android device" {
+      return s.t("Other device", "Другое устройство")
+    }
     return label
   }
 
@@ -474,6 +485,7 @@ struct AccountAvatarPicker: View {
   @EnvironmentObject var session: Session
   let size: CGFloat
   @State private var item: PhotosPickerItem?
+  @State private var confirmUpload = false
   @State private var busy = false
 
   var body: some View {
@@ -499,8 +511,16 @@ struct AccountAvatarPicker: View {
       }
     }
     .onChange(of: item) { _, picked in
-      guard let picked else { return }
-      upload(picked)
+      if picked != nil { confirmUpload = true }
+    }
+    .alert(s.r("account_change_avatar"), isPresented: $confirmUpload) {
+      Button(s.r("cancel"), role: .cancel) { item = nil }
+      Button(s.t("Publish", "Опубликовать")) {
+        if let item { upload(item) }
+      }
+    } message: {
+      Text(s.t("Your profile picture will be visible to everyone in Community.",
+        "Фото профиля увидят все читатели сообщества."))
     }
   }
 

@@ -135,27 +135,57 @@ enum PilResize {
       size = Int(support.rounded(.up)) * 2 + 1
       bounds = [Int](repeating: 0, count: outSize * 2)
       weights = [Int](repeating: 0, count: outSize * size)
-      var k = [Double](repeating: 0, count: size)
-      let ss = 1 / filterScale
       for xx in 0..<outSize {
-        let center = (Double(xx) + 0.5) * scale
-        // C casts truncate toward zero, as Swift's Int(Double) does.
-        let start = max(Int(center - support + 0.5), 0)
-        let taps = min(Int(center + support + 0.5), inSize) - start
-        var total = 0.0
-        for x in 0..<taps {
-          let t = abs((Double(x + start) - center + 0.5) * ss)
-          let w = t < 1 ? 1 - t : 0
-          k[x] = w
-          total += w
-        }
-        for x in 0..<taps {
-          let normalized = total != 0 ? k[x] / total : k[x]
-          // Bilinear weights are never negative: round half up.
-          weights[xx * size + x] = Int(0.5 + normalized * Double(one))
-        }
+        let start = max(Int((Double(xx) + 0.5) * scale - support + 0.5), 0)
+        let taps = min(Int((Double(xx) + 0.5) * scale + support + 0.5), inSize) - start
         bounds[xx * 2] = start
         bounds[xx * 2 + 1] = taps
+        coefficients(scale: scale, at: xx, start: start, taps: taps) { i, weight in
+          weights[xx * size + i] = weight
+        }
+      }
+    }
+  }
+
+  private static func coefficients(
+    scale: Double, at index: Int, start: Int, taps: Int, emit: (Int, Int) -> Void
+  ) {
+    let center = (Double(index) + 0.5) * scale
+    let ss = 1 / max(1, scale)
+    func triangle(_ x: Int) -> Double {
+      let t = abs((Double(x + start) - center + 0.5) * ss)
+      return t < 1 ? 1 - t : 0
+    }
+    var total = 0.0
+    for x in 0..<taps { total += triangle(x) }
+    for x in 0..<taps {
+      let w = triangle(x)
+      emit(x, Int(0.5 + (total != 0 ? w / total : w) * Double(one)))
+    }
+  }
+
+  // Two tables of side records in a shared Metal buffer. An empty filter pads
+  // with grey. A negative offset evaluates only the centre crop of a long axis.
+  static let recordWidth = 48
+
+  static func filters(
+    input: Int, output: Int, offset: Int, side: Int, into table: UnsafeMutablePointer<Int32>
+  ) throws {
+    let scale = Double(input) / Double(output)
+    let support = max(1, scale)
+    for i in 0..<side {
+      let record = table.advanced(by: i * recordWidth)
+      let index = i - offset
+      record[1] = 0
+      if index < 0 || index >= output { continue }
+      let center = (Double(index) + 0.5) * scale
+      let start = max(Int(center - support + 0.5), 0)
+      let taps = min(Int(center + support + 0.5), input) - start
+      guard taps + 2 <= recordWidth else { throw APIError.invalid }
+      record[0] = Int32(start)
+      record[1] = Int32(taps)
+      coefficients(scale: scale, at: index, start: start, taps: taps) { x, weight in
+        record[x + 2] = Int32(weight)
       }
     }
   }

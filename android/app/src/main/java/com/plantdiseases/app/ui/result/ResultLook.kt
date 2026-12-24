@@ -31,15 +31,6 @@ internal enum class ResultLook(
         R.drawable.ic_warning,
         true,
     ),
-
-    /** A live scan's likely diagnosis without one clear photo behind it. */
-    UNCERTAIN_DISEASE(
-        R.string.status_uncertain_disease,
-        R.color.warning_amber,
-        R.color.warning_amber_bg,
-        R.drawable.ic_warning,
-        true,
-    ),
     HEALTHY(R.string.status_healthy, R.color.healthy_green, R.color.healthy_green_bg, R.drawable.ic_healthy, false),
     DISEASE(R.string.status_disease, R.color.disease_red, R.color.disease_red_bg, R.drawable.ic_disease, false),
     ;

@@ -144,4 +144,13 @@
     <!-- Guest-locked community actions (like, answer, reply, inputs): the one
          disabled ink, icons and their counts only. Owner's request, 2026-11-22. -->
     <color name="guest_locked">#A3ABA7</color>
+
+    <!-- Live scan. Its controls lie on the camera picture, so they look the same
+         in both themes. None of these colours says anything about a leaf. -->
+    <color name="live_ink">#10211A</color>
+    <color name="live_panel">#E610211A</color>
+    <color name="live_panel_stroke">#36FFFFFF</color>
+    <color name="live_accent">#99F6BF</color>
+    <color name="live_tapped">#62DCFF</color>
+    <color name="live_slot">#8CFFFFFF</color>
 </resources>

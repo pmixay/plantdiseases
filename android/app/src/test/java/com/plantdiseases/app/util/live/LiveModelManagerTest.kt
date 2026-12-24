@@ -38,16 +38,17 @@ class LiveModelManagerTest {
     }
 
     @Test
-    fun cleanupRemovesTheStagingFolderOfAKilledDownload() {
-        val base = Files.createTempDirectory("live-staging-test").toFile()
+    fun leftoversOfAnInterruptedInstallAreDroppedAndPublishedModelsStay() {
+        val base = Files.createTempDirectory("live-slot-test").toFile()
         try {
-            val active = "a".repeat(64) + "-" + UUID.randomUUID()
-            val staging = File(base, ".$active.tmp")
-            check(File(base, active).mkdir() && staging.mkdir())
-            File(staging, "detector_640.tflite").writeBytes(byteArrayOf(1))
-            LiveModelManager.pruneInactive(base, 320, active)
-            assertFalse(staging.exists())
-            assertTrue(File(base, active).isDirectory)
+            val slot = "a".repeat(64) + "-" + UUID.randomUUID()
+            val published = File(base, slot).apply { check(mkdir()) }
+            val leftover = File(base, ".$slot.tmp").apply { check(mkdir()) }
+            File(leftover, "detector_640.tflite").writeBytes(byteArrayOf(1))
+            LiveModelManager.dropLeftovers(base)
+            assertFalse(leftover.exists())
+            assertTrue(published.isDirectory)
+            LiveModelManager.dropLeftovers(File(base, "missing"))
         } finally {
             base.deleteRecursively()
         }

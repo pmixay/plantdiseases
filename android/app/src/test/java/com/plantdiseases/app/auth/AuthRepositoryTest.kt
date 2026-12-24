@@ -95,6 +95,27 @@ class AuthRepositoryTest {
     }
 
     @Test
+    fun restoreIfUnavailable_triesAgainOnlyWhenTheLastRefreshFailed() = runTest {
+        var refreshes = 0
+        val api = FakeAccountApi().apply {
+            refreshResult = FakeAccountApi.authenticated("restored-access", "rotated-refresh")
+            onRefresh = {
+                refreshes++
+                throw IOException("offline")
+            }
+        }
+        val repository = repository(api, FakeVault("old-refresh"))
+        repository.restore()
+        assertThat(repository.state.value).isInstanceOf(AuthState.Unavailable::class.java)
+        api.onRefresh = { refreshes++ }
+
+        repeat(2) { repository.restoreIfUnavailable() }
+
+        assertThat(repository.state.value).isInstanceOf(AuthState.Authenticated::class.java)
+        assertThat(refreshes).isEqualTo(2)
+    }
+
+    @Test
     fun restore_definitiveRefreshRejectionClearsCredential() = runTest {
         val vault = FakeVault("expired-refresh")
         val installationId = RecordingInstallationId()

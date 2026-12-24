@@ -222,6 +222,9 @@ jobs:
         uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6
         with:
           cache-provider: basic
+          # The default lets only main save the cache. Branch builds then started empty, and one
+          # failed plugin download ended them. An entry stays visible to its own branch only.
+          cache-read-only: false
 
       # Robolectric resolves its `android-all-instrumented` jars at TEST
       # RUNTIME through its own Maven resolver, into ~/.m2/repository — not
@@ -261,6 +264,8 @@ jobs:
           fi
           (umask 077 && printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore")
 
+      # --continue: a failed check still fails the job, but the other checks run too, so one
+      # run shows every formatting, compile and test error.
       - name: Build, test and sign (production server, permanent key)
         env:
           RELEASE_STORE_FILE: ${{ runner.temp }}/release.keystore
@@ -278,7 +283,7 @@ jobs:
           testDebugUnitTest --tests '*DefaultBuildIdentityTest'
           testReleaseUnitTest
           assembleRelease
-          --build-cache --configuration-cache --stacktrace --warning-mode all
+          --continue --build-cache --configuration-cache --stacktrace --warning-mode all
 
       # Only the JUnit XML and the packaging logs live outside build/reports.
       - name: Upload build reports on failure

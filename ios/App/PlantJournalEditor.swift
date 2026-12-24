@@ -12,12 +12,12 @@ struct PlantJournalEditor: View {
   let kind: PlantJournalKind
   /// Editing an entry (DetailJournalController.showEditJournalDialog) rather than adding one.
   let editing: Bool
-  let save: (String) -> Void
+  let save: (String) -> Bool
   @State private var text: String
   @State private var error: String?
 
   /// A new entry of `kind`: showNoteDialog, showWateringDialog or showLogDialog.
-  init(log kind: PlantJournalKind, save: @escaping (String) -> Void) {
+  init(log kind: PlantJournalKind, save: @escaping (String) -> Bool) {
     self.kind = kind
     self.editing = false
     self.save = save
@@ -25,7 +25,7 @@ struct PlantJournalEditor: View {
   }
 
   /// "Edit entry" for an entry of the journal, its text in the field.
-  init(edit entry: PlantJournalEntry, save: @escaping (String) -> Void) {
+  init(edit entry: PlantJournalEntry, save: @escaping (String) -> Bool) {
     self.kind = entry.kind
     self.editing = true
     self.save = save
@@ -51,6 +51,7 @@ struct PlantJournalEditor: View {
         .frame(maxWidth: .infinity, alignment: .leading)
       }
       .scrollBounceBehavior(.basedOnSize)
+      .scrollDismissesKeyboard(.interactively)
       HStack(spacing: Space.md) {
         Spacer(minLength: 0)
         Button(s.r("cancel")) { dismiss() }
@@ -64,6 +65,7 @@ struct PlantJournalEditor: View {
     }
     // The Material bottom sheet's own colour: the layout paints no background of its own.
     .background(sheetColour.ignoresSafeArea())
+    .sheetMessages()
     .presentationDetents([.medium, .large])
     .onChange(of: text) { _, new in
       error = nil
@@ -80,8 +82,7 @@ struct PlantJournalEditor: View {
       error = s.r("journal_text_required")
       return
     }
-    save(clean)
-    dismiss()
+    if save(clean) { dismiss() }
   }
 
   private var title: String {

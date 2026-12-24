@@ -7,7 +7,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import com.plantdiseases.app.data.model.StaffMe
 import com.plantdiseases.app.data.model.StaffRole
-import com.plantdiseases.app.util.ModelFamilyPrefs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -20,38 +19,10 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class)
 class LiveScanGateTest {
-    private val context = ApplicationProvider.getApplicationContext<Application>()
-    private val button = ImageButton(context)
+    private val button = ImageButton(ApplicationProvider.getApplicationContext<Application>())
     private var now = 0L
     private val gate = LiveScanGate { now }
     private val admin = StaffMe(true, listOf(StaffRole("admin")))
-
-    @Test
-    fun anOpenServerShowsTheEntryToEveryoneWithoutARoleLookup() = runTest {
-        ModelFamilyPrefs.setLiveScanOpen(context, true)
-        for (session in listOf(null, "signed-in")) {
-            button.visibility = View.GONE
-            gate.refresh(button, session) { error("An open live scan needs no role") }
-            assertThat(button.visibility).isEqualTo(View.VISIBLE)
-        }
-        ModelFamilyPrefs.setLiveScanOpen(context, false)
-        gate.refresh(button, null) { error("A guest has no role") }
-        assertThat(button.visibility).isEqualTo(View.GONE)
-    }
-
-    @Test
-    fun staffToolsNeedAnAdminAlsoWhenTheScanIsOpen() {
-        val moderator = StaffMe(true, listOf(StaffRole("moderator")))
-        for (open in listOf(true, false)) {
-            assertThat(LiveAccess(open).staffTools).isFalse()
-            assertThat(LiveAccess(open, moderator).staffTools).isFalse()
-            assertThat(LiveAccess(open, admin.copy(available = false)).staffTools).isFalse()
-            assertThat(LiveAccess(open, admin).staffTools).isTrue()
-            assertThat(LiveAccess(open, admin).canScan).isTrue()
-            assertThat(LiveAccess(open, moderator).canScan).isEqualTo(open)
-            assertThat(LiveAccess(open).canScan).isEqualTo(open)
-        }
-    }
 
     @Test
     fun guestAndOfflineNeverQueryStaffOrUseACachedAnswer() = runTest {
@@ -93,6 +64,30 @@ class LiveScanGateTest {
         assertThat(button.visibility).isEqualTo(View.VISIBLE)
         gate.refresh(button, "second") { Result.success(StaffMe()) }
         assertThat(button.visibility).isEqualTo(View.GONE)
+    }
+
+    @Test
+    fun theButtonStaysWhileAnAdmittedAccountIsAskedAgain() = runTest {
+        gate.refresh(button, "first") { Result.success(admin) }
+        now = 300_000
+        gate.refresh(button, "first") {
+            assertThat(button.visibility).isEqualTo(View.VISIBLE)
+            Result.failure(IllegalStateException())
+        }
+        assertThat(button.visibility).isEqualTo(View.GONE)
+        gate.refresh(button, "second") {
+            assertThat(button.visibility).isEqualTo(View.GONE)
+            Result.success(admin)
+        }
+        assertThat(button.visibility).isEqualTo(View.VISIBLE)
+    }
+
+    @Test
+    fun onlyAFreshAdminAnswerAllowsTheReport() {
+        assertThat(admin.seesLiveReport()).isTrue()
+        assertThat(admin.copy(available = false).seesLiveReport()).isFalse()
+        assertThat(StaffMe(true, listOf(StaffRole("moderator"))).seesLiveReport()).isFalse()
+        assertThat((null as StaffMe?).seesLiveReport()).isFalse()
     }
 
     @Test

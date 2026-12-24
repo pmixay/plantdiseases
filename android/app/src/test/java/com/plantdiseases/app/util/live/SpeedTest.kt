@@ -15,10 +15,19 @@ class SpeedTest {
         assertEquals(66L, FramePace.intervalMs(0.1f))
         assertEquals(125L, FramePace.intervalMs(0.9f))
         assertEquals(200L, FramePace.intervalMs(1.1f))
-        val cool = TileCadence()
-        val hot = TileCadence()
-        assertEquals(3, (0 until 11).count { cool.next(it * 66L, false, 0.3f) })
-        assertEquals(2, (0 until 11).count { hot.next(it * 66L, false, 1.0f) })
+    }
+
+    @Test fun arLeavesTheGpuToTheCameraViewMoreOften() {
+        assertEquals(listOf(100L, 160L, 250L), listOf(0.1f, 0.9f, 1.1f).map { FramePace.intervalMs(it, ar = true) })
+    }
+
+    @Test fun theRecentMeanStartsAtTheFirstValueAndFollowsTheNext() {
+        val mean = RecentMean()
+        assertEquals(0f, mean.value, 0f)
+        mean.add(40f)
+        assertEquals(40f, mean.value, 0f)
+        repeat(12) { mean.add(80f) }
+        assertEquals(80f, mean.value, 2f)
     }
 
     @Test fun thermalReadingsArePacedAndSurviveNan() {

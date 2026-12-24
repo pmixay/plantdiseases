@@ -88,13 +88,12 @@ object ModelSelector {
 }
 
 /**
- * Last-known server capabilities, so the screens can draw the frontier
- * re-check button and the live scan entry at once, even offline.
+ * Last-known server capability for the frontier tier, so the result screen
+ * can render the re-check button's enabled state immediately, even offline.
  */
 object ModelFamilyPrefs {
     private const val PREFS_NAME = "plantdiseases_model"
     private const val KEY_FRONTIER_AVAILABLE = "frontier_available"
-    private const val KEY_LIVE_SCAN_OPEN = "live_scan_open"
 
     /** The manual picker's old choice; read by nothing, removed on first sync. */
     private const val KEY_RETIRED_SELECTED = "selected_family"
@@ -109,14 +108,6 @@ object ModelFamilyPrefs {
             .putBoolean(KEY_FRONTIER_AVAILABLE, available)
             .remove(KEY_RETIRED_SELECTED)
             .apply()
-    }
-
-    /** Whether the server last said that everyone may run a live scan. */
-    fun liveScanOpen(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_LIVE_SCAN_OPEN, false)
-
-    fun setLiveScanOpen(context: Context, open: Boolean) {
-        prefs(context).edit().putBoolean(KEY_LIVE_SCAN_OPEN, open).apply()
     }
 
     private fun prefs(context: Context) = context.applicationContext

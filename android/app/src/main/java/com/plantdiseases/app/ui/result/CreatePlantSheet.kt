@@ -8,7 +8,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.setFragmentResult
@@ -121,16 +120,11 @@ class CreatePlantSheet : BottomSheetDialogFragment() {
         (restoredSpeciesDraft ?: canonicalDisplay)
             ?.takeIf { it.isNotBlank() }
             ?.let { etSpecies.setText(it) }
-        // Identify sends the scan's photo again. A live scan has no photo row to send.
-        val canIdentify = scanId > 0
-        identifyBtn.isVisible = canIdentify
         if (!canonicalDisplay.isNullOrBlank()) {
-            prefilledScore?.let { score ->
-                statusText.text = getString(
-                    R.string.species_suggest_prefilled,
-                    (score * 100).toInt().coerceIn(0, 100),
-                )
-            }
+            statusText.text = getString(
+                R.string.species_suggest_prefilled,
+                ((prefilledScore ?: 0f) * 100).toInt().coerceIn(0, 100),
+            )
             // The species is already filled in from the scan-time PlantNet
             // detection — a separate "Suggest species" button here is
             // redundant (it re-runs the same identify). It stays only for
@@ -149,7 +143,7 @@ class CreatePlantSheet : BottomSheetDialogFragment() {
             ) {
                 pickedScientific = null
                 pickedCommon = null
-                identifyBtn.isVisible = canIdentify
+                identifyBtn.visibility = View.VISIBLE
                 statusText.text = ""
             }
         }
@@ -407,17 +401,6 @@ class CreatePlantSheet : BottomSheetDialogFragment() {
             }
             sheet.show(fm, TAG)
             return sheet
-        }
-
-        /** For a live scan: its species without a match score, and no photo to identify again. */
-        fun show(fm: FragmentManager, scientific: String?, common: String?, initialName: String?) {
-            val sheet = CreatePlantSheet()
-            sheet.arguments = Bundle().apply {
-                putString(ARG_INITIAL_NAME, initialName)
-                putString(ARG_PREFILL_SCIENTIFIC, scientific?.takeIf { it.isNotBlank() })
-                putString(ARG_PREFILL_COMMON, common?.takeIf { it.isNotBlank() })
-            }
-            sheet.show(fm, TAG)
         }
     }
 }

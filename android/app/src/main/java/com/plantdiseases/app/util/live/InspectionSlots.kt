@@ -1,91 +1,43 @@
 package com.plantdiseases.app.util.live
 
+/** One whole leaf of the current image that could be photographed and judged. */
 internal data class InspectionOption(
     val track: LeafTrack,
-    val verdict: LeafVerdict,
-    val region: SampleRegion? = null,
-    val quality: Quality? = null,
-    val attempted: Long? = null,
+    val collected: Boolean = false,
     val locked: Boolean = false,
-    val needsCapture: Boolean = false,
-    val needsCredit: Boolean = false,
-    val settled: Boolean = verdict.finished,
-    /** The last look gave no vote: too small, blurred, badly lit or refused by Aqua. */
-    val rejected: Boolean = quality?.usable == false,
-    /**
-     * More looks would only help: the leaf has enough of them and waits for time, or it is settled
-     * without a photo from a second view. Only spare places go to it, at the pace of a retry.
-     */
-    val optional: Boolean = false,
+    /** What the last look at this leaf measured, and when that was. */
+    val quality: Quality? = null,
+    val attemptedMs: Long? = null,
 ) {
-    val flagged = verdict.flagged && !settled && !optional
-
-    // Until the first crop, the short side is the best available proxy for usable pixels.
-    val merit = minOf(track.box.width, track.box.height) * (quality?.weight ?: 0.5f)
-
-    fun rested(now: Long) = attempted == null || now - attempted >= LiveTuning.LOOK_RETRY_MS
+    val size get() = minOf(track.box.width, track.box.height)
+    val tooSmall get() = quality?.tooSmall == true
 }
 
-/** Choose from current detections only. Reserve places within the group before doing any inference. */
+/** Which leaves of one image get a crop, before any of the work is done. */
 internal object InspectionSlots {
-    fun choose(
-        options: List<InspectionOption>,
-        now: Long,
-        spread: SampleSpread?,
-        sector: Int?,
-        limit: Int = LiveTuning.INSPECTIONS,
-    ): List<InspectionOption> {
-        val chosen = ArrayList<InspectionOption>(limit)
-        // A leaf may have settled before sample mode began, or while a
-        // spacing limit was full. Recheck it without reopening the verdict.
-        val pending = options.filterTo(ArrayList(options.size)) {
-            val sampled = spread?.contains(it.track.id) == true
-            it.needsCapture || it.needsCredit || (!it.settled && !it.optional && (it.locked || it.flagged || !sampled))
-        }
-        val order = compareBy<InspectionOption> { it.locked }
-            // A refused leaf waits, a suspicious one too. Otherwise two that are always refused would hold every place.
-            .thenBy { !it.rejected || it.rested(now) }
-            .thenBy { it.flagged }
-            .thenBy { !it.rejected }
-            .thenBy { priority(it, chosen, spread) }
-            // Take turns, so all leaves in view settle together. Among equals the larger and sharper one leads.
-            .thenByDescending { it.attempted ?: -1L }
-            .thenBy { it.merit }
-            .thenBy { it.track.score }
-        val room = spread?.available(now, sector) ?: limit
-        while (chosen.size < limit) {
-            val free = room - chosen.count { reserves(it, spread) }
-            val next = pending.asSequence()
-                .filter { it.locked || it.flagged || (free > 0 && eligible(it, chosen, spread)) }
-                .maxWithOrNull(order) ?: break
-            chosen.add(next)
-            pending.removeAll { it === next }
-        }
-        if (chosen.size < limit) {
-            options.asSequence()
-                .filter { option -> option.optional && option.rested(now) && chosen.none { it === option } }
-                .sortedBy { it.attempted ?: -1L }
-                .take(limit - chosen.size)
-                .toCollection(chosen)
-        }
-        return chosen
-    }
+    private const val LIMIT = 2
+    private const val STILL_LIMIT = 12
+    private const val SMALL_RETRY_MS = 300L
+    private const val IMPROVE_MS = 700L
 
-    /** An uncredited leaf may earn a place in the sample with this look. */
-    private fun reserves(option: InspectionOption, spread: SampleSpread?): Boolean =
-        spread != null && !spread.contains(option.track.id) && eligible(option, emptyList(), spread)
+    private val order = compareByDescending<InspectionOption> { it.locked }
+        .thenByDescending { it.attemptedMs == null }
+        .thenBy { it.tooSmall }
+        .thenBy { it.attemptedMs ?: 0L }
+        .thenByDescending { it.size }
 
-    private fun reserved(band: Int?, chosen: List<InspectionOption>, spread: SampleSpread?): Int =
-        if (band == null) 0 else chosen.count { it.region?.band == band && reserves(it, spread) }
-
-    private fun eligible(option: InspectionOption, chosen: List<InspectionOption>, spread: SampleSpread?): Boolean {
-        val region = option.region ?: return true
-        return checkNotNull(spread).remaining(region) > reserved(region.band, chosen, spread)
-    }
-
-    private fun priority(option: InspectionOption, chosen: List<InspectionOption>, spread: SampleSpread?): Int {
-        val region = option.region ?: return 0
-        if (region.band == null) return 0
-        return checkNotNull(spread).remaining(region) - reserved(region.band, chosen, spread)
+    fun choose(options: List<InspectionOption>, now: Long, still: Boolean = false): List<InspectionOption> {
+        val (collected, open) = options.partition { it.collected }
+        if (still) return open.sortedWith(order).take(STILL_LIMIT)
+        val chosen = open
+            .filter { it.locked || !it.tooSmall || now - (it.attemptedMs ?: 0L) >= SMALL_RETRY_MS }
+            .sortedWith(order)
+            .take(LIMIT)
+        if (chosen.size == LIMIT) return chosen
+        // A collected leaf may get a better photo, one at a time and never at the cost of a new leaf.
+        val better = collected
+            .filter { now - (it.attemptedMs ?: 0L) >= IMPROVE_MS }
+            .minWithOrNull(compareByDescending<InspectionOption> { it.locked }.thenBy { it.attemptedMs ?: 0L })
+        return if (better == null) chosen else chosen + better
     }
 }

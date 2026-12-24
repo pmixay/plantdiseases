@@ -47,10 +47,27 @@ class AquaClassifier private constructor(
      *  name in declared order) and whether the OOD gate refused the frame. */
     data class Prediction(val probabilities: Map<String, Float>, val outOfDistribution: Boolean)
 
+    // The live scan classifies up to thirty leaves a second, so its buffers are kept.
+    private var livePixels = IntArray(0)
+    private val liveInput by lazy(LazyThreadSafetyMode.NONE) { newInput() }
+
     /** Run inference on a full-frame bitmap. */
     @Synchronized
-    fun classify(bitmap: Bitmap): Prediction {
-        val input = preprocess(bitmap)
+    fun classify(bitmap: Bitmap): Prediction = predict(preprocess(bitmap))
+
+    /**
+     * Run inference on one leaf of a camera image. [scale] writes that [width] x [height] part of the
+     * image in the size it is given, so the pixels are resized once, straight from the source.
+     */
+    @Synchronized
+    internal fun classify(width: Int, height: Int, scale: (Int, Int, IntArray) -> Unit): Prediction {
+        val (resizedWidth, resizedHeight) = resizedSize(width, height, inputSize, evalResizeRatio)
+        if (livePixels.size < resizedWidth * resizedHeight) livePixels = IntArray(resizedWidth * resizedHeight)
+        scale(resizedWidth, resizedHeight, livePixels)
+        return predict(pack(livePixels, resizedWidth, resizedHeight, liveInput))
+    }
+
+    private fun predict(input: ByteBuffer): Prediction {
         val output = Array(1) { FloatArray(classNames.size) }
         interpreter.run(input, output)
         val logits = output[0]
@@ -61,22 +78,8 @@ class AquaClassifier private constructor(
         )
     }
 
-    private fun preprocess(bitmap: Bitmap): ByteBuffer {
-        require(bitmap.width > 0 && bitmap.height > 0) { "Cannot classify an empty bitmap" }
-        val pixels = resizeAndCenterCrop(bitmap)
-        val buf = ByteBuffer.allocateDirect(4 * inputSize * inputSize * 3)
-            .order(ByteOrder.nativeOrder())
-        for (p in pixels) {
-            val r = ((p shr 16) and 0xFF) / 255f
-            val g = ((p shr 8) and 0xFF) / 255f
-            val b = (p and 0xFF) / 255f
-            buf.putFloat((r - mean[0]) / std[0])
-            buf.putFloat((g - mean[1]) / std[1])
-            buf.putFloat((b - mean[2]) / std[2])
-        }
-        buf.rewind()
-        return buf
-    }
+    private fun newInput(): ByteBuffer =
+        ByteBuffer.allocateDirect(4 * inputSize * inputSize * 3).order(ByteOrder.nativeOrder())
 
     /** Mirror the notebook's Aqua view, `T.Resize(int(size * ratio))` then
      *  `T.CenterCrop(size)` on a PIL image: the short side is resized with
@@ -84,20 +87,36 @@ class AquaClassifier private constructor(
      *  `createScaledBitmap`, whose four-tap sampling aliases a 4x to 9x shrink
      *  (see [PilResize]). Stretching the frame to a square would change leaf
      *  geometry, so the aspect is kept and the centre is cropped. */
-    private fun resizeAndCenterCrop(bitmap: Bitmap): IntArray {
+    private fun preprocess(bitmap: Bitmap): ByteBuffer {
         val sourceWidth = bitmap.width
         val sourceHeight = bitmap.height
+        require(sourceWidth > 0 && sourceHeight > 0) { "Cannot classify an empty bitmap" }
         val (width, height) = resizedSize(sourceWidth, sourceHeight, inputSize, evalResizeRatio)
         val resized = PilResize.resize(sourceWidth, sourceHeight, width, height) { y, into ->
             bitmap.getPixels(into, 0, sourceWidth, 0, y, sourceWidth, 1)
         }
+        return pack(resized, width, height, newInput())
+    }
+
+    /** The centre of the resized picture as normalised floats. */
+    private fun pack(resized: IntArray, width: Int, height: Int, into: ByteBuffer): ByteBuffer {
         val left = centerCropOffset(width, inputSize)
         val top = centerCropOffset(height, inputSize)
-        val out = IntArray(inputSize * inputSize)
+        into.clear()
         for (y in 0 until inputSize) {
-            System.arraycopy(resized, (top + y) * width + left, out, y * inputSize, inputSize)
+            val row = (top + y) * width + left
+            for (x in 0 until inputSize) {
+                val p = resized[row + x]
+                val r = ((p shr 16) and 0xFF) / 255f
+                val g = ((p shr 8) and 0xFF) / 255f
+                val b = (p and 0xFF) / 255f
+                into.putFloat((r - mean[0]) / std[0])
+                into.putFloat((g - mean[1]) / std[1])
+                into.putFloat((b - mean[2]) / std[2])
+            }
         }
-        return out
+        into.rewind()
+        return into
     }
 
     fun close() = interpreter.close()

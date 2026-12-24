@@ -73,3 +73,34 @@ enum ShareSimilar {
     return max(1, Int(distance.rounded()))
   }
 }
+
+/// Only an explicit Join on this screen may start sharing. A permission callback or a
+/// return from Settings by itself is never consent. Both accuracy levels count.
+enum CommunityLocationAccess: Equatable {
+  case undecided, allowed, denied, restricted
+
+  func isMember(sharing: Bool) -> Bool { sharing && self == .allowed }
+}
+
+enum CommunityJoinState: Equatable {
+  case offer, waiting, settings, restricted, joined
+
+  mutating func join(_ access: CommunityLocationAccess) {
+    guard self == .offer else { return }
+    self = .waiting
+    refresh(access)
+  }
+
+  mutating func refresh(_ access: CommunityLocationAccess) {
+    guard self != .offer, self != .joined else { return }
+    switch access {
+    case .allowed: self = .joined
+    case .denied: self = .settings
+    case .restricted: self = .restricted
+    // Turning system services back on can leave app permission undecided.
+    case .undecided: if self != .waiting { self = .offer }
+    }
+  }
+
+  mutating func cancel() { self = .offer }
+}

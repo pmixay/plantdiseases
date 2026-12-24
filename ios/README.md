@@ -16,12 +16,79 @@ APIs, each with its fallback before iOS 26.
 
 It talks to the production services (`https://pdis.arbuz.lol/api/` and the account
 service under `/id/v1/`). The owner has run it on a physical iPhone: see "Checked on a
-device" below for the one path still unchecked.
+device" below for the earlier device run and the remaining checks.
 
-The live plant-recognition closed test is Android-only. This iPhone app does not
-show the admin live-scan shortcut, download a live detector, or send live-scan
-confirmation or identification requests, and its plans screen leaves the live-scan
-allowance out.
+## Live scan
+
+On the Scan tab the live button appears only after the signed-in member's
+`community/admin/me` response says that roles are available and include admin.
+Entering or restarting checks again. The server authorizes the detector and each
+upload. Aqua is public and shared with offline photo scans. Metrics and the image-free JSON attachment have separate admin checks.
+A guest can read, share as text or delete a saved result on this phone.
+
+Point the camera at the leaves. Tap a leaf to prioritise it and tap again to
+release. Pinch to zoom in 2D. Each filled slot represents a retained leaf photo.
+A steady phone can take a higher-resolution still when at least three leaves
+are too small. On supported phones AR starts a new pass, sets the centre from
+the leaves and records directions around the plant. Resetting the centre
+preserves the collected photos. If tracking fails, the screen restarts in 2D.
+
+Closing while collecting discards the pass. It finishes automatically or with
+Check leaves. The server receives up to eight metadata-free crops in one
+`live/confirm` request, then one available overview through `live/identify`
+for PlantNet, both carrying the same operation UUID. Only authentication
+refresh can repeat a request. Closing after submission can still cost the
+live scan. Only attributable, accepted server answers supply diagnoses.
+The sample fraction counts submitted leaves, including unresolved ones.
+My scans interleaves live and ordinary results. Confirmation saves the result before species lookup. The live archive in private
+Application Support is excluded from backup. No saved result is resubmitted.
+
+### Inference and verification
+
+The 2D preview uses AVFoundation. ARSCNView draws the ARKit background.
+The display link follows motion independently of inference. Only the newest
+waiting camera buffer is retained. The next full-image Metal resize can
+overlap a prediction. A normal detector update runs at most one extra tile.
+At nominal thermal state the requested interval is 33 ms on a Neural Engine
+configuration measured at 15 ms or faster, otherwise 66 ms. Fair and serious
+states slow the worker. Critical heat suspends inference.
+
+The public `/api/aqua/coreml/` and admin `/api/live/coreml/` routes each
+provide a `manifest` and `pack`. The app checks sizes, paths, SHA-256,
+release bindings and golden predictions before activating each compiled
+model. Live scan needs a matching installed Aqua and detector. If Aqua
+was removed, download it from Profile first. Without a verified pack,
+the corresponding feature is unavailable. A failed transfer leaves the
+previous install in place.
+
+On a private Linux worker run `bash server/tools/coreml_worker.sh --bundle
+<release> --output-dir <new-directory>` from the checkout. Both paths must
+be outside it. For a selected dense detector add `--detector-onnx <selected-640>`
+or `--checkpoint <trusted-selected-checkpoint>` from that run. Use the
+matching `Tools/coreml_graphs.py`. The output is four private files,
+`aqua.json`, `aqua.pack`, `detector.json` and `detector.pack`. Keep them
+together in the immutable read-only directory configured by `LIVE_COREML_DIR`.
+Run `python3 server/tools/export_coreml_live.py --verify-only` with the same
+bundle and output arguments after transfer. Keep all model artifacts out
+of Git and app CI.
+
+Metal maps the full-range camera planes or a decoded BGRA photo and
+performs the training resize into a model-sized BGRA IOSurface. Vision
+receives upright pixels. Both paths require FP16 outputs, validated against
+Float32 ONNX probes. Direct Core ML reuses IOSurface output backings.
+Vision wins within 20% of the direct median. Core ML uses all compute units,
+with CPU only after load or validation failure. The admin report includes
+a separate CPU and Neural Engine measurement and the estimated compute
+plan. Check actual device execution with Core ML Instruments.
+
+Run `swift test --package-path ios` on macOS, then the release build and
+`ios/simulator.sh` on a Mac. The DEBUG UI flow uses `-UITest -LiveAdmin`
+and existing guide artwork without a camera or network. Test role loss,
+camera denial and Settings return, macro switching, light and focus, still
+capture failure, overlay alignment, AR with and without LiDAR, heat, memory
+and interrupted uploads on a signed iPhone. Check missing packs first, then
+the matching private Core ML packs. Verify costs with a single pass and
+confirm that opening history issues no live analysis requests.
 
 ## Layout
 
@@ -55,10 +122,8 @@ On Linux or macOS, `swift test --package-path ios` from the repository root runs
 `PlantCore` tests with Swift 6 and Python 3. SwiftUI, the camera, MapKit and the model
 runtime need the Apple build.
 
-The one third-party dependency is Google's on-device runtime,
-[LiteRT](https://github.com/google-ai-edge/LiteRT-Swift) 2.4.1, as a Swift package (its
-`TensorFlowLite` product). It ships arm64 slices only, so the simulator needs an Apple
-silicon Mac. The app downloads Aqua (about 6 MB) automatically after onboarding when online,
+The app uses Apple's frameworks for on-device inference. It downloads Aqua
+automatically after onboarding when online,
 including over cellular. If the transfer fails, the app tries again when it returns to the
 foreground or reconnects. Each of those also checks the server's manifest, so a new Aqua
 release replaces the installed one, and a manifest without a model removes it. How the model
@@ -117,23 +182,55 @@ Either way the phone asks to trust the developer profile (Settings, General, VPN
 Management) and, on current iOS, to turn on Developer Mode. Garden data stays on the phone
 between installs as long as the app is updated, not deleted.
 
+## Release 2.0
+
+The project uses marketing version 2.0 and build 20, matching Android. The iPhone app
+supports portrait. Xcode merges `Info.plist` with the generated bundle information.
+The launch screen uses the light or dark background colour. Camera and When In Use
+location descriptions live in `App/{en,ru}.lproj/InfoPlist.strings`. The system chooses
+their language. The photo picker grants access to the selected items. Location defaults
+to reduced accuracy.
+
+`App/PrivacyInfo.xcprivacy` declares app preferences, account and installation identifiers,
+email, coarse location, photos, user content, product interactions and support requests.
+Review the combined Xcode privacy report and the App Store Connect answers with each
+SDK or service change. Existing installations see the updated online services disclosure
+once. Plant Doctor asks before sending the conversation. Corrections can include a photo.
+
+`package.sh` checks the unsigned bundle for the manifest, both localizations and key
+Info.plist values. For distribution, run `./generate.sh` on a Mac, select the registered
+team and matching app identifier in Signing & Capabilities, and check the next build
+number. Archive the Release scheme for a generic iOS device. Validate in Organizer and
+distribute to App Store Connect for internal TestFlight testing. Keep signing and review
+credentials out of Git. Local reminders need no push capability.
+
+## Joining Community
+
+The map and Similar scans require both sharing and location. A guest can browse after
+joining. Accepted server scans are published automatically only while signed in.
+Cancel leaves the map or closes the prompt in the result. A denial keeps the prompt
+visible with Open Settings. After granting access, return to that screen to finish
+joining. If iOS ends the app during the change, open the feature and join again.
+Check system Location Services and Screen Time restrictions if permission stays off.
+Use the map menu to leave even after revoking access.
+
+A failed location fix leaves a pannable map. Near me tries again. Failed data requests
+offer Retry, and a restored network path reloads the area. The Community menu offers
+a moderation contact without requiring location.
+
 ## Sign-in
 
 Email sign-in (register with a six-digit code, sign in, reset the password) works against
 the production account service as built. The refresh token, the installation id and a
 pending signup live in the Keychain on this device only; the access token stays in memory.
 
-Yandex ID opens in the system web sheet and uses the registration the Android app already
-has: the same public client id and the custom-scheme redirect of Yandex's Android library
-(`yx<client id>:///auth/finish?platform=android`), which the web sheet can wait for without
-anything registered for iPhone. The token goes to the same `auth/yandex/exchange`. It has
-not been tried with a real Yandex login: if Yandex refuses that redirect outside the
-Android app, its page says so in the sheet, and email sign-in is unaffected.
-`AccountYandexTests` fails when the Android build moves to another version of that library,
-so the redirect is read again from it.
+Yandex ID opens in the system web sheet with the Android registration: the same public
+client id and the redirect of Yandex's Android library. It has not been tried with a real
+Yandex login on an iPhone. App Review 4.8 may ask for an equivalent private sign-in option
+beside it, such as Sign in with Apple. `AccountYandexTests` tracks changes to that library.
 
-An account that signs in only with VK ID cannot be confirmed on iPhone, so it cannot be
-deleted from this app; the account screen says so.
+Open Profile, Account, Delete account and confirm identity to delete an account.
+Email uses password verification. A Yandex account confirms with the provider. A VK-only account cannot sign in or confirm deletion on iPhone.
 
 ## Hosted testing
 
@@ -152,7 +249,7 @@ The UI tests run the app in demo mode (`-UITest`, debug builds only): they check
 two-answer symptom threshold, a canned diagnosis in each result state, saving it to a new
 plant, the care calendar and the language switch, the first-launch pages (`-FirstLaunch`:
 the product preview, the privacy page and its policy), and two tours open the main screens
-and the ones behind them (tools, notifications, community filters, search and map, the
+and the ones behind them (tools, notifications, community filters, search, map denial and cancellation, the
 plant doctor, my scans, the plant page's tabs and reminders) and keep a picture of each.
 They use no network and no account.
 
@@ -168,19 +265,20 @@ They use no network and no account.
 | Reminders | Reminder sheet of the plant page (More, Reminders) with the list and its switches, editor (name, description, icon, every N days, time), local notifications with Android's texts for watering, feeding and the plant's own reminders | Watering and feeding stay at 9:00 and only their interval can be edited. Notifications have no Done or Snooze action. The next three occurrences are scheduled; there is no background rescheduling |
 | Lunar calendar | Per plant, on the plant page only: month grid coloured by rating, day panel with a drawn moon phase, sign and advice, legend, upcoming favourable days. Today's phase is always visible; the month and the advice sit under a glass panel with "See plans" for the free tier while plans are on screen (open to everyone while Android's `ProUi.ENABLED` is false) | The hemisphere comes from the time zone. The moon has no texture or libration wobble, and picking an upcoming day does not scroll to the day panel |
 | Community | Android's feed page (rules book, overflow menu, search bar, Filters sheet, removable active filters with Follow, the moderator-decision popup), search with the last-scan card and highlighted words, threads with the inline answer bar (reply, diagnosis, photos; a guest sees the tools locked), the post composer with similar solved questions, likes, accepted answers, editing and deleting your own posts, report and block for members, community membership (sharing on plus a coarse location; a member's accepted scans are shared once on their own, as on Android), blocked authors, helper profiles with achievements, the map with the heat grid and pins, the staff moderation queue | No push: new answers are asked for when the app opens or returns to the front, the tab shows their count and a bell in the Community header opens them. The overflow menu also lists blocked authors. The map uses Apple's map tiles, not OpenStreetMap. No profile-photo prompt. Answers cannot be edited, as on Android. Post and answer photos are sent with `training_consent` false |
-| Account | Profile tab in Android's order (avatar with the name and a member's edit button beside it, account button, plans card while plans are on screen, language and theme, my scans, my achievements, replay guidance, privacy policy, statistics once there are scans, version), quick sign-in sheet in place of every guest action, account disclosure with the community rules, email sign-in, registration and password reset, account screen (nickname, linked methods, devices, sign out, deletion with re-authentication), plans screen, the daily-limit dialog | Plans follow Android's `ProUi.ENABLED` (hidden while it is false, then the dialogs name no plan) and are never sold (as on Android while payments are closed). The plans screen is Android's comparison table with the plan choice below it, but has no Subscribe, restore or manage-subscription buttons, and switches Plus and Pro without the sliding indicator. No VK, no linking of a second sign-in method. The account service names every session "Android device", so other sessions keep that name. The Profile settings have no autosave, answer-notification, telemetry or community-photo switches and no moderation row; Profile has controls to remove or retry Aqua |
+| Account | Profile tab in Android's order (avatar with the name and a member's edit button beside it, account button, plans card while plans are on screen, language and theme, my scans, my achievements, replay guidance, privacy policy, statistics once there are scans, version), quick sign-in sheet in place of every guest action, account disclosure with the community rules, Yandex and email sign-in, registration and password reset, account screen (nickname, linked methods, devices, sign out, deletion with re-authentication), plans screen, the daily-limit dialog | Plans follow Android's `ProUi.ENABLED` (hidden while it is false, then the dialogs name no plan) and are never sold (as on Android while payments are closed). The plans screen is Android's comparison table with the plan choice below it, but has no Subscribe, restore or manage-subscription buttons, and switches Plus and Pro without the sliding indicator. No VK, no linking of a second sign-in method. Generic Android device labels appear as Other device. The Profile settings have no autosave, answer-notification, telemetry or community-photo switches and no moderation row; Profile has controls to remove or retry Aqua |
 | Offline | Aqua download and updates checked against the manifest's digests, the model fed by its sidecar (Pillow's resize, the out-of-distribution floor), blur gate, on-device inference, basic offline care | A release with classes the app does not know is not installed (Android installs it) |
 | Guide, symptoms, notifications, legal, my scans | Android's plant-care guide (26 articles in five tabs, search with highlight and recent searches, article sheet and article page with in-text links), the symptom checker, the notification centre, the privacy policy and community rules as native text with a RU/EN switch, my scans with filters, delete and clear history | Notifications are what the app finds when the screen opens (due care reminders, Community answers and moderators' decisions), not pushes. A decision opens in its row, as on Android, with its post, an active mute or ban and the Appeal button. The privacy policy is the Android app's text. Guide photos other than the eight bundled class photos come from the server and are not cached for offline |
 
 ## Checked on a device
 
-The macOS job proves that the app compiles and that the PlantCore tests pass;
-`simulator.sh` on a Mac shows that the demo-mode UI tests pass and keeps a screenshot of
-every main screen. The owner ran a signed build on a physical iPhone on 2026-12-21 and
-found it working. One path ordinary use does not reach is still unchecked: deleting the
-app while signed in and installing it again. The Keychain keeps the old session across
-the reinstall; the new install must start as a guest and revoke that session
-(`AccountEngine.forgetEarlierInstall`).
+The owner's 2026-12-21 physical iPhone run predates these release changes.
+Repeat the macOS tests, unsigned build and simulator tour. On a signed device, test
+fresh permission, denial, Settings return, approximate access, failed fixes, network
+recovery and leaving. Repeat from Similar scans. Check English and Russian, small and
+large iPhones, VoiceOver, accessibility text, keyboard, dark mode and reduced motion
+and transparency. Verify sign-in, deletion and reinstall while signed in. The Keychain
+can keep the previous session across reinstalls. The new install should start as a guest
+and revoke that session (`AccountEngine.forgetEarlierInstall`).
 
 Health tests reuse [Android's 13 generated histories](../android/app/src/test/resources/health.csv).
 They check that the two implementations agree, not that the thresholds are right.

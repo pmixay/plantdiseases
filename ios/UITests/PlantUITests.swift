@@ -161,6 +161,7 @@ extension PlantUITests {
     tap(app.buttons["introContinue"])
     XCTAssertTrue(app.buttons["start"].waitForExistence(timeout: 8))
     screenshot("Privacy")
+    if !app.buttons["privacyPolicy"].isHittable { app.swipeUp() }
     tap(app.buttons["privacyPolicy"])
     XCTAssertTrue(app.navigationBars.buttons.firstMatch.waitForExistence(timeout: 8))
     screenshot("Policy")
@@ -340,10 +341,11 @@ extension PlantUITests {
     XCTAssertTrue(app.navigationBars["Community map"].waitForExistence(timeout: 8))
     // The map is for members: a guest is asked to join first, and declining leaves the
     // map, as on Android.
-    let join = app.alerts["Join the community"]
-    XCTAssertTrue(join.waitForExistence(timeout: 8))
+    tap(app.buttons["communityJoin"])
+    XCTAssertTrue(app.buttons["locationSettings"].waitForExistence(timeout: 8))
     screenshot("Community-map")
-    tap(join.buttons["Cancel"])
+    if !app.buttons["communityJoinCancel"].isHittable { app.swipeUp() }
+    tap(app.buttons["communityJoinCancel"])
     XCTAssertTrue(app.buttons["communityMore"].waitForExistence(timeout: 8))
 
     tap(app.tabBars.buttons["Scan"])

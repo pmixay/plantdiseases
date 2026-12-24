@@ -1,191 +1,208 @@
 package com.plantdiseases.app.util.live
 
-import kotlinx.serialization.Serializable
+/** One detector update as the plan sees it. Counts are leaves on screen together, never track ids. */
+internal data class PlanUpdate(
+    val now: Long,
+    /** Leaves in view, whole or cut by the edge. */
+    val visible: Int,
+    /** Whole leaves in view that were seen more than once, collected or not. */
+    val counted: Int,
+    /** Of [counted], the ones not collected yet. */
+    val open: Int,
+    /** All leaves collected in this pass. */
+    val collected: Int,
+    /** Another leaf is in view that cannot be taken yet: cut by the edge or seen only once. */
+    val rest: Boolean = false,
+    /** A leaf came into view for the first time. */
+    val appeared: Boolean = false,
+    /** A leaf was collected in this update. */
+    val gained: Boolean = false,
+    /** A tapped leaf is in view and not collected yet. */
+    val tapped: Boolean = false,
+    /** AR only: the direction the camera looks from. */
+    val direction: Int? = null,
+    /** Another number means that the directions so far belong to another centre. */
+    val circle: Int = 0,
+    val ar: Boolean = false,
+)
 
-@Serializable
-enum class ScanType { LEAF_BY_LEAF, SAMPLE }
-
-/** A short peak survives missed tiles without ever adding detections from different frames. */
+/**
+ * How many leaves to wait for, and when the pass is done. The goal is what can be sent: the leaves
+ * seen together, at most eight. A leaf that cannot be photographed stops holding the pass back after
+ * a while. Below the smallest count a pass never ends by itself, and the button is there for that.
+ */
 internal class ScanPlan {
-    private data class Count(val time: Long, val visible: Int)
+    private data class Count(val time: Long, val leaves: Int)
 
     private val peaks = ArrayDeque<Count>()
-    private var denseAt: Long? = null
-    private var credited = 0
-    var type = ScanType.LEAF_BY_LEAF
+    private val directions = mutableSetOf<Int>()
+    private var most = 0
+    private var firstAt: Long? = null
+    private var newAt = 0L
+
+    /** The last leaf of the goal was collected and no other leaf came into view since. */
+    private var reached = false
+    private var seenAt: Long? = null
+    private var updatedAt: Long? = null
+    private var ar = false
+    private var circle = 0
+
+    /** The person stays on one side of the plant. Take what this side offers. */
+    private var stays = false
+
+    var goal = 0
         private set
-    val estimate get() = peaks.firstOrNull()?.visible ?: 0
+    var complete = false
+        private set
+
+    /** Time spent looking at leaves since the last collected leaf or new direction. */
+    var idleMs = 0L
+        private set
 
     /**
-     * A sample wants a fixed number of leaves. A plant that keeps showing a few less than that has
-     * no more, so the goal follows it. Even fewer mean a close look at a part of a larger plant.
+     * Places still free now. A large plant in AR should be seen from several directions, so the
+     * first ones cannot fill every place.
      */
-    val target: Int
-        get() = when {
-            type == ScanType.LEAF_BY_LEAF -> estimate
-            estimate > LiveTuning.DENSE_EXIT -> estimate.coerceIn(minOf(credited, LiveTuning.SAMPLE_SIZE), LiveTuning.SAMPLE_SIZE)
-            else -> LiveTuning.SAMPLE_SIZE
+    fun room(collected: Int): Int {
+        val limit = when {
+            around -> MAX_LEAVES
+            directions.size == DIRECTIONS - 1 -> 6
+            else -> 4
         }
-
-    /** [visible] counts the leaves in view that can be judged, [sampled] the credited ones. */
-    fun update(now: Long, visible: Int, sampled: Int) {
-        while (peaks.isNotEmpty() && now - peaks.first().time >= LiveTuning.DENSE_WINDOW_MS) peaks.removeFirst()
-        while (peaks.isNotEmpty() && peaks.last().visible <= visible) peaks.removeLast()
-        peaks.addLast(Count(now, visible))
-        credited = sampled
-        if (visible >= LiveTuning.DENSE_LEAVES) {
-            // One spike of duplicates is not a dense plant. A second dense view confirms it.
-            if (denseAt?.let { now - it < LiveTuning.DENSE_WINDOW_MS } == true) type = ScanType.SAMPLE
-            denseAt = now
-        }
-        if (sampled == 0 && estimate <= LiveTuning.DENSE_EXIT) type = ScanType.LEAF_BY_LEAF
+        return (limit - collected).coerceAtLeast(0)
     }
 
-    /** The pass gave up on one of the counted leaves. The goal must not wait for the peak to age. */
-    fun skipped() {
-        for (i in peaks.indices) peaks[i] = peaks[i].copy(visible = maxOf(0, peaks[i].visible - 1))
+    /** All places of this direction are taken. Only a step to the side helps. */
+    fun wantsMove(collected: Int) = !around && room(collected) == 0
+
+    private val around get() = !ar || stays || goal < MAX_LEAVES || directions.size >= DIRECTIONS
+
+    fun update(next: PlanUpdate) {
+        val now = next.now
+        val step = updatedAt?.let { (now - it).coerceIn(0L, MAX_STEP_MS) } ?: 0L
+        updatedAt = now
+        ar = ar || next.ar
+        if (next.circle != circle) {
+            circle = next.circle
+            directions.clear()
+            stays = false
+            idleMs = 0L
+        }
+        val returned = next.visible > 0 && seenAt.let { it == null || now - it >= GONE_MS }
+        if (next.visible > 0) {
+            idleMs = if (seenAt.let { it != null && now - it >= FORGET_MS }) 0L else idleMs + step
+            seenAt = now
+            if (firstAt == null) firstAt = now
+        }
+        val turned = next.direction != null && next.visible > 0 && directions.add(next.direction)
+        val progress = next.gained || (turned && next.collected > 0)
+        if (progress) idleMs = 0L
+        if (progress || next.appeared || returned) newAt = now
+        count(next)
+        if (idleMs >= STAY_MS && wantsMove(next.collected)) stays = true
+        if (!complete) complete = next.visible > 0 && next.collected > 0 && done(next, progress)
+    }
+
+    private fun count(next: PlanUpdate) {
+        while (peaks.isNotEmpty() && next.now - peaks.first().time >= WINDOW_MS) peaks.removeFirst()
+        // A leaf that waits to be collected always has a free place, also when the others are out of view.
+        val waiting = if (next.open > 0) next.collected + 1 else minOf(next.visible, 1)
+        val seen = maxOf(next.counted, waiting)
+        while (peaks.isNotEmpty() && peaks.last().leaves <= seen) peaks.removeLast()
+        peaks.addLast(Count(next.now, seen))
+        most = maxOf(most, next.counted)
+        goal = maxOf(peaks.first().leaves, next.collected, floor()).coerceAtMost(MAX_LEAVES)
+    }
+
+    /** A plant with three or more leaves is never judged on one or two of them by itself. */
+    private fun floor() = if (most >= FEW_LEAVES) FEW_LEAVES else minOf(most, 1)
+
+    private fun done(next: PlanUpdate, progress: Boolean): Boolean {
+        val full = next.collected == MAX_LEAVES
+        val open = !full && next.open > 0
+        reached = full || (next.collected >= goal && !open && !next.rest && (reached || progress))
+        // The first leaves can come into view one by one, so a small goal needs a moment to settle.
+        val settled = full || firstAt.let { it != null && next.now - it >= WINDOW_MS }
+        val patience = if (next.tapped) TAPPED_PATIENCE_MS else PATIENCE_MS
+        return when {
+            next.collected < floor() -> false
+            // Nothing came of the last seconds. Whatever is still open does not count any more.
+            idleMs >= patience -> true
+            !around || open -> false
+            // With one or two leaves the person is probably on the way to the next one.
+            reached && settled && goal >= FEW_LEAVES -> true
+            else -> next.now - newAt >= QUIET_MS
+        }
+    }
+
+    companion object {
+        const val MAX_LEAVES = LiveCandidates.MAX_PHOTOS
+
+        /** Directions of twelve around the plant that a large plant needs in AR. */
+        const val DIRECTIONS = 3
+        const val QUIET_MS = 4_000L
+        const val PATIENCE_MS = 10_000L
+        const val TAPPED_PATIENCE_MS = 25_000L
+        const val STAY_MS = 6_000L
+        private const val WINDOW_MS = 3_000L
+        private const val FEW_LEAVES = 3
+        private const val GONE_MS = 600L
+        private const val FORGET_MS = 2_000L
+        private const val MAX_STEP_MS = 500L
     }
 }
 
 /**
- * Thirds of the plant from top to bottom. In 2D they come from the leaves seen together, in AR from
- * the heights of leaves with a repeated depth reading.
+ * Spreads the photos over a large plant as it is on screen now: at most four from one third while
+ * another third still shows a leaf that can be taken. Nobody waits by the clock. [waiting] are the
+ * leaves in view with nothing against them.
  */
-internal class LeafBands {
-    private class Height(val y: Float, val seenMs: Long)
+internal class LeafSpread(boxes: Map<Int, Box>, collected: Set<Int>, waiting: Set<Int>) {
+    private val thirds = split(boxes)
+    private val taken = IntArray(THIRDS)
+    private val open = waiting.toMutableSet()
 
-    private val heights = mutableMapOf<Int, Height>()
-    private var ar = false
-    private var top = 0f
-    private var span = 0f
-
-    /** [tracks] are the leaves in view that can be judged. A pot below them must not move the thirds. */
-    fun update(tracks: List<LeafTrack>, now: Long, ar: Boolean) {
-        this.ar = ar
-        span = 0f
-        if (ar) return measure(tracks, now)
-        if (tracks.isEmpty()) return
-        top = tracks.minOf { it.box.centerY }
-        span = tracks.maxOf { it.box.centerY } - top
+    init {
+        for (id in collected) taken[thirds.getValue(id)]++
     }
 
-    /** One wrong reading or a leaf of a plant on the floor cannot stretch the range: drop both ends, and forget. */
-    private fun measure(tracks: List<LeafTrack>, now: Long) {
-        for (track in tracks) {
-            if (track.stableDepth) track.world?.let { heights[track.id] = Height(it.y, now) }
+    /** This leaf should let the other thirds go first. */
+    fun waits(id: Int): Boolean {
+        val own = thirds.getValue(id)
+        val othersWait = open.any { other ->
+            val third = thirds.getValue(other)
+            third != own && taken[third] < MAX_PER_THIRD
         }
-        heights.values.removeAll { now - it.seenMs >= MEMORY_MS }
-        if (heights.isEmpty()) return
-        val sorted = heights.values.map { it.y }.sorted()
-        val drop = if (sorted.size >= TRIM_FROM) 1 else 0
-        top = sorted[sorted.size - 1 - drop]
-        span = top - sorted[drop]
+        return othersWait && taken[own] >= MAX_PER_THIRD
     }
 
-    /** 0 upper, 1 middle, 2 lower. Null when the leaves lie too close together to tell. */
-    fun of(track: LeafTrack): Int? {
-        if (span < MIN_SPAN) return null
-        val offset = if (ar) top - (track.world?.y ?: return null) else track.box.centerY - top
-        return third(offset, span)
+    /** The leaf had its turn. */
+    fun tried(id: Int, collected: Boolean) {
+        open.remove(id)
+        if (collected) taken[thirds.getValue(id)]++
     }
 
-    companion object {
-        /** A share of the frame height in 2D, metres in AR. */
-        const val MIN_SPAN = 0.05f
-        private const val MEMORY_MS = 5_000L
-        private const val TRIM_FROM = 5
+    internal companion object {
+        const val MAX_PER_THIRD = 4
+        private const val THIRDS = 3
+        private const val MIN_SPAN = 0.05f
 
-        fun third(offset: Float, span: Float) = (3 * offset / span).toInt().coerceIn(0, 2)
-    }
-}
-
-/** A camera sector and a leaf height are different observations. Neither leaves the phone. */
-internal data class SampleRegion(val band: Int?, val sector: Int?) {
-    val angle = sector?.rem(ArCoverageGrid.DEFAULT_AZIMUTH_SECTORS)
-}
-
-/** The sample is bounded even when tracks expire. Credit the settling frame or an approved tap capture. */
-internal class SampleSpread {
-    private val samples = mutableMapOf<Int, SampleRegion>()
-    private val times = ArrayDeque<Long>()
-    private val byBand = IntArray(3)
-    private val byAngle = IntArray(ArCoverageGrid.DEFAULT_AZIMUTH_SECTORS)
-    private val waiting = BooleanArray(3)
-    private var horizontal = false
-    private var left = 0f
-    private var width = 0f
-
-    val size get() = samples.size
-
-    fun contains(id: Int) = id in samples
-
-    /** Regions of the leaves in view that can be judged, for this update only. */
-    fun regions(tracks: List<LeafTrack>, sector: Int?, bands: LeafBands): Map<Int, SampleRegion> {
-        waiting.fill(false)
-        if (tracks.isEmpty()) return emptyMap()
-        if (sector == null) {
-            // Use the detected extent, even on an off-centre plant. For a flat row use left to right.
-            left = tracks.minOf { it.box.centerX }
-            width = tracks.maxOf { it.box.centerX } - left
-            if (size == 0) horizontal = bands.of(tracks.first()) == null && width >= LeafBands.MIN_SPAN
+        /** The third of the plant each leaf is in, from the top. A flat row is split from the left. */
+        fun split(boxes: Map<Int, Box>): Map<Int, Int> {
+            if (boxes.isEmpty()) return emptyMap()
+            val top = boxes.values.minOf { it.centerY }
+            val height = boxes.values.maxOf { it.centerY } - top
+            val left = boxes.values.minOf { it.centerX }
+            val width = boxes.values.maxOf { it.centerX } - left
+            return boxes.mapValues { (_, box) ->
+                when {
+                    height >= MIN_SPAN -> third(box.centerY - top, height)
+                    width >= MIN_SPAN -> third(box.centerX - left, width)
+                    else -> 0
+                }
+            }
         }
-        return tracks.associate { track ->
-            val region = SampleRegion(band(track, sector, bands), sector)
-            if (!contains(track.id)) region.band?.let { waiting[it] = true }
-            track.id to region
-        }
-    }
 
-    private fun band(track: LeafTrack, sector: Int?, bands: LeafBands): Int? = when {
-        sector != null -> bands.of(track)
-        !horizontal -> bands.of(track) ?: LeafBands.third(track.box.centerY, 1f)
-        width < LeafBands.MIN_SPAN -> LeafBands.third(track.box.centerX, 1f)
-        else -> LeafBands.third(track.box.centerX - left, width)
-    }
-
-    fun available(now: Long, sector: Int?): Int {
-        while (times.isNotEmpty() && now - times.first() >= LiveTuning.SAMPLE_SPACING_MS) times.removeFirst()
-        val free = if (sector == null) {
-            PAIR_SIZE - times.size
-        } else {
-            MAX_PER_ANGLE - byAngle[sector % byAngle.size]
-        }
-        return minOf(free, LiveTuning.SAMPLE_SIZE - size)
-    }
-
-    /** A full band gives way when no uncredited leaf of another band is in view. */
-    fun remaining(region: SampleRegion): Int {
-        val band = region.band ?: return MAX_PER_BAND
-        val free = MAX_PER_BAND - byBand[band]
-        if (free > 0) return free
-        return if (waiting.indices.any { it != band && waiting[it] }) 0 else LiveTuning.SAMPLE_SIZE - size
-    }
-
-    fun credit(id: Int, region: SampleRegion, now: Long): Boolean {
-        if (contains(id) || remaining(region) <= 0 || available(now, region.sector) <= 0) return false
-        samples[id] = region
-        region.band?.let { byBand[it]++ }
-        region.angle?.let { byAngle[it]++ }
-        if (region.sector == null) times.addLast(now)
-        return true
-    }
-
-    fun hint(sector: Int?): Hint {
-        if (size == LiveTuning.SAMPLE_SIZE) return Hint.KEEP_GOING
-        if (sector != null && byAngle[sector % byAngle.size] >= MAX_PER_ANGLE) return Hint.MOVE_AROUND
-        if (byBand.min() == byBand.max()) return Hint.KEEP_GOING
-        return when (byBand.indices.minBy { byBand[it] }) {
-            0 -> if (horizontal) Hint.SHOW_LEFT else Hint.SHOW_UPPER
-            1 -> Hint.SHOW_MIDDLE
-            else -> if (horizontal) Hint.SHOW_RIGHT else Hint.SHOW_LOWER
-        }
-    }
-
-    private companion object {
-        const val PAIR_SIZE = 2
-        const val MAX_PER_BAND = LiveTuning.SAMPLE_SIZE / 2
-
-        /** As many as let the least number of angles fill the sample. */
-        const val MAX_PER_ANGLE = (LiveTuning.SAMPLE_SIZE + LiveTuning.AR_MIN_ANGLES - 1) / LiveTuning.AR_MIN_ANGLES
+        private fun third(offset: Float, span: Float) = (THIRDS * offset / span).toInt().coerceIn(0, THIRDS - 1)
     }
 }

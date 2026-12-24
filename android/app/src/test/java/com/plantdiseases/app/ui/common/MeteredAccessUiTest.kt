@@ -220,20 +220,6 @@ class MeteredAccessUiTest {
     }
 
     @Test
-    fun `a guest whose live scan was refused can sign in, whatever the server called it`() {
-        val refusals = listOf(
-            QuotaExhaustedException("guest", 1, 0, "2026-09-01T00:00:00Z", MeteredFeature.LIVE_SCAN, guest = true),
-            ProRequiredException("guest", 0, 0, null, MeteredFeature.LIVE_SCAN, guest = true),
-        )
-        for (refusal in refusals) {
-            assertTrue(refusal.refusedAGuest())
-            assertTrue(requireNotNull(meteredDialogPolicy(refusal, proOffered = false)).offerSignIn)
-        }
-        assertFalse(QuotaExhaustedException("free", 1, 0, "", MeteredFeature.LIVE_SCAN).refusedAGuest())
-        assertFalse(IllegalStateException().refusedAGuest())
-    }
-
-    @Test
     fun `a guest who runs out while plans are offered sees plans and sign-in`() {
         val policy = requireNotNull(
             meteredDialogPolicy(

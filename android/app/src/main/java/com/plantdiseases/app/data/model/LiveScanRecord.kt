@@ -37,19 +37,4 @@ data class LiveScanLeaf(
     /** The review accepted [response] for this leaf. */
     @SerialName("confirmed") val confirmed: Boolean,
     @SerialName("response") val response: AnalysisResponse? = null,
-    /** Where the leaf sits on the plant: 0 upper, 1 middle, 2 lower. Null when the pass could not tell. */
-    @SerialName("band") val band: Int? = null,
-    /** The same leaf from another angle, when the pass had room for a second photo. */
-    @SerialName("second") val second: LiveLeafView? = null,
-)
-
-/** A second photo of a leaf: its own box and its own answer. */
-@Serializable
-data class LiveLeafView(
-    @SerialName("left") val left: Float,
-    @SerialName("top") val top: Float,
-    @SerialName("right") val right: Float,
-    @SerialName("bottom") val bottom: Float,
-    @SerialName("confirmed") val confirmed: Boolean,
-    @SerialName("response") val response: AnalysisResponse? = null,
 )

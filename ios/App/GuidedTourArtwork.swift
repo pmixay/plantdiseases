@@ -17,16 +17,16 @@ struct GuidedTourArtwork: View {
         let crop = max(size.width / bounds.width, size.height / bounds.height)
         var drawing = context
         drawing.translateBy(
-          x: (size.width - bounds.width * crop) * (name == "tour_window.jpg" ? 0.17 : 0.5),
+          x: (size.width - bounds.width * crop) * (name == "tour_window.webp" ? 0.17 : 0.5),
           y: (size.height - bounds.height * crop) * 0.5)
         drawing.scaleBy(x: crop, y: crop)
         drawing.draw(photo, in: bounds)
         guard animate else { return }
         let time = max(0, frame.date.timeIntervalSince(start) * 1000)
           .truncatingRemainder(dividingBy: 6000)
-        if name == "tour_window.jpg" {
+        if name == "tour_window.webp" {
           sleeping(drawing, photo: photo, bounds: bounds, time: time)
-        } else if name == "tour_worry.jpg" || name == "tour_relief.jpg" {
+        } else if name == "tour_worry.webp" || name == "tour_relief.webp" {
           glance(drawing, time: time)
         }
       }
@@ -110,7 +110,7 @@ struct GuidedTourArtwork: View {
     }
     let shift = CGFloat(smooth(t))
     var eye = drawing
-    if name == "tour_worry.jpg" {
+    if name == "tour_worry.webp" {
       eye.translateBy(x: 570, y: 450)
       eye.scaleBy(x: 0.5, y: 0.5)
       iris(eye, lid: Path { path in

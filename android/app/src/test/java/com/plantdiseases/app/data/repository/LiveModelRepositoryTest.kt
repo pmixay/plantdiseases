@@ -1,23 +1,23 @@
 package com.plantdiseases.app.data.repository
 
 import android.app.Application
-import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import com.plantdiseases.app.auth.AuthRepository
-import com.plantdiseases.app.auth.InstallationIdProvider
-import com.plantdiseases.app.auth.PreparedRefresh
-import com.plantdiseases.app.auth.RefreshTokenVault
-import com.plantdiseases.app.data.account.AuthProvider
 import com.plantdiseases.app.data.remote.PlantApiClient
-import com.plantdiseases.app.data.remote.RetryInterceptor
-import com.plantdiseases.app.testutil.FakeAccountApi
-import com.plantdiseases.app.util.live.LiveModelManager
+import com.plantdiseases.app.testutil.FakeScanDao
+import com.plantdiseases.app.testutil.signedInAuth
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
-import okio.Buffer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -25,145 +25,125 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** Who may fetch the detector, and what a pass can start with when nobody answers. */
+/** The model check of one scan against a local server, with real installs of small stand-in files. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class)
 class LiveModelRepositoryTest {
-    private val context = ApplicationProvider.getApplicationContext<Context>()
-    private lateinit var server: MockWebServer
+    private val context = ApplicationProvider.getApplicationContext<Application>()
+    private val server = MockWebServer()
+    private val live = ConcurrentLinkedQueue<String>()
+    private val graphs = mapOf(320 to "small graph", 640 to "large graph")
     private lateinit var client: PlantApiClient
-    private val graph = "a detector graph".encodeToByteArray()
+
+    @Volatile
+    private var manifest = json(manifestBody())
+
+    @Volatile
+    private var broken: Int? = null
 
     @Before
     fun setup() {
-        server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                if (path.startsWith("/api/live/")) live += path.removePrefix("/api/live/")
+                return when {
+                    path == "/api/live/manifest" -> manifest
+                    path.startsWith("/api/live/model") -> graph(path.substringAfter("size=").toInt())
+                    // Also the Aqua check, which has nothing to offer here.
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
         server.start()
-        client = clientOf(server)
+        client = PlantApiClient(server.url("/").toString())
     }
-
-    private fun clientOf(server: MockWebServer) =
-        PlantApiClient(server.url("/").toString(), retryInterceptor = RetryInterceptor(maxRetries = 0, sleeper = {}))
 
     @After
     fun teardown() {
         server.shutdown()
     }
 
-    private fun repository(member: Boolean, api: PlantApiClient = client): LiveModelRepository {
-        val auth = AuthRepository(FakeAccountApi(), MemoryVault(), FixedInstallation)
-        runBlocking {
-            if (member) auth.signIn(AuthProvider.YANDEX, "synthetic-provider-token") else auth.restore()
+    private fun repository(auth: AuthRepository = signedInAuth()) =
+        LiveModelRepository(client, auth, ScanRepository(FakeScanDao(), client))
+
+    private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
+
+    private fun graph(size: Int): MockResponse =
+        if (size == broken) {
+            json("{}")
+        } else {
+            MockResponse().setHeader("Content-Type", "application/octet-stream").setBody(graphs.getValue(size))
         }
-        return LiveModelRepository(api, auth)
+
+    private fun sha(vararg parts: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        parts.forEach(digest::update)
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun sha(vararg parts: ByteArray): ByteArray =
-        MessageDigest.getInstance("SHA-256").apply { parts.forEach { update(it) } }.digest()
+    private fun bytes(hex: String) = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
-    private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
-
-    /** Sidecar keys are sorted, so its text is already the canonical form the phone hashes. */
-    private fun entry(size: Int): String {
-        val classes = """{"class_names":["plant_leaf"],"graph_sha256":{"320":"${sha(graph).hex()}","640":"${sha(graph).hex()}"},""" +
-            """"inference":{"layout":"NHWC","normalize_mean":[0.0,0.0,0.0],"normalize_std":[1.0,1.0,1.0],""" +
-            """"output_semantics":"boxes_cxcywh_score_pixels"},"model_family":"live_detector","model_version":"2.7.6",""" +
-            """"training":{"img_size":$size}}"""
-        val classesSha = sha(classes.encodeToByteArray())
-        val bundleSha = sha("plantvision-live-detector-v1\u0000".encodeToByteArray(), sha(graph), classesSha)
-        return """"$size":{"sha256":"${sha(graph).hex()}","size_bytes":${graph.size},"filename":"detector_$size.tflite",""" +
-            """"classes_sha256":"${classesSha.hex()}","bundle_sha256":"${bundleSha.hex()}","classes":$classes}"""
-    }
-
-    private fun answerManifest(tuning: String = "") {
-        server.enqueue(
-            MockResponse().setHeader("Content-Type", "application/json").setBody(
-                """{"available":true,"bundle_schema_version":1,"version":"2.7.6","models":{${entry(320)},${entry(640)}}$tuning}""",
-            ),
-        )
-    }
-
-    private fun answerGraph() {
-        server.enqueue(
-            MockResponse().setHeader("Content-Type", "application/octet-stream").setBody(Buffer().write(graph)),
-        )
+    private fun manifestBody(): String {
+        val shas = graphs.mapValues { (_, graph) -> sha(graph.toByteArray()) }
+        val models = graphs.entries.joinToString(",") { (size, graph) ->
+            // The digest covers sorted keys without spaces, so the text is written that way.
+            val classes = """{"class_names":["plant_leaf"],""" +
+                """"graph_sha256":{"320":"${shas[320]}","640":"${shas[640]}"},""" +
+                """"inference":{"layout":"NHWC","normalize_mean":[0.0,0.0,0.0],"normalize_std":[1.0,1.0,1.0],""" +
+                """"output_semantics":"boxes_cxcywh_score_pixels"},""" +
+                """"model_family":"live_detector","model_version":"1","training":{"img_size":$size}}"""
+            val classesSha = sha(classes.toByteArray())
+            val bundle = sha(
+                "plantvision-live-detector-v1\u0000".toByteArray(),
+                bytes(shas.getValue(size)),
+                bytes(classesSha),
+            )
+            """"$size":{"sha256":"${shas[size]}","size_bytes":${graph.length},"filename":"detector_$size.tflite",
+                "classes_sha256":"$classesSha","bundle_sha256":"$bundle","classes":$classes}"""
+        }
+        return """{"available":true,"version":"1","bundle_schema_version":1,"models":{$models}}"""
     }
 
     @Test
-    fun aGuestInstallsTheDetectorOnceAndThenStartsWithoutTheNetwork() = runBlocking {
-        val guest = repository(member = false)
-        assertThat(guest.installed(context)).isFalse()
-        answerManifest(""","tuning":{"track_temperature":1.5}""")
-        answerGraph()
-        assertThat(guest.sync(context).getOrThrow()).isTrue()
-        assertThat(server.takeRequest().path).isEqualTo("/api/live/manifest")
-        val download = server.takeRequest()
-        assertThat(download.path).isEqualTo("/api/live/model?size=320")
-        assertThat(download.getHeader("Authorization")).isNull()
-        assertThat(LiveModelManager.trackTemperature(context)).isEqualTo(1.5f)
-        answerManifest()
-        assertThat(guest.sync(context).getOrThrow()).isTrue()
-        assertThat(server.requestCount).isEqualTo(3)
-        // The server took the setting back.
-        assertThat(LiveModelManager.trackTemperature(context)).isEqualTo(1f)
-
-        val gone = MockWebServer().apply { start() }
-        val offline = repository(member = false, clientOf(gone))
-        gone.shutdown()
-        assertThat(LiveModelRepository.notAllowed(checkNotNull(offline.sync(context).exceptionOrNull()))).isFalse()
-        assertThat(offline.installed(context)).isTrue()
-        assertThat(offline.installed(context, 640)).isFalse()
-        val file = checkNotNull(LiveModelManager.verifiedBundle(context, 320)).modelFile
-        file.writeBytes("a changed graph!".encodeToByteArray())
-        assertThat(offline.installed(context)).isFalse()
+    fun oneManifestRequestServesBothSizesAndTheNextScanDownloadsNothing() {
+        val models = repository()
+        assertThat(runBlocking { models.prepare(context) }?.sizes).containsExactly(320, 640)
+        assertThat(live).containsExactly("manifest", "model?size=320", "model?size=640").inOrder()
+        live.clear()
+        assertThat(runBlocking { models.prepare(context) }?.sizes).containsExactly(320, 640)
+        assertThat(live).containsExactly("manifest")
     }
 
     @Test
-    fun aMemberAsksWithTheAccount() = runBlocking {
-        answerManifest()
-        answerGraph()
-        assertThat(repository(member = true).sync(context, 640).getOrThrow()).isTrue()
-        repeat(2) { assertThat(server.takeRequest().getHeader("Authorization")).isEqualTo("Bearer access-1") }
+    fun aBrokenGraphDoesNotTakeTheOtherOneWithIt() {
+        broken = 320
+        assertThat(runBlocking { repository().prepare(context) }?.sizes).containsExactly(640)
     }
 
     @Test
-    fun aClosedLiveScanIsARefusalAndABusyServerIsNot() = runBlocking {
-        for ((code, refused) in listOf(401 to true, 403 to true, 500 to false, 404 to false)) {
-            server.enqueue(MockResponse().setResponseCode(code).setBody("{}"))
-            val error = checkNotNull(repository(member = false).sync(context).exceptionOrNull())
-            assertThat(LiveModelRepository.notAllowed(error)).isEqualTo(refused)
+    fun twoCallersShareOneCheckAndOneDownload() {
+        manifest = json(manifestBody()).setHeadersDelay(500, TimeUnit.MILLISECONDS)
+        val models = repository()
+        val results = runBlocking {
+            List(2) { async(Dispatchers.Default) { models.prepare(context) } }.awaitAll()
         }
-        server.enqueue(MockResponse().setResponseCode(403).setBody("{}"))
-        val member = checkNotNull(repository(member = true).sync(context).exceptionOrNull())
-        assertThat(LiveModelRepository.notAllowed(member)).isTrue()
+        assertThat(results.map { it?.sizes }).containsExactly(setOf(320, 640), setOf(320, 640))
+        assertThat(live).containsExactly("manifest", "model?size=320", "model?size=640")
     }
 
     @Test
-    fun aServerWithoutADetectorIsNoFailure() = runBlocking {
-        server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"available":false}"""))
-        assertThat(repository(member = false).sync(context).getOrThrow()).isFalse()
-        assertThat(server.requestCount).isEqualTo(1)
-    }
-
-    private class MemoryVault : RefreshTokenVault {
-        private var token: String? = null
-
-        override fun read(): String? = token
-
-        override fun prepareRefresh(): PreparedRefresh? =
-            token?.let { PreparedRefresh(it, "00000000-0000-4000-8000-000000000010") }
-
-        override fun write(token: String) {
-            this.token = token
-        }
-
-        override fun clear() {
-            token = null
-        }
-    }
-
-    private object FixedInstallation : InstallationIdProvider {
-        override fun get(): String = "00000000-0000-4000-8000-000000000099"
-
-        override fun rotate() = Unit
+    fun anInstalledGraphStaysClosedWithoutAFreshPermission() {
+        val auth = signedInAuth()
+        val models = repository(auth)
+        assertThat(runBlocking { models.prepare(context) }).isNotNull()
+        manifest = json("""{"available":false}""")
+        assertThat(runBlocking { models.prepare(context) }).isNull()
+        manifest = MockResponse().setResponseCode(403)
+        assertThat(runBlocking { models.prepare(context) }).isNull()
+        live.clear()
+        runBlocking { auth.logout() }
+        assertThat(runBlocking { models.prepare(context) }).isNull()
+        assertThat(live).isEmpty()
     }
 }

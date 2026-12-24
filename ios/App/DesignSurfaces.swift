@@ -159,11 +159,11 @@ struct PageHeader<Actions: View>: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: Space.xs) {
-      HStack(spacing: Space.xs) {
+      AdaptiveRow(spacing: Space.xs) {
         Text(title).appFont(.toolbar).foregroundStyle(ink)
           .frame(maxWidth: .infinity, alignment: .leading)
           .accessibilityAddTraits(.isHeader)
-        actions
+        HStack(spacing: Space.xs) { actions }
       }
       .frame(minHeight: 40)
       if let subtitle {
@@ -183,7 +183,7 @@ extension PageHeader where Actions == EmptyView {
   }
 }
 
-/// A 40pt icon button of a page header (the bell on Home, search on Garden): the icon in
+/// A 44pt icon button of a page header (the bell on Home, search on Garden): the icon in
 /// the page ink, with an optional count badge in its corner.
 struct HeaderIconButton: View {
   let icon: String
@@ -194,7 +194,7 @@ struct HeaderIconButton: View {
   var body: some View {
     Button(action: action) {
       Icon(icon, size: 24).foregroundStyle(ink)
-        .frame(width: 40, height: 40)
+        .frame(width: 44, height: 44)
         .contentShape(Rectangle())
         .overlay(alignment: .topTrailing) {
           if badge > 0 { CountBadge(count: badge).offset(x: -4, y: 4) }
@@ -227,31 +227,44 @@ struct SheetScaffold<Content: View, Buttons: View>: View {
     self.buttons = buttons()
   }
 
+  @Environment(\.dynamicTypeSize) private var size
+
   var body: some View {
     VStack(spacing: 0) {
-      HStack(alignment: .center, spacing: Space.md) {
-        Text(title).appFont(.titleLarge).foregroundStyle(ink)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .accessibilityAddTraits(.isHeader)
-        if let close {
-          Button(action: close) {
-            Icon("ic_close", size: 20).foregroundStyle(ink).frame(width: 32, height: 32)
-          }
-          .glassButton()
-          .buttonBorderShape(.circle)
-          .accessibilityLabel(Text(s.r("close")))
-          .accessibilityIdentifier("sheetClose")
-        }
-      }
-      .padding(.horizontal, Space.xl2).padding(.top, Space.xl2).padding(.bottom, Space.md)
+      if !size.isAccessibilitySize { heading }
       ScrollView {
+        if size.isAccessibilitySize { heading }
         VStack(alignment: .leading, spacing: Space.lg) { content }
           .padding(.horizontal, Space.xl2).padding(.bottom, Space.lg)
           .frame(maxWidth: .infinity, alignment: .leading)
+        if size.isAccessibilitySize { footer }
       }
-      VStack(spacing: Space.sm) { buttons }
-        .padding(.horizontal, Space.xl2).padding(.bottom, Space.lg)
+      .scrollDismissesKeyboard(.interactively)
+      if !size.isAccessibilitySize { footer }
     }
+  }
+
+  private var heading: some View {
+    HStack(spacing: Space.md) {
+      Text(title).appFont(.titleLarge).foregroundStyle(ink)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityAddTraits(.isHeader)
+      if let close {
+        Button(action: close) {
+          Icon("ic_close", size: 20).foregroundStyle(ink).frame(width: 44, height: 44)
+        }
+        .glassButton()
+        .buttonBorderShape(.circle)
+        .accessibilityLabel(Text(s.r("close")))
+        .accessibilityIdentifier("sheetClose")
+      }
+    }
+    .padding(.horizontal, Space.xl2).padding(.top, Space.xl2).padding(.bottom, Space.md)
+  }
+
+  private var footer: some View {
+    VStack(spacing: Space.sm) { buttons }
+      .padding(.horizontal, Space.xl2).padding(.bottom, Space.lg)
   }
 }
 
@@ -297,6 +310,7 @@ struct FormSheet<Content: View>: View {
         .padding(.horizontal, Space.xl2).padding(.vertical, Space.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
       }
+      .scrollDismissesKeyboard(.interactively)
       .pageTitle(title)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
@@ -308,6 +322,7 @@ struct FormSheet<Content: View>: View {
         }
       }
     }
+    .sheetMessages()
     .presentationDetents([.medium, .large])
   }
 }

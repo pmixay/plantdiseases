@@ -99,7 +99,7 @@ struct ResultView: View {
         description: (s.russian ? d.description_ru : d.description) ?? "")
     }
     .sheet(isPresented: $attach) {
-      ResultGardenSheet(scan: current) { message in toast = message }
+      ResultGardenSheet(scan: current) { message in toast = message }.signInGate().sheetMessages()
     }
     .task(id: scan.id) {
       if d.offersFrontier { await s.refresh() }
@@ -111,6 +111,10 @@ struct ResultView: View {
 
   private func photo(_ state: ResultState) -> some View {
     Button {
+      guard s.image(scan) != nil else {
+        toast = s.r("image_load_error")
+        return
+      }
       photoOpen = true
     } label: {
       ZStack(alignment: .bottomLeading) {
@@ -210,16 +214,15 @@ struct ResultView: View {
   private func statusCard(_ state: ResultState) -> some View {
     let status = statusTone(state)
     return VStack(alignment: .leading, spacing: 0) {
-      HStack(alignment: .center, spacing: Space.md) {
+      AdaptiveRow(spacing: Space.md) {
         statusIcon(state)
         VStack(alignment: .leading, spacing: Space.xxs) {
           Text(statusLabel(state).uppercased()).appFont(size: 13, weight: .medium)
             .tracking(0.6).foregroundStyle(status.strong)
-          // The name and its help ring share one line, centred on each other. A long name
-          // shrinks to 14 and then ends in dots (`fitDiseaseNameToQuestionButton`).
+          // Preserve the full diagnosis even with large text and long translated names.
           HStack(alignment: .center, spacing: Space.xs) {
             Text(diseaseName(state)).appFont(size: 18, weight: .medium).tracking(-0.18)
-              .foregroundStyle(ink).lineLimit(1).minimumScaleFactor(14.0 / 18.0)
+              .foregroundStyle(ink).fixedSize(horizontal: false, vertical: true)
               .accessibilityIdentifier("verdict")
             if !state.rejected {
               Button {
@@ -294,7 +297,7 @@ struct ResultView: View {
             Icon("ic_scan", size: 18, tinted: true)
             Text(s.r("frontier_recheck")).appFont(.bodyMedium)
           }
-          .foregroundStyle(s.frontier ? ink : tone("guest_locked"))
+          .foregroundStyle(ink)
           .frame(minHeight: 48)
           .contentShape(Rectangle())
         }
@@ -321,12 +324,17 @@ struct ResultView: View {
   }
 
   private func recheck(family: String) {
-    guard let data = try? Data(contentsOf: s.photo(scan)) else { return }
+    guard let data = try? Data(contentsOf: s.photo(scan)) else {
+      toast = s.r("image_load_error")
+      return
+    }
     problem = nil
     retry = { recheck(family: family) }
     Task {
       do {
         try await s.runScan(data, family: family, allowFallback: false, replacing: scan)
+      } catch is Store.GardenSaveFailure {
+        return
       } catch {
         problem = session.problem(error, family == "frontier" ? .frontier : .analysis)
       }
@@ -406,11 +414,11 @@ struct ResultView: View {
 
   /// The doctor and the community, side by side. Offline scans have no server scan to post.
   private var actionRow: some View {
-    HStack(spacing: Space.sm) {
+    AdaptiveRow {
       Button {
         doctor = true
       } label: {
-        ButtonLabel(s.r("doctor_open_cta"), icon: "ic_doctor_chat").lineLimit(2)
+        ButtonLabel(s.r("doctor_open_cta"), icon: "ic_doctor_chat")
           .multilineTextAlignment(.center)
       }
       .appButton(.tonal, fullWidth: true)
@@ -519,7 +527,7 @@ struct ResultView: View {
             current.plantID == nil ? s.r("add_to_garden") : s.r("added_to_garden"),
             icon: "ic_garden"
           )
-          .lineLimit(1).frame(maxWidth: .infinity)
+          .frame(maxWidth: .infinity, minHeight: 44)
         }
         .glassButton(prominent: true)
         .accessibilityIdentifier("assign")
@@ -529,14 +537,14 @@ struct ResultView: View {
         s.tab = 2
       } label: {
         // Beside "Add to garden" it keeps its own width; alone it fills the bar.
-        Text(s.r("new_scan")).lineLimit(1).fixedSize()
+        Text(s.r("new_scan")).fixedSize(horizontal: false, vertical: true).frame(minHeight: 44)
           .frame(maxWidth: state.canAssign ? nil : .infinity)
       }
       .glassButton(prominent: !state.canAssign)
       .accessibilityIdentifier("newScan")
       if state.showsShare {
         ShareLink(item: s.photo(scan), message: Text(ShareText.make(d, russian: s.russian))) {
-          Icon("ic_share", size: 22).frame(width: 28, height: 28)
+          Icon("ic_share", size: 22).frame(width: 44, height: 44)
         }
         .glassButton()
         .accessibilityLabel(Text(s.r("share")))

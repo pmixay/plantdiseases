@@ -340,12 +340,13 @@ private struct ProfileStatsSection: View {
 
 private struct ProfileStatsCard: View {
   @EnvironmentObject var s: Store
+  @Environment(\.dynamicTypeSize) private var typeSize
   let stats: ProfileStats
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       Text(s.r("stats_section")).appFont(.title).foregroundStyle(ink)
-      HStack(spacing: Space.lg) {
+      AdaptiveRow(spacing: Space.lg) {
         ring
         VStack(spacing: Space.sm) {
           StatTile(value: "\(stats.total)", label: s.r("total_scans"), valueTint: tone("primary"))
@@ -385,11 +386,13 @@ private struct ProfileStatsCard: View {
   /// The 116 health ring: `healthy_green` on a `divider` track, the rate in the middle.
   private var ring: some View {
     ZStack {
-      Circle().stroke(tone("divider"), lineWidth: 10)
-      Circle()
-        .trim(from: 0, to: CGFloat(stats.healthRate) / 100)
-        .stroke(tone("healthy_green"), style: StrokeStyle(lineWidth: 10, lineCap: .round))
-        .rotationEffect(.degrees(-90))
+      if !typeSize.isAccessibilitySize {
+        Circle().stroke(tone("divider"), lineWidth: 10)
+        Circle()
+          .trim(from: 0, to: CGFloat(stats.healthRate) / 100)
+          .stroke(tone("healthy_green"), style: StrokeStyle(lineWidth: 10, lineCap: .round))
+          .rotationEffect(.degrees(-90))
+      }
       VStack(spacing: 0) {
         Text("\(stats.healthRate)%").appFont(size: TextSize.headline, weight: .bold).foregroundStyle(ink)
         Text(s.r("accuracy_rate")).appFont(.caption).foregroundStyle(ink)
@@ -397,7 +400,7 @@ private struct ProfileStatsCard: View {
       }
       .padding(Space.md)
     }
-    .frame(width: 116, height: 116)
+    .frame(width: typeSize.isAccessibilitySize ? nil : 116, height: typeSize.isAccessibilitySize ? nil : 116)
     .accessibilityElement(children: .combine)
   }
 }

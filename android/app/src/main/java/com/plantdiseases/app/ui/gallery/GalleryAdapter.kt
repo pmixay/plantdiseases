@@ -1,5 +1,6 @@
 package com.plantdiseases.app.ui.gallery
 
+import android.content.Context
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.ImageView
@@ -15,13 +16,14 @@ import com.bumptech.glide.load.resource.bitmap.CenterCrop
 import com.bumptech.glide.load.resource.bitmap.RoundedCorners
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.plantdiseases.app.R
+import com.plantdiseases.app.data.local.LiveScanCard
 import com.plantdiseases.app.data.model.ScanHistoryItem
 import com.plantdiseases.app.data.repository.LiveScanHistoryItem
 import com.plantdiseases.app.databinding.ItemGalleryLiveScanBinding
 import com.plantdiseases.app.databinding.ItemGalleryScanBinding
-import com.plantdiseases.app.ui.live.ink
-import com.plantdiseases.app.ui.live.share
-import com.plantdiseases.app.ui.live.title
+import com.plantdiseases.app.ui.live.leafShare
+import com.plantdiseases.app.ui.live.unresolvedLeaves
+import com.plantdiseases.app.util.DiseaseLabels
 import com.plantdiseases.app.util.ImageUtils
 import com.plantdiseases.app.util.LocaleHelper
 import java.io.File
@@ -122,14 +124,24 @@ class GalleryAdapter(
     private fun bindLive(binding: ItemGalleryLiveScanBinding, item: LiveScanHistoryItem) = with(binding) {
         val context = root.context
         val card = item.card
-        val title = card.title(context)
-        val count = card.share(context)
+        val title = verdictTitle(context, card)
+        val count = when {
+            card.isDiseased -> leafShare(context, card.affected, card.checked)
+            card.isHealthy -> leafShare(context, card.healthy, card.checked)
+            else -> unresolvedLeaves(context, card.unresolved)
+        }
         val date = ImageUtils.formatRelativeDate(context, card.timestamp)
         liveTitle.text = title
         liveCount.text = count
         liveDate.text = date
         root.contentDescription = context.getString(R.string.live_scan_card_label, title, count, date)
-        val color = context.getColor(card.ink())
+        val color = context.getColor(
+            when {
+                card.isDiseased -> R.color.disease_red
+                card.isHealthy -> R.color.healthy_green
+                else -> R.color.neutral_blue
+            },
+        )
         liveStatus.setBackgroundColor(color)
         liveTitle.setTextColor(color)
 
@@ -143,6 +155,14 @@ class GalleryAdapter(
         val hidden = item.leaves.size - 2
         liveMore.isVisible = hidden > 1
         liveMore.text = context.getString(R.string.live_scan_more_leaves, hidden)
+    }
+
+    private fun verdictTitle(context: Context, card: LiveScanCard): String {
+        val key = card.classKey ?: return context.getString(R.string.status_inconclusive)
+        if (card.isHealthy) return context.getString(R.string.status_healthy)
+        val russian = LocaleHelper.isRussian(context)
+        val name = if (russian) card.diseaseNameRu else card.diseaseName
+        return name.ifBlank { DiseaseLabels.displayName(key, russian) ?: key }
     }
 
     /** Not disk-cached: a deleted live scan must leave no copy of its photos behind. */

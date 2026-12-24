@@ -71,28 +71,17 @@
             android:textSize="16sp" />
     </LinearLayout>
 
-    <!-- The live scan, shown to whom the server lets in (LiveScanGate). -->
-    <com.google.android.material.button.MaterialButton
+    <ImageButton
         android:id="@+id/btn_live_scan"
-        style="@style/App.Button.LiveCompact"
-        android:layout_width="wrap_content"
+        android:layout_width="48dp"
         android:layout_height="48dp"
         android:layout_margin="@dimen/space_md"
-        android:insetTop="0dp"
-        android:insetBottom="0dp"
-        android:paddingHorizontal="@dimen/space_lg"
-        android:text="@string/live_scan_open"
-        android:textColor="@android:color/white"
-        android:textSize="@dimen/text_body"
+        android:background="@drawable/bg_camera_pill"
+        android:contentDescription="@string/live_scan_open"
+        android:src="@drawable/ic_live_scan"
         android:visibility="gone"
-        app:backgroundTint="@color/camera_control_scrim"
-        app:cornerRadius="24dp"
-        app:icon="@drawable/ic_live_scan"
-        app:iconGravity="textStart"
-        app:iconPadding="@dimen/space_sm"
-        app:iconSize="22dp"
-        app:iconTint="@android:color/white"
-        app:layout_constraintTop_toBottomOf="@id/scan_target"
+        app:tint="@android:color/white"
+        app:layout_constraintTop_toBottomOf="@id/offline_banner"
         app:layout_constraintEnd_toEndOf="parent" />
 
     <!-- Shutter flash overlay. -->

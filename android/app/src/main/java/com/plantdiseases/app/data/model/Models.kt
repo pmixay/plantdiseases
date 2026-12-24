@@ -339,17 +339,7 @@ data class CapabilitiesResponse(
     @SerialName("default") val default: String = "gamma",
     @SerialName("families") val families: List<FamilyCapability> = emptyList(),
     @SerialName("server_version") val serverVersion: String? = null,
-    @SerialName("live_scan") val liveScan: LiveScanCapability = LiveScanCapability(),
 )
-
-/** Whether the server can run a live scan, and for whom: `admin` or `all`. */
-@Serializable
-data class LiveScanCapability(
-    @SerialName("available") val available: Boolean = false,
-    @SerialName("access") val access: String = "admin",
-) {
-    val open get() = available && access == "all"
-}
 
 @Serializable
 data class FamilyCapability(
@@ -1063,8 +1053,9 @@ private fun anyToJsonElement(value: Any?): JsonElement = when (value) {
     else -> JsonPrimitive(value.toString())
 }
 
-/** Inverse of [anyToJsonElement]. No server sends these payloads back: it reads a live scan's
- *  context from the chat sheet's arguments. */
+/** Inverse of [anyToJsonElement] — only exercised in tests (these payloads are
+ *  request-only and never decoded from the wire), but a [KSerializer] must
+ *  implement both directions. */
 private fun jsonElementToAny(element: JsonElement): Any? = when (element) {
     is JsonNull -> null
     is JsonObject -> element.mapValues { jsonElementToAny(it.value) }
@@ -1082,7 +1073,7 @@ private fun jsonElementToAny(element: JsonElement): Any? = when (element) {
  * Serializes a `Map<String, Any?>` (a free-form analyse-shaped payload) as a
  * JSON object on the kotlinx/Ktor path. Keeps the field type `Map<String, Any?>`
  * so the builders (`scanToProgressionPayload`, the chat-diagnosis `mapOf`) stay
- * unchanged.
+ * unchanged. Request-only — `deserialize` is for completeness.
  */
 object AnyMapSerializer : KSerializer<Map<String, Any?>> {
     override val descriptor: SerialDescriptor = JsonObject.serializer().descriptor

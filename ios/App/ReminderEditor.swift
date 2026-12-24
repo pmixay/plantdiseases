@@ -9,16 +9,16 @@ struct ReminderEditorSheet: View {
   @EnvironmentObject var s: Store
   @Environment(\.dismiss) private var dismiss
   let row: ReminderRow?
-  let save: (ReminderDraft) -> Void
+  let save: (ReminderDraft) -> Bool
   /// Nil hides Delete (a new reminder, watering, feeding).
-  let delete: (() -> Void)?
+  let delete: (() -> Bool)?
   @State private var draft: ReminderDraft
   @State private var nameError: String?
 
   /// `label` names a preset key in the app's language (`Store.careReminderName`).
   init(
     row: ReminderRow?, description: String? = nil, label: (String) -> String,
-    save: @escaping (ReminderDraft) -> Void, delete: (() -> Void)? = nil
+    save: @escaping (ReminderDraft) -> Bool, delete: (() -> Bool)? = nil
   ) {
     self.row = row
     self.save = save
@@ -53,8 +53,7 @@ struct ReminderEditorSheet: View {
       timeRow
       if let delete {
         Button {
-          delete()
-          dismiss()
+          if delete() { dismiss() }
         } label: {
           Text(s.r("reminder_delete"))
         }
@@ -96,6 +95,7 @@ struct ReminderEditorSheet: View {
       wheel(selection: $draft.interval, values: Array(ReminderDraft.intervals), width: 80) {
         String($0)
       }
+      .accessibilityLabel(Text(s.t("Interval in days", "Интервал в днях")))
     }
   }
 
@@ -108,10 +108,12 @@ struct ReminderEditorSheet: View {
         wheel(selection: $draft.hour, values: Array(0...23), width: 70) {
           String(format: "%02d", $0)
         }
+        .accessibilityLabel(Text(s.t("Hour", "Часы")))
         Text(":").appFont(size: 18).foregroundStyle(ink).padding(.horizontal, Space.xs)
         wheel(selection: $draft.slot, values: Array(0...3), width: 70) {
           String(format: "%02d", ReminderDraft.minutes[$0])
         }
+        .accessibilityLabel(Text(s.t("Minute", "Минуты")))
       }
     }
   }
@@ -136,7 +138,6 @@ struct ReminderEditorSheet: View {
       nameError = s.r("reminder_name_required")
       return
     }
-    save(draft)
-    dismiss()
+    if save(draft) { dismiss() }
   }
 }

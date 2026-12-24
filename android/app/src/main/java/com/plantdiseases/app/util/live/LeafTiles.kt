@@ -1,5 +1,6 @@
 package com.plantdiseases.app.util.live
 
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 /** Coordinates are integer bounds in the same upright frame inspected by Aqua. */
@@ -11,99 +12,91 @@ internal data class LeafTile(val x: Int, val y: Int, val width: Int, val height:
         (y + local.bottom * height) / frame.height,
     )
 
-    /**
-     * The sides on which this tile cuts the leaf, as bits. Allow a source pixel of rounding, but
-     * never penalize a real image boundary.
-     */
-    fun cuts(local: Box, frame: LeafTile): Int {
-        var sides = 0
-        if (x > 0 && local.left * width <= 1f) sides = sides or LEFT
-        if (y > 0 && local.top * height <= 1f) sides = sides or TOP
-        if (x + width < frame.width && local.right * width >= width - 1f) sides = sides or RIGHT
-        if (y + height < frame.height && local.bottom * height >= height - 1f) sides = sides or BOTTOM
-        return sides
-    }
-
-    private companion object {
-        const val LEFT = 1
-        const val TOP = 2
-        const val RIGHT = 4
-        const val BOTTOM = 8
+    /** Allow a source pixel of rounding, but never penalize a real image boundary. */
+    fun truncated(local: Box, frame: LeafTile): Boolean {
+        val horizontal = (x > 0 && local.left * width <= 1f) ||
+            (x + width < frame.width && local.right * width >= width - 1f)
+        val vertical = (y > 0 && local.top * height <= 1f) ||
+            (y + height < frame.height && local.bottom * height >= height - 1f)
+        return horizontal || vertical
     }
 }
 
+/** What the detector found in one part of an image, in coordinates of that part. */
+internal class TileLeaves(val tile: LeafTile, val leaves: List<LeafDetection>)
+
+/**
+ * The parts of one image size that show small leaves larger to the detector. A phone held upright
+ * shows a tall picture, where two halves already use the whole detector input. Four corners of it
+ * would be no sharper and take twice as many runs.
+ */
 internal class LeafTiles(width: Int, height: Int) {
     val frame = LeafTile(0, 0, width, height)
 
     // Two 5/9 spans overlap by 1/9 of the frame, or 20% of each tile.
     private val w = (width * 5 / 9f).roundToInt()
     private val h = (height * 5 / 9f).roundToInt()
-    val corners = List(4) {
-        LeafTile((it % 2) * (width - w), (it / 2) * (height - h), w, h)
+    val parts: List<LeafTile> = when {
+        height >= width * LONG -> listOf(LeafTile(0, 0, width, h), LeafTile(0, height - h, width, h))
+        width >= height * LONG -> listOf(LeafTile(0, 0, w, height), LeafTile(width - w, 0, w, height))
+        else -> List(4) { LeafTile((it % 2) * (width - w), (it / 2) * (height - h), w, h) }
     }
 
-    private var cursor = 0
+    /** Whether a leaf is so small in the whole image that a part of it helps the detector. */
+    fun small(box: Box): Boolean =
+        max(box.width * frame.width, box.height * frame.height) < SMALL * max(frame.width, frame.height)
 
-    fun next(accelerated: Boolean): IntRange {
-        if (accelerated) return corners.indices
-        val index = cursor
-        cursor = (cursor + 1) % corners.size
-        return index..index
-    }
-
-    private class Projected(val detection: LeafDetection, val tile: Int, val cuts: Int) {
-        /** Two tiles that end at the same line cut the same slice, so they are one observation. */
-        fun confirms(other: Projected, iou: Float) = cuts != 0 &&
-            (cuts and other.cuts) == 0 &&
-            tile != other.tile &&
-            detection.box.iou(other.detection.box) > iou
-    }
-
-    private val projected = ArrayList<Projected>()
-    private val accepted = ArrayList<LeafDetection>()
-
-    /** Invoke [detect] once per region. Its results have already passed the per-run NMS and cap. */
-    fun merge(
-        accelerated: Boolean,
-        iou: Float,
-        tiled: Boolean = true,
-        detect: (LeafTile) -> List<LeafDetection>,
-    ): List<LeafDetection> {
-        projected.clear()
-        accepted.clear()
-        accepted.addAll(detect(frame))
-        if (!tiled) return accepted.take(MAX_MERGED)
-        for (index in next(accelerated)) {
-            val tile = corners[index]
-            for (leaf in detect(tile)) {
-                val mapped = LeafDetection(tile.project(leaf.box, frame), leaf.score)
-                if (mapped.box.valid) projected.add(Projected(mapped, index, tile.cuts(leaf.box, frame)))
+    /**
+     * One list of leaves from the whole image and any parts of it. A leaf cut by the inner edge of a
+     * part is dropped: the whole image shows it complete.
+     */
+    fun merge(whole: List<LeafDetection>, parts: List<TileLeaves>, iou: Float): List<LeafDetection> {
+        if (parts.isEmpty()) return whole.take(MAX_MERGED)
+        val all = ArrayList(whole)
+        for (part in parts) {
+            for (leaf in part.leaves) {
+                val mapped = part.tile.project(leaf.box, frame)
+                if (mapped.valid && !part.tile.truncated(leaf.box, frame)) all.add(LeafDetection(mapped, leaf.score))
             }
         }
-        // A complete observation is already the best confirmation of an edge fragment.
-        // Keep its geometry even if the fragment scored higher. Two independent clipped
-        // observations can also corroborate each other and compete in the final NMS.
-        for (item in projected) if (item.cuts == 0) accepted.add(item.detection)
-        val complete = accepted.size
-        for (item in projected) {
-            val leaf = item.detection
-            if (item.cuts == 0 || (0 until complete).any { sliceOf(accepted[it].box, leaf.box, iou) }) continue
-            if (projected.any { it.confirms(item, iou) }) accepted.add(leaf)
-        }
-        return DetectorMath.nms(accepted, iou, MAX_MERGED)
-    }
-
-    /** A narrow slice of a whole leaf overlaps it too little for the NMS, but lies inside it. */
-    private fun sliceOf(whole: Box, fragment: Box, iou: Float): Boolean {
-        if (whole.iou(fragment) > iou) return true
-        val w = minOf(whole.right, fragment.right) - maxOf(whole.left, fragment.left)
-        val h = minOf(whole.bottom, fragment.bottom) - maxOf(whole.top, fragment.top)
-        return w > 0f && h > 0f && w * h > MAX_INSIDE * fragment.width * fragment.height
+        return DetectorMath.nms(all, iou, MAX_MERGED)
     }
 
     companion object {
         // App budget for matching and drawing. The sidecar still caps each individual inference.
         const val MAX_MERGED = 64
-        private const val MAX_INSIDE = 0.8f
+        private const val LONG = 1.7f
+        private const val SMALL = 0.12f
+    }
+}
+
+/**
+ * Decides whether an update spends a second run on one part of the image. The whole image runs every
+ * time. The parts take turns, so a leaf only one of them shows is found again before it fades.
+ */
+internal class TileRule {
+    private var updates = 0
+    private var cursor = -1
+
+    /** The part to add to the next update, or null. [leaves] are what the last update found. */
+    fun next(tiles: LeafTiles, leaves: List<LeafDetection>, headroom: Float?, slow: Boolean): Int? {
+        updates++
+        val helps = leaves.isEmpty() || leaves.size >= MANY || leaves.any { tiles.small(it.box) }
+        val every = when {
+            headroom != null && headroom >= FramePace.HOT -> if (helps) 6 else 24
+            headroom != null && headroom >= FramePace.WARM -> if (helps) 3 else 12
+            // The whole image finds a leaf held into view. Keep half of the updates quick for it.
+            leaves.isEmpty() || (helps && slow) -> 2
+            helps -> 1
+            else -> 8
+        }
+        if (updates < every) return null
+        updates = 0
+        cursor = (cursor + 1) % tiles.parts.size
+        return cursor
+    }
+
+    private companion object {
+        const val MANY = 6
     }
 }

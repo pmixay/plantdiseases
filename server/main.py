@@ -337,6 +337,8 @@ AQUA_STATIC_DIR = Path(config.get_str(
 # verified bundle and is intentionally absent in development.
 # ``routes_live`` reports ``available:false`` until both detector sizes and the
 # sidecar are present and internally valid.
+# Optional read-only directory shared by the public Aqua and the live detector packs.
+LIVE_COREML_DIR = config.get_str("LIVE_COREML_DIR", "")
 LIVE_STATIC_DIR = Path(config.get_str(
     "LIVE_STATIC_DIR", str(Path(__file__).resolve().parent / "static" / "live")))
 

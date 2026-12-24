@@ -21,6 +21,7 @@ import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -35,12 +36,15 @@ internal fun AppCompatActivity.shareLiveText(text: String) {
     startActivity(Intent.createChooser(share, getString(R.string.share)))
 }
 
-/** The image-free session report, with the readable result as the message when there is one. */
-internal fun AppCompatActivity.shareLiveReport(result: LiveSessionReport, text: String? = null, stillCurrent: () -> Boolean) =
+/**
+ * The image-free session report, with the readable result as the message when there is one.
+ * Its numbers are for the people who tune the scan: offer it only after [seesLiveReport].
+ */
+internal fun AppCompatActivity.shareLiveReport(result: LiveSessionReport, text: String? = null, stillCurrent: () -> Boolean): Job =
     shareLiveReport({ result.toJson().encodeToByteArray() }, text, stillCurrent)
 
 /** As above, for a report that [read] loads off the main thread, such as a saved scan's file. */
-internal fun AppCompatActivity.shareLiveReport(read: () -> ByteArray, text: String?, stillCurrent: () -> Boolean) {
+internal fun AppCompatActivity.shareLiveReport(read: () -> ByteArray, text: String?, stillCurrent: () -> Boolean): Job =
     lifecycleScope.launch {
         val bytes = withContext(Dispatchers.IO) { runCatching(read).getOrNull() }
         if (!stillCurrent()) return@launch
@@ -58,7 +62,6 @@ internal fun AppCompatActivity.shareLiveReport(read: () -> ByteArray, text: Stri
         }
         startActivity(Intent.createChooser(share, getString(R.string.live_scan_share)))
     }
-}
 
 /** Stream the image-free JSON without a cache file or a potentially oversized Binder extra. */
 class LiveReportProvider : ContentProvider() {

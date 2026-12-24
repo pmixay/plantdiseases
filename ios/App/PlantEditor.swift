@@ -46,6 +46,8 @@ struct PlantEditor: View {
         .padding(.horizontal, 18).padding(.bottom, 4)
       }
     }
+    .scrollDismissesKeyboard(.interactively)
+    .sheetMessages()
     .pageTitle(existing ? s.r("edit_plant") : s.r("add_plant"))
     .toolbar {
       if sheet {

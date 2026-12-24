@@ -8,7 +8,6 @@ import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
-import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -17,9 +16,9 @@ import java.util.Locale
 
 /**
  * Exercises [AppDatabase.MIGRATION_6_7], [AppDatabase.MIGRATION_7_8],
- * [AppDatabase.MIGRATION_8_9], [AppDatabase.MIGRATION_9_10] and
- * [AppDatabase.MIGRATION_10_11] the way a real upgrade runs them: a file in
- * the shape of v6 to v10 is built by hand — `exportSchema = false`, so there is no schema JSON for Room's
+ * [AppDatabase.MIGRATION_8_9] and [AppDatabase.MIGRATION_9_10] the way a real
+ * upgrade runs them: a file in the shape of v6, v7, v8 or v9 is built by
+ * hand — `exportSchema = false`, so there is no schema JSON for Room's
  * `MigrationTestHelper` to replay from — and then **opened through Room**
  * with every migration registered.
  *
@@ -207,7 +206,7 @@ class Migration6To7Test {
     }
 
     /**
-     * Writes a database file stamped at [version] (6 to 10) and closes it, so
+     * Writes a database file stamped at [version] (6 to 9) and closes it, so
      * the subsequent Room open sees an un-migrated file. `migrate()` is
      * deliberately NOT called by hand for the 6→7 step under test: doing so
      * would leave `user_version` at 6, Room would re-run MIGRATION_6_7 and
@@ -228,7 +227,6 @@ class Migration6To7Test {
                             if (version >= 7) AppDatabase.MIGRATION_6_7.migrate(db)
                             if (version >= 8) AppDatabase.MIGRATION_7_8.migrate(db)
                             if (version >= 9) AppDatabase.MIGRATION_8_9.migrate(db)
-                            if (version >= 10) AppDatabase.MIGRATION_9_10.migrate(db)
                         }
 
                         override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
@@ -253,7 +251,6 @@ class Migration6To7Test {
                 AppDatabase.MIGRATION_7_8,
                 AppDatabase.MIGRATION_8_9,
                 AppDatabase.MIGRATION_9_10,
-                AppDatabase.MIGRATION_10_11,
             )
             .allowMainThreadQueries()
             .build()
@@ -397,38 +394,6 @@ class Migration6To7Test {
             assertThat(count(db, "live_scans")).isEqualTo(0)
             assertThat(count(db, "scans")).isEqualTo(1)
             assertThat(count(db, "plants")).isEqualTo(1)
-        } finally {
-            db.close()
-        }
-    }
-
-    @Test
-    fun migrateV10ThroughRoom_keepsLiveScansAndLetsAPlantOwnThem() {
-        createDatabaseFile("migration_v10_live_plant", version = 10) { db ->
-            db.execSQL("INSERT INTO `plants` (`id`, `name`, `created_at`) VALUES (1, 'Ficus', 1000)")
-            db.execSQL(
-                """
-                INSERT INTO `live_scans` (
-                    `id`, `pass_id`, `timestamp`, `class_key`, `disease_name`, `disease_name_ru`,
-                    `checked`, `healthy`, `unresolved`, `affected`, `disease_count`, `result_json`
-                ) VALUES (5, 'pass', 1000, 'pests', 'Pests', 'Вредители', 8, 3, 0, 5, 1, '{}')
-                """.trimIndent(),
-            )
-        }
-
-        val db = openThroughRoom("migration_v10_live_plant")
-        try {
-            runBlocking {
-                val before = requireNotNull(db.liveScanDao().getByPassId("pass"))
-                assertThat(before.affected).isEqualTo(5)
-                assertThat(before.uncertain).isFalse()
-                assertThat(before.plantId).isNull()
-
-                assertThat(db.liveScanDao().attach("pass", 1)).isEqualTo(1)
-                assertThat(db.liveScanDao().getCardsForPlant(1).map { it.passId }).containsExactly("pass")
-                db.plantDao().deleteById(1)
-                assertThat(db.liveScanDao().getCards().single().plantId).isNull()
-            }
         } finally {
             db.close()
         }

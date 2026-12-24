@@ -37,8 +37,7 @@
                     android:src="@drawable/ic_plant_placeholder"
                     android:visibility="gone" />
 
-                <!-- Sized in code to crop like the regular photo, so the outlines stay on the leaves. -->
-                <com.plantdiseases.app.ui.live.LiveOverlayView
+                <com.plantdiseases.app.ui.live.LeafPhotoView
                     android:id="@+id/photo"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
@@ -66,94 +65,54 @@
 
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Only on the page of a leaf that was photographed twice. -->
-        <com.google.android.material.button.MaterialButtonToggleGroup
-            android:id="@+id/view_switch"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/space_md"
-            android:visibility="gone"
-            app:selectionRequired="true"
-            app:singleSelection="true">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/first_view"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:minHeight="48dp"
-                android:saveEnabled="false"
-                android:text="@string/live_scan_first_photo"
-                android:textAllCaps="false" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/second_view"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:minHeight="48dp"
-                android:saveEnabled="false"
-                android:text="@string/live_scan_second_photo"
-                android:textAllCaps="false" />
-
-        </com.google.android.material.button.MaterialButtonToggleGroup>
-
         <include
             android:id="@+id/status"
             layout="@layout/live_result_status" />
 
-        <!-- The action row of activity_result.xml, on the plant page only. -->
-        <LinearLayout
-            android:id="@+id/actions"
+        <!-- The photos the server is looking at, in place of the sections it will fill. -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/waiting_card"
+            style="@style/App.GlassCard"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/space_md"
-            android:baselineAligned="false"
-            android:orientation="horizontal"
             android:visibility="gone">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/ask_doctor"
-                style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="0dp"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:ellipsize="end"
-                android:maxLines="2"
-                android:minHeight="48dp"
-                android:text="@string/doctor_open_cta"
-                android:textAllCaps="false"
-                app:autoSizeMaxTextSize="14sp"
-                app:autoSizeMinTextSize="10sp"
-                app:autoSizeTextType="uniform"
-                app:cornerRadius="@dimen/radius_md"
-                app:icon="@drawable/ic_doctor_chat"
-                app:iconGravity="textStart"
-                app:iconSize="20dp" />
+                android:orientation="vertical">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/add_to_garden"
-                style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="@dimen/space_sm"
-                android:layout_weight="1"
-                android:ellipsize="end"
-                android:maxLines="2"
-                android:minHeight="48dp"
-                android:text="@string/add_to_garden"
-                android:textAllCaps="false"
-                app:autoSizeMaxTextSize="14sp"
-                app:autoSizeMinTextSize="10sp"
-                app:autoSizeTextType="uniform"
-                app:cornerRadius="@dimen/radius_md"
-                app:icon="@drawable/ic_garden"
-                app:iconGravity="textStart"
-                app:iconSize="20dp" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/live_scan_waiting_photos"
+                    android:textAppearance="@style/TextAppearance.App.Title" />
 
-        </LinearLayout>
+                <com.facebook.shimmer.ShimmerFrameLayout
+                    android:id="@+id/waiting_shimmer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_sm"
+                    android:importantForAccessibility="noHideDescendants"
+                    app:shimmer_auto_start="false"
+                    app:shimmer_base_alpha="0.6"
+                    app:shimmer_colored="false"
+                    app:shimmer_duration="1800"
+                    app:shimmer_highlight_alpha="1">
+
+                    <!-- Rows of four, so that one leaf is not stretched across the card. -->
+                    <LinearLayout
+                        android:id="@+id/waiting_photos"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+
+                </com.facebook.shimmer.ShimmerFrameLayout>
+
+            </LinearLayout>
+
+        </com.google.android.material.card.MaterialCardView>
 
         <com.facebook.shimmer.ShimmerFrameLayout
             android:id="@+id/skeleton"
@@ -282,6 +241,7 @@
                 android:orientation="vertical">
 
                 <TextView
+                    android:id="@+id/diseases_title"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="@string/live_scan_diseases_found"

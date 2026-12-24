@@ -12,6 +12,8 @@ final class NotificationsCenter: ObservableObject {
   /// False until a sync ended, so an open decision says "loading" rather than "could not
   /// load".
   @Published private(set) var decisionsLoaded = false
+  @Published private(set) var syncFailed = false
+  @Published private(set) var saveFailed = false
   private let demo: Bool
   private let file = URL.applicationSupportDirectory.appendingPathComponent("notifications.json")
 
@@ -37,9 +39,12 @@ final class NotificationsCenter: ObservableObject {
     for event in NotificationsPlan.reminderEvents(s.garden, now: now, russian: s.russian) {
       record(event, s, read: false)
     }
+    syncFailed = false
     if !demo && signedIn {
       let activity: ForumActivity? = try? await API.fetch(CommunityAPI.activity(since: 0))
       let notices: ModNotices? = try? await API.fetch(CommunityAPI.notices())
+      guard !Task.isCancelled else { return }
+      syncFailed = activity == nil || notices == nil
       if let notices { decisions = notices }
       if activity != nil || notices != nil {
         let watermark = log.forumWatermark
@@ -50,7 +55,7 @@ final class NotificationsCenter: ObservableObject {
           let read = NotificationsPlan.arrivesRead(createdAt: event.createdAt, watermark: watermark, now: seconds)
           record(event, s, read: read)
         }
-        if let newest = events.map(\.createdAt).max() { log.forumWatermark = max(watermark, newest) }
+        if !syncFailed, let newest = events.map(\.createdAt).max() { log.forumWatermark = max(watermark, newest) }
       }
     }
     decisionsLoaded = true
@@ -88,10 +93,15 @@ final class NotificationsCenter: ObservableObject {
   }
 
   private func save() {
-    guard !demo, let data = try? JSONEncoder().encode(log) else { return }
-    try? FileManager.default.createDirectory(
-      at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try? data.write(to: file, options: [.atomic, .completeFileProtection])
+    guard !demo else { return }
+    do {
+      try FileManager.default.createDirectory(
+        at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try JSONEncoder().encode(log).write(to: file, options: [.atomic, .completeFileProtection])
+      saveFailed = false
+    } catch {
+      saveFailed = true
+    }
   }
 }
 
@@ -134,6 +144,15 @@ struct NotificationsView: View {
         }
       }
     }
+    .safeAreaInset(edge: .top) {
+      if center.syncFailed || center.saveFailed {
+        ErrorNotice(text: center.saveFailed
+          ? s.t("Changes to notifications could not be saved.", "Не удалось сохранить изменения уведомлений.")
+          : s.t("Could not refresh notifications.", "Не удалось обновить уведомления.")) {
+          Task { await center.sync(s, signedIn: session.signedIn) }
+        }.padding(Space.sm)
+      }
+    }
     .pageTitle(s.r("notifications_title"))
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
@@ -143,6 +162,7 @@ struct NotificationsView: View {
         } label: {
           Image(systemName: "ellipsis").foregroundStyle(ink)
         }
+        .accessibilityLabel(Text(s.r("forum_more")))
         .accessibilityIdentifier("notificationsMenu")
       }
     }
@@ -255,14 +275,12 @@ struct NotificationsView: View {
     center.markRead(entry.id)
     if let found = NotificationsPlan.target(entry.deeplink) {
       if case .plant(let id) = found, s.garden.plant(id) == nil {
-        s.tab = 0
-        dismiss()
+        note = s.t("This plant is no longer in your garden.", "Этого растения больше нет в саду.")
         return
       }
       target = found
     } else {
-      s.tab = 0
-      dismiss()
+      note = s.t("This item is no longer available.", "Этот материал больше недоступен.")
     }
   }
 }

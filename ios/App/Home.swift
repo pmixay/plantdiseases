@@ -36,7 +36,7 @@ struct Home: View {
   /// `home_primary_actions`: the dark green scan card and the light identify card, equal
   /// height.
   private var primaryActions: some View {
-    HStack(alignment: .top, spacing: Space.lg) {
+    AdaptiveRow(spacing: Space.lg) {
       Button {
         s.tab = 2
       } label: {
@@ -217,7 +217,7 @@ struct HomeTools: View {
   @EnvironmentObject var s: Store
 
   var body: some View {
-    HStack(alignment: .top, spacing: 0) {
+    AdaptiveRow(spacing: 0) {
       NavigationLink {
         LightMeterView()
       } label: {
@@ -264,7 +264,7 @@ struct HomeTools: View {
       IconBadge(icon: icon, size: 42, iconSize: 22, tint: tone("primary"))
       Text(s.r(short)).appFont(.caption).foregroundStyle(ink)
         .multilineTextAlignment(.center)
-        .lineLimit(2, reservesSpace: true)
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, Space.xxs)
     }
     .frame(maxWidth: .infinity)

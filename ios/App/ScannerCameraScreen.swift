@@ -10,6 +10,9 @@ import UIKit
 /// photo, taken or picked, goes to `photo` for cropping.
 struct ScannerCameraScreen: View {
   @EnvironmentObject var s: Store
+  @EnvironmentObject private var session: Session
+  @State private var liveAdmin = false
+  @State private var live = false
   @StateObject private var camera = ScannerCamera()
   @ObservedObject private var network = ScannerConnectivity.shared
   /// Android reads this key (`grid_overlay_enabled`, off by default) for the thirds guide.
@@ -50,6 +53,15 @@ struct ScannerCameraScreen: View {
       VStack(spacing: 0) {
         if !network.online { OfflineNotice(text: offlineText) }
         if let plant { targetRow(plant) }
+        if liveAdmin && eligible {
+          HStack {
+            if !s.demo { Spacer() }
+            scrimButton(size: 48) { camera.stop(); live = true } label: { Icon("ic_live_scan") }
+              .accessibilityLabel(Text(s.r("live_scan_badge")))
+              .accessibilityIdentifier("openLive")
+            if s.demo { Spacer() }
+          }.padding(Space.md)
+        }
         if needsPermission {
           permissionPage
         } else {
@@ -65,6 +77,13 @@ struct ScannerCameraScreen: View {
     }
     .background(Color.black.ignoresSafeArea())
     .snackbar($toast)
+    .task(id: eligible ? session.member?.actorID ?? "demo" : "") {
+      liveAdmin = false
+      guard eligible else { return }
+      let allowed = await session.leafAdmin()
+      if !Task.isCancelled { liveAdmin = allowed }
+    }
+    .fullScreenCover(isPresented: $live, onDismiss: { activate() }) { LeafLiveScreen() }
     .photosPicker(isPresented: $picking, selection: $item, matching: .images)
     .onAppear { activate() }
     .onDisappear { camera.stop() }
@@ -83,6 +102,11 @@ struct ScannerCameraScreen: View {
   }
 
   // MARK: pieces
+
+  private var eligible: Bool {
+    !identify && plant == nil && active && !live && s.tab == 2 && phase == .active
+      && (session.leafDemo || (network.online && session.signedIn))
+  }
 
   private var needsPermission: Bool { !s.demo && camera.access == .denied }
 
@@ -236,7 +260,7 @@ struct ScannerCameraScreen: View {
   /// Opens the camera, asking for it the first time this page is shown. Demo mode has no
   /// camera and never asks.
   private func activate() {
-    guard active, !s.demo, phase == .active else { return }
+    guard active, !live, !s.demo, phase == .active else { return }
     camera.refreshAccess()
     if camera.access == .unknown && !asked {
       asked = true

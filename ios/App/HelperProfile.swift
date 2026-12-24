@@ -43,7 +43,7 @@ struct HelperProfileView: View {
   private func content(_ profile: HelperProfile) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       header(profile).padding(Space.xl)
-      if let discount = profile.discount, PlanCatalog.bundled?.paymentsOpen == true {
+      if PlanCatalog.offered, let discount = profile.discount, PlanCatalog.bundled?.paymentsOpen == true {
         discountCard(discount).padding(.top, Space.md)
       }
       Text(s.r("forum_achievements_title", profile.earned ?? 0, profile.total ?? 0))

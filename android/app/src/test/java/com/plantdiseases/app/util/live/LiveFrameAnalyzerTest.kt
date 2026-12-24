@@ -3,10 +3,13 @@ package com.plantdiseases.app.util.live
 import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Rect
 import androidx.test.core.app.ApplicationProvider
-import com.google.ai.edge.litert.Accelerator
 import java.io.File
 import java.nio.ByteBuffer
+import java.util.concurrent.Executor
+import kotlin.math.cos
+import kotlin.math.sin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -14,47 +17,112 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+/** The whole path of an image without a camera and a model: copy, input, boxes, tracks, still. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class)
 class LiveFrameAnalyzerTest {
-    /** Four leaves in the corners of every picture. */
-    private val rows = listOf(8f to 8f, 24f to 8f, 8f to 24f, 24f to 24f).flatMap { (x, y) -> listOf(x, y, 6f, 6f, 0.9f) }.toFloatArray()
+    private class Shown(val frame: LiveFrame, val still: Boolean)
 
-    private inner class Corners : DetectorRunner {
-        override fun run(input: ByteBuffer): FloatArray = rows
-        override fun close() = Unit
-    }
+    private class Screen : LiveFrameAnalyzer.Listener {
+        val shown = mutableListOf<Shown>()
+        val stills = mutableListOf<Boolean>()
+        val failures = mutableListOf<Throwable>()
 
-    private fun graph(sha: String) = DetectorGraph(
-        LiveModelManager.InstalledBundle(32, File("test"), File("json"), sha, "classes", "pair", "v"),
-        DetectorConfig(32, FloatArray(3), FloatArray(3) { 1f }, "test", 0.35f, 0.5f, 10),
-        rows.size,
-        "small",
-    )
+        override fun onUpdate(frame: LiveFrame, still: Boolean, workNs: Long) {
+            shown += Shown(frame, still)
+        }
 
-    private fun looksPerUpdate(target: Accelerator): Int {
-        val prefs = ApplicationProvider.getApplicationContext<Application>().getSharedPreferences("$target", Context.MODE_PRIVATE)
-        val selection = DetectorSelection(prefs, graph("small"), graph("large").takeIf { target == Accelerator.GPU }) { _, _ -> Corners() }
-        assertTrue(selection.advance())
-        assertEquals(target, selection.target)
-        val detector = LeafDetector(selection)
-        val analyzer = LiveFrameAnalyzer(detector, null, 1f)
-        val image = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888)
-        try {
-            val frame = analyzer.analyze(image, 0L, pixels = IntArray(320 * 320))
-            assertTrue(frame.leaves.size >= 4)
-            val report = analyzer.snapshot(LiveSessionReport("test", 0L, 1, 0.0, 0))
-            assertEquals(frame.leaves.count { it.checking }, report.cropChecks)
-            return report.cropChecks
-        } finally {
-            detector.close()
-            image.recycle()
+        override fun onStill(used: Boolean, askedMs: Long) {
+            stills += used
+        }
+
+        override fun onFailed(error: Throwable) {
+            failures += error
         }
     }
 
+    /** One leaf in the middle half of whatever picture it is given. */
+    private object MiddleLeaf : DetectorRunner {
+        override fun run(input: ByteBuffer) = floatArrayOf(16f, 16f, 16f, 16f, 0.9f)
+
+        override fun close() = Unit
+    }
+
+    private val screen = Screen()
+    private val motion = CameraMotion()
+    private val tasks = ArrayDeque<Runnable>()
+    private val worker = Executor(tasks::addLast)
+    private val start = 10_000L
+
+    private fun analyzer(): LiveFrameAnalyzer {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = context.getSharedPreferences("analyzer", Context.MODE_PRIVATE)
+        val config = DetectorConfig(32, FloatArray(3), FloatArray(3) { 1f }, "test", 0.35f, 0.5f, 8)
+        val bundle = LiveModelManager.InstalledBundle(32, File("test"), File("json"), "sha", "classes", "pair", "v7")
+        val selection = DetectorSelection(prefs, DetectorGraph(bundle, config, 5, "other"), null, gpu = false) { _, _ -> MiddleLeaf }
+        assertTrue(selection.advance())
+        return LiveFrameAnalyzer(LeafDetector(selection), null, motion, screen)
+    }
+
+    private fun shade(x: Int, y: Int) = (120 + 40 * sin(x * 0.31) * cos(y * 0.23) + 30 * cos(x * 0.13 + y * 0.19)).toInt()
+
+    private fun plane(size: Int, value: (Int, Int) -> Int): YuvPlane {
+        val bytes = ByteArray(size * size) { value(it % size, it / size).toByte() }
+        return YuvPlane(ByteBuffer.wrap(bytes), size, 1)
+    }
+
+    private fun video(pipeline: LivePipeline, time: Long) {
+        val planes = YuvPlanes(plane(96, ::shade), plane(48) { _, _ -> 110 }, plane(48) { _, _ -> 120 })
+        motion.track(planes.y, 0, 0, 96, 96, 0, time)
+        pipeline.offer(planes, Rect(0, 0, 96, 96), 0, time)
+        while (tasks.isNotEmpty()) tasks.removeFirst().run()
+    }
+
     @Test
-    fun anAcceleratedDetectorLeavesTimeForOneMoreLook() {
-        assertEquals(LiveTuning.INSPECTIONS, looksPerUpdate(Accelerator.CPU))
-        assertEquals(LiveTuning.INSPECTIONS_FAST, looksPerUpdate(Accelerator.GPU))
+    fun videoImagesAndAStillEndUpInOnePass() {
+        val analyzer = analyzer()
+        val pipeline = LivePipeline(worker, worker, analyzer)
+        repeat(3) { video(pipeline, start + it * 100L) }
+        assertEquals(emptyList<Throwable>(), screen.failures)
+        assertEquals(listOf(start, start + 100L, start + 200L), screen.shown.map { it.frame.timestampMs })
+        val leaves = screen.shown.map { it.frame.leaves.single() }
+        assertEquals(1, leaves.map { it.id }.distinct().size)
+        assertEquals(0.25f, leaves.last().box.left, 0.001f)
+        assertEquals(0.75f, leaves.last().box.bottom, 0.001f)
+
+        val colors = IntArray(192 * 192) { (0xff shl 24) or shade(it % 192 / 2, it / 192 / 2) * 0x10101 }
+        val picture = StillImage(Bitmap.createBitmap(colors, 192, 192, Bitmap.Config.ARGB_8888), 0)
+        val scaled = DetectorStill.of(picture, analyzer.config)
+        assertEquals("the whole picture and four parts of it", 5, scaled.steps)
+        pipeline.offer(LivePipeline.StillJob(picture, start + 150L, start + 140L, scaled))
+        while (tasks.isNotEmpty()) tasks.removeFirst().run()
+        assertEquals(emptyList<Throwable>(), screen.failures)
+        assertEquals(listOf(true), screen.stills)
+        val still = screen.shown.last()
+        assertTrue(still.still)
+        assertEquals(start + 201L, still.frame.timestampMs)
+        assertTrue(leaves.last().id in still.frame.leaves.map { it.id })
+
+        val report = analyzer.finish(LiveSessionReport("demo", 0L, 4, 0.0, 0)).report
+        assertEquals(32, report.inputSize)
+        assertEquals("v7", report.modelVersion)
+        assertEquals("cpu", report.delegate)
+        assertEquals(3, report.detectorFrames)
+        assertEquals(null, report.aquaAccelerator)
+        assertTrue(report.totalTracks >= 1)
+    }
+
+    @Test
+    fun aStillFromBeforeAnUnknownMoveIsLeftOut() {
+        val analyzer = analyzer()
+        val pipeline = LivePipeline(worker, worker, analyzer)
+        video(pipeline, start)
+        val picture = StillImage(Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888), 0)
+        val scaled = DetectorStill.of(picture, analyzer.config)
+        pipeline.offer(LivePipeline.StillJob(picture, start - 5_000L, start - 5_000L, scaled))
+        while (tasks.isNotEmpty()) tasks.removeFirst().run()
+        assertEquals(listOf(false), screen.stills)
+        assertEquals(1, screen.shown.size)
+        assertEquals(emptyList<Throwable>(), screen.failures)
     }
 }

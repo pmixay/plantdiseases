@@ -9,6 +9,18 @@ xcodebuild build -project PlantDiseases.xcodeproj -scheme PlantDiseases \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
 app=DerivedData/Build/Products/Release-iphoneos/PlantDiseases.app
 test -d "$app"
+# Check the actual bundle. A missing resource or unmerged purpose string must fail CI.
+for resource in PrivacyInfo.xcprivacy en.lproj/InfoPlist.strings ru.lproj/InfoPlist.strings; do
+  plutil -lint "$app/$resource"
+done
+for plist in Info.plist en.lproj/InfoPlist.strings ru.lproj/InfoPlist.strings; do
+  for key in NSCameraUsageDescription NSLocationWhenInUseUsageDescription; do
+    test -n "$(plutil -extract "$key" raw -o - "$app/$plist")"
+  done
+done
+test "$(plutil -extract ITSAppUsesNonExemptEncryption raw -o - "$app/Info.plist")" = false
+test "$(plutil -extract UISupportedInterfaceOrientations.0 raw -o - "$app/Info.plist")" = UIInterfaceOrientationPortrait
+test "$(plutil -extract UILaunchScreen.UIColorName raw -o - "$app/Info.plist")" = color_background
 rm -rf artifacts/Payload artifacts/PlantDiseases-unsigned.ipa
 mkdir -p artifacts/Payload
 cp -R "$app" artifacts/Payload/

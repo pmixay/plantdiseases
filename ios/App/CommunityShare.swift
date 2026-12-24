@@ -1,3 +1,4 @@
+import UIKit
 import SwiftUI
 
 // Community membership and the community block of a result (Android's `CommunityJoin`,
@@ -16,7 +17,8 @@ final class ShareMembership: ObservableObject {
 
   @Published private(set) var sharing: Bool
   /// The location answer, re-read whenever a screen asks.
-  @Published private(set) var located: Bool
+  @Published private(set) var access: CommunityLocationAccess = .undecided
+  private var requesting = false
   private let demo: Bool
   private let locator = CoarseLocator()
   private static let key = "community.uploads"
@@ -28,21 +30,39 @@ final class ShareMembership: ObservableObject {
       demo = false
     #endif
     sharing = demo ? false : UserDefaults.standard.bool(forKey: Self.key)
-    located = CoarseLocator.authorized
+    locator.authorizationChanged = { [weak self] in
+      Task { @MainActor in self?.refresh() }
+    }
+    refresh()
   }
 
-  /// A member has sharing on and location granted.
-  var isMember: Bool { sharing && located }
+  var isMember: Bool { access.isMember(sharing: sharing) }
 
-  func refresh() { located = CoarseLocator.authorized }
+  func refresh() {
+    let current: CommunityLocationAccess = demo ? .denied : locator.access
+    if current != .undecided { requesting = false }
+    if current != access { access = current }
+  }
 
-  /// Asks for location (the system prompt the first time) and turns sharing on when it is
-  /// granted. False when the person declines.
-  func join() async -> Bool {
-    let granted = await locator.authorize()
-    located = granted
-    if granted { setSharing(true) }
-    return granted
+  func requestAccess() {
+    guard !demo, !requesting else { return }
+    requesting = true
+    locator.requestAccess()
+    refresh()
+  }
+
+  /// A result can ask for nearby scans and upload at the same time. Share the fix.
+  func locate(lookupPlace: Bool = true) async -> CoarseLocation? {
+    refresh()
+    guard isMember else { return nil }
+    let area = await locator.locate(lookupPlace: lookupPlace)
+    refresh()
+    return isMember ? area : nil
+  }
+
+  func join() {
+    refresh()
+    if access == .allowed { setSharing(true) }
   }
 
   /// Stops sharing new scans. Scans already shared stay in the community.
@@ -61,7 +81,6 @@ final class ShareMembership: ObservableObject {
 final class ShareUploader {
   static let shared = ShareUploader()
   private var attempts: ShareAttempts
-  private let locator = CoarseLocator()
   private static let key = "community.shared"
 
   init() {
@@ -75,7 +94,9 @@ final class ShareUploader {
   }
 
   func shareIfMember(_ scan: Scan, photo: URL, signedIn: Bool, locale: String, demo: Bool) async {
-    guard !demo, signedIn, ShareMembership.shared.isMember,
+    guard !demo, signedIn else { return }
+    ShareMembership.shared.refresh()
+    guard ShareMembership.shared.isMember,
       ShareAttempts.fresh(scan.date),
       case .ready(let share) = ScanShareCheck.of(scan.result),
       !attempts.tried(share.token)
@@ -86,7 +107,8 @@ final class ShareUploader {
     if let data = try? JSONEncoder().encode(attempts) {
       UserDefaults.standard.set(data, forKey: Self.key)
     }
-    let area = await locator.locate()
+    let area = await ShareMembership.shared.locate()
+    guard ShareMembership.shared.isMember else { return }
     let best = scan.result.species?.best
     let request = CommunityAPI.shareScan(
       share, jpeg: jpeg, location: area, locale: locale,
@@ -97,36 +119,82 @@ final class ShareUploader {
 
 // MARK: join
 
-/// Android's join dialog (`community_join_*`, the `ic_map` dialog): Join asks for
-/// location and turns sharing on; Cancel or a denied permission answers false. Present it
-/// by setting `asking`; `answer` gets the outcome.
-struct ShareJoinDialog: ViewModifier {
+/// Keep the disclosure on the current page. No alert dismissal, navigation callback
+/// or global pending grant can complete a join after this view has gone away.
+struct ShareJoinDialog: View {
   @EnvironmentObject private var s: Store
+  @Environment(\.scenePhase) private var phase
+  @Environment(\.openURL) private var openURL
   @ObservedObject private var membership = ShareMembership.shared
-  @Binding var asking: Bool
-  let answer: (Bool) -> Void
+  @State private var state = CommunityJoinState.offer
+  @State private var openFailed = false
+  let cancel: () -> Void
 
-  func body(content: Content) -> some View {
-    content.alert(s.r("community_join_title"), isPresented: $asking) {
-      Button(s.r("cancel"), role: .cancel) { answer(false) }
-      Button(s.r("community_join_cta")) {
-        Task {
-          let joined = await membership.join()
-          if !joined { s.message = s.r("community_join_needs_location") }
-          answer(joined)
+  var body: some View {
+    VStack(alignment: .leading, spacing: Space.md) {
+      Text(s.r("community_join_title")).appFont(.title).accessibilityAddTraits(.isHeader)
+      Text(s.r("community_join_body")).appFont(.body)
+      switch state {
+      case .offer:
+        Button(s.r("community_join_cta")) {
+          membership.refresh()
+          state.join(membership.access)
+          if state == .waiting { membership.requestAccess() }
+          complete()
         }
+        .appButton(.filled, fullWidth: true)
+        .accessibilityIdentifier("communityJoin")
+      case .waiting, .joined:
+        ProgressView()
+      case .settings, .restricted:
+        Text(guidance).appFont(.bodyMedium)
+        if openFailed {
+          Text(s.t("Open Settings manually.", "Откройте настройки вручную.")).appFont(.body)
+        }
+        Button(s.t("Open Settings", "Открыть настройки")) {
+          guard !s.demo, let url = URL(string: UIApplication.openSettingsURLString) else {
+            openFailed = true
+            return
+          }
+          openURL(url) { accepted in openFailed = !accepted }
+        }
+        .appButton(.filled, fullWidth: true)
+        .accessibilityIdentifier("locationSettings")
       }
-    } message: {
-      Text(s.r("community_join_body"))
+      Button(s.r("cancel"), role: .cancel) {
+        state.cancel()
+        cancel()
+      }
+      .appButton(.outlined, fullWidth: true)
+      .accessibilityIdentifier("communityJoinCancel")
     }
+    .foregroundStyle(ink)
+    .surfaceCard()
+    .onChange(of: membership.access) { _, _ in complete() }
+    .onChange(of: phase) { _, now in
+      if now == .active { complete() }
+    }
+  }
+
+  private func complete() {
+    guard phase == .active else { return }
+    membership.refresh()
+    state.refresh(membership.access)
+    if state == .joined { membership.join() }
+  }
+
+  private var guidance: String {
+    if state == .restricted {
+      return s.t("Location is restricted. Check Screen Time or contact your device administrator.",
+        "Геолокация ограничена. Проверьте настройки экранного времени или обратитесь к администратору устройства.")
+    }
+    return s.t(
+      "Allow location while using PlantDiseases. Approximate location is enough. If Location Services are off, turn them on under Privacy & Security in Settings.",
+      "Разрешите доступ к геопозиции при использовании PlantDiseases. Достаточно примерной геопозиции. Если службы геолокации выключены, включите их в разделе «Конфиденциальность и безопасность» в настройках.")
   }
 }
 
 extension View {
-  func shareJoinDialog(asking: Binding<Bool>, answer: @escaping (Bool) -> Void) -> some View {
-    modifier(ShareJoinDialog(asking: asking, answer: answer))
-  }
-
   /// `lockNearbyPreview`: a non-member sees the strip blurred, without taps or VoiceOver,
   /// at least 144 high, with the filled join button (`App.Button.NearbyJoin`, `ic_map`)
   /// centred on it. A tap anywhere on it asks to join.
@@ -187,7 +255,7 @@ struct ShareScanButton: View {
       Button {
         Task { await ask() }
       } label: {
-        ButtonLabel(s.r("result_ask_community"), icon: "ic_community").lineLimit(2)
+        ButtonLabel(s.r("result_ask_community"), icon: "ic_community")
           .multilineTextAlignment(.center)
       }
       .appButton(.tonal, fullWidth: true)
@@ -228,7 +296,7 @@ struct ShareComposeItem: Identifiable {
 /// The "Similar scans in your country" card of a result (`card_similar_scans`): other
 /// people's scans of the same problem on the same species. Members get the scans near
 /// them; everyone else a blurred preview with the join button. It stays hidden for an
-/// abstained scan and when the request fails.
+/// abstained scan. A failed request can be retried in place.
 struct ShareSimilarScans: View {
   @EnvironmentObject var s: Store
   @EnvironmentObject var session: Session
@@ -237,6 +305,14 @@ struct ShareSimilarScans: View {
   @State private var reply: CommunityScans?
   @State private var shown = [CommunityScanItem]()
   @State private var asking = false
+  @State private var failure: ForumRefusal?
+  @State private var retry = 0
+  @State private var loadedForMember: Bool?
+  private struct Load: Equatable {
+    let member: Bool
+    let retry: Int
+    let scan: UUID
+  }
   @State private var photo: ShareSimilarPhoto?
 
   private var disease: String? {
@@ -245,12 +321,21 @@ struct ShareSimilarScans: View {
   }
 
   var body: some View {
-    Group {
-      if let reply, disease != nil { card(reply) }
+    VStack(spacing: 0) {
+      if asking && !membership.isMember {
+        ShareJoinDialog { asking = false }
+      } else if let failure {
+        ErrorNotice(text: s.forumError(failure)) { retry += 1 }
+      } else if let reply, disease != nil, loadedForMember == membership.isMember {
+        card(reply)
+      } else if membership.isMember && disease != nil && !s.demo {
+        ProgressView()
+      }
     }
-    .task(id: membership.isMember) { await load() }
-    .shareJoinDialog(asking: $asking) { joined in
-      if joined { Task { await load() } }
+    .onAppear { membership.refresh() }
+    .task(id: Load(member: membership.isMember, retry: retry, scan: scan.id)) {
+      if membership.isMember { asking = false }
+      await load()
     }
     .fullScreenCover(item: $photo) { item in
       CommunityPhotoViewer(urls: [item.url], start: 0)
@@ -314,7 +399,10 @@ struct ShareSimilarScans: View {
   }
 
   private func open(_ item: CommunityScanItem) {
-    guard let url = CommunityAPI.thumbURL(item.thumb_path) else { return }
+    guard let url = CommunityAPI.thumbURL(item.thumb_path) else {
+      failure = ForumRefusal(APIError.invalid)
+      return
+    }
     photo = ShareSimilarPhoto(url: url)
     // A view counts for a signed-in member only; the server ignores the owner's own.
     if session.signedIn, let id = item.scan_id, let request = try? CommunityAPI.view([id]) {
@@ -324,24 +412,29 @@ struct ShareSimilarScans: View {
 
   private func load() async {
     guard !s.demo, let disease else { return }
+    failure = nil
     let member = membership.isMember
     let species = scan.result.species?.best?.scientific_name
-    let location = member ? await CoarseLocator().locate() : nil
+    let location = member ? await membership.locate() : nil
+    guard !Task.isCancelled, member == membership.isMember else { return }
     do {
       let page: CommunityScans = try await API.fetch(
         ShareSimilar.request(disease: disease, species: species, location: location))
       let similar = ShareSimilar.filter(page.items, disease: disease, species: species)
       var items = member ? similar : ShareSimilar.lockedItems(similar: similar, recent: page.items)
       if items.isEmpty && !member {
-        let recent: CommunityScans? = try? await API.fetch(
+        let recent: CommunityScans = try await API.fetch(
           ShareSimilar.request(disease: nil, species: nil, location: nil))
-        items = recent?.items ?? []
+        items = recent.items
       }
+      guard !Task.isCancelled, member == membership.isMember else { return }
+      loadedForMember = member
       shown = items
       reply = page
     } catch {
-      // Never a broken card: it stays hidden.
-      if !CommunityFeedModel.cancelled(error) { reply = nil }
+      guard !Task.isCancelled, member == membership.isMember else { return }
+      reply = nil
+      failure = ForumRefusal(error)
     }
   }
 }

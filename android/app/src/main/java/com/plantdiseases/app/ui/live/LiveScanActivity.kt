@@ -1,16 +1,15 @@
 package com.plantdiseases.app.ui.live
 
 import android.Manifest
-import android.animation.ValueAnimator
+import android.app.Dialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.HapticFeedbackConstants
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
@@ -21,28 +20,23 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isInvisible
 import androidx.core.view.isVisible
-import androidx.lifecycle.Lifecycle
+import androidx.core.view.updatePadding
 import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
-import com.google.android.material.bottomsheet.BottomSheetBehavior
-import com.google.android.material.bottomsheet.BottomSheetDialog
-import com.plantdiseases.app.PlantDiseasesApp
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.plantdiseases.app.R
 import com.plantdiseases.app.auth.AuthRepository
 import com.plantdiseases.app.auth.AuthState
 import com.plantdiseases.app.data.repository.ForumRepository
 import com.plantdiseases.app.data.repository.LiveModelRepository
-import com.plantdiseases.app.data.repository.ScanRepository
+import com.plantdiseases.app.data.repository.LiveModels
+import com.plantdiseases.app.data.repository.LiveScanRepository
 import com.plantdiseases.app.databinding.ActivityLiveScanBinding
-import com.plantdiseases.app.databinding.SheetLiveIntroBinding
-import com.plantdiseases.app.util.ConnectivityObserver
-import com.plantdiseases.app.util.Haptics
 import com.plantdiseases.app.util.LocaleHelper
 import com.plantdiseases.app.util.live.ArCoreCapability
 import com.plantdiseases.app.util.live.ArCoreSessionController
 import com.plantdiseases.app.util.live.ArCoreStartResult
 import com.plantdiseases.app.util.live.ArCoreSupport
-import com.plantdiseases.app.util.live.EndReason
+import com.plantdiseases.app.util.live.ArProgress
 import com.plantdiseases.app.util.live.Hint
 import com.plantdiseases.app.util.live.LiveFrame
 import com.plantdiseases.app.util.live.LiveReview
@@ -50,66 +44,85 @@ import com.plantdiseases.app.util.live.LiveSessionHolder
 import com.plantdiseases.app.util.live.LiveSessionReport
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * The live scan. The camera opens first and everything else happens behind its picture. A scan ends
- * by itself and hands its photos to the result page. [LiveStep] lists what else can be on the screen.
+ * The camera screen of the live scan. The camera, the detector and the check of the account start
+ * together, and only a finished pass waits for the account. Leaving the screen before the pass is
+ * finished drops its photos: nothing was sent and nothing was counted.
  */
 @AndroidEntryPoint
 class LiveScanActivity : AppCompatActivity() {
+    private enum class Stage {
+        /** Nothing runs. [startIfReady] can begin a pass. */
+        IDLE,
+        RUNNING,
+
+        /** The pass is over. Its photos wait for the next page. */
+        FINISHING,
+
+        /** A [Problem] is on screen, and only the person can start again. */
+        STOPPED,
+    }
+
+    private enum class Problem(@StringRes val title: Int, @StringRes val body: Int, @StringRes val action: Int) {
+        PERMISSION(R.string.camera_permission_needed, R.string.live_scan_permission_body, R.string.grant_permission),
+        SETTINGS(R.string.camera_permission_needed, R.string.live_scan_permission_settings, R.string.live_scan_open_settings),
+        NO_FINDER(R.string.live_scan_no_finder_title, R.string.live_scan_no_finder_body, R.string.retry),
+        CAMERA(R.string.camera_error, R.string.live_scan_camera_body, R.string.retry),
+        OFFLINE(R.string.live_scan_offline_title, R.string.live_scan_offline_body, R.string.retry),
+    }
+
     @Inject lateinit var forum: ForumRepository
 
     @Inject lateinit var liveModels: LiveModelRepository
 
-    @Inject lateinit var scans: ScanRepository
+    @Inject lateinit var liveScans: LiveScanRepository
 
     @Inject lateinit var auth: AuthRepository
 
-    @Inject lateinit var connectivity: ConnectivityObserver
-
     private lateinit var binding: ActivityLiveScanBinding
     private lateinit var camera: LiveScanController
-    private lateinit var services: LiveScanServices
-    private lateinit var setup: LiveScanSetup
-    private lateinit var intro: LiveIntro
-    private val main = Handler(Looper.getMainLooper())
-    private var step = LiveStep.PREPARING
-    private var preparing: Job? = null
-    private var handingOver: Job? = null
-    private var sheet: BottomSheetDialog? = null
+    private var stage = Stage.IDLE
+    private var problem: Problem? = null
     private var resumed = false
-    private var asked = false
-    private var updated = false
-    private var installingAr = false
-    private var walkOffered = false
 
-    /** The camera is gone. Whatever else goes on, this is what the user has to know. */
-    private var cameraFailed = false
-    private var account: String? = null
+    /** The account session this screen was opened with. Another one never gets its photos. */
+    private var owner: String? = null
+    private var access: Job? = null
+    private var admitted = false
 
-    /** A finished pass until its result page is open. Android does not open one from behind another app. */
-    private var waiting: LiveReview? = null
-    private val pause = PauseLimit()
-    private val expire = Runnable(::dropPass)
+    /** Not the same as [admitted]: the metrics stay with admins when the scan is for everybody. */
+    private var seesReport = false
+    private var askedForCamera = false
+    private var deniedForGood = false
 
-    // What the current pass has shown so far.
-    private var hints = HintLine()
-    private var torch = TorchOffer()
-    private var torchOn = false
-    private var photos = 0
-    private var inView = 0
+    private var arMode = false
+    private var arSupport = ArCoreSupport.TRANSIENT
+    private var installAsked = false
+
+    private var startup: Job? = null
+    private var lastFrame: LiveFrame? = null
+    private var progress: ArProgress? = null
+    private var light: Hint? = null
+    private var line = LineHold()
     private var report: LiveSessionReport? = null
+    private var torchOn = false
+    private var interrupted = false
+    private var finished: LiveReview? = null
+    private var dialog: Dialog? = null
 
     private val requestCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
-            advance()
-        } else {
-            val again = shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
-            show(if (again) LiveStep.NO_PERMISSION else LiveStep.PERMISSION_BLOCKED)
-        }
+        // Android stops showing its dialog after a second refusal. Only the settings help then.
+        deniedForGood = !granted && !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
+        startIfReady()
     }
 
     override fun attachBaseContext(newBase: Context) {
@@ -118,493 +131,503 @@ class LiveScanActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        askedForCamera = savedInstanceState?.getBoolean(ASKED_FOR_CAMERA) ?: false
         binding = ActivityLiveScanBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        WindowCompat.getInsetsController(window, binding.root).isAppearanceLightStatusBars = false
-        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            insets
+        // Two camera surfaces lie behind this window. Without an order the empty one of the 2D camera
+        // can end up on top when Android makes both anew.
+        binding.liveAr.setZOrderMediaOverlay(true)
+        setUpWindow()
+        camera = LiveScanController(
+            activity = this,
+            previewView = binding.livePreview,
+            onFrame = ::onFrame,
+            onSample = ::onSample,
+            onError = ::onCameraError,
+            onAr = ::onArProgress,
+        )
+        binding.liveOverlay.connect(
+            motion = { camera.motion },
+            marks = { camera.marks() },
+            onTap = { leaf, x, y -> camera.tap(leaf, x, y) },
+            onZoom = { factor -> camera.zoomBy(factor) },
+        )
+        binding.livePanel.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateCameraSpace() }
+        binding.liveTop.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateCameraSpace() }
+        binding.liveClose.setOnClickListener { finish() }
+        binding.liveMode.setOnClickListener { askForMode(!arMode) }
+        binding.liveTorch.setOnClickListener { setTorch(!torchOn) }
+        binding.liveCentre.setOnClickListener { camera.recentre() }
+        binding.liveCheck.setOnClickListener { finishPass() }
+        binding.liveProblemAction.setOnClickListener { solve() }
+        binding.liveInfo.setOnClickListener { binding.liveMetrics.isVisible = !binding.liveMetrics.isVisible }
+        binding.liveShare.setOnClickListener {
+            val current = report
+            if (current != null && seesReport) shareLiveReport(current) { resumed && seesReport && isSameAccount() }
         }
-        asked = savedInstanceState?.getBoolean(STATE_ASKED) ?: false
-        installingAr = savedInstanceState?.getBoolean(STATE_INSTALLING) ?: false
-        val scope = (application as PlantDiseasesApp).appScope
-        services = LiveScanServices(this, scope, auth, forum, scans, liveModels, connectivity)
-        setup = LiveScanSetup(services)
-        intro = LiveIntro(this)
-        camera = LiveScanController(this, binding.livePreview, Pass())
-        bindControls()
-        show(LiveStep.PREPARING)
-        watchAccount()
+        clearPass()
         lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                connectivity.isOnline.collect { online -> if (online && step == LiveStep.OFFLINE) advance() }
+            auth.state.collect { state ->
+                if (owner == null) {
+                    owner = when (state) {
+                        is AuthState.Authenticated -> state.session.sessionId
+                        is AuthState.Unavailable -> state.lastAuthenticated?.session?.sessionId
+                        // After Android removed the app, the account is still being read.
+                        AuthState.Restoring -> return@collect
+                        else -> null
+                    }
+                    startIfReady()
+                }
+                if (!isSameAccount()) finish()
             }
         }
     }
 
-    private fun bindControls() {
-        binding.liveOverlay.onCameraTouch({ camera.running && step == LiveStep.SCANNING }, camera::pinch, camera::tap)
-        binding.liveCameraSpace.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
-            binding.liveOverlay.setCameraSpace(view.top, view.bottom)
+    private fun setUpWindow() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowCompat.getInsetsController(window, binding.root).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
         }
-        binding.liveOverlay.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
-            camera.resizeAr(view.width, view.height, view.display?.rotation ?: 0)
+        window.isNavigationBarContrastEnforced = false
+        // The camera gives 30 pictures a second. Drawing outlines 120 times a second only heats the phone.
+        window.attributes = window.attributes.apply { preferredRefreshRate = 60f }
+        ViewCompat.setOnApplyWindowInsetsListener(binding.liveControls) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            view.updatePadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
         }
-        binding.liveClose.setOnClickListener { finish() }
-        binding.liveTitle.setOnClickListener { showIntro() }
-        binding.liveTorch.setOnClickListener { switchTorch(!torchOn) }
-        binding.liveWalk.setOnClickListener { if (camera.inAr) leaveWalk() else startWalk(afterInstall = false) }
-        binding.liveInfo.setOnClickListener {
-            binding.liveDebug.isVisible = !binding.liveDebug.isVisible
-            camera.watched = binding.liveDebug.isVisible
-        }
-        binding.liveShare.setOnClickListener {
-            report?.let { current -> shareLiveReport(current) { resumed && setup.staff.admitsLiveScan() } }
-        }
-        binding.liveAction.setOnClickListener { act() }
+    }
+
+    private fun updateCameraSpace() {
+        val bottom = if (binding.livePanel.isVisible) binding.livePanel.top else binding.liveControls.height
+        binding.liveOverlay.setCameraSpace(binding.liveTop.bottom, bottom)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putBoolean(STATE_ASKED, asked)
-        outState.putBoolean(STATE_INSTALLING, installingAr)
+        outState.putBoolean(ASKED_FOR_CAMERA, askedForCamera)
     }
 
-    private fun currentSession() = when (val state = auth.state.value) {
-        is AuthState.Authenticated -> state.session.sessionId
-        is AuthState.Unavailable -> state.lastAuthenticated?.session?.sessionId
-        else -> null
-    }
-
-    /** A scan of a closed server belongs to the staff account that opened it. An open one survives a sign-out. */
-    private fun watchAccount() {
-        lifecycleScope.launch {
-            var known = false
-            auth.state.collect { state ->
-                if (state == AuthState.Restoring) return@collect
-                val session = currentSession()
-                val changed = known && session != account
-                known = true
-                account = session
-                if (!changed) return@collect
-                binding.liveInfo.isVisible = false
-                binding.liveDebug.isVisible = false
-                camera.watched = false
-                if (services.open()) {
-                    lookUpStaff()
-                } else {
-                    dropPass()
-                    preparing?.cancel()
-                    preparing = null
-                    updated = false
-                    show(LiveStep.PREPARING)
-                    advance()
-                }
-            }
-        }
-    }
-
-    private fun lookUpStaff() {
-        lifecycleScope.launch { binding.liveInfo.isVisible = setup.lookUpStaff().admitsLiveScan() }
+    override fun onStart() {
+        super.onStart()
+        checkAccess()
     }
 
     override fun onResume() {
         super.onResume()
         resumed = true
-        main.removeCallbacks(expire)
-        if (!pause.resumed(SystemClock.elapsedRealtime())) dropPass()
-        waiting?.let(::showResult)
-        follow()
-        if (step.way == null || step.retriesOnReturn) advance()
-        if (installingAr) startWalk(afterInstall = true)
+        if (interrupted) toast(R.string.live_scan_restarted)
+        interrupted = false
+        startIfReady()
+        deliver()
     }
 
     override fun onPause() {
         resumed = false
-        switchTorch(false)
-        follow()
-        pause.paused(SystemClock.elapsedRealtime())
-        // The photos do not stay in memory for longer, whether or not the user comes back.
-        main.postDelayed(expire, PauseLimit.KEEP_MS)
+        if (stage == Stage.RUNNING) {
+            interrupted = !lastFrame?.collected.isNullOrEmpty()
+            drop()
+        }
         super.onPause()
     }
 
-    /** The pass looks at pictures only while nothing covers them. */
-    private fun follow() {
-        if (resumed && sheet == null) camera.resume() else camera.pause()
+    override fun onStop() {
+        access?.cancel()
+        admitted = false
+        setSeesReport(false)
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        finished?.clear()
+        finished = null
+        dialog?.dismiss()
+        camera.release()
+        super.onDestroy()
+    }
+
+    private fun isSameAccount() = owner?.let(liveScans::isCurrent) == true
+
+    /** The role is asked again for every visit, while the camera is already on. */
+    private fun checkAccess() {
+        if (admitted || access?.isActive == true) return
+        access = lifecycleScope.launch {
+            auth.restoreIfUnavailable()
+            var staff = forum.staffMe().getOrNull()
+            if (staff == null) {
+                delay(ACCESS_RETRY_MS)
+                auth.restoreIfUnavailable()
+                staff = forum.staffMe().getOrNull()
+            }
+            ensureActive()
+            if (staff == null) {
+                if (stage == Stage.RUNNING) fail(Problem.OFFLINE) else showProblem(problem ?: Problem.OFFLINE)
+            } else if (!staff.admitsLiveScan()) {
+                finish()
+            } else {
+                admitted = true
+                setSeesReport(staff.seesLiveReport())
+                deliver()
+            }
+        }
+    }
+
+    private fun setSeesReport(allowed: Boolean) {
+        seesReport = allowed
+        binding.liveInfo.isVisible = allowed
+        if (!allowed) binding.liveMetrics.isVisible = false
     }
 
     private fun hasCameraPermission() =
         ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
-    /** Does whatever comes next: permission, camera, access, models, pass. Safe to call at any time. */
-    private fun advance() {
-        if (!resumed || isFinishing) return
+    private fun startIfReady() {
+        if (stage != Stage.IDLE || !resumed || isFinishing || owner == null) return
         if (!hasCameraPermission()) {
-            dropPass()
-            if (asked) {
-                if (step != LiveStep.PERMISSION_BLOCKED) show(LiveStep.NO_PERMISSION)
-            } else {
-                asked = true
-                show(LiveStep.NO_PERMISSION)
+            showProblem(if (deniedForGood) Problem.SETTINGS else Problem.PERMISSION)
+            if (!askedForCamera) {
+                askedForCamera = true
                 requestCamera.launch(Manifest.permission.CAMERA)
             }
             return
         }
-        if (cameraFailed) {
-            cameraFailed = false
-            show(if (camera.running) LiveStep.SCANNING else LiveStep.PREPARING)
+        showProblem(null)
+        clearPass()
+        // Without a session either the AR install screen is opening, or the scan is on already in 2D.
+        val core = if (arMode) {
+            openAr() ?: return
+        } else {
+            null
         }
-        camera.openCamera()
-        if (!intro.seen) showIntro()
-        if (preparing?.isActive == true || camera.running || step == LiveStep.FINISHING) return
-        preparing = lifecycleScope.launch {
-            show(LiveStep.PREPARING)
-            val blocked = setup.access() ?: setup.models { show(LiveStep.DOWNLOADING) }
-            if (blocked != null) return@launch show(blocked)
-            begin()
+        stage = Stage.RUNNING
+        binding.livePreview.isInvisible = arMode
+        binding.liveOverlay.start()
+        // The models are checked while the camera opens. The detector joins the running picture.
+        val models = lifecycleScope.async { prepareModels() }
+        if (core != null) {
+            camera.startAr(models, core, binding.liveAr)
+        } else {
+            camera.start(models)
+        }
+        startup = lifecycleScope.launch { watchStart(models) }
+    }
+
+    private suspend fun prepareModels(): LiveModels? = try {
+        liveModels.prepare(applicationContext)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        null
+    }
+
+    /** The camera shows a picture at once, so without this a detector that never comes looks like bad leaves. */
+    private suspend fun watchStart(models: Deferred<LiveModels?>) {
+        val quick = withTimeoutOrNull(DOWNLOAD_NOTICE_MS) {
+            models.join()
+            true
+        }
+        if (quick == null) showLine(R.string.live_scan_downloading)
+        if (models.await() == null) {
+            fail(Problem.NO_FINDER)
+            return
+        }
+        if (lastFrame == null) showLine(R.string.live_scan_preparing)
+        delay(FIRST_FRAME_MS)
+        if (lastFrame != null) return
+        if (arMode) leaveAr() else fail(Problem.NO_FINDER)
+    }
+
+    /** Null while ARCore is being installed, and when it cannot run and the scan goes on in 2D. */
+    private fun openAr(): ArCoreSessionController? {
+        val core = ArCoreSessionController(this)
+        val outcome = core.start(userRequestedInstall = !installAsked)
+        if (outcome == ArCoreStartResult.STARTED) return core
+        core.close()
+        if (outcome == ArCoreStartResult.NEEDS_INSTALL && !installAsked) {
+            // The install screen covers this one. The next onResume tries again, without asking.
+            installAsked = true
+            showLine(R.string.live_scan_ar_install)
+            return null
+        }
+        leaveAr()
+        return null
+    }
+
+    private fun leaveAr() {
+        toast(R.string.live_scan_ar_failed)
+        setMode(ar = false)
+    }
+
+    private fun askForMode(ar: Boolean) {
+        if (stage == Stage.FINISHING) return
+        if (lastFrame?.collected.isNullOrEmpty()) {
+            setMode(ar)
+            return
+        }
+        dialog?.dismiss()
+        dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.live_scan_start_over_title)
+            .setMessage(R.string.live_scan_start_over_body)
+            .setPositiveButton(R.string.live_scan_again) { _, _ -> setMode(ar) }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun setMode(ar: Boolean) {
+        if (stage == Stage.FINISHING) return
+        drop()
+        arMode = ar
+        installAsked = false
+        startIfReady()
+    }
+
+    private fun onFrame(frame: LiveFrame) {
+        if (stage != Stage.RUNNING) return
+        val before = lastFrame
+        lastFrame = frame
+        binding.liveOverlay.showLive(frame)
+        showCollected(frame)
+        // Nothing is sent while the person is asked whether to start over. A complete frame comes again.
+        if (frame.complete && frame.collected.isNotEmpty() && dialog?.isShowing != true) {
+            finishPass()
+            return
+        }
+        showAdvice(urgent = before == null || before.lockedId != frame.lockedId)
+        if (frame.collected.size > (before?.collected?.size ?: 0)) {
+            binding.root.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
         }
     }
 
-    private suspend fun begin() {
-        val large = liveModels.installed(applicationContext, LiveScanController.AR_INPUT_SIZE)
-        resetPass()
-        camera.begin(LiveGraphs(INPUT_SIZE, large))
-        if (updated) return
-        updated = true
-        if (setup.staff == null) lookUpStaff() else binding.liveInfo.isVisible = setup.staff.admitsLiveScan()
-        lifecycleScope.launch {
-            offerWalk()
-            if (setup.update()) {
-                offerWalk()
-            } else {
-                dropPass()
-                camera.openCamera()
-                show(LiveStep.CLOSED)
-            }
+    private fun showCollected(frame: LiveFrame) {
+        binding.liveSlots.show(frame.goal, frame.collected)
+        val count = frame.collected.size
+        binding.liveCheck.isVisible = count > 0
+        if (count == 0) return
+        val text = resources.getQuantityString(R.plurals.live_scan_check, count, count)
+        if (binding.liveCheck.text.toString() != text) binding.liveCheck.text = text
+    }
+
+    private fun onArProgress(next: ArProgress) {
+        if (stage != Stage.RUNNING || !arMode) return
+        progress = next
+        // Without tracking the direction is unknown, but a centre that was set stays.
+        if (next.needsAnchor || next.current != null) binding.liveCentre.isVisible = !next.needsAnchor
+        binding.liveOverlay.showDirections(next)
+        showAdvice()
+    }
+
+    private fun onSample(sample: LiveScanController.Sample) {
+        if (stage != Stage.RUNNING) return
+        if (sample.models == LiveScanController.Models.NONE) {
+            fail(Problem.NO_FINDER)
+            return
         }
+        report = sample.metrics
+        light = sample.hint?.takeIf { it == Hint.MORE_LIGHT || it == Hint.REDUCE_GLARE }
+        showAdvice()
+        // ARCore answers the first question later, so ask again until it knows.
+        showModes()
+        binding.liveTorch.isVisible = !arMode && camera.hasTorch
+        if (seesReport) binding.liveDebug.text = metricsText(sample)
     }
 
-    private fun resetPass() {
-        hints = HintLine()
-        torch = TorchOffer()
-        photos = 0
-        inView = 0
-        report = null
-        binding.liveDebugText.text = null
-        binding.liveShare.isVisible = false
-        binding.liveOverlay.show(emptyList())
-        binding.liveRing.setProgressCompat(0, false)
-        binding.liveCount.text = null
-        binding.liveCount.contentDescription = null
-        binding.liveFlagged.isVisible = false
-        binding.liveNote.isVisible = intro.showsPrivacy
+    private fun showModes() {
+        if (arSupport == ArCoreSupport.TRANSIENT) arSupport = ArCoreCapability.check(this)
+        binding.liveMode.isVisible = problem == null &&
+            (arMode || arSupport == ArCoreSupport.SUPPORTED || arSupport == ArCoreSupport.NEEDS_INSTALL)
+        binding.liveMode2d.isSelected = !arMode
+        binding.liveModeAr.isSelected = arMode
+        binding.liveMode.contentDescription = getString(if (arMode) R.string.live_scan_use_2d else R.string.live_scan_use_ar)
     }
 
-    /** Forgets the photos of this pass. What comes next is up to the caller. */
-    private fun dropPass() {
-        camera.drop()
-        handingOver?.cancel()
-        waiting?.clear()
-        waiting = null
-        if (step == LiveStep.SCANNING || step == LiveStep.FINISHING) {
-            resetPass()
-            show(LiveStep.PREPARING)
-        }
-        showWalk()
-    }
-
-    private fun show(next: LiveStep) {
-        step = if (cameraFailed && next.way == null) LiveStep.CAMERA_FAILED else next
-        val scanning = step == LiveStep.SCANNING
-        binding.root.keepScreenOn = step.awake
-        setHint(step.text)
-        binding.liveBusy.isVisible = step.busy
-        binding.liveProgress.isVisible = scanning
-        binding.liveWalk.isVisible = scanning && walkOffered
-        if (!scanning) {
-            binding.liveFlagged.isVisible = false
-            binding.liveTorch.isVisible = false
-            switchTorch(false)
-        }
-        showAction()
-    }
-
-    private fun showAction() {
-        val label = step.way?.label ?: R.string.live_scan_finish.takeIf { step == LiveStep.SCANNING && photos > 0 }
-        binding.liveAction.isVisible = label != null
-        if (label != null) binding.liveAction.setText(label)
-    }
-
-    private fun setHint(@StringRes text: Int) {
-        val line = getString(text)
-        // The line is a live region: setting the same text again would make TalkBack repeat it.
-        if (binding.liveHint.text.toString() != line) binding.liveHint.text = line
-    }
-
-    private fun act() {
-        when (step.way) {
-            LiveWay.GRANT -> requestCamera.launch(Manifest.permission.CAMERA)
-            LiveWay.SETTINGS -> openSettings()
-            LiveWay.RETRY, LiveWay.AGAIN -> {
-                if (!cameraFailed) show(LiveStep.PREPARING)
-                advance()
-            }
-            LiveWay.CLOSE -> finish()
-            null -> if (step == LiveStep.SCANNING && photos > 0) end(EndReason.USER)
-        }
-    }
-
-    private fun openSettings() {
-        val settings = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
-        runCatching { startActivity(settings) }.onFailure { requestCamera.launch(Manifest.permission.CAMERA) }
-    }
-
-    private fun showIntro() {
-        if (sheet != null || isFinishing) return
-        intro.seen = true
-        val content = SheetLiveIntroBinding.inflate(layoutInflater)
-        val dialog = BottomSheetDialog(this)
-        dialog.setContentView(content.root)
-        dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
-        dialog.behavior.skipCollapsed = true
-        content.liveIntroStart.setOnClickListener { dialog.dismiss() }
-        dialog.setOnDismissListener {
-            sheet = null
-            follow()
-        }
-        sheet = dialog
-        follow()
-        dialog.show()
-    }
-
-    private fun switchTorch(on: Boolean) {
-        if (on == torchOn) return
+    private fun setTorch(on: Boolean) {
         torchOn = on
-        camera.setTorch(on)
+        camera.torch(on)
         showTorch()
     }
 
     private fun showTorch() {
-        binding.liveTorch.isActivated = torchOn
         binding.liveTorch.setImageResource(if (torchOn) R.drawable.ic_flash_on else R.drawable.ic_flash_off)
-        binding.liveTorch.contentDescription =
-            getString(if (torchOn) R.string.live_scan_torch_off else R.string.live_scan_torch_on)
+        binding.liveTorch.contentDescription = getString(if (torchOn) R.string.live_scan_light_off else R.string.live_scan_light_on)
     }
 
-    /** ARCore answers late on its first call, and the walk needs the larger graph. */
-    private suspend fun offerWalk() {
-        var support = ArCoreCapability.check(this)
-        repeat(AR_CHECKS) {
-            if (support != ArCoreSupport.TRANSIENT) return@repeat
-            delay(AR_CHECK_MS)
-            support = ArCoreCapability.check(this)
-        }
-        val possible = support == ArCoreSupport.SUPPORTED || support == ArCoreSupport.NEEDS_INSTALL
-        walkOffered = possible && liveModels.installed(applicationContext, LiveScanController.AR_INPUT_SIZE)
-        binding.liveWalk.isVisible = walkOffered && step == LiveStep.SCANNING
+    private fun showAdvice(urgent: Boolean = false) {
+        val frame = lastFrame ?: return
+        binding.liveBusy.isVisible = false
+        val wanted = liveLine(frame, progress.takeIf { arMode }, light)
+        setLine(line.next(wanted, SystemClock.elapsedRealtime(), urgent))
     }
 
-    /** A walk is a new pass: its photos belong to places in space, which the ordinary scan does not know. */
-    private fun startWalk(afterInstall: Boolean) {
-        if (!camera.running || step != LiveStep.SCANNING) {
-            // Installing took longer than a pass waits. The button is there for another try.
-            installingAr = false
-            return
-        }
-        val session = ArCoreSessionController(this)
-        val outcome = session.start(userRequestedInstall = !afterInstall)
-        installingAr = outcome == ArCoreStartResult.NEEDS_INSTALL && !afterInstall
-        if (outcome != ArCoreStartResult.STARTED) {
-            session.close()
-            // While Google Play asks about its AR services the ordinary scan waits below.
-            if (!installingAr) toast(R.string.live_scan_fallback)
-            return
-        }
-        resetPass()
-        show(LiveStep.PREPARING)
-        binding.livePreview.isInvisible = true
-        val view = binding.liveOverlay
-        camera.beginAr(session, view.width, view.height, view.display?.rotation ?: 0)
-        showWalk()
+    /** What the screen waits for, with a turning circle. */
+    private fun showLine(@StringRes text: Int) {
+        binding.liveBusy.isVisible = true
+        setLine(text)
     }
 
-    private fun leaveWalk() {
-        switchTorch(false)
-        camera.leaveAr()
-        showWalk()
+    /** The line is read aloud when it changes, so it is only set when it does. */
+    private fun setLine(@StringRes text: Int) {
+        val next = getString(text)
+        if (binding.liveHint.text.toString() != next) binding.liveHint.text = next
     }
 
-    private fun showWalk() {
-        val walking = camera.inAr
-        // The last AR picture would hide the camera preview.
-        if (!walking && binding.livePreview.isInvisible) binding.liveOverlay.showLive(null)
-        binding.livePreview.isInvisible = walking
-        binding.liveWalk.isActivated = walking
-        binding.liveWalk.contentDescription = getString(if (walking) R.string.live_scan_use_2d else R.string.live_scan_use_ar)
+    private fun onCameraError() {
+        if (stage != Stage.RUNNING) return
+        if (arMode) leaveAr() else fail(Problem.CAMERA)
     }
 
-    private fun toast(@StringRes text: Int) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
-
-    private inner class Pass : LiveScanController.Screen {
-        override fun onModels(usable: Boolean) {
-            if (usable) return show(LiveStep.SCANNING)
-            camera.drop()
-            backToPreview()
-            show(LiveStep.MODEL_FAILED)
-        }
-
-        override fun onShot(shot: LiveShot) {
-            binding.liveOverlay.showLive(shot.frame, shot.picture, shot.walk)
-            if (step != LiveStep.SCANNING) return
-            val now = SystemClock.elapsedRealtime()
-            setHint(hints.next(now, shot))
-            val dark = shot.light == Hint.MORE_LIGHT || shot.frame?.hint == Hint.MORE_LIGHT
-            binding.liveTorch.isVisible = torch.update(now, dark) && camera.hasTorch
-            shot.frame?.let(::showProgress)
-        }
-
-        override fun onSample(report: LiveSessionReport) {
-            this@LiveScanActivity.report = report
-            binding.liveDebugText.text = debugText(report)
-            binding.liveShare.isVisible = true
-        }
-
-        override fun onArLost() {
-            torchOn = false
-            showTorch()
-            showWalk()
-            toast(R.string.live_scan_fallback)
-        }
-
-        override fun onCameraError() {
-            cameraFailed = true
-            // A finished scan no longer needs the camera, and a step with its own button says enough.
-            if (step.way == null && step != LiveStep.FINISHING) show(LiveStep.CAMERA_FAILED)
-        }
-
-        override fun onPassError() {
-            resetPass()
-            backToPreview()
-            show(LiveStep.PASS_FAILED)
-        }
-    }
-
-    /** The camera picture stays behind the text also after a walk around the plant. */
-    private fun backToPreview() {
-        showWalk()
-        camera.openCamera()
-    }
-
-    private fun showProgress(frame: LiveFrame) {
-        inView = frame.leaves.size
-        if (frame.photos > photos) {
-            Haptics.light(this)
-            photos = frame.photos
-            showAction()
-        }
-        binding.liveRing.setProgressCompat((frame.progress * 100).toInt(), ValueAnimator.areAnimatorsEnabled())
-        binding.liveCount.text = frame.finishedLeaves.toString()
-        binding.liveCount.contentDescription =
-            getString(R.string.live_scan_leaf_progress, frame.finishedLeaves, maxOf(frame.target, frame.finishedLeaves))
-        binding.liveFlagged.isVisible = frame.flagged > 0
-        if (frame.flagged > 0) {
-            binding.liveFlagged.text = resources.getQuantityString(R.plurals.live_scan_flagged, frame.flagged, frame.flagged)
-        }
-        frame.endReason?.let(::end)
-    }
-
-    private fun debugText(metrics: LiveSessionReport): String = buildList {
-        add(getString(R.string.live_scan_debug, metrics.fps, metrics.meanAnalysisMs, metrics.thermalStatus, inView))
-        if (metrics.inference) {
-            add(
-                getString(
-                    R.string.live_scan_debug_models,
-                    metrics.inputSize,
-                    metrics.delegate,
-                    metrics.peakMemoryMb ?: 0,
-                    metrics.detectorMs ?: 0.0,
-                    metrics.aquaMs ?: 0.0,
-                ),
-            )
-            add(
-                getString(
-                    R.string.live_scan_debug_tracks,
-                    metrics.totalTracks,
-                    metrics.newIdsPerFrame,
-                    metrics.viewsPerTrack.joinToString(" / "),
-                ),
-            )
-            add(
-                getString(
-                    R.string.live_scan_debug_speed,
-                    metrics.detectorAccelerator ?: metrics.delegate,
-                    metrics.detectFrameMeanMs ?: metrics.detectorMs ?: 0.0,
-                    metrics.detectFrameP90Ms ?: metrics.detectorMs ?: 0.0,
-                    metrics.aquaInferenceMeanMs ?: metrics.aquaMs ?: 0.0,
-                    metrics.aquaInferenceP90Ms ?: metrics.aquaMs ?: 0.0,
-                ),
-            )
-        }
-        metrics.fallbackReason?.let { add(it) }
-    }.joinToString("\n")
-
-    private fun end(reason: EndReason) {
-        Haptics.success(this)
-        show(LiveStep.FINISHING)
-        camera.finish(reason) { review -> if (step == LiveStep.FINISHING) showResult(review) else review?.clear() }
-    }
-
-    /** The account that pays is the one signed in now. A guest scans without one. */
-    private fun showResult(review: LiveReview?) {
-        if (review == null || review.frames.isEmpty()) {
-            review?.clear()
-            resetPass()
-            backToPreview()
-            show(LiveStep.NO_PHOTOS)
-            return
-        }
-        waiting = review
-        handingOver?.cancel()
-        handingOver = lifecycleScope.launch {
-            services.accountSettled()
-            if (!resumed) return@launch
-            waiting = null
-            val plant = intent.getLongExtra(EXTRA_PLANT_ID, 0L).takeIf { it > 0L }
-            LiveSessionHolder.publish(review, currentSession(), plant)
-            val opened = runCatching { startActivity(LiveResultActivity.intent(this@LiveScanActivity, review.passId)) }
-            if (opened.isSuccess) {
-                intro.scanned()
-                finish()
+    /**
+     * Ends the pass with the leaves collected so far, for the button and for a complete pass. Both
+     * mean that the person agreed to the sentence on screen about what is sent.
+     */
+    private fun finishPass() {
+        if (stage != Stage.RUNNING || lastFrame?.collected.isNullOrEmpty()) return
+        stage = Stage.FINISHING
+        startup?.cancel()
+        binding.root.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        binding.liveOverlay.freeze()
+        binding.liveCheck.isEnabled = false
+        binding.liveMode.isVisible = false
+        binding.liveTorch.isVisible = false
+        binding.liveCentre.isVisible = false
+        showLine(R.string.live_scan_opening)
+        camera.finish { review ->
+            if (review == null || review.frames.isEmpty()) {
+                // Nothing in it can be sent. Collecting again is better than an empty page.
+                review?.clear()
+                toast(R.string.live_scan_restarted)
+                drop()
+                startIfReady()
             } else {
-                LiveSessionHolder.find(review.passId)?.let(LiveSessionHolder::close)
-                resetPass()
-                backToPreview()
-                show(LiveStep.PASS_FAILED)
+                finished = review
+                deliver()
             }
         }
     }
 
-    override fun onDestroy() {
-        main.removeCallbacks(expire)
-        sheet?.dismiss()
-        waiting?.clear()
-        camera.release()
-        super.onDestroy()
+    /** Hands the pass over once, when this screen is in front and the account is known to be allowed. */
+    private fun deliver() {
+        val review = finished ?: return
+        val session = owner ?: return
+        if (!resumed || isFinishing || !isSameAccount()) return
+        if (!admitted) {
+            // Usually the answer is on its way. If there was none, ask again.
+            checkAccess()
+            return
+        }
+        finished = null
+        LiveSessionHolder.publish(review, session)
+        startActivity(LiveResultActivity.intent(this, review.passId))
+        finish()
     }
 
-    companion object {
-        /** The garden plant whose page opened the scan. The result attaches to it by itself. */
-        const val EXTRA_PLANT_ID = "plant_id"
-        private const val STATE_ASKED = "asked"
-        private const val STATE_INSTALLING = "installing_ar"
-        private const val INPUT_SIZE = 320
-        private const val AR_CHECKS = 10
-        private const val AR_CHECK_MS = 300L
+    /** Ends the pass without sending anything. */
+    private fun drop() {
+        startup?.cancel()
+        dialog?.dismiss()
+        camera.stop()
+        stage = Stage.IDLE
+        clearPass()
+    }
 
-        fun intent(context: Context, plantId: Long? = null): Intent =
-            Intent(context, LiveScanActivity::class.java).apply { plantId?.let { putExtra(EXTRA_PLANT_ID, it) } }
+    private fun clearPass() {
+        lastFrame = null
+        progress = null
+        light = null
+        report = null
+        line = LineHold()
+        torchOn = false
+        binding.liveOverlay.clear()
+        binding.liveSlots.show(0, emptyList())
+        binding.liveCheck.isVisible = false
+        binding.liveCheck.isEnabled = true
+        binding.liveCentre.isVisible = false
+        binding.liveTorch.isVisible = false
+        binding.liveDebug.text = null
+        showTorch()
+        showModes()
+        showLine(R.string.live_scan_preparing)
+    }
+
+    private fun fail(reason: Problem) {
+        drop()
+        stage = Stage.STOPPED
+        showProblem(reason)
+    }
+
+    /** The card takes the place of the panel. A finished pass keeps its photos behind it. */
+    private fun showProblem(next: Problem?) {
+        problem = next
+        binding.liveProblem.isVisible = next != null
+        binding.livePanel.isVisible = next == null
+        if (next == null) return
+        binding.liveMode.isVisible = false
+        binding.liveProblemTitle.setText(next.title)
+        binding.liveProblemBody.setText(next.body)
+        binding.liveProblemAction.setText(next.action)
+    }
+
+    private fun solve() {
+        when (problem) {
+            null -> Unit
+            Problem.PERMISSION -> requestCamera.launch(Manifest.permission.CAMERA)
+            Problem.SETTINGS -> startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
+            )
+            Problem.NO_FINDER, Problem.CAMERA, Problem.OFFLINE -> {
+                showProblem(null)
+                if (stage == Stage.STOPPED) stage = Stage.IDLE
+                checkAccess()
+                startIfReady()
+            }
+        }
+    }
+
+    private fun toast(@StringRes text: Int) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+
+    private fun metricsText(sample: LiveScanController.Sample): String {
+        val metrics = sample.metrics
+        val camera = getString(
+            R.string.live_scan_debug,
+            metrics.fps,
+            metrics.meanAnalysisMs,
+            metrics.thermalStatus,
+            sample.visible,
+        )
+        if (!metrics.inference) return camera
+        val models = getString(
+            R.string.live_scan_debug_models,
+            metrics.inputSize,
+            metrics.delegate,
+            metrics.peakMemoryMb ?: 0,
+            metrics.detectorMs ?: 0.0,
+            metrics.aquaMs ?: 0.0,
+        )
+        val tracks = getString(
+            R.string.live_scan_debug_tracks,
+            metrics.totalTracks,
+            metrics.newIdsPerFrame,
+            metrics.viewsPerTrack.joinToString(" / "),
+        )
+        val speed = getString(
+            R.string.live_scan_debug_speed,
+            metrics.detectorAccelerator ?: metrics.delegate,
+            metrics.detectFrameMeanMs ?: metrics.detectorMs ?: 0.0,
+            metrics.detectFrameP90Ms ?: metrics.detectorMs ?: 0.0,
+            metrics.aquaInferenceMeanMs ?: metrics.aquaMs ?: 0.0,
+            metrics.aquaInferenceP90Ms ?: metrics.aquaMs ?: 0.0,
+        )
+        return listOf(camera, models, tracks, speed).joinToString("\n")
+    }
+
+    private companion object {
+        const val ASKED_FOR_CAMERA = "asked_for_camera"
+
+        /** Longer than checking installed models takes, so the notice means a download. */
+        const val DOWNLOAD_NOTICE_MS = 3_000L
+
+        /** The first start on a phone also compiles the detector for its graphics chip. */
+        const val FIRST_FRAME_MS = 30_000L
+        const val ACCESS_RETRY_MS = 1_500L
     }
 }

@@ -7,7 +7,9 @@ import SwiftUI
 struct MyScansView: View {
   @EnvironmentObject var s: Store
   @State private var filter: MyScansModel.Filter = .all
-  @State private var deleting: Scan?
+  @State private var deleting: HistoryScan?
+  @State private var cards = [LeafCard]()
+  @State private var opened: LeafRecord?
   @State private var clearing = false
   @State private var message: String?
 
@@ -18,8 +20,8 @@ struct MyScansView: View {
   ]
 
   var body: some View {
-    let all = MyScansModel.listed(s.garden.scans)
-    let shown = MyScansModel.filtered(all, filter)
+    let all = HistoryScan.list(s.garden.scans, cards, filter: .all)
+    let shown = HistoryScan.list(s.garden.scans, cards, filter: filter)
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
         filters(hasScans: !all.isEmpty)
@@ -40,8 +42,13 @@ struct MyScansView: View {
           .frame(maxWidth: .infinity)
         } else {
           LazyVGrid(columns: columns, spacing: Space.sm) {
-            ForEach(shown) { scan in
-              MyScansCard(scan: scan, open: { s.selected = scan }, delete: { deleting = scan })
+            ForEach(shown) { item in
+              switch item {
+              case .photo(let scan):
+                MyScansCard(scan: scan, open: { s.selected = scan }, delete: { deleting = item })
+              case .live(let card):
+                LeafHistoryCard(card: card, open: { open(card) }, delete: { deleting = item })
+              }
             }
           }
           .padding(Space.md)
@@ -49,13 +56,22 @@ struct MyScansView: View {
       }
     }
     .pageTitle(s.r("profile_my_scans"))
+    .task { await loadLive() }
+    .fullScreenCover(item: $opened, onDismiss: { Task { await loadLive() } }) { record in
+      NavigationStack { LeafResultPage(record: record, close: { opened = nil }) }
+    }
     .alert(
       s.r("delete_scan"),
       isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })
     ) {
       Button(s.r("cancel"), role: .cancel) { deleting = nil }
       Button(s.r("delete"), role: .destructive) {
-        if let scan = deleting { remove([scan]) }
+        if let item = deleting {
+          switch item {
+          case .photo(let scan): remove([scan])
+          case .live(let card): deleteLive(card.id)
+          }
+        }
         deleting = nil
       }
     } message: {
@@ -65,12 +81,37 @@ struct MyScansView: View {
       Button(s.r("cancel"), role: .cancel) {}
       Button(s.r("clear_all"), role: .destructive) {
         remove(s.garden.scans)
-        message = s.r("history_cleared")
+        deleteLive(nil)
       }
     } message: {
       Text(s.r("clear_history_confirm"))
     }
     .snackbar($message)
+  }
+
+  private func loadLive() async {
+    do { cards = try await s.leafArchive.list() }
+    catch { message = s.r("live_scan_open_error") }
+  }
+
+  private func open(_ card: LeafCard) {
+    Task {
+      do { opened = try await s.leafArchive.open(card.id) }
+      catch { message = s.r("live_scan_open_error") }
+    }
+  }
+
+  private func deleteLive(_ id: UUID?) {
+    Task {
+      do {
+        if let id { try await s.leafArchive.delete(id) }
+        else {
+          try await s.leafArchive.clear()
+          if s.garden.scans.isEmpty { message = s.r("history_cleared") }
+        }
+        await loadLive()
+      } catch { message = s.t("Could not delete the live scan", "Не удалось удалить живой скан") }
+    }
   }
 
   private func filters(hasScans: Bool) -> some View {
@@ -164,5 +205,32 @@ struct MyScansCard: View {
     case .daysAgo(let days): return s.r("date_days_ago", days)
     case .stamp(let text): return text
     }
+  }
+}
+
+private struct LeafHistoryCard: View {
+  @EnvironmentObject var s: Store
+  let card: LeafCard
+  let open, delete: () -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      Text(s.r("live_scan_badge")).appFont(.caption).foregroundStyle(leaf)
+      HStack(spacing: Space.xxs) {
+        ForEach(card.thumbnails.indices, id: \.self) { i in
+          if let image = UIImage(data: card.thumbnails[i]) {
+            Color.clear.overlay { Image(uiImage: image).resizable().scaledToFill() }.clipped()
+          }
+        }
+      }.frame(height: 96).clipShape(RoundedRectangle(cornerRadius: Radius.small))
+      Text(s.leafTitle(card.verdict, certain: card.certain)).appFont(.bodyMedium)
+      if card.verdict != nil { Text(s.leafShare(card.share, of: card.checked)).appFont(.bodySmall) }
+      Text(card.date, style: .date).appFont(.caption)
+    }
+    .foregroundStyle(ink).card().contentShape(Rectangle())
+    .onTapGesture(perform: open).onLongPressGesture(perform: delete)
+    .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
+    .accessibilityAction(named: Text(s.r("delete_scan")), delete)
+    .accessibilityIdentifier("liveHistory")
   }
 }

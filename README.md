@@ -168,7 +168,7 @@ Tests need no weights and no Docker:
 ### Android
 
 Open `android/` in current Android Studio (AGP 9.1, Gradle 9.5, JDK 17, `compileSdk` 37,
-`minSdk` 31). Every build enables real Yandex OAuth and targets the production server
+`minSdk` 31, 64-bit ARM phones only). Every build enables real Yandex OAuth and targets the production server
 (the URLs are fixed in `app/build.gradle.kts`); no endpoint arguments are required. A
 build for the local stack sets `ACCOUNT_REAL_OAUTH=false`, `APP_API_BASE_URL` and
 `ACCOUNT_API_BASE_URL` ([`deploy/README.md`](deploy/README.md) §9).

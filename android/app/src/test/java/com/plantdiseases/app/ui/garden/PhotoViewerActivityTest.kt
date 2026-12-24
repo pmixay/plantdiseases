@@ -3,7 +3,6 @@ package com.plantdiseases.app.ui.garden
 import android.content.Intent
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
-import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.google.common.truth.Truth.assertThat
 import com.plantdiseases.app.R
 import org.junit.Test
@@ -33,14 +32,5 @@ class PhotoViewerActivityTest {
         assertThat(children.map { pages.getChildAdapterPosition(it) }).containsNoDuplicates()
         pager.setCurrentItem(8, false)
         assertThat(pager.currentItem).isEqualTo(8)
-    }
-
-    /** Glide would otherwise keep a copy of a photo after its scan is deleted. */
-    @Test
-    fun aPhotoFromThisPhoneIsNeverCopiedToTheDiskCache() {
-        for (own in listOf("/data/user/0/app/files/live_scans/pass/leaf_0.jpg", "content://media/photo/1")) {
-            assertThat(PhotoViewerActivity.diskCache(own)).isEqualTo(DiskCacheStrategy.NONE)
-        }
-        assertThat(PhotoViewerActivity.diskCache("https://example.org/a.jpg")).isEqualTo(DiskCacheStrategy.AUTOMATIC)
     }
 }

@@ -22,8 +22,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.tabs.TabLayout
 import com.plantdiseases.app.R
-import com.plantdiseases.app.auth.AuthRepository
-import com.plantdiseases.app.auth.AuthState
 import com.plantdiseases.app.billing.EntitlementRepository
 import com.plantdiseases.app.billing.ProFeature
 import com.plantdiseases.app.billing.ProUi
@@ -31,9 +29,6 @@ import com.plantdiseases.app.data.local.PlantEntity
 import com.plantdiseases.app.data.local.PlantJournalEntity
 import com.plantdiseases.app.data.local.ScanEntity
 import com.plantdiseases.app.data.repository.CareRepository
-import com.plantdiseases.app.data.repository.ForumRepository
-import com.plantdiseases.app.data.repository.LiveScanHistoryItem
-import com.plantdiseases.app.data.repository.LiveScanStore
 import com.plantdiseases.app.data.repository.PlantRepository
 import com.plantdiseases.app.data.repository.RoomRepository
 import com.plantdiseases.app.data.repository.AssistantRepository
@@ -45,23 +40,17 @@ import com.plantdiseases.app.ui.garden.detail.DetailJournalController
 import com.plantdiseases.app.ui.garden.detail.DetailPhotosController
 import com.plantdiseases.app.ui.garden.detail.DetailTimelineController
 import com.plantdiseases.app.ui.garden.detail.dp
-import com.plantdiseases.app.ui.live.LiveScanActivity
-import com.plantdiseases.app.ui.live.LiveScanGate
 import com.plantdiseases.app.ui.onboarding.guidance.OnboardingAnchorKey
 import com.plantdiseases.app.ui.onboarding.guidance.OnboardingContext
 import com.plantdiseases.app.ui.onboarding.guidance.OnboardingCoordinator
 import com.plantdiseases.app.ui.pro.ProActivity
 import com.plantdiseases.app.ui.widget.LunarCalendarView
-import com.plantdiseases.app.util.ConnectivityObserver
 import com.plantdiseases.app.util.Haptics
 import com.plantdiseases.app.util.LocaleHelper
 import com.plantdiseases.app.ui.onboarding.guidance.OnboardingStateStore
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
@@ -122,34 +111,12 @@ class PlantDetailActivity : AppCompatActivity() {
     lateinit var careRepository: CareRepository
 
     @Inject
-    lateinit var liveScans: LiveScanStore
-
-    @Inject
-    lateinit var forumRepository: ForumRepository
-
-    @Inject
-    lateinit var authRepository: AuthRepository
-
-    @Inject
-    lateinit var connectivity: ConnectivityObserver
-
-    @Inject
     lateinit var onboardingState: OnboardingStateStore
 
     @Inject
     lateinit var entitlementRepository: EntitlementRepository
 
     private lateinit var onboardingCoordinator: OnboardingCoordinator
-    private val liveScanGate = LiveScanGate()
-
-    /** One view for the whole life of the page, so that a reload does not blink it away. */
-    private val liveScanButton: View by lazy {
-        layoutInflater.inflate(R.layout.plant_live_scan_button, content, false).apply {
-            setOnClickListener {
-                startActivity(LiveScanActivity.intent(this@PlantDetailActivity, plantId))
-            }
-        }
-    }
 
     private val header by lazy {
         DetailHeaderController(
@@ -217,19 +184,6 @@ class PlantDetailActivity : AppCompatActivity() {
         startActivity(PlantScanActivity.intent(this, plant))
     }
 
-    /** As on the camera screen: checked on every return, and dropped with the account that was checked. */
-    private fun watchLiveScanAccess() {
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                combine(authRepository.state, connectivity.isOnline) { state, online ->
-                    if (online) (state as? AuthState.Authenticated)?.session?.sessionId else null
-                }.distinctUntilChanged().collectLatest { session ->
-                    liveScanGate.refresh(liveScanButton, session, forumRepository::staffMe)
-                }
-            }
-        }
-    }
-
     private fun chooseCover() {
         val plant = currentPlant ?: return
         if (plant.coverPhotoUri == null) {
@@ -267,7 +221,6 @@ class PlantDetailActivity : AppCompatActivity() {
         lunarNavigationState = savedInstanceState?.let(::readLunarNavigationState)
         buildLayout()
         onboardingCoordinator = OnboardingCoordinator(this, onboardingState)
-        watchLiveScanAccess()
         loadPlant()
     }
 
@@ -372,7 +325,7 @@ class PlantDetailActivity : AppCompatActivity() {
             val journalEntries = plantRepository.getJournalEntries(plantId)
             wateringSuggestion = plantRepository.adaptiveWateringSuggestion(plantId)
             lastWateredAt = plantRepository.lastReminderDoneAt(plantId, "watering")
-            render(plant, scans, liveScans.forPlant(plantId), journalEntries)
+            render(plant, scans, journalEntries)
             restoreScrollAfterContentRender()
         }
     }
@@ -398,7 +351,6 @@ class PlantDetailActivity : AppCompatActivity() {
     private suspend fun render(
         plant: PlantEntity,
         scans: List<ScanEntity>,
-        liveScans: List<LiveScanHistoryItem>,
         journalEntries: List<PlantJournalEntity>,
     ) {
         // Defensive second boundary: repository reads are already filtered,
@@ -422,7 +374,6 @@ class PlantDetailActivity : AppCompatActivity() {
         val actionsAnchor = header.buildActionRow()
         content.addView(summaryAnchor)
         content.addView(actionsAnchor)
-        content.addView(liveScanButton)
 
         val tabsAnchor = header.buildTabs(
             parent = content,
@@ -482,7 +433,7 @@ class PlantDetailActivity : AppCompatActivity() {
         journalContainer = tabContainer()
         overviewContainer.addView(sectionLabel(R.string.plant_journal))
         overviewContainer.addView(journalContainer)
-        timeline.renderTimeline(timelineContainer, plantId, acceptedScans, liveScans)
+        timeline.renderTimeline(timelineContainer, plantId, acceptedScans)
         journal.renderJournal(journalContainer, plantId, journalEntries)
 
         // ── Gallery ───────────────────────────────────────────────────

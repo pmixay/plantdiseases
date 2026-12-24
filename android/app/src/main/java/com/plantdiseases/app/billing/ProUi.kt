@@ -13,7 +13,7 @@ object ProUi {
      */
     const val ENABLED = false
 
-    /** Controls new YooKassa checkout. Legacy restoration uses the server allowlist. */
+    /** Controls new YooKassa checkout. */
     const val PAYMENTS_OPEN = false
 
     /** The gate as screens apply it: every feature is open until plans are offered. */

@@ -30,7 +30,7 @@ internal interface DetectorRunner : AutoCloseable {
     fun run(input: ByteBuffer): FloatArray
 }
 
-/** Create, run and release on the same single-thread executor, including on an AR pass. */
+/** Create, run and release on the same single-thread executor, in both camera modes. */
 internal class DetectorRuntime private constructor(
     private val environment: Environment,
     private val model: CompiledModel,
@@ -56,7 +56,10 @@ internal class DetectorRuntime private constructor(
         outputs.single().read(bytes)
         floats.rewind()
         floats.get(result)
-        check(result.all { it.isFinite() }) { "Non-finite detector output" }
+        // One bad value makes the sum bad too. The values themselves are far too small to overflow it.
+        var sum = 0f
+        for (value in result) sum += value
+        check(sum.isFinite()) { "Non-finite detector output" }
         return result
     }
 
@@ -97,7 +100,9 @@ internal class DetectorRuntime private constructor(
                             serializationDir = cache.absolutePath,
                             modelCacheKey = "${graph.bundle.modelSha256}-${graph.config.inputSize}",
                             serializeProgramCache = true,
-                            priority = CompiledModel.GpuOptions.Priority.HIGH,
+                            // The camera view and the boxes are drawn on the same GPU. A long
+                            // detector run must let their short draws pass, not the reverse.
+                            priority = CompiledModel.GpuOptions.Priority.LOW,
                         )
                     }
                 }
@@ -122,43 +127,69 @@ internal class DetectorRuntime private constructor(
 }
 
 /**
- * Cache successful probes for the exact sidecar, and failures even across a sidecar update. A CPU
- * failure is never cached: nothing comes after the CPU, so the next pass must try it again.
+ * Picks the first graph and processor that work: the large graph on the GPU, the small one on the
+ * GPU, then the CPU. Successful probes are remembered for the exact sidecar, failures even across a
+ * sidecar update, and a GPU too slow for the large graph for a day.
  */
 internal class DetectorSelection(
     private val prefs: SharedPreferences,
-    private val cpu: DetectorGraph,
-    private val fast: DetectorGraph?,
+    small: DetectorGraph?,
+    large: DetectorGraph?,
+    gpu: Boolean = true,
+    private val nanos: () -> Long = System::nanoTime,
+    private val wallClock: () -> Long = System::currentTimeMillis,
     private val open: (DetectorGraph, Accelerator) -> DetectorRunner,
 ) {
-    private val order = listOf(Accelerator.GPU, Accelerator.CPU).iterator()
+    private class Option(val graph: DetectorGraph, val target: Accelerator)
+
+    private val options = listOfNotNull(
+        large?.takeIf { gpu }?.let { Option(it, Accelerator.GPU) },
+        small?.takeIf { gpu }?.let { Option(it, Accelerator.GPU) },
+        (small ?: large)?.let { Option(it, Accelerator.CPU) },
+    )
+    private var next = 0
+
+    @Volatile
     lateinit var target: Accelerator
         private set
+
+    @Volatile
     lateinit var graph: DetectorGraph
         private set
+
+    @Volatile
     var fallbackReason: String? = null
         private set
     private var current: DetectorRunner? = null
 
+    /** False once every option has failed. */
+    val usable get() = current != null
+
     private val key get() = "${Build.FINGERPRINT}:${graph.bundle.modelSha256}:$target:$OPTIONS"
 
     fun advance(): Boolean {
-        while (order.hasNext()) {
-            target = order.next()
-            graph = if (target == Accelerator.CPU) cpu else fast ?: continue
-            val previous = prefs.getString(key, null)
-            if (previous == FAILED && target != Accelerator.CPU) {
-                fallbackReason = "${target.name.lowercase()}_cached_failure"
+        while (next < options.size) {
+            val option = options[next++]
+            graph = option.graph
+            target = option.target
+            // Only the large graph has a smaller one to fall back to on the GPU.
+            val smaller = target == Accelerator.GPU && options[next].target == Accelerator.GPU
+            val known = known(smaller)
+            if (known != null) {
+                fallbackReason = known
                 continue
             }
             try {
                 val runner = open(graph, target)
                 current = runner
-                if (previous != graph.bundle.classesSha256) {
+                if (prefs.getString(key, null) != graph.bundle.classesSha256) {
                     probe(runner)
                     prefs.edit().putString(key, graph.bundle.classesSha256).apply()
                 }
-                return true
+                if (target == Accelerator.CPU || !warm(runner) || !smaller) return true
+                fallbackReason = SLOW_REASON
+                prefs.edit().putLong("$key$SLOW", wallClock()).apply()
+                close()
             } catch (error: Exception) {
                 reject(error)
             } catch (error: LinkageError) {
@@ -168,30 +199,53 @@ internal class DetectorSelection(
         return false
     }
 
-    private fun probe(candidate: DetectorRunner) {
-        val config = graph.config
-        val size = config.inputSize
+    /** Why an earlier scan gave this option up, or null when it is worth a try. */
+    private fun known(smaller: Boolean): String? = when {
+        prefs.getString(key, null) == FAILED -> "${target.name.lowercase()}_cached_failure"
+        smaller && wallClock() - prefs.getLong("$key$SLOW", 0L) in 0 until SLOW_FOR_MS -> SLOW_REASON
+        else -> null
+    }
+
+    /** The first run on a GPU is slow on every phone. Returns whether the next ones are too. */
+    private fun warm(runner: DetectorRunner): Boolean {
+        val input = sample()
+        runner.run(input)
+        var best = Long.MAX_VALUE
+        repeat(2) {
+            val start = nanos()
+            runner.run(input)
+            best = minOf(best, nanos() - start)
+        }
+        return best > SLOW_RUN_NANOS
+    }
+
+    private fun sample(): ByteBuffer {
+        val size = graph.config.inputSize
         val pixels = IntArray(size * size) { index ->
             val x = index % size
             val y = index / size
             ((x * 17 + y * 3 and 255) shl 16) or ((x * x + y * 5 and 255) shl 8) or (x * y + 7 and 255)
         }
-        val input = DetectorInput(config).write(pixels, DetectorMath.letterbox(size, size, size))
+        return DetectorInput(graph.config).write(pixels, DetectorMath.letterbox(size, size, size))
+    }
+
+    private fun probe(candidate: DetectorRunner) {
+        val input = sample()
         val values = candidate.run(input)
         if (target == Accelerator.CPU) {
             check(values.size == graph.outputFloats && values.all { it.isFinite() })
         } else {
             open(graph, Accelerator.CPU).use { reference ->
                 input.rewind()
-                check(agrees(reference.run(input), values, config)) { "Detector parity check failed" }
+                check(agrees(reference.run(input), values, graph.config)) { "Detector parity check failed" }
             }
         }
     }
 
-    /** Retry the entire frame on the next backend. Never mix tiles from two graph sizes. */
-    fun detect(block: (DetectorGraph, DetectorRunner) -> List<LeafDetection>): List<LeafDetection> {
+    /** Retry the entire image on the next backend. Never mix parts from two graph sizes. */
+    fun <T> detect(block: (DetectorGraph, DetectorRunner) -> T): T {
         do {
-            val runner = current ?: return emptyList()
+            val runner = current ?: break
             try {
                 return block(graph, runner)
             } catch (error: Exception) {
@@ -206,6 +260,7 @@ internal class DetectorSelection(
     private fun reject(error: Throwable) {
         fallbackReason = "${target.name.lowercase()}_${error::class.simpleName ?: "failed"}"
         Log.w("LeafDetector", "$target unavailable for ${graph.config.inputSize}", error)
+        // There is nothing behind the CPU, so it gets a new chance in every scan.
         if (target != Accelerator.CPU) prefs.edit().putString(key, FAILED).apply()
         close()
     }
@@ -219,7 +274,13 @@ internal class DetectorSelection(
         private const val FAILED = "failed"
 
         /** Bump when the delegate options change, so cached probes run again. */
-        private const val OPTIONS = "fp16-1"
+        private const val OPTIONS = "fp16-2"
+
+        /** With one extra run on a part of the image, seven updates a second need runs below this. */
+        private const val SLOW_RUN_NANOS = 100_000_000L
+        private const val SLOW = ":slow"
+        private const val SLOW_REASON = "gpu_slow_640"
+        private const val SLOW_FOR_MS = 24 * 60 * 60 * 1_000L
 
         // FP16 convolution accumulation and sigmoid rounding can move scores by several
         // half-precision ULPs. Allow one probability point, but no changed NMS decisions.

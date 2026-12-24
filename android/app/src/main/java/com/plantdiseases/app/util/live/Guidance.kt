@@ -6,7 +6,7 @@ import kotlin.math.sqrt
 
 /** Crop dimensions before resizing, Laplacian variance at the BlurGate scale and mean luma in [0, 1]. */
 data class Quality(val cropShortSidePx: Int, val blurVariance: Double, val exposure: Float) {
-    internal val tooSmall get() = cropShortSidePx < LiveTuning.PHOTO_MIN_SIDE
+    internal val tooSmall get() = cropShortSidePx < 160
     internal val problem: Hint?
         get() = Guidance.lightingHint(exposure) ?: when {
             tooSmall -> Hint.CLOSER
@@ -16,42 +16,48 @@ data class Quality(val cropShortSidePx: Int, val blurVariance: Double, val expos
 
     val usable: Boolean get() = problem == null
 
-    /** The weight of this look among a leaf's votes. */
-    internal val weight: Float get() = score(LiveTuning.VOTE_GOOD_SIDE)
-
-    /** The same for the photo to send, where more pixels help for longer. */
-    internal val photoRank: Float get() = score(LiveTuning.PHOTO_GOOD_SIDE)
-
     /** Saturate the quality factors so one unusually high-contrast frame cannot dominate. */
-    private fun score(goodSide: Int): Float {
-        if (!usable) return 0f
-        val size = (cropShortSidePx / goodSide.toFloat()).coerceAtMost(1f)
-        val focus = sqrt(blurVariance / (4 * BlurGate.VARIANCE_LAPLACIAN_FLOOR)).coerceAtMost(1.0)
-        val light = 1f - abs(exposure - 0.5f)
-        return size * focus.toFloat() * light
-    }
+    internal val weight: Float
+        get() {
+            if (!usable) return 0f
+            val size = (cropShortSidePx / 320f).coerceAtMost(1f)
+            val focus = sqrt(blurVariance / (4 * BlurGate.VARIANCE_LAPLACIAN_FLOOR)).coerceAtMost(1.0)
+            val light = 1f - abs(exposure - 0.5f)
+            return size * focus.toFloat() * light
+        }
 }
 
 enum class Hint {
     FIND_LEAVES,
     CLOSER,
+    ZOOM_IN,
     HOLD_STILL,
     HOLD_LEAF,
+    HOLD_FOR_PHOTO,
+    TRY_ANGLE,
     FIT_LEAF,
     MORE_LIGHT,
     REDUCE_GLARE,
     KEEP_GOING,
-    SHOW_UNDERSIDE,
-    SHOW_OLDER_LEAVES,
-    SHOW_NEWEST_LEAVES,
-    SHOW_UPPER,
-    SHOW_MIDDLE,
-    SHOW_LOWER,
-    SHOW_LEFT,
-    SHOW_RIGHT,
-    MOVE_AROUND,
     SHOW_MORE,
+    MOVE_AROUND,
+    DONE,
 }
+
+/** One leaf in view, as far as it matters for the next instruction. */
+internal data class LeafSight(
+    val id: Int,
+    val size: Float,
+    /** Why the last look could not use this leaf. Null when nothing speaks against it. */
+    val problem: Hint? = null,
+    /** Not cut by the edge of the screen. */
+    val whole: Boolean = true,
+    val collected: Boolean = false,
+    val locked: Boolean = false,
+)
+
+/** One instruction, and the leaf it is about when it is about a single one. */
+internal data class Advice(val hint: Hint, val leafId: Int? = null)
 
 object Guidance {
     /** Mean luma normalized to [0, 1]. Available even before finding the first leaf. */
@@ -61,45 +67,72 @@ object Guidance {
         else -> null
     }
 
-    fun hint(leafCount: Int, quality: Quality? = null, verdict: LeafVerdict? = null, sinceFirstViewMs: Long = 0L): Hint {
-        val problem = quality?.problem
-        if (problem == Hint.MORE_LIGHT || problem == Hint.REDUCE_GLARE) return problem
-        if (leafCount <= 0) return Hint.FIND_LEAVES
-        if (problem != null) return problem
-        if (verdict?.state != LeafState.UNSURE || verdict.finished) return Hint.KEEP_GOING
-
-        val top = verdict.probabilities.entries.sortedByDescending { it.value }.take(2).map { it.key }
+    /**
+     * The single most useful next step. [patient] is false once a problem has lasted for a while:
+     * then the same advice will not help and another way is offered. [held] is the leaf of the
+     * instruction on screen, kept while it still fits so that the mark does not jump around.
+     */
+    internal fun advise(
+        leaves: List<LeafSight>,
+        still: Boolean = false,
+        move: Boolean = false,
+        patient: Boolean = true,
+        zoom: Boolean = true,
+        held: Int? = null,
+    ): Advice {
+        val tapped = leaves.firstOrNull { it.locked && !it.collected }
+        val open = leaves.filter { !it.collected }
+        val whole = open.filter { it.whole }
         return when {
-            "pests" in top -> Hint.SHOW_UNDERSIDE
-            "leaf_scorch_underwatering" in top && "nutrient_deficiency" in top -> Hint.SHOW_OLDER_LEAVES
-            "viral_disease" in top -> Hint.SHOW_NEWEST_LEAVES
-            verdict.independentViews == 1 && sinceFirstViewMs < 1_200L -> Hint.HOLD_LEAF
-            else -> Hint.KEEP_GOING
+            tapped != null -> Advice(
+                if (tapped.whole) insist(tapped.problem ?: Hint.HOLD_LEAF, patient, zoom) else Hint.FIT_LEAF,
+                tapped.id,
+            )
+            leaves.isEmpty() -> Advice(Hint.FIND_LEAVES)
+            move -> Advice(Hint.MOVE_AROUND)
+            still -> Advice(Hint.HOLD_FOR_PHOTO)
+            // A leaf with nothing against it is collected within moments.
+            whole.any { it.problem == null } -> Advice(Hint.KEEP_GOING)
+            whole.isNotEmpty() -> common(whole, patient, zoom, held)
+            leaves.none { it.collected } -> Advice(Hint.FIT_LEAF, (open.firstOrNull { it.id == held } ?: open.maxBy { it.size }).id)
+            else -> Advice(Hint.SHOW_MORE)
         }
     }
 
-    /** Leaves lead. In AR the walk around the plant can hold the ring back. An open question keeps it below full. */
-    internal fun progress(finishedLeaves: Int, target: Int, angles: Int?, covered: Boolean): Float {
-        if (target <= 0) return 0f
-        val leaves = (finishedLeaves.toFloat() / target).coerceIn(0f, 1f)
-        val walk = angles?.let { (it.toFloat() / LiveTuning.AR_MIN_ANGLES).coerceIn(0f, 1f) } ?: 1f
-        return minOf(leaves, walk, if (covered) 1f else 0.99f)
+    /** The problem most leaves share, shown on the leaf that is easiest to fix. */
+    private fun common(leaves: List<LeafSight>, patient: Boolean, zoom: Boolean, held: Int?): Advice {
+        val (problem, same) = leaves.groupBy { it.problem ?: Hint.KEEP_GOING }.entries
+            .maxWith(compareBy({ it.value.size }, { group -> group.value.maxOf { it.size } }))
+        val leaf = same.firstOrNull { it.id == held } ?: same.maxBy { it.size }
+        return Advice(insist(problem, patient, zoom), leaf.id)
+    }
+
+    private fun insist(problem: Hint, patient: Boolean, zoom: Boolean): Hint = when {
+        patient -> problem
+        problem == Hint.HOLD_STILL -> Hint.TRY_ANGLE
+        problem == Hint.CLOSER && zoom -> Hint.ZOOM_IN
+        else -> problem
     }
 }
 
-/** Shows one hint long enough to read it. A new one about light does not wait. */
-internal class HintPace {
-    private var shown: Hint? = null
+/** Keeps an instruction on screen long enough to be read. */
+internal class AdviceHold {
     private var since = 0L
+    var shown: Advice? = null
+        private set
 
-    fun next(hint: Hint, now: Long): Hint {
-        val held = shown
-        val light = hint == Hint.MORE_LIGHT || hint == Hint.REDUCE_GLARE
-        if (held == null || (hint != held && (light || now - since >= LiveTuning.HINT_MS))) {
-            shown = hint
-            since = now
-            return hint
-        }
-        return held
+    /** [now] is the time of the update. An [urgent] change does not wait. */
+    fun next(wanted: Advice, now: Long, urgent: Boolean = false): Advice {
+        val current = shown
+        if (current == wanted) return wanted
+        if (current != null && !urgent && now - since < HOLD_MS) return current
+        // The same words on another leaf are not a new text to read.
+        if (current?.hint != wanted.hint) since = now
+        shown = wanted
+        return wanted
+    }
+
+    companion object {
+        const val HOLD_MS = 1_200L
     }
 }

@@ -116,7 +116,7 @@ struct ForumPostCard: View {
       Button(action: like) {
         ForumActionLabel(
           icon: liked ? "ic_heart_filled" : "ic_heart", text: String(post.like_count ?? 0),
-          iconTint: likeInk, textTint: likeInk)
+          iconTint: likeInk, textTint: guest ? ink : likeInk)
       }
       .buttonStyle(.plain)
       .allowsHitTesting(!post.mine)
@@ -126,7 +126,7 @@ struct ForumPostCard: View {
         ForumActionLabel(
           icon: "ic_comment", text: String(post.answer_count ?? 0),
           iconTint: guest ? tone("guest_locked") : tone("on_surface_secondary"),
-          textTint: guest ? tone("guest_locked") : tone("on_surface"))
+          textTint: ink)
       }
       .buttonStyle(.plain)
       .accessibilityLabel(Text(s.rq("forum_answers_title", post.answer_count ?? 0)))

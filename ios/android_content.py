@@ -104,8 +104,13 @@ def plans():
         if name in ("FEATURE_ORDER", "DEFAULT_FREE_LIMITS", "DEFAULT_PLUS_LIMITS",
                     "DEFAULT_PRO_LIMITS"):
             values[name] = ast.literal_eval(node.value)
-    features = list(values["FEATURE_ORDER"])
-    limits = {plan: values[f"DEFAULT_{plan.upper()}_LIMITS"] for plan in ("free", "plus", "pro")}
+    # The iPhone has no live scan, so its allowance is not part of the plans screen.
+    features = [name for name in values["FEATURE_ORDER"] if name != "live_scan"]
+    limits = {
+        plan: {name: value for name, value in values[f"DEFAULT_{plan.upper()}_LIMITS"].items()
+               if name != "live_scan"}
+        for plan in ("free", "plus", "pro")
+    }
     for plan, table in limits.items():
         if set(table) != set(features):
             raise ValueError("Review the quota policy of plan " + plan)
@@ -115,6 +120,7 @@ def plans():
         feature: int(default)
         for feature, default in re.findall(r'"(\w+)": max\(0, config\.get_int\("\w+", (\d+)\)\)',
                                            block[1] if block else "")
+        if feature != "live_scan"
     }
     if set(guest) != set(features):
         raise ValueError("Review the guest allowance in server/main.py")

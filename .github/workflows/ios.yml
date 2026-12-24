@@ -35,16 +35,12 @@ jobs:
           # project generation, and ios/android_resources.py reads every values file (texts
           # and colours) and every vector drawable, so a change to one of them changes the
           # app. The Gradle file names the Yandex library whose redirect the iPhone sign-in
-          # borrows (a core test). The live scan rules exist on both platforms: a core test
-          # compares their numbers with the Kotlin file and replays the shared passes.
+          # borrows (a core test).
           filters: |
             ios:
               - 'ios/**'
               - 'android/app/build.gradle.kts'
               - 'android/app/src/test/resources/health.csv'
-              - 'android/app/src/test/resources/live_*.json'
-              - 'android/app/src/main/**/util/live/*.kt'
-              - 'android/app/src/main/**/ui/live/LiveScanRules.kt'
               - 'android/app/src/main/**/OfflineScanContent.kt'
               - 'android/app/src/main/**/SymptomCheckerActivity.kt'
               - 'android/app/src/main/**/billing/ProUi.kt'
@@ -53,8 +49,8 @@ jobs:
               - 'android/app/src/main/res/drawable-night/*.xml'
               - 'android/app/src/main/assets/community_rules.html'
               - 'android/app/src/main/assets/privacy_policy.html'
-              - 'android/app/src/main/res/drawable-nodpi/onboarding_intro_leaf.jpg'
-              - 'android/app/src/main/res/drawable-nodpi/tour_*.jpg'
+              - 'android/app/src/main/res/drawable-nodpi/onboarding_intro_leaf.webp'
+              - 'android/app/src/main/res/drawable-nodpi/tour_*.webp'
               - 'account-server/app/billing/subscription_catalog.properties'
               - 'account-server/app/services/entitlements.py'
               - 'server/main.py'
@@ -93,15 +89,3 @@ jobs:
           path: ios/artifacts/PlantDiseases-unsigned.ipa
           if-no-files-found: error
           retention-days: 7
-      # A second build over the first must leave the embedded LiteRT stub complete (the
-      # post-build script in project.yml): an app without that Info.plist cannot be
-      # installed, which is what a second build in Xcode used to produce. This runs after
-      # the upload: the .ipa above is already safe when it fails.
-      - name: Build a second time
-        working-directory: ios
-        run: |
-          xcodebuild build -project PlantDiseases.xcodeproj -scheme PlantDiseases \
-            -configuration Release -destination "generic/platform=iOS" \
-            -derivedDataPath DerivedData \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
-          test -f DerivedData/Build/Products/Release-iphoneos/PlantDiseases.app/Frameworks/TensorFlowLiteC.framework/Info.plist

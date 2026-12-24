@@ -35,12 +35,12 @@ struct ResultGardenSheet: View {
             }
           }
         } buttons: {
-          HStack(spacing: Space.sm) {
+          AdaptiveRow {
             Button(s.r("cancel")) { dismiss() }.appButton(.outlined, fullWidth: true)
             Button {
               creating = true
             } label: {
-              Text(s.r("create_new_plant")).lineLimit(1)
+              Text(s.r("create_new_plant"))
             }
             .appButton(.filled, fullWidth: true)
             .accessibilityIdentifier("newPlant")
@@ -93,7 +93,7 @@ struct ResultCreatePlant: View {
       speciesSuggest
       roomPicker
     } buttons: {
-      HStack(spacing: Space.sm) {
+      AdaptiveRow {
         Button(s.r("cancel"), action: cancel).appButton(.outlined, fullWidth: true)
         Button(action: save) {
           ButtonLabel(s.r("save"), icon: "ic_healthy")
@@ -229,11 +229,8 @@ struct ResultCreatePlant: View {
 
   private func unavailable(_ source: String?) -> String {
     switch source {
-    case "no_api_key": return s.r("species_suggest_unavailable_no_key")
-    case "auth_failed": return s.r("species_suggest_unavailable_auth_failed")
     case "rate_limited": return s.r("species_suggest_unavailable_rate_limited")
     case "budget_exhausted": return s.r("species_suggest_unavailable_budget_exhausted")
-    case "budget_unavailable": return s.r("species_suggest_unavailable_budget_unavailable")
     default: return s.r("species_suggest_unavailable_body")
     }
   }

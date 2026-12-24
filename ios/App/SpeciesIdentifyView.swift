@@ -142,7 +142,12 @@ struct SpeciesIdentifyView: View {
         case .species(let scientific, _):
           species = scientific
         case .status(let name):
-          status = s.r(name)
+          if name == "identify_shared_budget_unavailable" || name == "identify_unavailable" {
+            status = s.t("Species identification is unavailable. Try again later.",
+              "Определение вида недоступно. Повторите попытку позже.")
+          } else {
+            status = s.r(name)
+          }
         }
       } catch {
         let problem = session.problem(error, .identify)

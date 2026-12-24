@@ -676,8 +676,8 @@ trigger list builds with the key, so keep that list to branches the owner
 controls.
 
 Email sign-in is compiled in by default; `-PEMAIL_PASSWORD_AUTH_ENABLED=false`
-builds without it. Paid plans are shown but checkout is closed in the app, and
-no RuStore Console app or product ids are supplied.
+builds without it. Checkout is closed in the app, and the app has no store payment
+SDK, so a build takes no RuStore Console ids.
 
 ### 10.4 RuStore updates
 

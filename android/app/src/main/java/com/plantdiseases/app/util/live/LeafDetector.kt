@@ -4,11 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Log
-import com.plantdiseases.app.util.PilResize
 import org.json.JSONObject
 import org.tensorflow.lite.schema.TensorType
 import org.tensorflow.lite.support.metadata.MetadataExtractor
-import com.google.ai.edge.litert.Accelerator
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -178,145 +176,266 @@ internal class DetectorInput(config: DetectorConfig) {
     private val size = config.inputSize
     private val buffer = ByteBuffer.allocateDirect(4 * size * size * 3).order(ByteOrder.nativeOrder())
     private val floats = buffer.asFloatBuffer()
-    private val rgb = FloatArray(size * 3)
+    private val line = FloatArray(size * 3)
     private val normalized = Array(3) { channel ->
         FloatArray(256) { (it / 255f - config.mean[channel]) / config.std[channel] }
     }
+    private var padded: DetectorLetterbox? = null
 
     fun write(resized: IntArray, box: DetectorLetterbox): ByteBuffer {
-        require(box.inputSize == size && resized.size == box.resizedWidth * box.resizedHeight)
-        buffer.clear()
-        floats.clear()
+        require(box.inputSize == size && resized.size >= box.resizedWidth * box.resizedHeight)
+        // More than half of the input of a tall picture is padding, and it never changes.
+        if (padded != box) {
+            pad()
+            padded = box
+        }
+        val (red, green, blue) = normalized
+        val width = box.resizedWidth
         var index = 0
-        for (row in 0 until size) {
-            val inside = row - box.padTop in 0 until box.resizedHeight
+        for (row in 0 until box.resizedHeight) {
             var offset = 0
-            for (column in 0 until size) {
-                val pixel = if (inside && column - box.padLeft in 0 until box.resizedWidth) {
-                    resized[index++]
-                } else {
-                    0x727272 // PIL letterbox uses grey 114.
-                }
-                rgb[offset++] = normalized[0][pixel shr 16 and 255]
-                rgb[offset++] = normalized[1][pixel shr 8 and 255]
-                rgb[offset++] = normalized[2][pixel and 255]
+            for (column in 0 until width) {
+                val pixel = resized[index++]
+                line[offset] = red[pixel shr 16 and 255]
+                line[offset + 1] = green[pixel shr 8 and 255]
+                line[offset + 2] = blue[pixel and 255]
+                offset += 3
             }
-            floats.put(rgb)
+            floats.position(((box.padTop + row) * size + box.padLeft) * 3)
+            floats.put(line, 0, width * 3)
         }
         buffer.rewind()
         return buffer
     }
+
+    /** PIL letterbox uses grey 114. */
+    private fun pad() {
+        for (i in line.indices) line[i] = normalized[i % 3][114]
+        floats.clear()
+        repeat(size) { floats.put(line) }
+    }
 }
 
-/** Resize plans depend on frame geometry and the selected graph, never on a particular leaf. */
-private class DetectorFrame(val width: Int, val height: Int, val config: DetectorConfig, val timing: DetectorTiming) {
-    private val regions = LeafTiles(width, height)
+/** One part of an image as one graph wants it. Filled on one thread, then run on another. */
+internal class DetectorTensor(private val config: DetectorConfig) {
     private val input = DetectorInput(config)
-    private val nms = DetectorMath.RegionNms()
-    private val whole = Region(regions.frame)
-    private val corner = Region(regions.corners.first())
+    private var pixels = IntArray(0)
+    var tile = LeafTile(0, 0, 1, 1)
+        private set
+    var box = DetectorMath.letterbox(1, 1, config.inputSize)
+        private set
+    lateinit var bytes: ByteBuffer
+        private set
 
-    private inner class Region(tile: LeafTile) {
-        val box = DetectorMath.letterbox(tile.width, tile.height, config.inputSize)
-        val plan = PilResize.Plan(tile.width, tile.height, box.resizedWidth, box.resizedHeight)
+    fun fill(image: LiveImage, part: LeafTile) {
+        box = DetectorMath.letterbox(part.width, part.height, config.inputSize)
+        val size = box.resizedWidth * box.resizedHeight
+        if (pixels.size < size) pixels = IntArray(size)
+        image.scale(part, box.resizedWidth, box.resizedHeight, pixels)
+        write(pixels, part)
     }
 
-    fun detect(pixels: IntArray, runner: DetectorRunner, accelerated: Boolean, tiled: Boolean): List<LeafDetection> =
-        regions.merge(accelerated, config.nmsIouThreshold, tiled) { tile ->
-            val region = if (tile === regions.frame) whole else corner
-            val start = SystemClock.elapsedRealtimeNanos()
-            val resized = region.plan.resize(pixels, width, tile.y * width + tile.x)
-            val tensor = input.write(resized, region.box)
-            val prepared = SystemClock.elapsedRealtimeNanos()
-            val values = runner.run(tensor)
-            val inference = SystemClock.elapsedRealtimeNanos() - prepared
-            timing.runnerNs += inference
-            timing.inferenceSamples.addNanos(inference)
-            timing.prepareNs += prepared - start
-            val decoded = SystemClock.elapsedRealtimeNanos()
-            val result = nms.run(values, region.box, config)
-            timing.decodeSamples.addNanos(SystemClock.elapsedRealtimeNanos() - decoded)
-            result
+    /** [resized] is [part] scaled to its letterbox. */
+    fun write(resized: IntArray, part: LeafTile) {
+        tile = part
+        box = DetectorMath.letterbox(part.width, part.height, config.inputSize)
+        bytes = input.write(resized, box)
+    }
+}
+
+/** What one update sends to the detector: the whole image, and sometimes one part of it. */
+internal class DetectorBatch {
+    private var whole: DetectorTensor? = null
+    private var part: DetectorTensor? = null
+    private var image: LiveImage? = null
+    var config: DetectorConfig? = null
+        private set
+    var tiles = LeafTiles(1, 1)
+        private set
+    var partIndex: Int? = null
+        private set
+
+    /** What to run, the whole image first. */
+    val tensors: List<DetectorTensor>
+        get() = listOfNotNull(whole, part.takeIf { partIndex != null })
+
+    fun fill(config: DetectorConfig, image: LiveImage, tiles: LeafTiles, partIndex: Int?) {
+        if (this.config !== config) {
+            whole = null
+            part = null
+            this.config = config
         }
+        this.image = image
+        this.tiles = tiles
+        this.partIndex = partIndex
+        (whole ?: DetectorTensor(config).also { whole = it }).fill(image, tiles.frame)
+        if (partIndex != null) {
+            (part ?: DetectorTensor(config).also { part = it }).fill(image, tiles.parts[partIndex])
+        }
+    }
+
+    /** Another graph took over between filling and running. The image is still the same one. */
+    fun refill(config: DetectorConfig) = fill(config, checkNotNull(image), tiles, partIndex)
+
+    /** The image goes back to its owner, the buffers stay. */
+    fun clear() {
+        image = null
+    }
+}
+
+/** A full-resolution photo, already scaled for one graph: the whole of it and every part. */
+internal class DetectorStill(val config: DetectorConfig, val tiles: LeafTiles, private val pixels: List<IntArray>) {
+    val steps get() = pixels.size
+
+    fun write(step: Int, tensor: DetectorTensor) =
+        tensor.write(pixels[step], if (step == 0) tiles.frame else tiles.parts[step - 1])
+
+    companion object {
+        /** Slow, tens of milliseconds for each part. Not for the threads of the video. */
+        fun of(image: LiveImage, config: DetectorConfig): DetectorStill {
+            val tiles = LeafTiles(image.width, image.height)
+            val pixels = (listOf(tiles.frame) + tiles.parts).map { part ->
+                val box = DetectorMath.letterbox(part.width, part.height, config.inputSize)
+                IntArray(box.resizedWidth * box.resizedHeight).also {
+                    image.scale(part, box.resizedWidth, box.resizedHeight, it)
+                }
+            }
+            return DetectorStill(config, tiles, pixels)
+        }
+    }
 }
 
 internal class DetectorTiming {
-    var prepareNs = 0L
-    var runnerNs = 0L
+    val prepareSamples = TimingSamples()
     val inferenceSamples = TimingSamples()
     val decodeSamples = TimingSamples()
+
+    /** Complete detector calls, of both kinds and apart. */
     val frameSamples = TimingSamples()
+    val wholeSamples = TimingSamples()
+    val tiledSamples = TimingSamples()
+
+    /** The last few runs, for planning the next update. */
+    val run = RecentMean()
 }
 
-/** Optional LiteRT detector. Any graph/sidecar mismatch returns no detector. */
-class LeafDetector internal constructor(private val selection: DetectorSelection) {
-    internal val timing = DetectorTiming()
-    val inputSize get() = selection.graph.config.inputSize
+/**
+ * Optional LiteRT detector. Any graph/sidecar mismatch returns no detector. It is opened, run and
+ * closed on one thread. The properties may be read from any thread.
+ */
+internal class LeafDetector(
+    private val selection: DetectorSelection,
+    /** The verified files behind the open graphs. The same files need not be opened twice. */
+    val source: Set<String> = emptySet(),
+) {
+    @Volatile
+    var timing = DetectorTiming()
+        private set
+    val config get() = selection.graph.config
+    val inputSize get() = config.inputSize
     val modelVersion get() = selection.graph.bundle.version
     val delegate get() = selection.target.name.lowercase()
     val fallbackReason get() = selection.fallbackReason
-    private var frame: DetectorFrame? = null
-    private var scratch = IntArray(0)
+    private val usable get() = selection.usable
+    private val nms = DetectorMath.RegionNms()
 
-    @Synchronized
-    fun detect(bitmap: Bitmap, uprightPixels: IntArray? = null, tiled: Boolean = false): List<LeafDetection> {
-        val width = bitmap.width
-        val height = bitmap.height
-        if (width <= 0 || height <= 0) return emptyList()
-        val pixels = uprightPixels ?: run {
-            if (scratch.size < width * height) scratch = IntArray(width * height)
-            bitmap.getPixels(scratch, 0, width, 0, 0, width, height)
-            scratch
-        }
+    /** Kept between the steps of one still only. It is five megabytes. */
+    private var stillTensor: DetectorTensor? = null
+
+    /** The report counts one pass. The open graph is worth keeping for the next one. */
+    fun startPass() {
+        timing = DetectorTiming()
+    }
+
+    fun detect(batch: DetectorBatch): List<LeafDetection> {
+        val timing = timing
         val start = SystemClock.elapsedRealtimeNanos()
-        val detections = selection.detect { graph, runner ->
-            val previous = frame
-            val current = if (previous == null || previous.width != width || previous.height != height || previous.config !== graph.config) {
-                DetectorFrame(width, height, graph.config, timing).also { frame = it }
-            } else {
-                previous
-            }
-            current.detect(pixels, runner, selection.target != Accelerator.CPU, tiled)
+        val leaves = selection.detect { graph, runner ->
+            if (batch.config !== graph.config) batch.refill(graph.config)
+            val found = batch.tensors.map { TileLeaves(it.tile, run(it, graph, runner)) }
+            batch.tiles.merge(found.first().leaves, found.drop(1), graph.config.nmsIouThreshold)
         }
         // A failed GPU attempt and the whole-frame CPU retry are one update.
-        timing.frameSamples.addNanos(SystemClock.elapsedRealtimeNanos() - start)
-        return detections
+        val spent = SystemClock.elapsedRealtimeNanos() - start
+        timing.frameSamples.addNanos(spent)
+        (if (batch.partIndex == null) timing.wholeSamples else timing.tiledSamples).addNanos(spent)
+        return leaves
     }
 
-    @Synchronized
-    fun close() {
-        selection.close()
-        frame = null
-        scratch = IntArray(0)
+    /** One photo of any size, for the result page. */
+    fun detect(photo: Bitmap): List<LeafDetection> {
+        val image = StillImage(photo, 0)
+        val batch = DetectorBatch()
+        batch.fill(config, image, LeafTiles(image.width, image.height), null)
+        return detect(batch)
     }
+
+    /** One step of a still. Null when the graph changed since the still was scaled. */
+    fun detect(still: DetectorStill, step: Int): TileLeaves? = selection.detect { graph, runner ->
+        val tensor = when {
+            still.config !== graph.config -> null
+            step == 0 -> DetectorTensor(graph.config)
+            else -> stillTensor
+        }
+        stillTensor = tensor.takeIf { step < still.steps - 1 }
+        tensor?.let {
+            still.write(step, it)
+            TileLeaves(it.tile, run(it, graph, runner))
+        }
+    }
+
+    private fun run(tensor: DetectorTensor, graph: DetectorGraph, runner: DetectorRunner): List<LeafDetection> {
+        val start = SystemClock.elapsedRealtimeNanos()
+        val values = runner.run(tensor.bytes)
+        val ran = SystemClock.elapsedRealtimeNanos()
+        timing.inferenceSamples.addNanos(ran - start)
+        timing.run.add((ran - start) / 1e6f)
+        // The scratch list expires with the next region.
+        val leaves = nms.run(values, tensor.box, graph.config).toList()
+        timing.decodeSamples.addNanos(SystemClock.elapsedRealtimeNanos() - ran)
+        return leaves
+    }
+
+    fun close() = selection.close()
 
     companion object {
         private const val TAG = "LeafDetector"
 
         /**
-         * [verifiedLarge] says that the 640 px graph is installed too. It is used only when it belongs
-         * to the same bundle. [onFailure] gets the reason for the report when no graph can run.
+         * Opens the best graph this phone runs fast enough. [sizes] passed the manifest check of this
+         * scan. [earlier] is the detector of the last pass, returned as it is when its files are still
+         * the verified ones and closed otherwise.
          */
-        fun create(
-            context: Context,
-            inputSize: Int = 320,
-            verifiedLarge: Boolean = false,
-            onFailure: (String) -> Unit = {},
-        ): LeafDetector? {
-            val cpu = load(context, inputSize) ?: return null
-            val fast = when {
-                inputSize == 640 -> cpu
-                verifiedLarge -> load(context, 640)?.takeIf { cpu.matches(it) }
-                else -> null
+        fun create(context: Context, sizes: Set<Int>, earlier: LeafDetector? = null): LeafDetector? {
+            val small = if (320 in sizes) load(context, 320) else null
+            val large = if (640 in sizes) load(context, 640) else null
+            // Two graphs that do not belong together cannot replace each other within a pass.
+            val pair = listOfNotNull(small, large?.takeIf { small == null || small.matches(it) })
+            val source = pair.mapTo(mutableSetOf<String>()) { "${it.config.inputSize}:${it.bundle.bundleSha256}" }
+            if (earlier != null) {
+                if (earlier.usable && earlier.source == source) return earlier.also { it.startPass() }
+                earlier.close()
             }
-            val selection = DetectorSelection(
-                context.getSharedPreferences("live_accelerators", Context.MODE_PRIVATE),
-                cpu,
-                fast,
-            ) { graph, target -> DetectorRuntime.open(context, graph, target) }
-            if (selection.advance()) return LeafDetector(selection)
-            selection.fallbackReason?.let(onFailure)
-            return null
+            if (pair.isEmpty()) return null
+            return open(context, small, pair.firstOrNull { it.config.inputSize == 640 }, true, source)
+        }
+
+        /** For a single photo. Getting the GPU ready would take longer than the run on the CPU. */
+        fun create(context: Context, inputSize: Int): LeafDetector? =
+            load(context, inputSize)?.let { open(context, it, null, false, emptySet()) }
+
+        private fun open(
+            context: Context,
+            small: DetectorGraph?,
+            large: DetectorGraph?,
+            gpu: Boolean,
+            source: Set<String>,
+        ): LeafDetector? {
+            val prefs = context.getSharedPreferences("live_accelerators", Context.MODE_PRIVATE)
+            val selection = DetectorSelection(prefs, small, large, gpu) { graph, target ->
+                DetectorRuntime.open(context, graph, target)
+            }
+            return if (selection.advance()) LeafDetector(selection, source) else null
         }
 
         private fun load(context: Context, size: Int): DetectorGraph? {

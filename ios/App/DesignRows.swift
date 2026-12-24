@@ -23,7 +23,7 @@ struct SectionHeader: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       if let action, let run {
         Button(action: run) {
-          Text(action).appFont(size: TextSize.caption, weight: .medium)
+          Text(action).appFont(.caption).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             .foregroundStyle(tone("primary"))
         }
         .buttonStyle(.plain)
@@ -79,9 +79,9 @@ struct SectionRow: View {
         IconBadge(icon: icon, size: 34, iconSize: 20, tint: iconTint)
       }
       VStack(alignment: .leading, spacing: 0) {
-        Text(title).appFont(.bodyMedium).foregroundStyle(ink).lineLimit(1)
+        Text(title).appFont(.bodyMedium).foregroundStyle(ink)
         if let subtitle, !subtitle.isEmpty {
-          Text(subtitle).appFont(.caption).foregroundStyle(ink).lineLimit(1)
+          Text(subtitle).appFont(.caption).foregroundStyle(ink)
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -368,6 +368,7 @@ struct ErrorNotice: View {
 /// `shimmer_highlight` sweep, in the shape of what it stands for.
 struct ShimmerBlock: View {
   var corner: CGFloat = Radius.lg
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var phase: CGFloat = 0
 
   var body: some View {
@@ -385,7 +386,11 @@ struct ShimmerBlock: View {
       )
       .clipShape(shape)
       .frame(maxWidth: .infinity)
-      .onAppear {
+      .onChange(of: reduceMotion, initial: true) { _, reduced in
+        if reduced {
+          phase = 0
+          return
+        }
         withAnimation(.linear(duration: 1.2).repeatForever(autoreverses: false)) { phase = 1 }
       }
       .accessibilityHidden(true)

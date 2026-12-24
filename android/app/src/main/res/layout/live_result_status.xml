@@ -42,27 +42,32 @@
                     android:textAllCaps="true"
                     android:letterSpacing="0.05" />
 
-                <LinearLayout
-                    android:layout_width="wrap_content"
+                <!-- A chain, so that a long name wraps and the button after it stays in sight. -->
+                <androidx.constraintlayout.widget.ConstraintLayout
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:layout_marginTop="2dp">
 
                     <TextView
                         android:id="@+id/finding"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:accessibilityHeading="true"
+                        android:accessibilityLiveRegion="polite"
                         android:ellipsize="end"
+                        android:fontFamily="sans-serif-medium"
                         android:includeFontPadding="false"
                         android:letterSpacing="-0.01"
-                        android:maxLines="2"
-                        android:maxWidth="240dp"
-                        android:textSize="18sp"
+                        android:maxLines="4"
                         android:textColor="@color/on_surface"
-                        android:fontFamily="sans-serif-medium"
-                        android:accessibilityHeading="true"
-                        android:accessibilityLiveRegion="polite" />
+                        android:textSize="18sp"
+                        app:layout_constrainedWidth="true"
+                        app:layout_constraintBottom_toBottomOf="parent"
+                        app:layout_constraintEnd_toStartOf="@id/appearance"
+                        app:layout_constraintHorizontal_bias="0"
+                        app:layout_constraintHorizontal_chainStyle="packed"
+                        app:layout_constraintStart_toStartOf="parent"
+                        app:layout_constraintTop_toTopOf="parent" />
 
                     <ImageButton
                         android:id="@+id/appearance"
@@ -76,9 +81,13 @@
                         android:padding="3dp"
                         android:src="@drawable/ic_question"
                         android:translationY="-1dp"
-                        android:visibility="gone" />
+                        android:visibility="gone"
+                        app:layout_constraintBottom_toBottomOf="parent"
+                        app:layout_constraintEnd_toEndOf="parent"
+                        app:layout_constraintStart_toEndOf="@id/finding"
+                        app:layout_constraintTop_toTopOf="parent" />
 
-                </LinearLayout>
+                </androidx.constraintlayout.widget.ConstraintLayout>
 
             </LinearLayout>
 
@@ -137,15 +146,32 @@
             app:trackStopIndicatorSize="0dp"
             app:trackThickness="8dp" />
 
-        <!-- Where the damage sits, and the plant's scan before this one. -->
-        <TextView
-            android:id="@+id/facts"
+        <!-- The healthy leaves beside a disease that leads the result. -->
+        <LinearLayout
+            android:id="@+id/healthy_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/space_md"
-            android:textColor="@color/on_surface"
-            android:textSize="@dimen/text_body"
-            android:visibility="gone" />
+            android:layout_marginTop="@dimen/space_sm"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/live_scan_row_healthy"
+                android:textSize="@dimen/text_body"
+                android:textColor="@color/on_surface" />
+
+            <TextView
+                android:id="@+id/healthy_value"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textSize="@dimen/text_body"
+                android:textColor="@color/primary"
+                android:fontFamily="sans-serif-medium" />
+
+        </LinearLayout>
 
         <TextView
             android:id="@+id/summary"
@@ -200,18 +226,6 @@
                 android:lineSpacingExtra="2dp" />
 
         </LinearLayout>
-
-        <!-- Sends the photos again, or signs a guest in. -->
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/action"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/space_md"
-            android:minHeight="48dp"
-            android:textAllCaps="false"
-            android:visibility="gone"
-            app:backgroundTint="@color/primary"
-            app:cornerRadius="@dimen/radius_md" />
 
     </LinearLayout>
 

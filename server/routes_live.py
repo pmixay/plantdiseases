@@ -12,7 +12,8 @@ import threading
 from pathlib import Path
 
 from fastapi import APIRouter, Depends
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from starlette.background import BackgroundTask
 
 try:
     from . import bundle
@@ -76,6 +77,39 @@ def availability(m) -> dict:
     }
 
 
+def coreml_response(m, kind: str, *, download: bool = False) -> Response:
+    """A fixed route selects the pack. The public route can only select Aqua."""
+    verified = getattr(m.pipeline, "verified_bundle", None)
+    if not m.LIVE_COREML_DIR or not verified:
+        return _unavailable()
+    headers = {"Cache-Control": "no-store"}
+    try:
+        directory = Path(m.LIVE_COREML_DIR)
+        static = m.AQUA_STATIC_DIR if kind == "aqua" else m.LIVE_STATIC_DIR
+        if not download:
+            payload = bundle.verify_coreml_pack(directory, verified.manifest, kind, static)
+            return JSONResponse(payload, headers=headers)
+        # Keep the verified descriptor across immutable directory swaps. Stream
+        # bounded chunks, even when multiple phones install Aqua concurrently.
+        path = directory / f"{kind}.pack"
+        if path.is_symlink() or not path.is_file():
+            return _unavailable()
+        stream = path.open("rb")
+        try:
+            payload = bundle.verify_coreml_pack(directory, verified.manifest, kind, static, opened=stream)
+            stream.seek(0)
+            headers["Content-Length"] = str(payload["size_bytes"])
+            return StreamingResponse(iter(lambda: stream.read(256 * 1024), b""),
+                                     media_type="application/octet-stream", headers=headers,
+                                     background=BackgroundTask(stream.close))
+        except BaseException:
+            stream.close()
+            raise
+    except (bundle.BundleLoadError, OSError, ValueError, TypeError, LookupError, AttributeError,
+            OverflowError, RecursionError):
+        return _unavailable()
+
+
 def register(router: APIRouter, m) -> None:
     guarded = [Depends(m.community_bearer), Depends(m.deps.live_access(m))]
 
@@ -119,5 +153,21 @@ def register(router: APIRouter, m) -> None:
             filename=path.name,
             headers={"Cache-Control": "no-cache"},
         )
+
+    @router.get("/live/coreml/manifest", dependencies=guarded)
+    async def live_coreml_manifest():
+        """Describe the release-bound iPhone pack, or return available=false."""
+        return await asyncio.to_thread(coreml_response, m, "detector")
+
+    @router.get(
+        "/live/coreml/pack", dependencies=guarded,
+        responses={200: {
+            "description": "Ordered Core ML members or JSON with available=false.",
+            "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
+        }},
+    )
+    async def live_coreml_pack():
+        """Download the verified iPhone pack for this live detector release."""
+        return await asyncio.to_thread(coreml_response, m, "detector", download=True)
 
     confirmation.register(router, m, current_manifest)

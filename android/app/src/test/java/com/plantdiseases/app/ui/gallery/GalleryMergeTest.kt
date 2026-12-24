@@ -10,9 +10,6 @@ import com.plantdiseases.app.R
 import com.plantdiseases.app.data.local.LiveScanCard
 import com.plantdiseases.app.data.model.ScanHistoryItem
 import com.plantdiseases.app.data.repository.LiveScanHistoryItem
-import com.plantdiseases.app.ui.live.ink
-import com.plantdiseases.app.ui.live.share
-import com.plantdiseases.app.ui.live.title
 import java.io.File
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,18 +19,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class)
 class GalleryMergeTest {
-    private val context = ContextThemeWrapper(
-        ApplicationProvider.getApplicationContext<Application>(),
-        R.style.Theme_PlantDiseases,
-    )
-
-    private fun live(
-        time: Long,
-        key: String?,
-        affected: Int = 0,
-        healthy: Int = 0,
-        uncertain: Boolean = false,
-    ) = LiveScanHistoryItem(
+    private fun live(time: Long, key: String?, affected: Int = 0, healthy: Int = 0) = LiveScanHistoryItem(
         LiveScanCard(
             passId = "pass$time",
             timestamp = time,
@@ -45,7 +31,6 @@ class GalleryMergeTest {
             unresolved = 8 - affected - healthy,
             affected = affected,
             diseaseCount = if (affected > 0) 1 else 0,
-            uncertain = uncertain,
         ),
         File("/missing/overview.jpg"),
         List(8) { File("/missing/leaf_$it.jpg") },
@@ -74,26 +59,11 @@ class GalleryMergeTest {
     }
 
     @Test
-    fun anUncertainLiveScanNeverReadsAsAFact() {
-        val disease = live(40, "leaf_spot", affected = 3, uncertain = true)
-        val healthy = live(20, "healthy", healthy = 6, uncertain = true)
-        val merged = mergeGallery(emptyList(), listOf(disease, healthy))
-        assertThat(merged.filter { it.isDiseased }.map { it.timestamp }).containsExactly(40L)
-        assertThat(merged.filter { it.isHealthy }).isEmpty()
-
-        assertThat(disease.card.title(context)).isEqualTo("Leaf spot, not certain")
-        assertThat(disease.card.share(context)).isEqualTo("3 of 8 leaves")
-        assertThat(healthy.card.title(context)).isEqualTo(context.getString(R.string.status_uncertain_healthy))
-        assertThat(healthy.card.share(context)).isEqualTo("6 of 8 leaves")
-        assertThat(listOf(disease, healthy).map { it.card.ink() }.distinct()).containsExactly(R.color.warning_amber)
-        assertThat(live(1, "leaf_spot", affected = 3).card.ink()).isEqualTo(R.color.disease_red)
-        assertThat(live(1, "healthy", healthy = 6).card.ink()).isEqualTo(R.color.healthy_green)
-        assertThat(live(1, null).card.ink()).isEqualTo(R.color.neutral_blue)
-        assertThat(live(1, null).card.title(context)).isEqualTo(context.getString(R.string.status_inconclusive))
-    }
-
-    @Test
     fun aLiveCardNamesTheVerdictAndItsShareOfLeavesWithoutAPercentage() {
+        val context = ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext<Application>(),
+            R.style.Theme_PlantDiseases,
+        )
         val adapter = GalleryAdapter(onClick = {}, onDelete = {})
         adapter.submitList(listOf(GalleryItem.Live(live(40, "leaf_spot", affected = 3)), GalleryItem.Photo(photo(30))))
         assertThat(adapter.getItemViewType(0)).isNotEqualTo(adapter.getItemViewType(1))

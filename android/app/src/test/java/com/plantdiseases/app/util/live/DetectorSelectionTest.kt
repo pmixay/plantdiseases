@@ -65,14 +65,15 @@ class DetectorSelectionTest {
         assertFalse(small.matches(large.copy(bundle = large.bundle.copy(version = "new"))))
     }
 
-    private class Fake(private val output: FloatArray, private val failAfterProbe: Boolean = false) : DetectorRunner {
+    /** Works for the first [lasts] runs. A new graph takes one to check and three to warm up. */
+    private class Fake(private val output: FloatArray, private val lasts: Int = Int.MAX_VALUE) : DetectorRunner {
         var calls = 0
         var closed = false
 
         override fun run(input: ByteBuffer): FloatArray {
             check(!closed)
             calls++
-            check(!failAfterProbe || calls == 1)
+            check(calls <= lasts)
             return output
         }
 
@@ -95,22 +96,24 @@ class DetectorSelectionTest {
         val first = choose("large")
         assertEquals(listOf(Accelerator.GPU, Accelerator.CPU), opened)
         assertEquals(Accelerator.GPU, first.target)
-        assertEquals(1, probes.first().calls)
+        assertEquals(4, probes.first().calls)
+        assertEquals(1, probes.last().calls)
         assertTrue(probes.last().closed)
         first.close()
         opened.clear()
         val second = choose("large")
         assertEquals(listOf(Accelerator.GPU), opened)
         val cached = probes.last()
-        assertEquals(0, cached.calls)
+        assertEquals(3, cached.calls)
         val attempts = mutableListOf<String>()
         second.detect { graph, _ ->
             attempts.add(graph.bundle.modelSha256)
             if (second.target == Accelerator.GPU) throw UnsatisfiedLinkError("driver")
-            emptyList()
+            emptyList<LeafDetection>()
         }
         assertTrue(cached.closed)
-        assertEquals(listOf("large", "small"), attempts)
+        assertEquals(listOf("large", "small", "small"), attempts)
+        assertEquals(Accelerator.CPU, second.target)
         second.close()
         opened.clear()
         val third = choose("large")
@@ -137,29 +140,8 @@ class DetectorSelectionTest {
         runWith("a")
         runWith("a")
         runWith("b")
-        assertEquals(listOf(1, 1, 0, 1, 1), runners.map { it.calls })
+        assertEquals(listOf(4, 1, 3, 4, 1), runners.map { it.calls })
         assertTrue(runners.all { it.closed })
-    }
-
-    @Test
-    fun aCpuFailureIsTriedAgainOnTheNextPass() {
-        val context = ApplicationProvider.getApplicationContext<Application>()
-        val prefs = context.getSharedPreferences("cpu", Context.MODE_PRIVATE)
-        var opened = 0
-        fun choose(broken: Boolean) = DetectorSelection(prefs, graph("small"), null) { _, target ->
-            assertEquals(Accelerator.CPU, target)
-            opened++
-            check(!broken) { "out of buffers" }
-            Fake(row)
-        }
-        val failed = choose(broken = true)
-        assertFalse(failed.advance())
-        assertTrue(failed.fallbackReason.orEmpty().startsWith("cpu_"))
-        val next = choose(broken = false)
-        assertTrue(next.advance())
-        assertEquals(Accelerator.CPU, next.target)
-        assertEquals(2, opened)
-        next.close()
     }
 
     @Test
@@ -168,7 +150,7 @@ class DetectorSelectionTest {
         val prefs = context.getSharedPreferences("retry", Context.MODE_PRIVATE)
         val runners = mutableListOf<Fake>()
         val selection = DetectorSelection(prefs, graph("small"), graph("large")) { _, target ->
-            Fake(row, failAfterProbe = target == Accelerator.GPU).also { runners.add(it) }
+            Fake(row, if (target == Accelerator.GPU) 4 else Int.MAX_VALUE).also { runners.add(it) }
         }
         assertTrue(selection.advance())
         val detector = LeafDetector(selection)
@@ -177,7 +159,7 @@ class DetectorSelectionTest {
             assertEquals(1, detector.detect(bitmap).size)
             assertEquals("cpu", detector.delegate)
             assertEquals(1, detector.timing.frameSamples.aggregate().count)
-            assertEquals(3, runners.size)
+            assertEquals("two graphs on the GPU, each with its check on the CPU, then the CPU", 5, runners.size)
             assertTrue(runners.first().closed)
         } finally {
             detector.close()
@@ -206,5 +188,60 @@ class DetectorSelectionTest {
         assertTrue(selection.advance())
         assertEquals(Accelerator.GPU, selection.target)
         selection.close()
+    }
+
+    @Test
+    fun aGpuTooSlowForTheLargeGraphRunsTheSmallOneAndIsMeasuredAgainTheNextDay() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = context.getSharedPreferences("slow", Context.MODE_PRIVATE)
+        var time = 0L
+        var today = 1_800_000_000_000L
+        var runMs = 120L
+        val opened = mutableListOf<String>()
+        fun choose() = DetectorSelection(
+            prefs,
+            graph("small"),
+            graph("large"),
+            nanos = {
+                time += runMs * 1_000_000
+                time
+            },
+            wallClock = { today },
+        ) { graph, target ->
+            opened.add("${graph.bundle.modelSha256} $target")
+            Fake(row)
+        }.also { assertTrue(it.advance()) }
+
+        val first = choose()
+        assertEquals("small", first.graph.bundle.modelSha256)
+        assertEquals(Accelerator.GPU, first.target)
+        assertEquals("gpu_slow_640", first.fallbackReason)
+        first.close()
+        opened.clear()
+        choose().close()
+        assertEquals(listOf("small GPU"), opened)
+        today += 25 * 60 * 60 * 1_000L
+        runMs = 30L
+        val later = choose()
+        assertEquals("large", later.graph.bundle.modelSha256)
+        assertEquals(null, later.fallbackReason)
+        later.close()
+    }
+
+    @Test
+    fun onePhotoNeedsNoGpuAndAFailedCpuGetsANewChance() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = context.getSharedPreferences("photo", Context.MODE_PRIVATE)
+        fun choose(works: Boolean) = DetectorSelection(prefs, graph("small"), null, gpu = false) { _, target ->
+            assertEquals(Accelerator.CPU, target)
+            check(works)
+            Fake(row)
+        }
+        assertFalse(choose(works = false).advance())
+        val next = choose(works = true)
+        assertTrue(next.advance())
+        assertTrue(next.usable)
+        next.close()
+        assertFalse(next.usable)
     }
 }
