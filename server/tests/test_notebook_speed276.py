@@ -1,7 +1,9 @@
 """Small deterministic probes of the actual KD dataset and export options."""
+import ast
 import multiprocessing
 import os
 import random
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -76,7 +78,8 @@ def photos(cells, tmp_path, monkeypatch):
 
     aug = Compose([Resize(), crop])
     ops = SimpleNamespace(resize=lambda im, size: im.resize((size, size)), center_crop=lambda im, _: im)
-    ns = dict(_PILImage=Image, PILImage=Image, ImageFolder=Folder, _mp=multiprocessing, MP_CONTEXT="fork",
+    ns = dict(S4_COMPILE_BLOCKS=True, _PILImage=Image, PILImage=Image, ImageFolder=Folder,
+              _mp=multiprocessing, MP_CONTEXT="fork",
               IMG=8, EVAL_RESIZE_RATIO=1., STUDENT_IMG=4, log_run=logs.append, os=os,
               shutil=SimpleNamespace(disk_usage=lambda path: SimpleNamespace(free=2**34)),
               torch=SimpleNamespace(utils=SimpleNamespace(data=SimpleNamespace(Dataset=object))),
@@ -435,5 +438,15 @@ def test_execution_defaults_and_provenance(cells, photos):
 
 
 def test_frontier_training_defaults_to_eager_compile_path(cells):
-    setup = cells[0]
-    assert "S4_COMPILE_BLOCKS = TRAIN_MODE != 'frontier'" in setup
+    # One assignment, after the mode is final: a later default once switched compile back on.
+    body = ast.parse("\n".join(re.sub(r"^[%!].*", "", line) for line in cells[0].splitlines())).body
+    lines = {name: [node.lineno for node in body for sub in ast.walk(node) if isinstance(sub, ast.Assign)
+                    and any(isinstance(t, ast.Name) and t.id == name for t in sub.targets)]
+             for name in ("TRAIN_MODE", "S4_COMPILE_BLOCKS")}
+    choice, = lines["S4_COMPILE_BLOCKS"]
+    assert choice > max(lines["TRAIN_MODE"])
+    node = next(n for n in body if n.lineno == choice)
+    for mode in ("combined", "gamma", "frontier"):
+        ns = {"TRAIN_MODE": mode}
+        exec(compile(ast.Module([node], []), "setup", "exec"), ns)
+        assert ns["S4_COMPILE_BLOCKS"] is (mode != "frontier")
