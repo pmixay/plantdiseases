@@ -25,6 +25,7 @@ import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.core.view.doOnLayout
 import com.plantdiseases.app.util.live.Box
+import com.plantdiseases.app.util.live.PhoneAim
 import com.plantdiseases.app.util.live.PhoneTilt
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
@@ -42,6 +43,9 @@ internal class PlantCamera(private val activity: ComponentActivity, private val 
         /** Main thread. See [PhoneTilt.add]. A phone without this sensor never calls it. */
         fun onGravity(x: Float, y: Float, z: Float)
 
+        /** Main thread. See [PhoneAim.add]. A phone without this sensor never calls it. */
+        fun onRotation(w: Float, x: Float, y: Float, z: Float)
+
         /** Any thread. The camera did not open, or an image could not be used. */
         fun onCameraError()
     }
@@ -53,14 +57,14 @@ internal class PlantCamera(private val activity: ComponentActivity, private val 
     private var photo: ImageCapture? = null
     private var bound = emptyList<UseCase>()
     private val sensors = activity.getSystemService(SensorManager::class.java)
-    private var gravity: SensorEventCallback? = null
+    private val readers = mutableListOf<SensorEventCallback>()
 
     val canTakePhoto get() = photo != null
     val hasTorch get() = camera?.cameraInfo?.hasFlashUnit() == true
 
     fun open(executor: Executor, listener: Listener) {
         val current = ++session
-        readGravity(listener)
+        readSensors(listener)
         view.doOnLayout {
             if (current != session) return@doOnLayout
             val future = ProcessCameraProvider.getInstance(activity)
@@ -76,16 +80,23 @@ internal class PlantCamera(private val activity: ComponentActivity, private val 
         }
     }
 
-    private fun readGravity(listener: Listener) {
-        val sensor = sensors?.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: return
-        val reader = object : SensorEventCallback() {
-            override fun onSensorChanged(event: SensorEvent) {
-                val (x, y, z) = event.values
-                listener.onGravity(x, y, z)
-            }
+    private fun readSensors(listener: Listener) {
+        read(Sensor.TYPE_GRAVITY, SensorManager.SENSOR_DELAY_UI) { (x, y, z) -> listener.onGravity(x, y, z) }
+        // Without the compass, which jumps beside metal and speakers. North does not matter here.
+        val turn = FloatArray(4)
+        read(Sensor.TYPE_GAME_ROTATION_VECTOR, SensorManager.SENSOR_DELAY_GAME) { values ->
+            SensorManager.getQuaternionFromVector(turn, values)
+            listener.onRotation(turn[0], turn[1], turn[2], turn[3])
         }
-        gravity = reader
-        sensors.registerListener(reader, sensor, SensorManager.SENSOR_DELAY_UI)
+    }
+
+    private fun read(type: Int, period: Int, onValues: (FloatArray) -> Unit) {
+        val sensor = sensors?.getDefaultSensor(type) ?: return
+        val reader = object : SensorEventCallback() {
+            override fun onSensorChanged(event: SensorEvent) = onValues(event.values)
+        }
+        readers += reader
+        sensors.registerListener(reader, sensor, period)
     }
 
     private fun bind(cameras: ProcessCameraProvider, executor: Executor, listener: Listener) {
@@ -180,11 +191,14 @@ internal class PlantCamera(private val activity: ComponentActivity, private val 
         if (hasTorch) camera?.cameraControl?.enableTorch(on)
     }
 
-    fun zoomBy(factor: Float) {
-        val current = camera ?: return
-        val zoom = current.cameraInfo.zoomState.value ?: return
+    /** The new zoom, or null when the camera has none to change. */
+    fun zoomBy(factor: Float): Float? {
+        val current = camera ?: return null
+        val zoom = current.cameraInfo.zoomState.value ?: return null
         val most = zoom.maxZoomRatio.coerceAtMost(MAX_ZOOM).coerceAtLeast(zoom.minZoomRatio)
-        current.cameraControl.setZoomRatio((zoom.zoomRatio * factor).coerceIn(zoom.minZoomRatio, most))
+        val ratio = (zoom.zoomRatio * factor).coerceIn(zoom.minZoomRatio, most)
+        current.cameraControl.setZoomRatio(ratio)
+        return ratio
     }
 
     /** One silent photo in memory. [done] runs on [executor], must close the image, and gets null on failure. */
@@ -201,8 +215,8 @@ internal class PlantCamera(private val activity: ComponentActivity, private val 
 
     fun close() {
         session++
-        gravity?.let { sensors?.unregisterListener(it) }
-        gravity = null
+        for (reader in readers) sensors?.unregisterListener(reader)
+        readers.clear()
         video?.clearAnalyzer()
         if (bound.isNotEmpty()) provider?.let { cameras -> bound.forEach { cameras.unbind(it) } }
         bound = emptyList()

@@ -170,7 +170,7 @@ internal class ArScene(
     fun onFrame(frame: LiveFrame) {
         map.settle(plant)
         val leaves = frame.leaves
-        for (leaf in leaves) map.see(leaf.id, leaf.box, leaf.seenMs, leaf.world, leaf.collected)
+        for (leaf in leaves) map.see(leaf.id, leaf.box, leaf.seenMs, leaf.world, leaf.collected && !leaf.partial)
         map.show(leaves.mapTo(HashSet<Int>()) { it.id }, frame.timestampMs)
         val newest = leaves.maxOfOrNull { it.seenMs } ?: return
         sighting = ArSighting(

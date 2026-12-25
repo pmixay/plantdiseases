@@ -44,7 +44,7 @@ def test_each_graph_binds_its_own_input_size_and_download(client, distribution):
     headers = _auth("admin")
     manifest = client.get("/api/live/manifest", headers=headers).json()
     # The tuning is a server setting: it is not part of the bound payload.
-    assert manifest.pop("tuning") == {"track_temperature": 1.0}
+    assert manifest.pop("tuning") == {"track_temperature": 1.0, "views": 3}
     assert manifest == json.loads((distribution / "live_manifest.json").read_text())
     assert manifest["available"]
     assert manifest["default_input_size"] == 320

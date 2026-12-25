@@ -19,6 +19,10 @@ data class LiveManifest(
     val trackTemperature: Float
         get() = tuning?.trackTemperature?.takeIf { it in 0.5f..5f } ?: 1f
 
+    /** How many photos of one leaf the server takes. One without the setting, as before it existed. */
+    val views: Int
+        get() = tuning?.views?.coerceIn(1, 3) ?: 1
+
     fun modelFor(size: Int): LiveModelGraph? {
         if (!available || bundleSchemaVersion != 1 || version.isBlank() || size !in setOf(320, 640)) return null
         if (models.keys != setOf("320", "640")) return null
@@ -50,6 +54,7 @@ data class LiveManifest(
 @Serializable
 data class LiveTuning(
     @SerialName("track_temperature") val trackTemperature: Float? = null,
+    @SerialName("views") val views: Int? = null,
 )
 
 @Serializable

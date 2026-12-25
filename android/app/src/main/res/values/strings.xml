@@ -200,6 +200,9 @@
     <string name="live_scan_judged_healthy">Judged leaves look healthy</string>
     <string name="live_scan_leaf_position">Leaf %1$d of %2$d</string>
     <string name="live_scan_model">Model: %1$s</string>
+    <string name="live_scan_views">Photos from different sides: %1$d</string>
+    <string name="live_scan_views_agree">Photos from different sides: %1$d, the same result in %2$d</string>
+    <string name="live_scan_other_sides">The leaf from other sides</string>
     <string name="live_scan_more_leaves">+%1$d</string>
     <string name="live_scan_row_affected">Leaves with this problem</string>
     <string name="live_scan_row_healthy">Healthy leaves</string>
@@ -240,7 +243,7 @@
         <item quantity="other">The server is checking %1$d leaves</item>
     </plurals>
     <string name="live_scan_sending_next">Keep the app open. The server checks the leaves next.</string>
-    <string name="live_scan_checking_time">This usually takes less than half a minute. Keep the app open.</string>
+    <string name="live_scan_checking_time">This usually takes less than a minute. Keep the app open.</string>
     <string name="live_scan_checking_long">This is taking longer than usual. The server has the photos, and the answer will appear here.</string>
     <string name="live_scan_waiting_photos">Leaf photos</string>
     <string name="live_scan_send_again">Send again</string>
@@ -578,6 +581,8 @@
 
     <!-- Pipeline warnings -->
     <string name="warning_very_low_confidence_title">Very low confidence</string>
+    <string name="warning_views_disagree_title">The photos show different things</string>
+    <string name="warning_views_disagree">One photo of this leaf shows signs of a disease and the others do not. Look at the leaf closely from several sides.</string>
     <string name="warning_uncertain_healthy_title">Could be disease</string>
     <string name="warning_uncertain_healthy">The model is not confident that the plant is healthy. Please check the alternative diagnoses below - they may apply.</string>
     <string name="warning_viral_variegation_title">Could be natural variegation</string>

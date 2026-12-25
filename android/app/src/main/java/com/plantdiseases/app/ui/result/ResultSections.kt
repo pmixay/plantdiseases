@@ -42,6 +42,8 @@ internal fun pipelineWarning(context: Context, all: List<String>, isRu: Boolean)
         suspected != null ->
             context.getString(R.string.warning_disease_suspected_title) to
                 context.getString(R.string.warning_disease_suspected, suspected)
+        "views_disagree" in all ->
+            text(R.string.warning_views_disagree_title, R.string.warning_views_disagree)
         "uncertain_healthy" in all ->
             text(R.string.warning_uncertain_healthy_title, R.string.warning_uncertain_healthy)
         "viral_variegation_caveat" in all ->

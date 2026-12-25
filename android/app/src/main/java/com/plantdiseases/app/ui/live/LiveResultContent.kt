@@ -247,9 +247,9 @@ internal class LiveResultContent(private val context: Context) {
             card.checkProgress.isVisible = true
         }
         if (answer == null) measure(card, null) else confidence(card, answer)
-        val model = model(row)
-        card.summary.isVisible = model != null
-        card.summary.text = model?.let { context.getString(R.string.live_scan_model, it) }
+        val basis = listOfNotNull(model(row)?.let { context.getString(R.string.live_scan_model, it) }, views(row))
+        card.summary.isVisible = basis.isNotEmpty()
+        card.summary.text = basis.joinToString("\n")
         // As on the regular page, a rejected photo explains itself in the description card.
         val rejected = answer == null && row.abstention != null
         // Without an answer the server's warnings may be about a neighbouring leaf.
@@ -443,6 +443,14 @@ internal class LiveResultContent(private val context: Context) {
             }
         }
         return reason?.let { context.getString(it) }
+    }
+
+    /** How many photos of the leaf the answer rests on, and how many of them say the same by themselves. */
+    private fun views(row: LiveLeafRow): String? {
+        val views = row.views ?: return null
+        val agree = views.agree?.takeIf { row.answer != null }
+            ?: return context.getString(R.string.live_scan_views, views.judged)
+        return context.getString(R.string.live_scan_views_agree, views.judged, agree)
     }
 
     /** A suspected class is named only behind an otherwise accepted healthy answer. */

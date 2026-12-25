@@ -28,6 +28,9 @@ internal class LiveLeafRow(
     val abstention = response?.effectiveAbstentionReason()
     val warnings = response?.warnings.orEmpty()
 
+    /** What the answer rests on. Null when the server got one photo of the leaf. */
+    val views = response?.views?.takeIf { it.judged > 1 }
+
     /** Classes the server could not rule out. */
     val possible = response?.predictionSet?.classes.orEmpty()
     val showSuspected = answer?.isHealthy == true

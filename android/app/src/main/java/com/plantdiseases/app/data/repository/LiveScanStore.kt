@@ -20,22 +20,26 @@ data class LiveScanHistoryItem(
 
 /**
  * Finished live scans on this phone: a `live_scans` row each, and one private
- * directory of photos and one image-free report per pass. Nothing here uploads anything.
+ * directory of photos and one image-free report per pass. Nothing here uploads anything by itself.
  */
 class LiveScanStore(
     private val dao: LiveScanDao,
     private val root: File,
+    /** Queues the report of one saved pass for the server. Only for an admin's pass. */
+    val sendReport: (passId: String) -> Unit = {},
 ) {
     private val mutex = Mutex()
 
     /**
      * Write the photos, then the row that owns them. A failure removes what was
-     * written. Returns true when the pass is saved, also if it already was.
+     * written. Returns true when the pass is saved, also if it already was. [sides] are the
+     * other photos of each leaf.
      */
     suspend fun save(
         scan: LiveScanEntity,
         overview: ByteArray?,
         leaves: List<() -> ByteArray>,
+        sides: List<List<() -> ByteArray>> = emptyList(),
         report: () -> String? = { null },
     ): Boolean =
         withContext(Dispatchers.IO) {
@@ -47,6 +51,9 @@ class LiveScanStore(
                     check(directory.mkdirs()) { "Cannot create the photo directory" }
                     overview?.let { File(directory, OVERVIEW).writeBytes(it) }
                     leaves.forEachIndexed { index, jpeg -> File(directory, leafName(index)).writeBytes(jpeg()) }
+                    sides.forEachIndexed { index, photos ->
+                        photos.forEachIndexed { side, jpeg -> File(directory, sideName(index, side)).writeBytes(jpeg()) }
+                    }
                     report()?.let { File(directory, REPORT).writeText(it) }
                     dao.insertWithPlant(scan)
                     true
@@ -88,6 +95,9 @@ class LiveScanStore(
     fun overviewPhoto(passId: String) = File(File(root, passId), OVERVIEW)
 
     fun leafPhoto(passId: String, index: Int) = File(File(root, passId), leafName(index))
+
+    /** The same leaf from another side, counted from 0. How many there are stands in the leaf's record. */
+    fun sidePhoto(passId: String, index: Int, side: Int) = File(File(root, passId), sideName(index, side))
 
     /** The scan's image-free performance report, for sharing. Missing on scans from the first builds. */
     fun reportFile(passId: String) = File(File(root, passId), REPORT)
@@ -135,5 +145,7 @@ class LiveScanStore(
         private const val REPORT = "report.json"
 
         private fun leafName(index: Int) = "leaf_$index.jpg"
+
+        private fun sideName(index: Int, side: Int) = "leaf_${index}_side_$side.jpg"
     }
 }

@@ -786,6 +786,61 @@ class PlantDiseasePipeline:
             t0=t0,
         )
 
+    def combine_views(self, views: list[dict]) -> dict:
+        """One verdict for several photos of the same leaf, from ``analyze`` on each.
+
+        The views are averaged like the crops of one photo, with two rules for
+        what an average would hide. A side that looks healthy does not speak
+        against a disease that two other sides clearly show: the damage may just
+        not be visible from there. And a disease that only one side shows never
+        ends as a clean answer, it is marked ``views_disagree``.
+
+        A blurred view does not count. When the views rejected as no plant are
+        as many as the usable ones, the leaf is rejected. ``views`` in the answer
+        says how many photos were judged, how many of them name the final class,
+        and which one (``lead``) the detection belongs to.
+        """
+        usable = [i for i, view in enumerate(views) if not view.get("abstained")]
+        refused = [
+            i for i, view in enumerate(views)
+            if view.get("abstained") and view.get("abstention_reason") != ABSTENTION_REASON_QUALITY
+        ]
+        if not usable or len(refused) >= len(usable):
+            lead = (refused or [0])[0]
+            return {**views[lead], "views": {"judged": len(views), "agree": len(refused) or 1, "lead": lead}}
+
+        shown: dict[str, list[int]] = {}
+        for i in usable:
+            if _clearly_diseased(views[i]):
+                shown.setdefault(views[i]["class_name"], []).append(i)
+        members = usable
+        if len(shown) == 1 and len(next(iter(shown.values()))) >= 2:
+            members = [i for i in usable if views[i]["class_name"] != "healthy"]
+        final = _apply_postprocessing_rules(
+            {"all_probs": _fold_votes([views[i]["all_probs"] for i in members], self.classifier.CLASS_NAMES)},
+            self.classifier.CLASS_NAMES,
+        )
+        name = final["class_name"]
+        if any(disease != name for disease in shown):
+            final["warnings"] = [*final["warnings"], VIEWS_DISAGREE]
+        lead = max(usable, key=lambda i: float(views[i]["all_probs"].get(name, 0.0)))
+        return {
+            **views[lead],
+            "class_name": name,
+            "confidence": final["confidence"],
+            "all_probs": final["all_probs"],
+            "top_k": final["top_k"],
+            "warnings": final["warnings"],
+            "prediction_set": self._build_prediction_set(final["all_probs"], name, rejected=False),
+            "detection": {**views[lead]["detection"], "is_diseased": self._is_diseased(final)},
+            "elapsed_ms": round(sum(float(view.get("elapsed_ms") or 0.0) for view in views), 1),
+            "views": {
+                "judged": len(views),
+                "agree": sum(views[i]["class_name"] == name for i in usable),
+                "lead": lead,
+            },
+        }
+
     # ── analysis helpers ─────────────────────────────────────────────
 
     def _too_blurry_response(
@@ -1341,6 +1396,9 @@ ABSTENTION_REASON_QUALITY = "image_quality"
 ABSTENTION_REASON_NAP = "not_a_plant"
 ABSTENTION_REASON_UNKNOWN = "unknown"
 
+# A warning: one photo of the leaf clearly shows a disease that the verdict does not name.
+VIEWS_DISAGREE = "views_disagree"
+
 
 def _derive_abstention(result: dict) -> tuple[bool, str | None]:
     """Return the public abstention verdict for a pipeline or cached result.
@@ -1370,6 +1428,15 @@ def _derive_abstention(result: dict) -> tuple[bool, str | None]:
     if result.get("abstained") is True or result.get("verdict_status") == "abstained":
         return True, ABSTENTION_REASON_UNKNOWN
     return False, None
+
+
+def _clearly_diseased(view: dict) -> bool:
+    """One photo of a leaf shows a disease, without a low-confidence warning."""
+    return bool(
+        not view.get("abstained")
+        and view["detection"]["is_diseased"]
+        and not {"low_confidence", "very_low_confidence"} & set(view["warnings"])
+    )
 
 
 def _weighted_vote(

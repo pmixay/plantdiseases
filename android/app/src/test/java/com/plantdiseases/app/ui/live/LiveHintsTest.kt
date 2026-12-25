@@ -46,6 +46,12 @@ class LiveHintsTest {
     }
 
     @Test
+    fun aMissingSideAsksForAStepAside() {
+        assertThat(liveLine(frame(Hint.MOVE_ASIDE), null, null)).isEqualTo(R.string.live_scan_side)
+        assertThat(liveLine(frame(Hint.GO_BACK), null, null)).isEqualTo(R.string.live_scan_go_back)
+    }
+
+    @Test
     fun aLineStaysLongEnoughToBeRead() {
         val line = LineHold()
         assertThat(line.next(1, 0L)).isEqualTo(1)

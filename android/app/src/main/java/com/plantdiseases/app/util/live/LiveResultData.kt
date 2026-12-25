@@ -15,7 +15,10 @@ internal data class LiveSpecies(val scientific: String?, val common: String?)
 /** Everything the result pages show, from the pass still in memory or from a saved scan. */
 internal class LiveResultData(
     val leaves: List<LiveScanLeaf>,
+    /** The photo each leaf's answer is about. */
     val photos: List<LivePhoto>,
+    /** The other photos of each leaf, from other sides. */
+    val sides: List<List<LivePhoto>> = emptyList(),
     /** Every leaf has been checked. Until then the page shows the answers so far and no plant verdict. */
     val complete: Boolean = true,
     /** The check still runs, so a leaf without an answer waits for one. */
@@ -39,6 +42,7 @@ internal fun liveScanLeaf(
     response: AnalysisResponse?,
     confirmed: Boolean,
     band: Int? = null,
+    sides: Int = 0,
 ) = LiveScanLeaf(
     id = id,
     left = box.left,
@@ -48,6 +52,7 @@ internal fun liveScanLeaf(
     confirmed = confirmed,
     response = response?.copy(elapsedMs = null, scanId = null, feedbackReceipt = null),
     band = band,
+    sides = sides,
 )
 
 internal fun liveScanEntity(
@@ -88,7 +93,13 @@ internal fun liveVerdictIsUncertain(resultJson: String): Boolean {
 /** Null when the stored result cannot be read by this build. */
 internal fun LiveScanEntity.toResultData(store: LiveScanStore): LiveResultData? {
     val leaves = LiveScanRecord.fromJson(resultJson)?.leaves ?: return null
-    return LiveResultData(leaves, leaves.indices.map { store.leafPhoto(passId, it).asLivePhoto() })
+    return LiveResultData(
+        leaves,
+        photos = leaves.indices.map { store.leafPhoto(passId, it).asLivePhoto() },
+        sides = leaves.mapIndexed { index, leaf ->
+            List(leaf.sides) { store.sidePhoto(passId, index, it).asLivePhoto() }
+        },
+    )
 }
 
 internal fun LiveScanEntity.species() =

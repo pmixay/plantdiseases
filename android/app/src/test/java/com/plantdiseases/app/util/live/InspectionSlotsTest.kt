@@ -42,6 +42,26 @@ class InspectionSlotsTest {
     }
 
     @Test
+    fun aSideInViewGoesAfterAFirstLookAndBeforeASecondOne() {
+        val side = leaf(1).copy(collected = true, quality = sharp, attemptedMs = 100L, partial = true, turned = true)
+        val sick = side.copy(track = leaf(2).track, suspicious = true, attemptedMs = 700L)
+        val failed = leaf(3).copy(quality = sharp.copy(blurVariance = 1.0), attemptedMs = 100L)
+        assertEquals(listOf(4, 2), ids(side, sick, failed, leaf(4)))
+        assertEquals(listOf(2, 1), ids(failed, side, sick))
+        assertEquals(listOf(1, 3), ids(failed, side))
+        // A blurred try is not repeated in the next update.
+        assertEquals(listOf(3), ids(failed, side.copy(attemptedMs = 850L)))
+        assertEquals(listOf(5, 2), ids(side, sick, leaf(5).copy(locked = true, attemptedMs = 990L)))
+    }
+
+    @Test
+    fun aLeafWithoutAllItsSidesIsLookedAtBeforeAFinishedOne() {
+        val done = leaf(1).copy(collected = true, quality = sharp, attemptedMs = 100L)
+        val partial = leaf(2).copy(collected = true, quality = sharp, attemptedMs = 200L, partial = true)
+        assertEquals(listOf(2), ids(done, partial))
+    }
+
+    @Test
     fun aStillLooksAtEveryOpenLeafUpToTwelve() {
         val many = Array(20) { leaf(it + 1).copy(quality = small, attemptedMs = 999L) }
         assertEquals(12, ids(*many, still = true).size)

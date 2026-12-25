@@ -20,8 +20,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Everything drawn on the camera picture: thin outlines, blue for a tapped leaf, check marks on
- * collected ones and one short label. It has the same bounds as the picture in both modes and asks
+ * Everything drawn on the camera picture: thin outlines, blue for a tapped leaf, a ring that fills
+ * with every side a collected leaf is photographed from, then a check mark, and one short label. It has the same bounds as the picture in both modes and asks
  * where every leaf is on each drawn frame, so outlines move with the camera and not with the
  * detector. Colours never say anything about a leaf's health.
  */
@@ -52,6 +52,7 @@ class LiveOverlayView(context: Context, attrs: AttributeSet? = null) : View(cont
     private var live = false
     private var frozen = false
     private var goal = 0
+    private var sides = 1
     private var progress: ArProgress? = null
     private var firstDirection: Int? = null
 
@@ -145,6 +146,7 @@ class LiveOverlayView(context: Context, attrs: AttributeSet? = null) : View(cont
         val now = SystemClock.uptimeMillis()
         leaves.update(frame.leaves, motion(), now)
         goal = frame.goal
+        sides = frame.sides
         // The worker answers a tap with the next image. Until then its frames still name the old leaf.
         if (now - tapAt >= TAP_ANSWER_MS) tapped = frame.lockedId
     }
@@ -222,15 +224,36 @@ class LiveOverlayView(context: Context, attrs: AttributeSet? = null) : View(cont
         shade.alpha = (alpha * 70).toInt()
         canvas.drawRoundRect(outline, radius, radius, shade)
         val paint = if (selected) tapLine else line
-        // A collected leaf is done. Its check mark is enough, so the outline steps back.
-        paint.alpha = (alpha * if (item.leaf.collected && !selected) 120 else 255).toInt()
+        // A leaf with a check mark is done, and that is enough, so the outline steps back.
+        val done = item.leaf.collected && !item.leaf.partial
+        paint.alpha = (alpha * if (done && !selected) 120 else 255).toInt()
         canvas.drawRoundRect(outline, radius, radius, paint)
     }
 
     private fun drawCheck(canvas: Canvas, item: OverlayLeaf, now: Long) {
         map(item)
-        val size = minOf(CHECK_DP * dp, outline.width() / 3, outline.height() / 3)
-        drawCheck(canvas, outline.centerX(), outline.centerY(), size * item.checkScale(now), item.alpha(now))
+        val size = minOf(CHECK_DP * dp, outline.width() / 3, outline.height() / 3) * item.checkScale(now)
+        if (item.leaf.partial) {
+            drawSides(canvas, outline.centerX(), outline.centerY(), size, item.alpha(now), item.leaf.sides)
+        } else {
+            drawCheck(canvas, outline.centerX(), outline.centerY(), size, item.alpha(now))
+        }
+    }
+
+    /** One part of the ring for each side, filled for the [taken] ones. */
+    private fun drawSides(canvas: Canvas, x: Float, y: Float, radius: Float, alpha: Float, taken: Int) {
+        disc.color = dark
+        disc.alpha = (alpha * 200).toInt()
+        canvas.drawCircle(x, y, radius, disc)
+        val reach = radius * 0.6f
+        val sweep = 360f / sides
+        arc.strokeWidth = radius * 0.28f
+        for (side in 0 until sides) {
+            arc.color = if (side < taken) accent else FAINT
+            arc.alpha = (arc.alpha * alpha).toInt()
+            val start = side * sweep - 90f + SIDE_GAP / 2
+            canvas.drawArc(x - reach, y - reach, x + reach, y + reach, start, sweep - SIDE_GAP, false, arc)
+        }
     }
 
     private fun drawCheck(canvas: Canvas, x: Float, y: Float, radius: Float, alpha: Float) {
@@ -268,6 +291,7 @@ class LiveOverlayView(context: Context, attrs: AttributeSet? = null) : View(cont
         disc.alpha = 200
         canvas.drawCircle(x, y, radius + 8 * dp, disc)
         val sweep = 360f / around.total
+        arc.strokeWidth = 3.5f * dp
         for (direction in 0 until around.total) {
             arc.color = when (direction) {
                 in around.covered -> accent
@@ -318,6 +342,9 @@ class LiveOverlayView(context: Context, attrs: AttributeSet? = null) : View(cont
     private companion object {
         const val CORNERS = 4
         const val CHECK_DP = 13f
+
+        /** Degrees between two parts of the ring. Their round ends take some of it. */
+        const val SIDE_GAP = 46f
         const val MARK_DP = 9f
         const val MARK_ALPHA = 0.75f
         const val RING_DP = 22f

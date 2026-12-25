@@ -11,6 +11,8 @@
     <string name="live_scan_hold_leaf">Задержите камеру на выбранном листе</string>
     <string name="live_scan_hold_photo">Не двигайтесь, снимаем всё растение</string>
     <string name="live_scan_angle">Посмотрите на лист немного под другим углом</string>
+    <string name="live_scan_side">Медленно двигайтесь вбок, не теряя листья из виду</string>
+    <string name="live_scan_go_back">Вернитесь к листьям с незаполненным кольцом</string>
     <string name="live_scan_fit_leaf">Поместите в кадр весь лист</string>
     <string name="live_scan_keep_going">Медленно ведите камеру вдоль листьев</string>
     <string name="live_scan_show_more">Покажите другие листья или проверьте эти</string>

@@ -187,7 +187,7 @@ def test_the_manifest_carries_the_tuning_beside_the_bound_payload(
     monkeypatch.setattr(main, "LIVE_TRACK_TEMPERATURE", 1.6)
     for _ in range(2):
         payload = client.get("/api/live/manifest", headers=_auth("admin")).json()
-        assert payload.pop("tuning") == {"track_temperature": 1.6}
+        assert payload.pop("tuning") == {"track_temperature": 1.6, "views": 3}
         assert payload == json.loads((distribution / "live_manifest.json").read_text())
     # The verified payload the server keeps is not the one it adds the tuning to.
     assert "tuning" not in routes_live.live_manifest_payload(distribution)

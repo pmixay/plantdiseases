@@ -15,8 +15,12 @@ internal data class PlanUpdate(
     val rest: Boolean = false,
     /** A leaf came into view for the first time. */
     val appeared: Boolean = false,
-    /** A leaf was collected in this update. */
+    /** A leaf was collected in this update, or another side of one. */
     val gained: Boolean = false,
+    /** Collected leaves that still need a photo from another side. */
+    val partial: Int = 0,
+    /** Whole leaves in view that nobody has looked at. One of them may be sick. */
+    val unseen: Int = 0,
     /** A tapped leaf is in view and not collected yet. */
     val tapped: Boolean = false,
     /** AR only: the direction the camera looks from. */
@@ -28,8 +32,9 @@ internal data class PlanUpdate(
 
 /**
  * How many leaves to wait for, and when the pass is done. The goal is what can be sent: the leaves
- * seen together, at most eight. A leaf that cannot be photographed stops holding the pass back after
- * a while. Below the smallest count a pass never ends by itself, and the button is there for that.
+ * seen together, at most eight, each of them from every side it needs. A leaf that cannot be
+ * photographed, or not from another side, stops holding the pass back after a while. Below the
+ * smallest count a pass never ends by itself, and the button is there for that.
  */
 internal class ScanPlan {
     private data class Count(val time: Long, val leaves: Int)
@@ -55,7 +60,7 @@ internal class ScanPlan {
     var complete = false
         private set
 
-    /** Time spent looking at leaves since the last collected leaf or new direction. */
+    /** Time spent looking at leaves since the last collected leaf, side or new direction. */
     var idleMs = 0L
         private set
 
@@ -128,7 +133,7 @@ internal class ScanPlan {
             next.collected < floor() -> false
             // Nothing came of the last seconds. Whatever is still open does not count any more.
             idleMs >= patience -> true
-            !around || open -> false
+            !around || open || next.partial > 0 || next.unseen > 0 -> false
             // With one or two leaves the person is probably on the way to the next one.
             reached && settled && goal >= FEW_LEAVES -> true
             else -> next.now - newAt >= QUIET_MS

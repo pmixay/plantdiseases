@@ -3,7 +3,7 @@ package com.plantdiseases.app.data.model
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-/** Results follow the submitted frame order. A disabled server returns available=false only. */
+/** One result per leaf, in the order of the leaves sent. A disabled server returns available=false only. */
 @Serializable
 data class LiveConfirmation(
     @SerialName("available") val available: Boolean,
@@ -36,6 +36,23 @@ data class LiveFrontier(
     @SerialName("status") val status: String = "",
     @SerialName("requested") val requested: Int = 0,
     @SerialName("frames") val frames: List<LiveFrontierFrame> = emptyList(),
+)
+
+/** What an answer about a leaf rests on when several photos of it were sent. */
+@Serializable
+data class LiveViews(
+    /** Photos the server looked at. Short of time it leaves some out. */
+    @SerialName("judged") val judged: Int = 1,
+    /** Those that name the class of the answer. Null when Frontier decided on one of them. */
+    @SerialName("agree") val agree: Int? = null,
+    /** The photo the detection belongs to. */
+    @SerialName("lead") val lead: Int = 0,
+)
+
+/** The server's word that it keeps a session report. */
+@Serializable
+data class LiveReportReceipt(
+    @SerialName("stored") val stored: Boolean = false,
 )
 
 @Serializable

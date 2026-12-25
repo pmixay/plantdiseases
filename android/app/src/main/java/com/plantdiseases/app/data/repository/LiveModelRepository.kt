@@ -38,9 +38,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Input [sizes] whose graph passed this scan's manifest check, ready for `LeafDetector.create`, and
- * the server's correction for `EvidenceLedger`.
+ * the server's correction for `EvidenceLedger`. [views] is how many photos of one leaf it judges.
  */
-internal data class LiveModels(val sizes: Set<Int>, val trackTemperature: Float = 1f)
+internal data class LiveModels(val sizes: Set<Int>, val trackTemperature: Float = 1f, val views: Int = 1)
 
 /**
  * Gets the live models ready while the camera starts. A cached graph can be used only after a
@@ -64,6 +64,9 @@ class LiveModelRepository @Inject constructor(
 
         @Volatile
         var trackTemperature = 1f
+
+        @Volatile
+        var views = 1
 
         var work: List<Job> = emptyList()
 
@@ -91,7 +94,7 @@ class LiveModelRepository @Inject constructor(
         val run = join(context.applicationContext, account?.session?.sessionId)
         run.first.await()
         withTimeoutOrNull(REST_WAIT_MS) { run.work.joinAll() }
-        run.sizes.takeIf { it.isNotEmpty() }?.let { LiveModels(it, run.trackTemperature) }
+        run.sizes.takeIf { it.isNotEmpty() }?.let { LiveModels(it, run.trackTemperature, run.views) }
     }
 
     @Synchronized
@@ -117,6 +120,7 @@ class LiveModelRepository @Inject constructor(
         call(run.owner) { token ->
             val manifest = api.httpClient.get("api/live/manifest") { token?.let { bearer(it) } }.protectedBody<LiveManifest>()
             run.trackTemperature = manifest.trackTemperature
+            run.views = manifest.views
             val graphs = SIZES.mapNotNull { size -> manifest.modelFor(size)?.let { size to it } }
             val (ready, missing) = graphs.partition { (size, graph) -> isCurrent(context, size, graph, manifest.version) }
             ready.forEach { (size, _) -> run.ready(size) }

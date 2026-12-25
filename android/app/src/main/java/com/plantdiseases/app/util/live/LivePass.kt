@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.os.SystemClock
 import com.plantdiseases.app.data.model.AnalysisResponse
 import com.plantdiseases.app.data.model.LiveConfirmation
+import com.plantdiseases.app.data.model.LiveViews
 import java.util.UUID
 
 /** A crop from one observed leaf. Missing classifier and rejected votes are distinct from healthy. */
@@ -13,7 +14,6 @@ internal data class LeafObservation(
     val probabilities: Map<String, Float> = emptyMap(),
     val abstained: Boolean = true,
     val appearance: Long? = null,
-    val pose: LeafPose? = null,
 )
 
 /** One leaf on screen. [box] is where the leaf was at [seenMs]. [BoxMotion] moves it from there. */
@@ -24,6 +24,10 @@ internal data class VisibleLeaf(
     val world: ArWorldPoint? = null,
     val checking: Boolean = false,
     val collected: Boolean = false,
+    /** From how many sides it is photographed, of the [LiveFrame.sides] it needs. */
+    val sides: Int = 0,
+    /** Collected, and photos from other sides are still missing. */
+    val partial: Boolean = false,
     /** For ranking and the admin report only. It is never drawn. */
     val suspicious: Boolean = false,
     val hint: Hint? = null,
@@ -45,6 +49,8 @@ internal class CollectedLeaf(
     val thumbnail: Bitmap?,
     /** The phone could not judge this leaf. The server decides. */
     val unclear: Boolean,
+    /** From how many sides it is photographed. */
+    val sides: Int = 1,
 )
 
 internal data class LiveFrame(
@@ -53,10 +59,15 @@ internal data class LiveFrame(
     val hint: Hint,
     /** How many leaves the pass waits for, at most eight. */
     val goal: Int,
+    /** From how many sides each of them is photographed. */
+    val sides: Int = 1,
     val collected: List<CollectedLeaf> = emptyList(),
     /** The pass is done and nothing more is collected. It stays true once set. */
     val complete: Boolean = false,
-    /** The last leaf collected in this update. A still can add several, see [collected]. */
+    /**
+     * The last leaf that got a place in this update. A still can add several, see [collected]. It may
+     * also have taken the place of a leaf that looked healthier.
+     */
     val newlyCollected: Int? = null,
     val lockedId: Int? = null,
     /** Several leaves are too small in the video. One full-resolution photo would show them. */
@@ -81,21 +92,51 @@ internal class LivePass(
     private val ar: Boolean = false,
     /** See [EvidenceLedger]. */
     private val trackTemperature: Float = 1f,
+    /** From how many sides a leaf is photographed: as many photos of one leaf as the server takes. */
+    private val sides: Int = 1,
     private val photograph: (Box) -> LeafPhoto?,
 ) {
     /** [id] is the first track id of the leaf. It names the leaf in the report and in the upload. */
-    private class ActiveLeaf(val id: Int, trackTemperature: Float) {
-        val ledger = EvidenceLedger(trackTemperature)
+    private class ActiveLeaf(val id: Int, private val trackTemperature: Float, sides: Int) {
+        val photos = LeafSides(sides)
+        var ledger = EvidenceLedger(trackTemperature)
+            private set
         var sightings = 0
         var attempted: Long? = null
         var quality: Quality? = null
         var unclearLooks = 0
-        var collected = false
+
+        /** The strongest disease class of the last clear look. Null before the first one. */
+        var risk: Float? = null
+
+        /** The person tapped it, so it keeps its place. */
+        var chosen = false
+
+        /** Set while the leaf has one of the places. */
+        var place: CollectedLeaf? = null
+        val collected get() = place != null
+        val partial get() = collected && photos.missing > 0
+
+        /** The same for all votes of a collected leaf. */
+        val danger get() = EvidenceLedger.risk(ledger.verdict.probabilities)
+
+        /** What it gave belongs to the place. Taken again, it starts anew. */
+        fun release() {
+            place = null
+            photos.clear()
+            ledger = EvidenceLedger(trackTemperature)
+        }
     }
 
-    private class Look(val option: InspectionOption, val leaf: ActiveLeaf, val seen: LeafObservation) {
+    private class Look(val option: InspectionOption, val leaf: ActiveLeaf, val seen: LeafObservation, val pose: LeafPose?) {
         val clear = seen.quality.usable && leaf.ledger.accepts(seen.probabilities, seen.abstained)
         val risk = if (clear) EvidenceLedger.risk(seen.probabilities) else -1f
+        val view = LeafSides.View(
+            EvidenceLedger.rank(seen.quality, clear),
+            pose,
+            seen.appearance,
+            seen.quality.cropShortSidePx,
+        )
 
         /** One good look settles a leaf. One the classifier cannot judge needs two, or a full-resolution photo. */
         fun settled(still: Boolean) =
@@ -109,7 +150,9 @@ internal class LivePass(
     private val heights = LeafHeights(ar)
     private val advice = AdviceHold()
     private val active = mutableMapOf<Int, ActiveLeaf>()
-    private val collected = LinkedHashMap<Int, CollectedLeaf>()
+
+    /** The collected leaves in the order of their places. */
+    private val places = ArrayList<ActiveLeaf>(ScanPlan.MAX_LEAVES)
     private val reports = mutableMapOf<Int, LiveTrackReport>()
     private val histogram = IntArray(EvidenceLedger.MAX_VIEWS + 1)
     private var overview: ByteArray? = null
@@ -121,13 +164,26 @@ internal class LivePass(
     private var last: LiveFrame? = null
     private var stillAskedMs: Long? = null
     private var emptyStills = 0
+
+    /** Of the current update. */
+    private var newest: Int? = null
+    private var sideTaken = false
+
+    /** For the report: leaves the classifier judged, and places given to a more suspicious leaf. */
+    private var judged = 0
+    private var swaps = 0
     val trackerTiming = TimingSamples()
 
     /** A tapped leaf goes first, both for the next look and for the upload. */
     fun lock(id: Int?) {
         lockedId = id?.takeIf { it in active }
         val leaf = id?.let { active[it] } ?: return
-        if (leaf.collected) candidates.markChosen(leaf.id)
+        if (leaf.collected) choose(leaf)
+    }
+
+    private fun choose(leaf: ActiveLeaf) {
+        leaf.chosen = true
+        candidates.markChosen(leaf.id)
     }
 
     fun snapshot(metrics: LiveSessionReport) = metrics.copy(
@@ -135,6 +191,9 @@ internal class LivePass(
         viewsPerTrack = histogram.toList(),
         sampleTarget = plan.goal.takeIf { it > 0 },
         trackTemperature = trackTemperature,
+        sidesTarget = sides,
+        judgedLeaves = judged,
+        swaps = swaps,
     )
 
     /** [encode] gives the whole image as a JPEG, at most once per update, for the wide photo. */
@@ -149,7 +208,8 @@ internal class LivePass(
         val now = update.timestampMs
         val tracks = track(update)
         val shown = tracks + held(tracks, now)
-        val before = collected.size
+        newest = null
+        sideTaken = false
         look(tracks, update, inspect, encode)
         heights.update(
             update.shift,
@@ -157,7 +217,7 @@ internal class LivePass(
             update.upright,
             update.aspect,
         )
-        val gained = collected.size > before
+        val gained = newest != null
 
         val sights = shown.map { sight(it) }
         val open = sights.filter { it.whole && !it.collected }
@@ -169,10 +229,12 @@ internal class LivePass(
                 visible = shown.size,
                 counted = counted,
                 open = shown.count { isOpen(it) },
-                collected = collected.size,
+                collected = places.size,
                 rest = sights.any { !it.collected && !it.whole } || shown.any { isNew(it) },
                 appeared = appeared,
-                gained = gained,
+                gained = gained || sideTaken,
+                partial = places.count { it.partial },
+                unseen = tracks.count { isOpen(it) && active.getValue(it.id).attempted == null },
                 tapped = sights.any { it.locked && !it.collected },
                 direction = update.pose?.cameraSector,
                 circle = update.circle,
@@ -186,9 +248,10 @@ internal class LivePass(
             timestampMs = now,
             hint = advised.hint,
             goal = plan.goal,
-            collected = collected.values.toList(),
+            sides = sides,
+            collected = places.mapNotNull { it.place },
             complete = plan.complete,
-            newlyCollected = if (gained) collected.keys.last() else null,
+            newlyCollected = newest,
             lockedId = lockedId,
             wantsStill = wantsStill,
         )
@@ -217,7 +280,7 @@ internal class LivePass(
             val leaf = active.getOrPut(track.id) {
                 val known = memory.find(track, inView)
                 if (known == null) appeared = true
-                (known ?: ActiveLeaf(track.id, trackTemperature)).also { inView.add(it) }
+                (known ?: ActiveLeaf(track.id, trackTemperature, sides)).also { inView.add(it) }
             }
             if (track.id !in reports) {
                 reports[track.id] = LiveTrackReport(track.id, 0, emptyMap(), LeafState.SCANNING)
@@ -246,28 +309,39 @@ internal class LivePass(
         encode: () -> ByteArray?,
     ) {
         val now = update.timestampMs
-        val slots = InspectionSlots.choose(options(tracks, update.still), now, update.still)
+        val slots = InspectionSlots.choose(options(tracks, update), now, update.still)
         if (slots.isEmpty()) return
         val looks = slots.map { option ->
             val leaf = active.getValue(option.track.id)
-            val look = Look(option, leaf, inspect(option.track))
+            val look = Look(option, leaf, inspect(option.track), update.poseOf(option.track))
             leaf.attempted = now
             // A still has far more pixels than the video, so it says nothing about the next look.
             leaf.quality = look.seen.quality.takeUnless { update.still }
-            if (look.seen.quality.usable && !look.clear) leaf.unclearLooks++
+            if (look.clear) {
+                if (leaf.risk == null) judged++
+                leaf.risk = look.risk
+            } else if (look.seen.quality.usable) {
+                leaf.unclearLooks++
+            }
             look
         }
         val (old, new) = looks.partition { it.leaf.collected }
         old.forEach { improve(it, now) }
         val (tapped, others) = new.filter { it.settled(update.still) }.partition { it.option.locked }
-        if (collected.size < ScanPlan.MAX_LEAVES) tapped.forEach { collect(it, tracks, now) }
+        for (look in tapped) {
+            val healthiest = if (places.size < ScanPlan.MAX_LEAVES) null else weakest() ?: break
+            collect(look, tracks, now, healthiest)
+        }
         fill(others, tracks, update.still, now)
 
         val sharpness = looks.maxOf { it.seen.quality.weight }
         if (sharpness > 0f) considerOverview(tracks, sharpness, encode)
     }
 
-    /** Good looks take the free places, suspicious leaves first, but not all from one part of the plant. */
+    /**
+     * Good looks take the free places, suspicious leaves first, but not all from one part of the plant.
+     * A leaf that looks clearly worse than one with a place takes that place.
+     */
     private fun fill(good: List<Look>, tracks: List<LeafTrack>, still: Boolean, now: Long) {
         // One place stays free for a tapped leaf that still needs a good look.
         val reserved = if (tracks.any { it.id == lockedId && !active.getValue(it.id).collected }) 1 else 0
@@ -279,7 +353,7 @@ internal class LivePass(
         repeat(2) {
             rest = rest.filter { look ->
                 val id = look.option.track.id
-                val stays = plan.room(collected.size) <= reserved || spread?.waits(id) == true
+                val stays = plan.room(places.size) <= reserved || spread?.waits(id) == true
                 if (!stays) {
                     collect(look, tracks, now)
                     spread?.tried(id, look.leaf.collected)
@@ -287,17 +361,45 @@ internal class LivePass(
                 stays
             }
         }
+        for (look in rest) {
+            val healthier = rival(look.risk) ?: continue
+            // With a free place it only had to wait for the other parts of the plant.
+            collect(look, tracks, now, healthier.takeIf { plan.room(places.size) <= reserved })
+        }
     }
 
-    private fun options(tracks: List<LeafTrack>, still: Boolean): List<InspectionOption> {
-        val room = plan.room(collected.size) > 0
-        val spread = if (still) null else spread(tracks, promising(tracks))
+    /** The collected leaf that looks healthiest, except for the tapped ones. */
+    private fun weakest(): ActiveLeaf? = places.filter { !it.chosen }.minByOrNull { it.danger }
+
+    /** The collected leaf that a leaf with this [risk] should replace. The gain keeps two alike from taking turns. */
+    private fun rival(risk: Float): ActiveLeaf? = weakest()?.takeIf { risk >= it.danger + SWAP_GAIN }
+
+    private fun options(tracks: List<LeafTrack>, update: LeafUpdate): List<InspectionOption> {
+        val room = plan.room(places.size) > 0
+        val spread = if (update.still) null else spread(tracks, promising(tracks))
         return tracks.mapNotNull { track ->
             val leaf = active.getValue(track.id)
             val locked = track.id == lockedId
-            val due = leaf.collected || locked || (room && !isNew(track) && spread?.waits(track.id) != true)
+            val risk = leaf.risk
+            val due = when {
+                leaf.collected || locked -> true
+                isNew(track) -> false
+                room && spread?.waits(track.id) != true -> true
+                // Also without a free place every leaf is looked at, in case it is a sick one.
+                risk == null -> leaf.unclearLooks < UNCLEAR_LOOKS
+                else -> rival(risk) != null
+            }
             if (!due || !whole(track.box)) return@mapNotNull null
-            InspectionOption(track, leaf.collected, locked, leaf.quality, leaf.attempted)
+            InspectionOption(
+                track,
+                leaf.collected,
+                locked,
+                leaf.quality,
+                leaf.attempted,
+                partial = leaf.partial,
+                turned = leaf.partial && leaf.photos.turned(update.poseOf(track)),
+                suspicious = leaf.ledger.verdict.flagged,
+            )
         }
     }
 
@@ -316,7 +418,8 @@ internal class LivePass(
         }
         .mapTo(mutableSetOf<Int>()) { it.id }
 
-    private fun collect(look: Look, tracks: List<LeafTrack>, now: Long) {
+    /** The leaf gets a free place, or the one of the leaf it comes [instead] of. */
+    private fun collect(look: Look, tracks: List<LeafTrack>, now: Long, instead: ActiveLeaf? = null) {
         val leaf = look.leaf
         val track = look.option.track
         val inView = tracks.mapTo(mutableSetOf<ActiveLeaf>()) { active.getValue(it.id) }
@@ -327,44 +430,77 @@ internal class LivePass(
             return
         }
         val photo = photograph(track.box)?.takeIf { it.usable } ?: return
-        val seen = look.seen
-        if (look.clear) {
-            leaf.ledger.observe(now, seen.probabilities, seen.quality, seen.abstained, seen.appearance, seen.pose)
-        } else {
-            leaf.ledger.observeUnclear(now, seen.quality)
-        }
+        val at = if (instead == null) places.size else release(instead)
+        vote(look, now) { true }
         if (!candidates.offer(leaf.id, leaf.ledger, now, photo.box, photo.jpeg, look.option.locked)) return
-        leaf.collected = true
+        if (look.option.locked) leaf.chosen = true
+        leaf.photos.put(look.view, now, photo)
+        places.add(at, leaf)
+        newest = leaf.id
         memory.seen(leaf, track, now)
-        store(look, photo)
+        show(look, photo)
     }
 
-    /** A leaf that is already collected keeps the better of its photos and gains votes for the report. */
+    /** Frees the place of a leaf and returns which one it was. */
+    private fun release(leaf: ActiveLeaf): Int {
+        val at = places.indexOf(leaf)
+        places.removeAt(at)
+        candidates.drop(leaf.id)
+        memory.forget(leaf)
+        leaf.release()
+        reports[leaf.id] = reports.getValue(leaf.id).copy(sides = 0, replaced = true)
+        swaps++
+        return at
+    }
+
+    /**
+     * A leaf that is already collected gains photos from other sides, keeps the better one of each side
+     * and gains votes for its rank and for the report.
+     */
     private fun improve(look: Look, now: Long) {
         val leaf = look.leaf
-        val seen = look.seen
         var photo: LeafPhoto? = null
         val take = {
             photo = photograph(look.option.track.box)?.takeIf { it.usable }
             photo != null
         }
-        if (look.clear) {
-            leaf.ledger.observe(now, seen.probabilities, seen.quality, seen.abstained, seen.appearance, seen.pose, take)
-        } else {
-            leaf.ledger.observeUnclear(now, seen.quality, take)
-        }
-        val better: LeafPhoto? = photo
-        if (better != null && candidates.offer(leaf.id, leaf.ledger, now, better.box, better.jpeg, look.option.locked)) {
-            store(look, better)
-        } else {
+        vote(look, now, take)
+        if (photo == null && look.seen.quality.usable && leaf.photos.wants(look.view)) take()
+        val taken: LeafPhoto? = photo
+        if (taken == null) {
             record(leaf)
+            return
+        }
+        val before = leaf.photos.count
+        leaf.photos.put(look.view, now, taken)
+        if (leaf.photos.count > before) sideTaken = true
+        val best = leaf.ledger.verdict.bestTimestampMs
+        if (best == now) candidates.offer(leaf.id, leaf.ledger, now, taken.box, taken.jpeg, look.option.locked)
+        candidates.keepSides(leaf.id, leaf.photos.others(best))
+        show(look, taken.takeIf { best == now })
+    }
+
+    /** The look's opinion of the leaf. [take] makes its photo the best one of the leaf. */
+    private fun vote(look: Look, now: Long, take: () -> Boolean) {
+        val seen = look.seen
+        val ledger = look.leaf.ledger
+        if (look.clear) {
+            ledger.observe(now, seen.probabilities, seen.quality, seen.abstained, seen.appearance, look.pose, take)
+        } else {
+            ledger.observeUnclear(now, seen.quality, take)
         }
     }
 
-    private fun store(look: Look, photo: LeafPhoto) {
+    /** What the row of places shows. Without a new [best] photo it keeps the picture it has. */
+    private fun show(look: Look, best: LeafPhoto?) {
         val leaf = look.leaf
-        memory.looks(leaf, look.seen.appearance)
-        collected[leaf.id] = CollectedLeaf(leaf.id, thumbnail(photo.jpeg), leaf.ledger.verdict.independentViews == 0)
+        if (best != null) memory.looks(leaf, look.seen.appearance)
+        leaf.place = CollectedLeaf(
+            leaf.id,
+            if (best == null) leaf.place?.thumbnail else thumbnail(best.jpeg),
+            unclear = leaf.ledger.verdict.independentViews == 0,
+            sides = leaf.photos.count,
+        )
         record(leaf)
     }
 
@@ -372,7 +508,13 @@ internal class LivePass(
         val verdict = leaf.ledger.verdict
         histogram[reports.getValue(leaf.id).views]--
         histogram[verdict.independentViews]++
-        reports[leaf.id] = LiveTrackReport(leaf.id, verdict.independentViews, verdict.probabilities, verdict.state)
+        reports[leaf.id] = LiveTrackReport(
+            leaf.id,
+            verdict.independentViews,
+            verdict.probabilities,
+            verdict.state,
+            sides = leaf.photos.count,
+        )
     }
 
     /** The wide photo names the plant. Prefer the image with the most whole leaves in it. */
@@ -391,7 +533,7 @@ internal class LivePass(
         if (gained) emptyStills = 0
         val wanted = !ar &&
             !plan.complete &&
-            plan.room(collected.size) > 0 &&
+            plan.room(places.size) > 0 &&
             emptyStills < MAX_EMPTY_STILLS &&
             open.none { it.locked } &&
             open.count { it.problem == Hint.CLOSER } >= STILL_LEAVES
@@ -405,13 +547,16 @@ internal class LivePass(
         val wanted = if (plan.complete) {
             Advice(Hint.DONE)
         } else {
+            // Without a free place the other leaves in view are no longer something to aim at.
+            val room = plan.room(places.size) > 0
             Guidance.advise(
-                sights,
+                if (room) sights else sights.filter { it.collected || it.locked }.ifEmpty { sights },
                 still = awaited,
-                move = plan.wantsMove(collected.size),
+                move = plan.wantsMove(places.size),
                 patient = plan.idleMs < INSIST_MS,
                 zoom = !ar,
                 held = advice.shown?.leafId,
+                away = places.any { it.partial },
             )
         }
         val urgent = plan.complete || lockedId != advisedLock
@@ -428,12 +573,14 @@ internal class LivePass(
             whole = whole(track.box),
             collected = leaf.collected,
             locked = track.id == lockedId,
+            partial = leaf.partial,
+            suspicious = leaf.ledger.verdict.flagged,
         )
     }
 
     private fun visible(track: LeafTrack, now: Long, advised: Advice): VisibleLeaf {
         val leaf = active.getValue(track.id)
-        val primary = advised.leafId == track.id && !leaf.collected
+        val primary = advised.leafId == track.id && (!leaf.collected || leaf.partial)
         return VisibleLeaf(
             id = track.id,
             box = track.box,
@@ -441,6 +588,8 @@ internal class LivePass(
             world = track.world,
             checking = leaf.attempted == now,
             collected = leaf.collected,
+            sides = leaf.photos.count,
+            partial = leaf.partial,
             suspicious = leaf.ledger.verdict.flagged,
             hint = if (primary) advised.hint else null,
             primary = primary,
@@ -464,7 +613,7 @@ internal class LivePass(
     fun finish(metrics: LiveSessionReport): LiveReview {
         check(!finished)
         finished = true
-        candidates.place(heights.bands(collected.keys))
+        candidates.place(heights.bands(places.mapTo(mutableSetOf<Int>()) { it.id }))
         val report = snapshot(metrics).copy(tracks = reports.values.toList(), completed = true)
         return LiveReview(report, candidates, overview).also { overview = null }
     }
@@ -473,6 +622,9 @@ internal class LivePass(
         /** A detection seen once can be noise. It neither counts nor gets collected. */
         const val SURE_SIGHTINGS = 2
         const val UNCLEAR_LOOKS = 2
+
+        /** How much more suspicious a leaf has to be to take a place. */
+        const val SWAP_GAIN = 0.3f
         const val EDGE = 0.004f
         const val WIDE_MARGIN = 0.02f
         const val STILL_LEAVES = 3
@@ -537,9 +689,11 @@ internal class LiveReview(
         if (response?.available != true || response.results.size != frames.size) return false
         val audits = mutableSetOf<Int>()
         val second = mutableSetOf<Int>()
+        val views = mutableMapOf<Int, LiveViews>()
         frames.zip(response.results).forEach { (frame, analysis) ->
             if (frame.audit) audits += frame.id
             if (analysis.family == "frontier") second += frame.id
+            analysis.views?.let { views[frame.id] = it }
             if (frame.apply(analysis)) accepted[frame.id] = analysis
         }
         report = report.copy(
@@ -549,6 +703,7 @@ internal class LiveReview(
                     confirmedClass = accepted[local.id]?.classKey,
                     audit = local.id in audits,
                     frontier = local.id in second,
+                    serverViews = views[local.id],
                 )
             },
         )

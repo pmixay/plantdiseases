@@ -5,6 +5,7 @@ import com.plantdiseases.app.data.model.AnalysisResponse
 import com.plantdiseases.app.data.model.CANONICAL_ANALYSIS_CLASS_KEYS
 import com.plantdiseases.app.data.model.Detection
 import com.plantdiseases.app.data.model.DetectionRegion
+import com.plantdiseases.app.data.model.LiveViews
 import com.plantdiseases.app.data.model.TopKEntry
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -147,6 +148,42 @@ class LiveCandidatesTest {
         selector.offer(1, unsure(), 1L, box, jpeg)
         assertFalse(newer.apply(response()))
         assertFalse(ledger.verdict.serverConfirmed)
+    }
+
+    private fun side(id: Int, at: Box = box) = LeafPhoto(byteArrayOf(id.toByte()), at, 800, 600)
+
+    @Test
+    fun aLeafIsSentFromUpToThreeSidesAndTheAnswerCountsForItsPhoto() {
+        val ledger = unsure()
+        offer(1, ledger)
+        // The answer is about the right half of the second photo.
+        val right = Box(0.5f, 0.1f, 1f, 0.9f)
+        selector.keepSides(1, listOf(side(4, right), side(5), side(6)))
+        val leaf = selector.select().single()
+        assertEquals(3, leaf.photoCount)
+        assertArrayEquals(jpeg, leaf.jpegAt(0))
+        assertArrayEquals(byteArrayOf(5), leaf.jpegAt(2))
+        assertEquals(right, leaf.boxAt(1))
+        // Its region covers most of a photo whose target is the right half only.
+        assertFalse(leaf.apply(response().copy(views = LiveViews(judged = 3, agree = 3, lead = 1))))
+        assertTrue(leaf.apply(response().copy(views = LiveViews(judged = 3, agree = 3, lead = 2))))
+    }
+
+    @Test
+    fun aBetterPhotoKeepsTheOtherSidesAndADroppedLeafFreesItsPlace() {
+        val ledger = unsure(0.5f)
+        offer(1, ledger)
+        selector.keepSides(1, listOf(side(4), LeafPhoto(byteArrayOf(), box, 800, 600)))
+        ledger.add(2L, 320, 0.5f, 0L)
+        assertTrue(offer(1, ledger, 2L))
+        assertEquals(2, selector.select().single().photoCount)
+        selector.keepSides(9, listOf(side(4)))
+        for (id in 2..8) offer(id, healthy())
+        selector.markChosen(1)
+        selector.drop(1)
+        assertTrue(offer(9, unsure()))
+        assertEquals(9, selector.select().first().id)
+        assertEquals(8, selector.select().size)
     }
 
     @Test

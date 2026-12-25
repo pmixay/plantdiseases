@@ -8,20 +8,26 @@ valid sidecars are provisioned, the manifest answers ``available:false``.
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Literal
+from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
 try:
-    from . import bundle
+    from . import bundle, live_reports
     from . import live_confirm as confirmation
 except ImportError:
     import bundle
     import live_confirm as confirmation
+    import live_reports
+
+logger = logging.getLogger("plantdiseases")
 
 
 def _unavailable() -> JSONResponse:
@@ -124,6 +130,24 @@ def availability(m) -> dict:
     }
 
 
+def _pass_id(request: Request) -> str:
+    """The pass a report belongs to. It names a file, so only a UUID will do."""
+    try:
+        return str(UUID(request.headers.get("X-Idempotency-Key", "").strip()))
+    except ValueError as exc:
+        raise HTTPException(422, "invalid_idempotency_key") from exc
+
+
+async def _body(request: Request, limit: int) -> bytes:
+    """The request body, given up as soon as it is longer than ``limit``."""
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > limit:
+            raise HTTPException(413, "live_report_too_large")
+    return bytes(body)
+
+
 def coreml_response(m, kind: str, *, download: bool = False) -> Response:
     """A fixed route selects the pack. The public route can only select Aqua."""
     verified = getattr(m.pipeline, "verified_bundle", None)
@@ -168,11 +192,14 @@ def register(router: APIRouter, m) -> None:
 
         ``tuning.track_temperature`` is a server setting, not part of the bundle:
         phones raise a leaf's fused probabilities to ``1 / temperature`` and
-        renormalise.
+        renormalise. ``tuning.views`` is how many photos of one leaf
+        ``/live/confirm`` takes. A server without it takes one.
         """
         payload = await asyncio.to_thread(current_manifest, m.LIVE_STATIC_DIR)
         if payload.get("available"):
-            payload = {**payload, "tuning": {"track_temperature": m.LIVE_TRACK_TEMPERATURE}}
+            payload = {**payload, "tuning": {
+                "track_temperature": m.LIVE_TRACK_TEMPERATURE, "views": confirmation.MAX_VIEWS,
+            }}
         return JSONResponse(payload, headers={"Cache-Control": "no-store"})
 
     @router.get(
@@ -215,5 +242,39 @@ def register(router: APIRouter, m) -> None:
     async def live_coreml_pack():
         """Download the verified iPhone pack for this live detector release."""
         return await asyncio.to_thread(coreml_response, m, "detector", download=True)
+
+    @router.post(
+        "/live/report",
+        # Always for admins, also when everybody may scan.
+        dependencies=[Depends(m.community_bearer), Depends(m.deps.admin_required(m))],
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {"application/json": {"schema": {"type": "object"}}},
+            },
+            "parameters": [{
+                "name": "X-Idempotency-Key", "in": "header", "required": True,
+                "schema": {"type": "string", "format": "uuid"},
+                "description": "The pass id. A second report of a pass replaces the first.",
+            }],
+        },
+    )
+    async def live_report(request: Request, platform: Literal["android", "ios"] = "android"):
+        """Keep the image-free session report of an admin's finished scan.
+
+        The apps send it by themselves. It is stored without the account.
+        ``stored`` is false when the server has no place for it.
+        """
+        pass_id = _pass_id(request)
+        try:
+            report = live_reports.parse(await _body(request, live_reports.MAX_BYTES))
+        except live_reports.InvalidReport as exc:
+            raise HTTPException(400, "invalid_live_report") from exc
+        try:
+            await asyncio.to_thread(live_reports.store, m.LIVE_REPORT_DIR, pass_id, platform, report)
+        except OSError:
+            logger.exception("Live report not stored")
+            return JSONResponse({"stored": False}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"stored": True}, headers={"Cache-Control": "no-store"})
 
     confirmation.register(router, m, current_manifest)

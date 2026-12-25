@@ -8,6 +8,7 @@ import com.plantdiseases.app.data.model.DetectionRegion
 import com.plantdiseases.app.data.model.LiveConfirmation
 import com.plantdiseases.app.data.model.LiveFrontier
 import com.plantdiseases.app.data.model.LiveFrontierFrame
+import com.plantdiseases.app.data.model.LiveViews
 import com.plantdiseases.app.data.model.TopKEntry
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -57,9 +58,20 @@ class LivePassTest {
         val y = 0.08f + it / 4 * 0.3f
         LeafDetection(Box(x, y, x + 0.14f, y + 0.2f), 1f)
     }
+
+    /** The same leaves, each a little smaller than the one before, so they are looked at in this order. */
+    private val ordered = dense.mapIndexed { index, leaf ->
+        leaf.copy(box = leaf.box.copy(right = leaf.box.right - index * 0.003f))
+    }
     private var photos = 0
 
-    private fun scan(ar: Boolean = false) = LivePass(ar) { photo(byteArrayOf((++photos).toByte())) }
+    private fun scan(ar: Boolean = false, sides: Int = 1) =
+        LivePass(ar, sides = sides) { photo(byteArrayOf((++photos).toByte())) }
+
+    /** The camera around the plant, for every leaf alike. */
+    private fun around(degrees: Float) = LeafPose(degrees, 1f)
+
+    private fun leaning(risk: Float) = suspected.copy(probabilities = healthy + mapOf("healthy" to 1f - risk, "pests" to risk))
 
     private fun photo(jpeg: ByteArray, width: Int = 800, height: Int = 600) = LeafPhoto(jpeg, target, width, height)
 
@@ -118,13 +130,18 @@ class LivePassTest {
     }
 
     @Test
-    fun aLargePlantEndsAsSoonAsEightLeavesAreCollected() {
-        val done = pass.watch(0L, 5_000L, dense) { fine }
+    fun aLargePlantEndsWhenEightLeavesAreCollectedAndTheOthersHadALook() {
+        val looked = mutableSetOf<Int>()
+        val done = pass.watch(0L, 5_000L, dense) {
+            looked += it.id
+            fine
+        }
         assertTrue(done.complete)
         assertEquals(8, done.goal)
         assertEquals(8, done.collected.size)
         // Two leaves in each update after the first one.
-        assertEquals(400L, done.timestampMs)
+        assertEquals(600L, done.timestampMs)
+        assertEquals(12, looked.size)
         val review = pass.finish(metrics)
         // Healthy leaves are sent too, every one with its own photo and box.
         assertEquals(8, review.frames.size)
@@ -307,6 +324,128 @@ class LivePassTest {
         }
         val largest = photo(ByteArray(LiveCandidates.MAX_PHOTO_BYTES), LiveCandidates.MAX_PHOTO_SIDE, 1)
         assertEquals(1, LivePass { largest }.watch(0L, 500L, dense.take(1)).collected.size)
+    }
+
+    @Test
+    fun aLeafThatLooksWorseTakesThePlaceOfAHealthyOne() {
+        // The two sick leaves are the last ones to be looked at.
+        val sick = setOf(11, 12)
+        val done = pass.watch(0L, 5_000L, ordered) { if (it.id in sick) suspected else fine }
+        assertTrue(done.complete)
+        assertEquals(8, done.collected.size)
+        assertTrue(done.collected.map { it.id }.containsAll(sick))
+        val review = pass.finish(metrics)
+        assertEquals(sick, review.frames.take(2).map { it.id }.toSet())
+        assertEquals(8, review.frames.size)
+        assertEquals(12, review.report.judgedLeaves)
+        assertEquals(2, review.report.swaps)
+        assertEquals(2, review.report.tracks.count { it.replaced && it.sides == 0 })
+        assertEquals(8, review.report.tracks.count { it.sides == 1 })
+    }
+
+    @Test
+    fun leavesThatLookAlikeDoNotTakeTurns() {
+        val done = pass.watch(0L, 5_000L, ordered) { leaning(it.id * 0.02f) }
+        assertEquals(600L, done.timestampMs)
+        assertEquals(0, pass.finish(metrics).report.swaps)
+    }
+
+    @Test
+    fun aTappedLeafKeepsItsPlaceAndGetsOneWhenAllAreTaken() {
+        val scan = scan(sides = 3)
+        scan.watch(0L, 400L, ordered, around(0f)) { if (it.id == 1) fine else leaning(0.2f) }
+        scan.lock(1)
+        // The other four turn out to be sick, and the healthiest leaf was tapped.
+        val worse = scan.watch(500L, 1_000L, ordered, around(0f)) { if (it.id <= 8) fine else suspected }
+        val ids = worse.collected.map { it.id }
+        assertEquals(8, ids.size)
+        assertTrue(ids.containsAll(listOf(1, 9, 10, 11, 12)))
+        val free = (1..12).first { it !in ids }
+        scan.lock(free)
+        val taken = scan.watch(1_100L, 1_300L, ordered, around(0f)) { fine }
+        assertEquals(8, taken.collected.size)
+        assertTrue(taken.collected.map { it.id }.containsAll(listOf(1, free)))
+        assertEquals(setOf(1, free), scan.finish(metrics).frames.take(2).map { it.id }.toSet())
+    }
+
+    @Test
+    fun everyLeafIsPhotographedFromThreeSides() {
+        val scan = scan(sides = 3)
+        val leaves = dense.take(3)
+        val front = scan.watch(0L, 4_500L, leaves, around(0f))
+        assertFalse(front.complete)
+        assertEquals(3, front.sides)
+        assertTrue(front.leaves.all { it.collected && it.partial && it.sides == 1 })
+        assertEquals(Hint.MOVE_ASIDE, front.hint)
+        assertEquals(1, front.leaves.count { it.primary && it.hint == Hint.MOVE_ASIDE })
+        // A smaller step is the same side again.
+        assertTrue(scan.watch(4_600L, 5_500L, leaves, around(10f)).collected.all { it.sides == 1 })
+        assertTrue(scan.watch(5_600L, 6_200L, leaves, around(16f)).collected.all { it.sides == 2 })
+        val done = scan.watch(6_300L, 7_000L, leaves, around(-20f))
+        assertTrue(done.complete)
+        assertTrue(done.collected.all { it.sides == 3 } && done.leaves.none { it.partial })
+        val review = scan.finish(metrics)
+        assertEquals(listOf(3, 3, 3), review.frames.map { it.photoCount })
+        // Nine different photos, and the first one of each leaf is its best.
+        assertEquals(9, review.frames.flatMap { leaf -> List(3) { leaf.jpegAt(it).single() } }.distinct().size)
+        assertTrue(review.frames.all { it.jpegAt(0).contentEquals(it.jpeg) })
+        assertEquals(3, review.report.sidesTarget)
+        assertTrue(review.report.tracks.all { it.sides == 3 })
+    }
+
+    @Test
+    fun aSickLeafGetsItsNextSideBeforeAHealthyOne() {
+        val scan = scan(sides = 3)
+        val leaves = dense.take(6)
+        scan.watch(0L, 1_000L, leaves, around(0f)) { if (it.id > 4) suspected else fine }
+        val order = mutableListOf<Int>()
+        scan.see(1_300L, leaves, pose = around(20f)) {
+            order += it.id
+            if (it.id > 4) suspected else fine
+        }
+        assertEquals(setOf(5, 6), order.toSet())
+    }
+
+    @Test
+    fun aPersonWhoStaysOnOneSideIsNotHeldBack() {
+        val scan = scan(sides = 3)
+        val done = scan.watch(0L, 20_000L, dense.take(3), around(0f))
+        assertTrue(done.complete)
+        assertTrue(done.timestampMs in 10_000L..10_500L)
+        assertEquals(listOf(1, 1, 1), scan.finish(metrics).frames.map { it.photoCount })
+    }
+
+    @Test
+    fun aLeafThatStillNeedsASideIsAskedFor() {
+        val scan = scan(sides = 3)
+        scan.watch(0L, 1_000L, dense.take(3), around(0f))
+        // The first leaf leaves the view, the others get all their sides.
+        val rest = dense.take(3).drop(1)
+        scan.watch(1_100L, 2_000L, rest, around(20f))
+        val alone = scan.watch(2_100L, 4_500L, rest, around(40f))
+        assertFalse(alone.complete)
+        assertTrue(alone.leaves.none { it.partial })
+        assertEquals(Hint.GO_BACK, alone.hint)
+    }
+
+    @Test
+    fun theAnswerIsReadAgainstThePhotoItIsAbout() {
+        val scan = scan(sides = 3)
+        val one = dense.take(1)
+        for ((step, degrees) in listOf(0f, 20f, 40f).withIndex()) {
+            scan.watch(step * 1_000L, step * 1_000L + 900L, one, around(degrees))
+        }
+        val review = scan.finish(metrics)
+        val leaf = review.begin().single()
+        assertEquals(3, leaf.photoCount)
+        val views = LiveViews(judged = 3, agree = 2, lead = 1)
+        assertEquals(1, leaf.leadOf(answer.copy(views = views)))
+        assertEquals(0, leaf.leadOf(answer.copy(views = views.copy(lead = 7))))
+        assertEquals(0, leaf.leadOf(null))
+        assertTrue(review.merge(LiveConfirmation(true, listOf(answer.copy(views = views)))))
+        val track = review.report.tracks.single()
+        assertEquals("pests", track.confirmedClass)
+        assertEquals(views, track.serverViews)
     }
 
     @Test

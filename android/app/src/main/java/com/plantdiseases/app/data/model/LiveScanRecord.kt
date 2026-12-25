@@ -39,4 +39,6 @@ data class LiveScanLeaf(
     @SerialName("response") val response: AnalysisResponse? = null,
     /** The third of the plant's collected leaves it sits in: 0 upper, 1 middle, 2 lower. Null when unknown. */
     @SerialName("band") val band: Int? = null,
+    /** How many more photos of the leaf are saved, each from another side. */
+    @SerialName("sides") val sides: Int = 0,
 )

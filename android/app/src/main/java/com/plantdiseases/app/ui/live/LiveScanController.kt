@@ -38,6 +38,7 @@ import com.plantdiseases.app.util.live.LivePipeline
 import com.plantdiseases.app.util.live.LiveReview
 import com.plantdiseases.app.util.live.LiveSessionReport
 import com.plantdiseases.app.util.live.PassMeter
+import com.plantdiseases.app.util.live.PhoneAim
 import com.plantdiseases.app.util.live.PhoneTilt
 import com.plantdiseases.app.util.live.SensorClock
 import com.plantdiseases.app.util.live.StillImage
@@ -179,7 +180,9 @@ internal class LiveScanController(
 
     fun torch(on: Boolean) = camera.torch(on)
 
-    fun zoomBy(factor: Float) = camera.zoomBy(factor)
+    fun zoomBy(factor: Float) {
+        camera.zoomBy(factor)?.let { pass?.aim?.zoom = it }
+    }
 
     /** Ends the pass with what it has collected. The review may be sent. */
     fun finish(onComplete: (LiveReview?) -> Unit) = stop { review ->
@@ -229,6 +232,7 @@ internal class LiveScanController(
         private val meter = PassMeter(SystemClock.elapsedRealtime())
         private val clock = SensorClock()
         private val tilt = PhoneTilt()
+        val aim = PhoneAim()
         private val stills = StillRule()
 
         @Volatile
@@ -276,25 +280,34 @@ internal class LiveScanController(
         /** The manifest allowed these graphs just now. Both models open while the camera already runs. */
         fun load(allowed: LiveModels?) {
             val sizes = allowed?.sizes.orEmpty()
-            val temperature = allowed?.trackTemperature ?: 1f
             cpu.execute { if (!ended && sizes.isNotEmpty()) runCatching { openClassifier() } }
             gpu.execute {
                 if (ended) return@execute
                 val opened = runCatching { LeafDetector.create(activity.applicationContext, sizes, detector) }.getOrNull()
                 detector = opened
                 val thread = Process.myTid()
-                cpu.execute { if (!ended) connect(opened, thread, temperature) }
+                cpu.execute { if (!ended) connect(opened, thread, allowed ?: LiveModels(sizes)) }
             }
         }
 
-        private fun connect(opened: LeafDetector?, detectorThread: Int, trackTemperature: Float) {
+        private fun connect(opened: LeafDetector?, detectorThread: Int, server: LiveModels) {
             if (opened == null) {
                 models = Models.NONE
                 // An AR view without leaves says nothing that the 2D camera cannot say better.
                 if (ar) onCameraError() else sample(null)
                 return
             }
-            val next = LiveFrameAnalyzer(opened, classifier, movement, this, ar, trackTemperature, tilt) { headroom }
+            val next = LiveFrameAnalyzer(
+                opened,
+                classifier,
+                movement,
+                this,
+                ar,
+                server.trackTemperature,
+                tilt,
+                aim,
+                server.views,
+            ) { headroom }
             val threads = intArrayOf(Process.myTid(), detectorThread)
             hints = runCatching {
                 activity.getSystemService(PerformanceHintManager::class.java)?.createHintSession(threads, TARGET_WORK_NANOS)
@@ -349,6 +362,10 @@ internal class LiveScanController(
 
         /** 2D, main thread. */
         override fun onGravity(x: Float, y: Float, z: Float) = tilt.add(x, y, z, SystemClock.elapsedRealtime())
+
+        /** 2D, main thread. */
+        override fun onRotation(w: Float, x: Float, y: Float, z: Float) =
+            aim.add(w, x, y, z, SystemClock.elapsedRealtime())
 
         private fun size(crop: Rect, rotation: Int) =
             if (rotation % 180 == 0) meter.size(crop.width(), crop.height()) else meter.size(crop.height(), crop.width())

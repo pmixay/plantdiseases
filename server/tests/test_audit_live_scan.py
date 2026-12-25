@@ -60,6 +60,17 @@ def test_false_red_is_per_plant_and_calibration_cannot_enter_the_audit(tmp_path)
     assert rate["wilson95"] == pytest.approx([0.09453, 0.90547], abs=1e-5)
 
 
+def test_a_report_stored_by_the_server_reads_like_a_shared_one(tmp_path):
+    plan = _plan(tmp_path, [("p1", "audit", "healthy", "pests")])
+    shared = audit(plan)
+    report = tmp_path / "report0.json"
+    report.write_text(json.dumps({
+        "pass_id": "p", "platform": "android", "received_at": "2026-12-25T18:00:00+00:00",
+        "report": json.loads(report.read_text()),
+    }))
+    assert audit(plan) == shared
+
+
 def test_no_confirmations_is_not_a_zero_error_rate(tmp_path):
     result = audit(_plan(tmp_path, [("p1", "audit", "healthy", None)]))
     assert result["incorrect_red_per_confirmed_plant"]["rate"] is None

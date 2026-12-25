@@ -1,7 +1,7 @@
 """The server side of one live pass.
 
-``/live/confirm`` runs Gamma on the pass's frames and Frontier on the few it
-was least sure of; ``/live/identify`` names the plant from the pass's wide
+``/live/confirm`` runs Gamma on the photos of the pass's leaves, up to three of
+each from different sides, and Frontier on the few it was least sure of; ``/live/identify`` names the plant from the pass's wide
 frame. Both are metered as one ``live_scan`` unit, keyed on the pass id. The
 work itself is a job in ``live_jobs``; the requests only start it or watch it.
 """
@@ -11,9 +11,11 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import re
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
 from functools import partial
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -29,18 +31,26 @@ from starlette.requests import ClientDisconnect
 
 try:
     from . import analysis, analysis_payload
+    from . import pipeline as pipeline_module
     from .live_jobs import Conflict, Job, State, digest
 except ImportError:
     import analysis
     import analysis_payload
+    import pipeline as pipeline_module
     from live_jobs import Conflict, Job, State, digest
 
 
-MAX_FRAMES = 8
+MAX_LEAVES = 8
+# Photos of one leaf from different sides.
+MAX_VIEWS = 3
+MAX_FRAMES = MAX_LEAVES * MAX_VIEWS
 MAX_FRAME_BYTES = 1024 * 1024
 MAX_DIMENSION = 1024
-# Frames per pass that may get a second opinion from the larger model.
+# Leaves per pass that may get a second opinion from the larger model.
 MAX_FRONTIER_FRAMES = 2
+# The part of a pass's time for second and third photos. The rest is for Frontier.
+_VIEWS_SHARE = 0.6
+_VIEWS = re.compile(r"[1-9](?:,[1-9])*", re.ASCII)
 # A Gamma answer with any of these is not one the phone can confirm: the
 # calibrated top-1 is under the pipeline's own confidence floors.
 _UNCERTAIN_WARNINGS = frozenset({"low_confidence", "very_low_confidence", "uncertain_healthy"})
@@ -71,7 +81,10 @@ _REQUEST_BODY = {
                 "required": ["frames"],
                 "properties": {
                     "frames": {
-                        "description": "JPEG frames, each at most 1 MiB and 1024 px on its longest side.",
+                        "description": (
+                            "JPEG frames, each at most 1 MiB and 1024 px on its longest side. "
+                            f"One per leaf and at most {MAX_LEAVES}, or grouped by leaf as `views` says."
+                        ),
                         "type": "array",
                         "minItems": 1,
                         "maxItems": MAX_FRAMES,
@@ -100,6 +113,11 @@ def _decode_frames(m, frames: list[bytes]) -> list[Image.Image]:
     return [_decode(m, data) for data in frames]
 
 
+def _by_leaf(photos: list[Image.Image], counts: list[int] | None) -> list[list[Image.Image]]:
+    rest = iter(photos)
+    return [list(islice(rest, count)) for count in counts or [1] * len(photos)]
+
+
 def _decode(m, data: bytes) -> Image.Image:
     m._validate_image_bytes(data)
     try:
@@ -117,9 +135,9 @@ def _decode(m, data: bytes) -> Image.Image:
 class _FrameParser(MultiPartParser):
     """Reject an incomplete final part before Starlette returns a partial form."""
 
-    def __init__(self, request: Request):
+    def __init__(self, request: Request, limit: int):
         self.complete = False
-        super().__init__(request.headers, self._stream(request), max_files=MAX_FRAMES, max_fields=0)
+        super().__init__(request.headers, self._stream(request), max_files=limit, max_fields=0)
 
     def on_end(self) -> None:
         self.complete = True
@@ -134,12 +152,25 @@ class _FrameParser(MultiPartParser):
             raise MultiPartException("Missing final multipart boundary")
 
 
-async def _read_frames(request: Request) -> list[bytes]:
+def _leaf_views(views: str | None) -> list[int] | None:
+    """How many photos each leaf has, or ``None`` when every photo is its own leaf."""
+    if views is None:
+        return None
+    if len(views) > 2 * MAX_LEAVES or not _VIEWS.fullmatch(views):
+        raise HTTPException(400, "invalid_live_views")
+    counts = [int(count) for count in views.split(",")]
+    if len(counts) > MAX_LEAVES or max(counts) > MAX_VIEWS:
+        raise HTTPException(400, "invalid_live_views")
+    return counts
+
+
+async def _read_frames(request: Request, counts: list[int] | None = None) -> list[bytes]:
     frames = []
+    limit = MAX_LEAVES if counts is None else sum(counts)
     media_type, _ = parse_options_header(request.headers.get("content-type"))
     if media_type != b"multipart/form-data":
         raise HTTPException(400, "invalid_live_form")
-    parser = _FrameParser(request)
+    parser = _FrameParser(request, limit)
     try:
         async with aclosing(parser.stream):
             form = await parser.parse()
@@ -147,7 +178,7 @@ async def _read_frames(request: Request) -> list[bytes]:
         raise HTTPException(400, "invalid_live_form") from exc
     try:
         parts = form.multi_items()
-        if not 1 <= len(parts) <= MAX_FRAMES:
+        if not 1 <= len(parts) <= limit or (counts is not None and len(parts) != limit):
             raise HTTPException(400, "invalid_live_frame_count")
         for key, part in parts:
             if key != "frames" or not isinstance(part, UploadFile) or part.content_type != "image/jpeg":
@@ -162,10 +193,12 @@ async def _read_frames(request: Request) -> list[bytes]:
 
 
 def hardness(result: dict) -> tuple[int, float] | None:
-    """How unsure Gamma was about one frame, or ``None`` when it was sure.
+    """How unsure Gamma was about one leaf, or ``None`` when it was sure.
 
-    A frame is hard when Gamma looked at a plant and could not settle: its
-    conformal set holds more than one class, its calibrated top-1 fell under
+    The hardest leaf is one whose photos disagree: a disease that shows on one
+    side only is what several photos are for. Otherwise a leaf is hard when
+    Gamma looked at a plant and could not settle: its conformal set holds more
+    than one class, its calibrated top-1 fell under
     the pipeline's confidence floors (the ``low_confidence`` family of
     warnings), or it abstained without a rejection reason. A blurred frame, a
     ``not_a_plant`` answer and the out-of-distribution gate are rejections,
@@ -177,13 +210,15 @@ def hardness(result: dict) -> tuple[int, float] | None:
         return (1, 0.0) if reason == "unknown" else None
     classes = (result.get("prediction_set") or {}).get("classes") or []
     warnings = {str(item) for item in result.get("warnings") or []}
+    if pipeline_module.VIEWS_DISAGREE in warnings:
+        return len(result.get("all_probs") or {}) + 1, -float(result.get("confidence") or 0.0)
     if len(classes) <= 1 and not warnings & _UNCERTAIN_WARNINGS:
         return None
     return max(len(classes), 1), -float(result.get("confidence") or 0.0)
 
 
 def hardest(results: list[dict], limit: int = MAX_FRONTIER_FRAMES) -> list[int]:
-    """Indices of the hardest frames, hardest first, at most ``limit``."""
+    """Indices of the hardest leaves, hardest first, at most ``limit``."""
     ranked = [(score, index) for index, r in enumerate(results) if (score := hardness(r))]
     ranked.sort(key=lambda item: (-item[0][0], -item[0][1], item[1]))
     return [index for _, index in ranked[:limit]]
@@ -197,31 +232,84 @@ def _payload(raw: dict, family: str) -> dict:
     # Confirmation is leaf-only: the plant is named by ``/live/identify``
     # from the wide frame and must never be implied by a leaf frame.
     payload.pop("species", None)
+    if views := raw.get("views"):
+        payload["views"] = views
     return payload
 
 
-async def _confirm(m, frames: list[Image.Image], job: Job) -> None:
-    """Gamma on every frame the job has no answer for, then the second opinions."""
+def _deciding(raws: list[dict], leaf: dict) -> int:
+    """The photo a second opinion is about: the clearest sign of a disease the verdict
+    does not name, or else the photo the verdict rests on."""
+    if pipeline_module.VIEWS_DISAGREE in leaf["warnings"]:
+        others = [
+            index for index, raw in enumerate(raws)
+            if pipeline_module._clearly_diseased(raw) and raw["class_name"] != leaf["class_name"]
+        ]
+        return max(others, key=lambda index: float(raws[index]["confidence"]))
+    return leaf["views"]["lead"]
+
+
+class _Budget:
+    """Whether there is time for one more photo of a leaf that already has an answer."""
+
+    def __init__(self, timeout: float):
+        self._clock = asyncio.get_running_loop().time
+        self._start = self._clock()
+        self._limit = self._start + timeout * _VIEWS_SHARE
+        self._judged = 0
+
+    def judged(self) -> None:
+        self._judged += 1
+
+    def allows(self, leaves_left: int) -> bool:
+        """Every leaf still waiting for its first photo comes first."""
+        now = self._clock()
+        each = (now - self._start) / max(self._judged, 1)
+        return now + each * (leaves_left + 1) <= self._limit
+
+
+async def _confirm(m, leaves: list[list[Image.Image]], job: Job, timeout: float) -> None:
+    """Gamma on every leaf the job has no answer for, then the second opinions."""
     # Use the serving pipeline's actual detector, classifier, uncertainty
     # gates and wire payload. No cache, interaction tokens, vendor lookup,
     # scan recording, or training capture belongs to a live scan.
-    deadline = asyncio.get_running_loop().time() + m.LIVE_PASS_TIMEOUT
+    deadline = asyncio.get_running_loop().time() + timeout
+    budget = _Budget(timeout)
+    deciding: dict[int, int] = {}
     try:
         async with asyncio.timeout_at(deadline):
-            for index, frame in enumerate(frames):
-                if job.results[index] is None:
-                    raw = await job.infer(m._get_inference_executor(), m.pipeline.analyze, frame)
-                    job.publish(index, _payload(raw, "gamma"))
+            for index, photos in enumerate(leaves):
+                if job.results[index] is not None:
+                    continue
+                left = sum(result is None for result in job.results) - 1
+                raws: list[dict] = []
+                for photo in photos:
+                    if raws and not budget.allows(left):
+                        break
+                    raws.append(await job.infer(m._get_inference_executor(), m.pipeline.analyze, photo))
+                    budget.judged()
+                raw = raws[0]
+                if len(raws) > 1:
+                    raw = m.pipeline.combine_views(raws)
+                    deciding[index] = _deciding(raws, raw)
+                job.publish(index, _payload(raw, "gamma"))
     except TimeoutError as exc:
         raise HTTPException(504, "live_analysis_timeout") from exc
-    job.report = await _escalate(m, frames, job, deadline)
+    # A run after a failed one keeps the answers there were, each with the photo it rests on.
+    for index, result in enumerate(job.results):
+        deciding.setdefault(index, ((result or {}).get("views") or {}).get("lead", 0))
+    chosen = [photos[deciding[index]] for index, photos in enumerate(leaves)]
+    job.report = await _escalate(m, chosen, job, deadline, deciding)
 
 
-async def _escalate(m, frames: list[Image.Image], job: Job, deadline: float) -> dict:
-    """Re-run the hardest frames on Frontier; its answer replaces Gamma's.
+async def _escalate(
+    m, frames: list[Image.Image], job: Job, deadline: float, deciding: dict[int, int] | None = None,
+) -> dict:
+    """Re-run the hardest leaves on Frontier; its answer replaces Gamma's.
 
-    Never fails the pass: with no Frontier pipeline, when it errors, or when the
-    pass runs out of time, the Gamma answers stand and the status says why.
+    ``frames`` holds one photo per leaf, and ``deciding`` which of its photos
+    that is. Never fails the pass: with no Frontier pipeline, when it errors, or
+    when the pass runs out of time, the Gamma answers stand and the status says why.
     """
     results = [result for result in job.results if result is not None]
     chosen = hardest(results)
@@ -238,6 +326,9 @@ async def _escalate(m, frames: list[Image.Image], job: Job, deadline: float) -> 
                     m._get_inference_executor(), pipeline.analyze, frames[index],
                 )
                 gamma = results[index]
+                if views := gamma.get("views"):
+                    # The larger model has seen one photo. Which one is all that is left to say.
+                    raw = {**raw, "views": {**views, "agree": None, "lead": (deciding or {}).get(index, 0)}}
                 job.publish(index, _payload(raw, "frontier"))
                 report["frames"].append({
                     "index": index,
@@ -322,12 +413,14 @@ async def _job_for(
     prepare: Callable[[list[bytes]], Any],
     work: Callable[[Any, Job], Awaitable[None]],
     charge: Callable[[], Awaitable[object]] | None = None,
+    counts: list[int] | None = None,
 ) -> Job:
     """The job for these photos: the one already there, or a new one that is paid for.
 
     Every refusal (used pass, daily limit, busy, form, quota) is raised here,
     before the caller answers. ``prepare`` runs in a thread, and only for photos
     that will be analysed. A retry holds no slot and spends no daily limit.
+    ``counts`` says how the photos are grouped into leaves, one answer for each.
     Without ``charge`` the analysis comes first, so the daily limit is spent
     here; ``charge`` spends it itself.
     """
@@ -351,7 +444,8 @@ async def _job_for(
                 m._require_daily_quota(m._live_quota, request, spend=False)
             hold.claim_slot()
         contents = await read()
-        photos = digest(contents)
+        # The same photos grouped in another way are another batch.
+        photos = digest(contents if counts is None else [*contents, bytes(counts)])
         try:
             job = jobs.match(key, photos)
             if job is None:
@@ -366,7 +460,7 @@ async def _job_for(
                 if known is None or known.photos != photos:
                     m._require_daily_quota(m._live_quota, request, spend=charge is None)
                 job = jobs.start(
-                    key, photos, len(contents),
+                    key, photos, len(contents if counts is None else counts),
                     slot=hold.hand_over(), charge=charge,
                     work=lambda job: work(prepared, job),
                 )
@@ -443,10 +537,16 @@ def register(router: APIRouter, m, manifest: Callable[[Path], dict]) -> None:
             },
         },
     )
-    async def live_confirm(request: Request, principal=Depends(live_access)):
-        """Confirm 1–8 ordered JPEG frames of one live pass.
+    async def live_confirm(request: Request, views: str | None = None, principal=Depends(live_access)):
+        """Judge the 1-8 leaves of one live pass from their JPEG photos.
 
-        Gamma analyses every frame. The frames it was least sure of, at most
+        ``views`` says how many photos each leaf has, one to three from
+        different sides, such as ``3,3,2``: the frames are sent leaf by leaf, the
+        best photo of a leaf first, and ``results`` has one answer per leaf.
+        Without it every frame is a leaf of its own. When time runs short,
+        second and third photos are left out before any leaf is.
+
+        Gamma analyses every photo. The leaves it was least sure of, at most
         two, are analysed again by Frontier and its answer replaces Gamma's
         in ``results``; ``frontier`` reports which and why. The pass costs
         one ``live_scan`` unit, shared with ``/live/identify`` through the
@@ -464,6 +564,7 @@ def register(router: APIRouter, m, manifest: Callable[[Path], dict]) -> None:
         """
         if not await asyncio.to_thread(_ready, m, manifest):
             return JSONResponse({"available": False}, headers=_NO_STORE)
+        counts = _leaf_views(views)
         live_pass = m._live_pass_id(request, principal)
 
         async def charge() -> None:
@@ -474,10 +575,14 @@ def register(router: APIRouter, m, manifest: Callable[[Path], dict]) -> None:
 
         job = await _job_for(
             m, request, live_pass, "confirm",
-            read=lambda: _read_frames(request),
-            prepare=lambda frames: _decode_frames(m, frames),
-            work=lambda frames, job: _confirm(m, frames, job),
+            read=lambda: _read_frames(request, counts),
+            prepare=lambda frames: _by_leaf(_decode_frames(m, frames), counts),
+            # Several photos of a leaf only come from apps that read the stream, which has no silent minute.
+            work=lambda leaves, job: _confirm(
+                m, leaves, job, m.LIVE_PASS_TIMEOUT if counts is None else m.LIVE_VIEWS_TIMEOUT,
+            ),
             charge=charge,
+            counts=counts,
         )
         if NDJSON in request.headers.get("accept", "").lower():
             return StreamingResponse(_lines(job), media_type=NDJSON, headers=_STREAM_HEADERS)

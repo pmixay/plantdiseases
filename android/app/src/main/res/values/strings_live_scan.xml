@@ -11,6 +11,8 @@
     <string name="live_scan_hold_leaf">Stay on the leaf you tapped</string>
     <string name="live_scan_hold_photo">Hold still, the whole plant is being photographed</string>
     <string name="live_scan_angle">Look at the leaf from a slightly different angle</string>
+    <string name="live_scan_side">Move slowly to the side and keep the leaves in view</string>
+    <string name="live_scan_go_back">Go back to the leaves with an unfinished ring</string>
     <string name="live_scan_fit_leaf">Fit the whole leaf in the picture</string>
     <string name="live_scan_keep_going">Move slowly along the leaves</string>
     <string name="live_scan_show_more">Show more leaves or check these</string>

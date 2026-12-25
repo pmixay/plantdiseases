@@ -30,12 +30,12 @@ internal object LiveSessionHolder {
     private const val HANDOFF_TIMEOUT_MS = 30_000L
     private var active: LiveResultSession? = null
 
-    /** See [LiveResultSession] for [owner] and [plantId]. */
-    fun publish(review: LiveReview, owner: String?, plantId: Long? = null) {
+    /** See [LiveResultSession] for the rest. */
+    fun publish(review: LiveReview, owner: String?, plantId: Long? = null, sendsReport: Boolean = false) {
         require(review.report.covered)
         if (active?.review === review) return
         active?.clear()
-        active = LiveResultSession(review, owner, plantId)
+        active = LiveResultSession(review, owner, plantId, sendsReport)
         // Android can silently suppress a launch as the camera moves into the background.
         // Capture only the ID. An attached session synchronously leaves WAITING in start().
         val id = review.passId
@@ -97,6 +97,8 @@ internal class LiveResultSession(
     val owner: String?,
     /** The garden plant whose page started the scan. The saved scan belongs to it. */
     val plantId: Long? = null,
+    /** An admin ran the pass, so its report goes to the server together with the saved scan. */
+    private var sendsReport: Boolean = false,
 ) {
     private val scope = MainScope()
     private var batch = emptyList<LiveCandidate>()
@@ -140,12 +142,27 @@ internal class LiveResultSession(
     /** Every leaf of the batch, with its answer as soon as there is one. */
     fun leaves() = review.frames.map { frame ->
         val response = responses[frame.id]
+        val box = frame.boxAt(frame.leadOf(response))
         val confirmed = if (review.awaiting) {
-            response?.canConfirmLeaf(frame.box) == true
+            response?.canConfirmLeaf(box) == true
         } else {
             review.answer(frame.id) != null
         }
-        liveScanLeaf(frame.id, frame.box, response, confirmed, frame.band)
+        liveScanLeaf(frame.id, box, response, confirmed, frame.band, sides = frame.photoCount - 1)
+    }
+
+    /** For each leaf the photo its answer is about, then the others. */
+    fun photos(): List<List<() -> ByteArray>> = review.frames.map { frame ->
+        val lead = frame.leadOf(responses[frame.id])
+        val others = (0 until frame.photoCount).filter { it != lead }
+        (listOf(lead) + others).map { index -> { frame.jpegAt(index) } }
+    }
+
+    /** The page has just learned that an admin is looking. The scan may be saved already. */
+    fun sendReport(store: LiveScanStore) {
+        if (sendsReport) return
+        sendsReport = true
+        if (saved.value == SaveState.SAVED) store.sendReport(review.passId)
     }
 
     fun start(repository: LiveScanRepository, store: LiveScanStore, locale: String) {
@@ -213,10 +230,10 @@ internal class LiveResultSession(
                 }
             }
         }
-        val frames = withContext(Dispatchers.Default) { batch.map { it.jpeg } }
+        val upload = withContext(Dispatchers.Default) { LiveUpload.of(batch) }
         val from = payer ?: Payer(repository.payer()).also { payer = it }
         val response = repeated(CHECK_WAITS_MS) {
-            repository.confirm(frames, review.passId, from.session, ::receive) { sent.value = it }
+            repository.confirm(upload.frames, review.passId, from.session, upload.views, ::receive) { sent.value = it }
                 .also { if (sent.value >= 1f) from.uploaded = true }
         }
         progress.cancel()
@@ -259,14 +276,20 @@ internal class LiveResultSession(
         if (!stage.value.answered || saved.value == SaveState.SAVED) return
         if (responses.values.none { it.available }) return
         val leaves = leaves()
-        val photos = review.frames.map { frame -> { frame.jpeg } }
+        val photos = photos()
         val wide = overview
         val plant = species?.let { LiveSpecies(it.scientificName, it.displayCommonName) }
         val report = review.report
         val now = System.currentTimeMillis()
         val done = withContext(NonCancellable + Dispatchers.IO) {
-            store.save(liveScanEntity(review.passId, leaves, plant, now, plantId), wide, photos) { report.toJson() }
+            store.save(
+                liveScanEntity(review.passId, leaves, plant, now, plantId),
+                wide,
+                photos.map { it.first() },
+                photos.map { it.drop(1) },
+            ) { report.toJson() }
         }
+        if (done && sendsReport) store.sendReport(review.passId)
         savedAt = now
         saved.value = if (done) SaveState.SAVED else SaveState.FAILED
     }
@@ -306,8 +329,8 @@ internal class LiveResultSession(
     }
 
     private companion object {
-        /** The server usually answers within half a minute. */
-        const val LONG_CHECK_MS = 35_000L
+        /** With three photos of each leaf the server usually answers within half a minute, or a little more. */
+        const val LONG_CHECK_MS = 50_000L
         val CHECK_WAITS_MS = listOf(1_000L, 2_000L, 4_000L, 8_000L)
 
         /** The name of the plant is worth less waiting. */

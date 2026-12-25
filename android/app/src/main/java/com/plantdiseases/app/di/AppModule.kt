@@ -49,6 +49,7 @@ import com.plantdiseases.app.util.usage.AndroidUsageEnvironment
 import com.plantdiseases.app.util.usage.SharedPreferencesUsageStateStorage
 import com.plantdiseases.app.util.usage.UsageReporter
 import com.plantdiseases.app.util.usage.UsageStatsStore
+import com.plantdiseases.app.worker.LiveReportWorker
 import com.plantdiseases.app.worker.WorkManagerLogoutRetryScheduler
 import com.plantdiseases.app.worker.WorkManagerUsageReportScheduler
 import dagger.Module
@@ -253,7 +254,11 @@ object AppModule {
     fun provideLiveScanStore(
         @ApplicationContext context: Context,
         database: AppDatabase,
-    ): LiveScanStore = LiveScanStore(database.liveScanDao(), File(context.filesDir, LiveScanStore.DIRECTORY))
+    ): LiveScanStore = LiveScanStore(
+        database.liveScanDao(),
+        File(context.filesDir, LiveScanStore.DIRECTORY),
+        sendReport = { passId -> LiveReportWorker.enqueue(context, passId) },
+    )
 
     @Provides
     @Singleton

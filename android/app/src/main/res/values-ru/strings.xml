@@ -209,6 +209,9 @@
     <string name="live_scan_judged_healthy">Оценённые листья выглядят здоровыми</string>
     <string name="live_scan_leaf_position">Лист %1$d из %2$d</string>
     <string name="live_scan_model">Модель: %1$s</string>
+    <string name="live_scan_views">Снимков с разных сторон: %1$d</string>
+    <string name="live_scan_views_agree">Снимков с разных сторон: %1$d, одинаковый результат на %2$d</string>
+    <string name="live_scan_other_sides">Лист с других сторон</string>
     <string name="live_scan_more_leaves">+%1$d</string>
     <string name="live_scan_row_affected">Листья с этой проблемой</string>
     <string name="live_scan_row_healthy">Здоровые листья</string>
@@ -255,7 +258,7 @@
         <item quantity="other">Сервер проверяет %1$d листа</item>
     </plurals>
     <string name="live_scan_sending_next">Не закрывайте приложение. Затем сервер проверит листья.</string>
-    <string name="live_scan_checking_time">Обычно это занимает меньше полуминуты. Не закрывайте приложение.</string>
+    <string name="live_scan_checking_time">Обычно это занимает меньше минуты. Не закрывайте приложение.</string>
     <string name="live_scan_checking_long">Проверка идёт дольше обычного. Снимки уже на сервере, ответ появится здесь.</string>
     <string name="live_scan_waiting_photos">Снимки листьев</string>
     <string name="live_scan_send_again">Отправить ещё раз</string>
@@ -580,6 +583,8 @@
 
     <!-- Pipeline warnings -->
     <string name="warning_very_low_confidence_title">Очень низкая уверенность</string>
+    <string name="warning_views_disagree_title">Снимки показывают разное</string>
+    <string name="warning_views_disagree">На одном снимке этого листа видны признаки болезни, а на других нет. Осмотрите лист вблизи с нескольких сторон.</string>
     <string name="warning_uncertain_healthy_title">Возможно, болезнь</string>
     <string name="warning_uncertain_healthy">Модель не уверена, что растение здорово. Проверьте альтернативные диагнозы ниже - один из них может подойти.</string>
     <string name="warning_viral_variegation_title">Возможно, это естественная пёстрость</string>

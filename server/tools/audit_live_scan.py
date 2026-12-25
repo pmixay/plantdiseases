@@ -155,6 +155,8 @@ def load_plan(path: Path) -> Plan:
         if splits.setdefault(plant, split) != split:
             raise ValueError("a plant crosses calibration and audit")
         report = json.loads((path.parent / row["report"]).read_text())
+        # The server stores a report it was sent in an envelope with the pass id.
+        report = report.get("report", report)
         key = json.dumps(report, sort_keys=True)
         if key in seen:
             raise ValueError("duplicate report")

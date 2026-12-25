@@ -24,6 +24,10 @@ internal class LiveFrameAnalyzer(
     trackTemperature: Float = 1f,
     /** 2D only. */
     private val tilt: PhoneTilt = PhoneTilt(),
+    /** 2D only. */
+    private val aim: PhoneAim = PhoneAim(),
+    /** See [LivePass]. */
+    sides: Int = 1,
     private val headroom: () -> Float? = { null },
 ) : LivePipeline.Stages {
     interface Listener {
@@ -43,7 +47,7 @@ internal class LiveFrameAnalyzer(
     }
 
     private var subject: Subject? = null
-    private val pass = LivePass(ar, trackTemperature) { box -> subject?.let { encodeLeaf(it.image, it.place(box)) } }
+    private val pass = LivePass(ar, trackTemperature, sides) { box -> subject?.let { encodeLeaf(it.image, it.place(box)) } }
     private val rule = TileRule()
     private var tiles = LeafTiles(1, 1)
     private var leaves = emptyList<LeafDetection>()
@@ -119,6 +123,7 @@ internal class LiveFrameAnalyzer(
                 circle = update.view?.circle ?: 0,
                 upright = tilt.upright(now),
                 aspect = aspect(update.image),
+                phone = if (ar) null else aim.at(now),
             ),
         )
     }
@@ -145,6 +150,8 @@ internal class LiveFrameAnalyzer(
                         still = true,
                         upright = tilt.upright(still.timestampMs),
                         aspect = aspect(still.image),
+                        // The boxes were moved to that image, so the phone is where it was then.
+                        phone = aim.at(last),
                     ),
                 )
             }
@@ -163,10 +170,7 @@ internal class LiveFrameAnalyzer(
         val frame = try {
             pass.observe(
                 update,
-                inspect = { track ->
-                    val relative = track.world?.let { update.depth?.relativePose(it) } ?: update.pose
-                    inspect(seen.image, seen.place(track.box)).copy(pose = relative)
-                },
+                inspect = { track -> inspect(seen.image, seen.place(track.box)) },
                 encode = { encodeFrame(seen.image) },
             )
         } finally {

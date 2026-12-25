@@ -16,7 +16,7 @@ import com.plantdiseases.app.util.live.ScanPlan
 
 /**
  * One place for each leaf the scan waits for. A place fills with the leaf's own photo, which is also
- * the only count on the screen. The size fits eight places, so nothing moves when the goal grows.
+ * the only count on the screen, and small bars on it say how many of its sides are photographed. The size fits eight places, so nothing moves when the goal grows.
  * Before the first leaf is seen there is one empty place.
  */
 class LeafSlotsView(context: Context, attrs: AttributeSet? = null) : View(context, attrs) {
@@ -28,6 +28,7 @@ class LeafSlotsView(context: Context, attrs: AttributeSet? = null) : View(contex
     private val dp = resources.displayMetrics.density
     private val gap = 6 * dp
     private val accent = context.getColor(R.color.live_accent)
+    private val shade = context.getColor(R.color.live_ink)
     private val empty = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1.5f * dp
@@ -38,15 +39,22 @@ class LeafSlotsView(context: Context, attrs: AttributeSet? = null) : View(contex
         strokeWidth = 2 * dp
         color = accent
     }
+    private val bar = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
     private val square = RectF()
     private val slots = ArrayList<Slot>()
     private var goal = 0
+    private var wanted = 1
     private var side = 0f
 
-    internal fun show(goal: Int, collected: List<CollectedLeaf>) {
+    /** [sides] is how many photos each leaf needs, every one from another side. */
+    internal fun show(goal: Int, collected: List<CollectedLeaf>, sides: Int = 1) {
         val now = SystemClock.uptimeMillis()
-        var changed = goal != this.goal || collected.size != slots.size
+        var changed = goal != this.goal || collected.size != slots.size || sides != wanted
         this.goal = goal
+        wanted = sides
         while (slots.size > collected.size) slots.removeAt(slots.lastIndex)
         for ((index, leaf) in collected.withIndex()) {
             val slot = slots.getOrNull(index)
@@ -119,14 +127,34 @@ class LeafSlotsView(context: Context, attrs: AttributeSet? = null) : View(contex
                 val scale = popScale(part)
                 canvas.scale(scale, scale)
                 canvas.drawRoundRect(square, radius, radius, slot.photo)
-                canvas.drawRoundRect(square, radius, radius, filled)
+                val done = slot.leaf.sides >= wanted
+                if (!done) drawSides(canvas, slot.leaf.sides)
+                canvas.drawRoundRect(square, radius, radius, if (done) filled else empty)
             }
             canvas.restore()
         }
         if (moving) postInvalidateOnAnimation()
     }
 
+    /** One bar for each side along the lower edge of the photo. A dark line under them keeps them visible on a bright leaf. */
+    private fun drawSides(canvas: Canvas, taken: Int) {
+        val whole = side * 0.64f
+        val step = whole / wanted
+        val y = side * 0.3f
+        for (index in 0 until wanted) {
+            val left = -whole / 2 + index * step + side * 0.05f
+            val right = left + step - side * 0.1f
+            bar.strokeWidth = side * 0.15f
+            bar.color = shade
+            canvas.drawLine(left, y, right, y, bar)
+            bar.strokeWidth = side * 0.08f
+            bar.color = if (index < taken) accent else MISSING
+            canvas.drawLine(left, y, right, y, bar)
+        }
+    }
+
     private companion object {
+        const val MISSING = 0x80FFFFFF.toInt()
         const val MAX_SIDE_DP = 44f
         const val POP_MS = 260f
     }

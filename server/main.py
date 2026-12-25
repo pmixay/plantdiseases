@@ -339,6 +339,9 @@ AQUA_STATIC_DIR = Path(config.get_str(
 # sidecar are present and internally valid.
 # Optional read-only directory shared by the public Aqua and the live detector packs.
 LIVE_COREML_DIR = config.get_str("LIVE_COREML_DIR", "")
+# Image-free session reports of the admins' live scans, one file per pass (``live_reports``).
+LIVE_REPORT_DIR = Path(config.get_str(
+    "LIVE_REPORT_DIR", str(Path(__file__).resolve().parent / "live_reports")))
 LIVE_STATIC_DIR = Path(config.get_str(
     "LIVE_STATIC_DIR", str(Path(__file__).resolve().parent / "static" / "live")))
 
@@ -395,6 +398,8 @@ INFERENCE_TIMEOUT = config.get_float("INFERENCE_TIMEOUT", 30.0)
 # One live pass: up to eight Gamma frames, then Frontier with what is left.
 # Waiting for the worker counts. Below the 60 s read timeouts of the app and nginx.
 LIVE_PASS_TIMEOUT = config.get_float("LIVE_PASS_TIMEOUT", 45.0)
+# The same with up to three photos of each leaf. Its answer is a stream, so nothing waits in silence.
+LIVE_VIEWS_TIMEOUT = config.get_float("LIVE_VIEWS_TIMEOUT", 75.0)
 
 # Same-photo dedup. Users frequently re-upload the same JPEG within
 # minutes (gallery picker mis-tap, "did the verdict change?" curiosity,

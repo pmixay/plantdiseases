@@ -42,4 +42,10 @@ internal class LeafUpdate(
     val upright: Boolean = false,
     /** Width of the image over its height, since a box is measured in parts of each. */
     val aspect: Float = 1f,
-)
+    /** 2D: which way the phone pointed. See [PhoneAim]. */
+    val phone: PhoneView? = null,
+) {
+    /** From where the camera saw this leaf, or at least the plant. Null when nothing measured it. */
+    fun poseOf(track: LeafTrack): LeafPose? =
+        track.world?.let { depth?.relativePose(it) } ?: phone?.sight(track.box, aspect) ?: pose
+}

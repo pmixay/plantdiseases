@@ -7,6 +7,7 @@ import com.plantdiseases.app.data.model.AnalysisResponse
 import com.plantdiseases.app.data.model.IdentifyResponse
 import com.plantdiseases.app.data.model.LiveConfirmation
 import com.plantdiseases.app.data.model.LiveEvent
+import com.plantdiseases.app.data.model.LiveReportReceipt
 import com.plantdiseases.app.data.model.diagnosticContractViolation
 import com.plantdiseases.app.data.remote.PlantApiClient
 import com.plantdiseases.app.util.AppJson
@@ -24,6 +25,7 @@ import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.ContentType
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
+import io.ktor.http.content.TextContent
 import io.ktor.http.contentType
 import io.ktor.utils.io.readLineStrict
 import java.io.IOException
@@ -74,7 +76,9 @@ class LiveScanRepository(
     /**
      * The pass's frames for Gamma, with Frontier on the hardest, paid by the account session [payer]
      * or by a guest. The same frames under the same pass id may go out again and cost nothing more.
-     * [onLeaf] gets the answers one by one, by the index of their frame and before this returns. A
+     * With [views] the frames are several photos of each leaf, that many for each, and every leaf gets
+     * one answer. Without it every frame is a leaf. Only a server whose manifest says so takes [views].
+     * [onLeaf] gets the answers one by one, by the index of their leaf and before this returns. A
      * later answer replaces the earlier one. [onSent] gets the uploaded share of the latest attempt,
      * exactly 1 once all of it left the phone.
      */
@@ -82,10 +86,13 @@ class LiveScanRepository(
         frames: List<ByteArray>,
         passId: String,
         payer: String?,
+        views: List<Int>? = null,
         onLeaf: suspend (index: Int, answer: AnalysisResponse) -> Unit = { _, _ -> },
         onSent: (Float) -> Unit = {},
     ): Result<LiveConfirmation> = withContext(Dispatchers.IO) {
-        if (frames.size !in 1..MAX_FRAMES || frames.any { it.size !in 1..MAX_FRAME_BYTES }) {
+        val leaves = views?.size ?: frames.size
+        val grouped = views == null || (views.all { it in 1..MAX_VIEWS } && views.sum() == frames.size)
+        if (!grouped || leaves !in 1..MAX_LEAVES || frames.any { it.size !in 1..MAX_FRAME_BYTES }) {
             return@withContext Result.failure(IllegalArgumentException("Invalid live frame count or size"))
         }
         val requestId = passId.asPassId()
@@ -94,6 +101,7 @@ class LiveScanRepository(
             onSent(0f)
             api.httpClient.preparePost("api/live/confirm") {
                 metered(token, requestId)
+                views?.let { parameter("views", it.joinToString(",")) }
                 header(HttpHeaders.Accept, EVENT_STREAM.toString())
                 setBody(
                     MultiPartFormDataContent(
@@ -109,11 +117,11 @@ class LiveScanRepository(
                 if (response.status.value == 401) onSent(0f)
                 response.refusalOrNull()?.let { throw it }
                 val answer = if (response.contentType()?.match(EVENT_STREAM) == true) {
-                    response.readEvents(frames.size, onLeaf)
+                    response.readEvents(leaves, onLeaf)
                 } else {
                     response.protectedBody<LiveConfirmation>()
                 }
-                answer.usable(frames.size)
+                answer.usable(leaves)
             }
         }
     }
@@ -158,11 +166,11 @@ class LiveScanRepository(
 
     /** The streamed answer up to its `done`. A stream that ends before it was cut off. */
     private suspend fun HttpResponse.readEvents(
-        frames: Int,
+        leaves: Int,
         onLeaf: suspend (index: Int, answer: AnalysisResponse) -> Unit,
     ): LiveConfirmation {
         val lines = bodyAsChannel()
-        val results = MutableList(frames) { NO_ANSWER }
+        val results = MutableList(leaves) { NO_ANSWER }
         while (true) {
             val line = lines.readLineStrict(MAX_LINE_BYTES) ?: throw IOException("The live answer was cut off")
             val event = AppJson.decodeFromString(LiveEvent.serializer(), line)
@@ -179,13 +187,13 @@ class LiveScanRepository(
     }
 
     /**
-     * The batch must match the frames one to one. A broken answer for one leaf leaves that leaf
+     * The batch must match the leaves one to one. A broken answer for one leaf leaves that leaf
      * without an answer and keeps the others, which are already paid for.
      */
-    private fun LiveConfirmation.usable(frames: Int): LiveConfirmation {
+    private fun LiveConfirmation.usable(leaves: Int): LiveConfirmation {
         val answers = results.map { if (it.diagnosticContractViolation() == null) it else NO_ANSWER }
         val problem = when {
-            results.size != (if (available) frames else 0) -> "Live confirmation frame count mismatch"
+            results.size != (if (available) leaves else 0) -> "Live confirmation leaf count mismatch"
             available && answers.none { it.available } ->
                 results.firstNotNullOfOrNull { it.diagnosticContractViolation() } ?: "Live confirmation without an answer"
             else -> null
@@ -219,8 +227,30 @@ class LiveScanRepository(
         }
     }
 
+    /**
+     * The session report of an admin's pass, for the people who tune the scan. It holds no photo. The
+     * server refuses it from anybody else and keeps one report per pass, however often it is sent.
+     */
+    suspend fun sendReport(passId: String, report: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val requestId = passId.asPassId()
+            ?: return@withContext Result.failure(IllegalArgumentException("Invalid live pass id"))
+        val admin = payer() ?: return@withContext Result.failure(CommunityRequestException(401))
+        call(admin) { token ->
+            val response = api.httpClient.post("api/live/report") {
+                metered(token, requestId)
+                parameter("platform", "android")
+                contentType(ContentType.Application.Json)
+                setBody(TextContent(report, ContentType.Application.Json))
+            }
+            response.refusalOrNull()?.let { throw it }
+            // The server says so when it has no place for it right now.
+            if (!response.protectedBody<LiveReportReceipt>().stored) throw LiveRetryException()
+        }
+    }
+
     companion object {
-        const val MAX_FRAMES = 8
+        const val MAX_LEAVES = 8
+        const val MAX_VIEWS = 3
         const val MAX_FRAME_BYTES = 1024 * 1024
 
         /** Far above any answer about one photo. Keeps a broken stream from filling the memory. */

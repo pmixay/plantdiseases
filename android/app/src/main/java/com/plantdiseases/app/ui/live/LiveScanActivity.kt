@@ -394,13 +394,16 @@ class LiveScanActivity : AppCompatActivity() {
             return
         }
         showAdvice(urgent = before == null || before.lockedId != frame.lockedId)
-        if (frame.collected.size > (before?.collected?.size ?: 0)) {
+        if (steps(frame) > (before?.let(::steps) ?: 0)) {
             binding.root.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
         }
     }
 
+    /** A leaf that gets a place is worth a tick, and so is one that is photographed from every side. */
+    private fun steps(frame: LiveFrame) = frame.collected.size + frame.collected.count { it.sides >= frame.sides }
+
     private fun showCollected(frame: LiveFrame) {
-        binding.liveSlots.show(frame.goal, frame.collected)
+        binding.liveSlots.show(frame.goal, frame.collected, frame.sides)
         val count = frame.collected.size
         binding.liveCheck.isVisible = count > 0
         if (count == 0) return
@@ -516,7 +519,7 @@ class LiveScanActivity : AppCompatActivity() {
             return
         }
         finished = null
-        LiveSessionHolder.publish(review, passOwner.session, plantId)
+        LiveSessionHolder.publish(review, passOwner.session, plantId, sendsReport = seesReport)
         startActivity(LiveResultActivity.intent(this, review.passId, plantId))
         finish()
     }

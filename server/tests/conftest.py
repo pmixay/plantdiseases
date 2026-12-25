@@ -278,6 +278,22 @@ class FakePipeline:
             "elapsed_ms": 0.0,
         }
 
+    def combine_views(self, views: list[dict]) -> dict:
+        # The real rules: they need nothing but the class names.
+        import pipeline
+
+        return pipeline._RealPipelineForTests.combine_views(self, views)
+
+    @staticmethod
+    def _is_diseased(final: dict) -> bool:
+        import pipeline
+
+        return pipeline._RealPipelineForTests._is_diseased(final)
+
+    @staticmethod
+    def _build_prediction_set(probs, class_name=None, *, rejected=False) -> None:
+        return None
+
 
 @pytest.fixture(autouse=True, scope="session")
 def _stub_pipeline_for_lifespan(tmp_path_factory):
@@ -310,6 +326,7 @@ def _stub_pipeline_for_lifespan(tmp_path_factory):
 
     training_store.TRAINING_DB_PATH = state_dir / "training.db"
     training_store.TRAINING_IMAGE_DIR = state_dir / "training-images"
+    server_main.LIVE_REPORT_DIR = state_dir / "live-reports"
     training_store._initialised = False
 
     community.COMMUNITY_DB_PATH = state_dir / "community.db"

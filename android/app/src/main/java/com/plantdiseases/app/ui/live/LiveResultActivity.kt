@@ -15,6 +15,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.children
 import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
 import androidx.core.widget.NestedScrollView
@@ -50,6 +51,7 @@ import com.plantdiseases.app.util.Haptics
 import com.plantdiseases.app.util.ImageUtils
 import com.plantdiseases.app.util.LocaleHelper
 import com.plantdiseases.app.util.enableWhileOnline
+import com.plantdiseases.app.util.live.LivePhoto
 import com.plantdiseases.app.util.live.LiveProblem
 import com.plantdiseases.app.util.live.LiveResultData
 import com.plantdiseases.app.util.live.LiveResultSession
@@ -227,6 +229,7 @@ class LiveResultActivity : AppCompatActivity() {
                 .collectLatest { account ->
                     role = null
                     if (account != null) role = forum.staffMe().getOrNull()
+                    if (role.seesLiveReport()) session?.sendReport(store)
                     if (data != null || session?.stage?.value?.answered == true) showChrome()
                 }
         }
@@ -379,12 +382,16 @@ class LiveResultActivity : AppCompatActivity() {
         showChrome()
     }
 
-    private fun resultOf(live: LiveResultSession, complete: Boolean) = LiveResultData(
-        leaves = live.leaves(),
-        photos = live.review.frames.map { frame -> { frame.jpeg } },
-        complete = complete,
-        checking = live.stage.value.running && !complete,
-    )
+    private fun resultOf(live: LiveResultSession, complete: Boolean): LiveResultData {
+        val photos = live.photos()
+        return LiveResultData(
+            leaves = live.leaves(),
+            photos = photos.map { it.first() },
+            sides = photos.map { it.drop(1) },
+            complete = complete,
+            checking = live.stage.value.running && !complete,
+        )
+    }
 
     /** The leaves answered so far. The plant has no verdict before the last one. */
     private fun showAnswers(live: LiveResultSession) {
@@ -636,6 +643,7 @@ class LiveResultActivity : AppCompatActivity() {
         if (next != shownLeaf) {
             shownLeaf = next
             images.leaf(result.photos[index], result.leaves[index].box, row)
+            showSides(result.sides.getOrNull(index).orEmpty())
             content.leaf(binding.leafPage, row)
             bindAppearance(binding.leafPage, row.answer)
         }
@@ -643,6 +651,18 @@ class LiveResultActivity : AppCompatActivity() {
         bindViewer()
         if (opened) binding.leafPage.root.scrollTo(0, 0)
         showChrome()
+    }
+
+    /** The leaf from its other sides, below the photo its answer is about. */
+    private fun showSides(photos: List<LivePhoto>) {
+        val strip = binding.leafPage.sidePhotos
+        strip.removeAllViews()
+        strip.isVisible = photos.isNotEmpty()
+        for (photo in photos) {
+            val view = LiveResultWaitingPhotoBinding.inflate(layoutInflater, strip, false).root
+            strip.addView(view)
+            images.side(view, photo)
+        }
     }
 
     private fun showSaveState(live: LiveResultSession, state: SaveState) {
@@ -672,22 +692,27 @@ class LiveResultActivity : AppCompatActivity() {
 
     /** The full-screen viewer reads files, so the photos open once the scan is saved. */
     private fun bindViewer() {
-        val count = data?.rows?.size ?: 0
-        if (savedAt == null || count == 0) return
+        if (savedAt == null || data?.rows.isNullOrEmpty()) return
         for (page in listOf(binding.plantPage, binding.leafPage)) {
             page.photoCard.contentDescription = getString(R.string.result_photo_open_cd)
-            page.photoCard.setOnClickListener { openPhotos(count, page) }
+            page.photoCard.setOnClickListener { openPhotos(page) }
+        }
+        binding.leafPage.sidePhotos.children.forEachIndexed { side, view ->
+            view.setOnClickListener { openPhotos(binding.leafPage, side + 1) }
         }
     }
 
-    private fun openPhotos(count: Int, page: LiveResultPageBinding) {
+    /** The wide photo and all leaves, each with its other sides. [side] counts from the photo of the answer. */
+    private fun openPhotos(page: LiveResultPageBinding, side: Int = 0) {
         val index = selected
+        val leaves = data?.leaves.orEmpty().mapIndexed { leaf, saved ->
+            listOf(store.leafPhoto(passId, leaf)) + List(saved.sides) { store.sidePhoto(passId, leaf, it) }
+        }
         lifecycleScope.launch {
-            val leaves = List(count) { store.leafPhoto(passId, it) }
             val files = withContext(Dispatchers.IO) {
-                (listOf(store.overviewPhoto(passId)) + leaves).filter { it.isFile }
+                (listOf(store.overviewPhoto(passId)) + leaves.flatten()).filter { it.isFile }
             }
-            val start = if (index < 0) 0 else files.indexOf(leaves[index])
+            val start = if (index < 0) 0 else files.indexOf(leaves[index].getOrNull(side))
             if (files.isEmpty() || start < 0) return@launch
             PhotoViewerActivity.open(this@LiveResultActivity, files.map { it.path }, start, page.photoCard)
         }

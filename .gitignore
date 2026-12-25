@@ -89,6 +89,7 @@ server/telemetry.db-shm
 server/usage_metrics.db
 server/usage_metrics.db-wal
 server/usage_metrics.db-shm
+server/live_reports/
 server/push.db
 server/push.db-wal
 server/push.db-shm

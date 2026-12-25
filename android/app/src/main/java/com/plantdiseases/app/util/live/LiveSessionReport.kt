@@ -1,5 +1,6 @@
 package com.plantdiseases.app.util.live
 
+import com.plantdiseases.app.data.model.LiveViews
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -15,6 +16,12 @@ data class LiveTrackReport(
     val audit: Boolean = false,
     /** The server answer for this leaf came from Frontier, not Gamma. */
     val frontier: Boolean = false,
+    /** From how many sides the leaf was photographed for the server. */
+    val sides: Int = 0,
+    /** It had a place and lost it to a leaf that looked worse. */
+    val replaced: Boolean = false,
+    /** What the server's answer rests on when it judged several photos of the leaf. */
+    @SerialName("server_views") val serverViews: LiveViews? = null,
 )
 
 /**
@@ -110,6 +117,12 @@ data class LiveSessionReport(
     @SerialName("first_leaf_ms") val firstLeafMs: Long? = null,
     /** The correction applied to the probabilities in [tracks]. 1 changed nothing. */
     @SerialName("track_temperature") val trackTemperature: Float = 1f,
+    /** From how many sides the pass wanted each leaf. */
+    @SerialName("sides_target") val sidesTarget: Int = 1,
+    /** Leaves the classifier gave an opinion on, with a place or not. */
+    @SerialName("judged_leaves") val judgedLeaves: Int = 0,
+    /** Places given to a more suspicious leaf. */
+    val swaps: Int = 0,
 ) {
     val inference: Boolean = inputSize != null
 

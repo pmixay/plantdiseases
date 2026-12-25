@@ -417,7 +417,7 @@ server {
     # ssl_certificate lines: certbot --nginx -d plants.example.com
 
     client_max_body_size 15m;     # above the 12 MB request cap
-    proxy_read_timeout   60s;     # above the 45 s a live scan may take
+    proxy_read_timeout   60s;     # a live scan may take longer, but it sends a line every 8 s
 
     include /etc/nginx/snippets/pd-privacy.conf;
 
@@ -579,11 +579,11 @@ app release. Opening it is the owner's decision.
    once means nginx holds the stream back (§7).
 4. The app versions in the stores and the hosted `privacy.html` (§7) describe
    live scan.
-5. The host has room. A scan is up to eight Gamma analyses, and up to two
+5. The host has room. A scan is up to 24 Gamma analyses (eight leaves from three sides), and up to two
    Frontier ones when Frontier is on, on the one worker (`INFER_WORKERS`) that
    photo scans use too. They take turns photo by photo, but each scan keeps one
    of the four places (`INFER_MAX_INFLIGHT`, at most two for one address) until
-   it is judged, 45 seconds at most, and with all four taken every new scan
+   it is judged, 75 seconds at most, and with all four taken every new scan
    answers 503. Each scan also spends one PlantNet lookup of the day's budget.
 6. The daily cap of one public address is raised (`PROD_LIVE_DAILY_QUOTA`). It
    counts requests, two for each scan, guests and members together, so the
@@ -632,6 +632,12 @@ what the phones think of a leaf before the server has judged it. Take the value
 from the last cell of `server/train_notebook.ipynb` (§7b), which fits it on labelled
 passes and says whether to use it ([audit](../docs/LIVE_SCAN_AUDIT.md)). It is
 also read at start and reaches the phones with the next detector check.
+
+**Reports.** The phones of staff admins send a report of every finished live scan by
+themselves: timings, votes and answers, no photo and no account
+([live scan §4.6](../docs/LIVE_SCAN.md)). They are in `/data/live_reports`
+(`LIVE_REPORT_DIR`), one JSON file per scan, the newest 2,000 for at most 180 days.
+Delete the directory's files at any time, nothing else reads them.
 
 ## 9. Local mock stack
 

@@ -38,7 +38,7 @@ internal class OverlayLeaf(first: VisibleLeaf, private val bornAt: Long) {
 
     fun follow(next: VisibleLeaf, motion: BoxMotion, now: Long) {
         val wasInView = place(motion, now)
-        if (next.collected && !leaf.collected) collectedAt = now
+        if ((next.collected && !leaf.collected) || next.sides > leaf.sides) collectedAt = now
         leaf = next
         goneAt = PRESENT
         val box = if (wasInView) motion.project(next) else null
@@ -64,7 +64,7 @@ internal class OverlayLeaf(first: VisibleLeaf, private val bornAt: Long) {
         return if (present) entered else entered * (1f - (now - goneAt) / FADE_MS).coerceIn(0f, 1f)
     }
 
-    /** The size of the check mark. It pops once, when the leaf is collected. */
+    /** The size of the check mark. It pops when the leaf is collected and with every further side. */
     fun checkScale(now: Long): Float = popScale((now - collectedAt) / POP_MS)
 
     fun contains(x: Float, y: Float, slopX: Float, slopY: Float) = inView &&

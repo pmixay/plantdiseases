@@ -26,7 +26,7 @@ data class LeafPose(
     }
 
     /** Between the two lines of sight. Above a leaf the azimuth alone jumps with every tremor of the hand. */
-    private fun angleTo(other: LeafPose): Float {
+    internal fun angleTo(other: LeafPose): Float {
         val turn = Math.toRadians((azimuthDegrees - other.azimuthDegrees).toDouble())
         val here = Math.toRadians(elevationDegrees.toDouble())
         val there = Math.toRadians(other.elevationDegrees.toDouble())
@@ -122,7 +122,7 @@ class EvidenceLedger(private val trackTemperature: Float = 1f) {
         if (verdict.serverConfirmed || timestampMs <= lastTimestamp) return verdict
         lastTimestamp = timestampMs
         if (!quality.usable || !accepts(probabilities, abstained)) return verdict
-        keepBetter(timestampMs, CLEAR + quality.weight, canStorePhoto)
+        keepBetter(timestampMs, rank(quality, clear = true), canStorePhoto)
         if (views.size == MAX_VIEWS) return verdict
         val view = View(quality, probabilities.toMap(), embeddingHash, pose?.takeIf { it.valid })
         if (!views.all { view.distinctFrom(it) }) return verdict
@@ -152,7 +152,7 @@ class EvidenceLedger(private val trackTemperature: Float = 1f) {
     internal fun observeUnclear(timestampMs: Long, quality: Quality, canStorePhoto: () -> Boolean = { true }): LeafVerdict {
         if (verdict.serverConfirmed || timestampMs <= lastTimestamp) return verdict
         lastTimestamp = timestampMs
-        if (quality.usable) keepBetter(timestampMs, quality.weight, canStorePhoto)
+        if (quality.usable) keepBetter(timestampMs, rank(quality, clear = false), canStorePhoto)
         return verdict
     }
 
@@ -196,6 +196,9 @@ class EvidenceLedger(private val trackTemperature: Float = 1f) {
         private const val CLEAR = 1f
         private const val VISIBLE_GAIN = 0.1f
         private val NON_DISEASE = setOf("healthy", "not_a_plant", "unknown")
+
+        /** How good a photo is. One the classifier could judge is always better than one it could not. */
+        internal fun rank(quality: Quality, clear: Boolean): Float = quality.weight + if (clear) CLEAR else 0f
 
         /** The strongest disease class of one vote. Used to rank leaves, never shown. */
         internal fun risk(probabilities: Map<String, Float>): Float {

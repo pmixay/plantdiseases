@@ -22,8 +22,10 @@ Allow camera access.
    detector joins the running picture. Without a verified detector the
    screen says so and offers another try.
 2. Point the camera at the leaves. Each leaf gets a thin white outline. One
-   good look collects it: a light tap of the phone, a check mark on the leaf
-   and its photo in the next free place of the row. One instruction at a time
+   good look collects it: a light tap of the phone, a ring on the leaf with one
+   of three parts filled, and its photo in the next free place of the row. Then
+   move slowly to the side: two more photos from other angles fill the ring, and
+   it turns into a check mark. One instruction at a time
    says what helps, and a short label shows which leaf it is about. Tap a leaf
    to put it first, tap it again to release it. Pinch to zoom.
 3. On a compatible phone, **AR** in the top bar starts the pass again in AR,
@@ -31,8 +33,8 @@ Allow camera access.
    is set by itself, and **Set centre again** corrects it. A plant with eight
    leaves or more also needs three of twelve directions, and a small ring
    shows them from above. If AR cannot run, the scan goes on in 2D.
-4. The pass ends by itself when all places are filled, or when every leaf in
-   view is collected and nothing new comes for four seconds (§3.8). The result
+4. The pass ends by itself when all places are filled from three sides, or when
+   every leaf in view is and nothing new comes for four seconds (§3.8). The result
    page opens and sends the leaf photos and one wide photo. **Check N leaves**
    does the same earlier, from the first leaf on. This costs one live scan
    (§3.4). Closing the screen before that sends nothing and costs nothing.
@@ -45,8 +47,9 @@ Allow camera access.
 6. On a confirmed diseased leaf, **Show approximate highlights** runs Aqua
    locally. Gold indicates where masking an area changed the class score.
    The highlights cannot establish the location, size or severity of damage.
-   An admin can share the image-free report from this page, now or
-   later from the gallery.
+   An admin's phone sends the image-free report of the pass to the server by
+   itself (§4.6). An admin can also share it from this page, now or later from
+   the gallery.
 
 ### Boundaries
 
@@ -314,9 +317,23 @@ decides what is wrong with the leaf.
   collected after two good looks, or after one in a still. It is marked as
   unclear in the ledger and the server decides. So no leaf can hold a pass
   up for a reason the person cannot see or change.
-- **Evidence ledger.** Each leaf keeps one photo and up to four votes. A leaf
+- **Three sides.** A spot that glare or the shape of the leaf hides in one photo
+  shows in the next, so each collected leaf gets up to three photos (`LeafSides`),
+  as many as the server's manifest allows in `tuning.views`. A server without that
+  field gets one photo of each leaf. Another side is a line of sight at least
+  15 degrees away from every kept one. In AR the line comes from the camera pose, in
+  2D from the phone's rotation sensor together with the leaf's place in the picture
+  (`PhoneAim`), so turning the phone on the spot does not count. A leaf turned by
+  hand counts when at least 24 of the 64 bits of its appearance hash changed. A phone
+  without the sensor needs a changed hash and a changed crop size.
+- **Suspicious leaves first.** Every whole leaf in view gets a first look before any
+  leaf gets a second one, also when all places are taken. Then suspicious leaves get
+  their other sides before healthy-looking ones. A leaf whose risk is at least 0.3
+  higher than that of the healthiest collected leaf takes its place, except from a
+  leaf the person tapped. No place is kept empty for a sick leaf that may come.
+- **Evidence ledger.** Each leaf keeps up to four votes. A leaf
   that is already collected is looked at again when nothing else waits, and a
-  clearly better photo replaces the first one. Votes after the first need
+  clearly better photo replaces the one of the same side. Votes after the first need
   another angle, as before: 15 degrees or 25% of distance in AR, or a changed
   appearance hash and crop size in 2D. The angle is measured in space, so a
   trembling hand right above a leaf is not a new view.
@@ -334,7 +351,8 @@ decides what is wrong with the leaf.
 
 ### 3.4 Confirming: the server checks the best frames
 
-- **What is sent.** The best retained photo of each selected leaf: the leaf
+- **What is sent.** The photos of each selected leaf, up to three from different
+  sides with the best one first: the leaf
   with a 10% margin, cut from the full-resolution camera image. The server
   votes over everything in a photo, so a wide frame of a plant could not be
   tied to one leaf. A single detection takes priority over higher crop
@@ -346,13 +364,25 @@ decides what is wrong with the leaf.
   the vote measured in notebook §6. On `val_realworld` (#32) crops alone
   scored 0.758 disease macro-F1 against 0.876 for the served vote.
 - **Which leaves.** Tapped leaves first, then leaves whose vote is
-  suspicious, then by risk down to the healthy ones. At most eight, one
-  photo each, and every collected leaf has a photo that can be sent. A photo the
+  suspicious, then by risk down to the healthy ones. At most eight,
+  and every collected leaf has a photo that can be sent. A photo the
   server would refuse (over 1 MiB or 1024 px, or without a valid target) never
-  enters a pass, and a pass without a photo is not sent.
-- **Second opinion.** After Gamma the server picks the hardest frames of
+  enters a pass, and a pass without a photo is not sent. A batch over 11 MB
+  (`LiveUpload`) gives up third and second photos, the least suspicious leaves first.
+- **One answer from several sides.** Gamma judges every photo, and
+  `pipeline.combine_views` averages them like the crops of one photo, with two rules.
+  Sides that look healthy do not speak against a disease that two other sides
+  clearly show, because the damage may not be visible from there. A disease that
+  only one side clearly shows never ends as a clean answer: the leaf gets the warning
+  `views_disagree`, stays unresolved and goes to Frontier first. A blurred photo does not
+  count. When the photos rejected as no plant are as many as the usable ones, the
+  leaf is rejected. Every leaf's first photo is judged before any second one, and
+  when the time for extra photos runs out (§6) the rest are left out. The fusion has not
+  been measured on labelled groups of photos yet.
+- **Second opinion.** After Gamma the server picks the hardest leaves of
   the batch and runs Frontier on at most two of them (`live_confirm.hardest`).
-  A frame is hard when Gamma looked at a plant and could not settle: its
+  Of a leaf with several photos Frontier sees the one that decided, and its answer
+  becomes the leaf's. Leaves whose sides disagree go first. Otherwise a frame is hard when Gamma looked at a plant and could not settle: its
   conformal set holds more than one class, or its calibrated top-1 is under
   the pipeline's confidence floors (the `low_confidence`,
   `very_low_confidence` and `uncertain_healthy` warnings), or it abstained
@@ -379,7 +409,7 @@ decides what is wrong with the leaf.
   leaves. The same image can also be selected for Gamma. A PlantNet cache
   hit claims nothing.
 - **Cost and metering.** Allow roughly 0.6 s per Gamma frame on the
-  four-core reference host, for up to eight analyses, plus up to two
+  four-core reference host, for up to 24 analyses, plus up to two
   Frontier analyses. One pass is one `live_scan` unit, counted per plant
   fully covered: guests 1, Free 3, Plus 7, Pro 15 a day. The unit covers
   the Gamma batch, the Frontier frames and the identification, and a pass
@@ -390,7 +420,9 @@ decides what is wrong with the leaf.
 
 - **One instruction at a time.** `Guidance.advise` picks the line under the
   picture from the leaves that are still open. A tapped leaf comes first, then
-  the problem that most leaves in view share. A line stays for at least
+  the problem that most leaves in view share. "Move slowly to the side" comes when
+  collected leaves in view need another side and nothing here can be collected at
+  once, and "Go back to the leaves" when such leaves are out of view. A line stays for at least
   1.2 seconds, except after a tap and at the end. If nothing was collected for
   five seconds, the advice changes: "Zoom in with two fingers" after "Move
   closer", because the same words will not help.
@@ -432,7 +464,7 @@ A quota denial uses the usual allowance dialog.
 follows the uploaded bytes, then checking, with the number of leaves already
 answered. Each row fills in when its answer arrives. The plant's verdict, plan,
 garden, doctor and share buttons wait for the last one, because an early red
-leaf is not the plant's result. After 35 seconds the text says that the check
+leaf is not the plant's result. After 50 seconds the text says that the check
 takes longer than usual. The screen stays on until the answer is there.
 
 **When a check fails.** The server keeps a pass's batch and its answers under the
@@ -525,20 +557,21 @@ their count.
   rules for that class. This basic plan has no species-specific tailoring.
   It uses no extra quota and writes no cache. An inconclusive sample
   gets no plan.
-- **Checked leaves** opens the full result of one leaf: its photo and target
-  box, confidence, model, plan, treatment and alternatives, or the reason it
-  could not be judged. On diseased leaves, local Aqua highlights show
+- **Checked leaves** opens the full result of one leaf: the photo its answer is
+  about with the target box, its other sides below, confidence, model, how many photos
+  were judged and how many of them say the same, plan, treatment and alternatives, or
+  the reason it could not be judged. On diseased leaves, local Aqua highlights show
   sensitivity to masking. They cannot establish damage location, size or
   severity. Use Previous or Next to move between leaves and Back to return.
 
 **History.** As soon as the server has answered for at least one leaf, the
 scan is saved on the phone once. The plant's name is added when its lookup
 ends, so closing the page during the lookup loses only the name. `LiveScanStore` writes the overview and
-the submitted leaf JPEGs to `files/live_scans/<pass ID>/`, then one
+the leaf JPEGs with their other sides to `files/live_scans/<pass ID>/`, then one
 `live_scans` row with the combined summary and a versioned JSON record of
 each leaf's answer, box and order. The image-free session report goes into the
-same folder as `report.json` and leaves the phone only when the user shares
-it. Closing during the check, an early stop, a failed upload and a
+same folder as `report.json`. It leaves the phone when the user shares it, and by
+itself only from an admin's phone (§4.6). Closing during the check, an early stop, a failed upload and a
 quota denial before the leaf answers save nothing. A failed save shows a short
 message and leaves the result on screen.
 
@@ -629,8 +662,14 @@ multipart parsing, inference and account quota consumption.
 | `GET /api/live/model?size=320` | 1 | The selected TFLite graph as `application/octet-stream`. Sizes 320 and 640 are supported. |
 | `POST /api/live/confirm` | 2 | `{"available":true,"results":[…],"frontier":{…}}` with one analysis per submitted frame in upload order: Gamma's, or Frontier's for the frames listed in `frontier.frames`. With `Accept: application/x-ndjson` the same as a stream, see below. |
 | `POST /api/live/identify` | 2 | The `/api/identify` answer for the pass's wide frame: `available`, `results`, `source`, `organ`. |
+| `POST /api/live/report?platform=android` | 2 | `{"stored":true}`. Staff admins only, whatever the access setting. One JSON report of at most 256 KB per pass, under the pass id in `X-Idempotency-Key`. It costs nothing. |
 
-Send one to eight JPEG files as repeated multipart fields named `frames`.
+Send one to eight JPEG files as repeated multipart fields named `frames`, one per
+leaf. With `views=3,3,2` in the query they are several photos of each leaf instead,
+leaf by leaf with the best one first: up to eight leaves with one to three photos each,
+and one result per leaf. Only a server whose manifest has `tuning.views` takes that. The
+answer to such a leaf has `views`: `judged` photos, how many of them `agree` with the
+final class (null after Frontier) and `lead`, the photo the detection belongs to.
 Each file must be at most 1 MiB and 1024 px on its longest side. Both
 dimensions must meet the existing photo minimum (48 px by default). The server
 checks the per-IP daily live limit (`LIVE_DAILY_QUOTA`, 60 requests across
@@ -656,13 +695,14 @@ PlantNet cache and the per-IP PlantNet allowance all apply.
 in and charged), `leaf` with `index` and `result`, `wait` while nothing is ready,
 `done` with `frontier`, or `error` with `detail` and `retry`, which ends the stream. A
 later `leaf` for the same index replaces the first one: that is Frontier's second
-opinion. Refusals, and `available: false`, are plain JSON with their usual status.
+opinion. With `views` the index is the leaf's, and a leaf comes when all of its photos are
+judged. Refusals, and `available: false`, are plain JSON with their usual status.
 
 **One pass, one unit.** The app creates one UUID per pass and sends it as
 `X-Idempotency-Key` on both requests, keeping it across a 401 token refresh and
 every repeat. The first request that needs paid work consumes one `live_scan` unit
 under that id. The server keeps the pass as one job (`live_jobs.py`), and it runs to
-its end even when the phone is gone. The same photos under the same id join the job
+its end even when the phone is gone. The same photos in the same grouping under the same id join the job
 or get its stored answers, without inference and without a charge, for 15 minutes
 and at most 200 passes. Beyond that, passes that were charged nothing make room before
 paid ones, the oldest first. A job that failed on the server's side can run again
@@ -728,7 +768,7 @@ checks. Track-level calibration still requires labelled scans.
 - Unsent frames, poses, coverage directions and Aqua probes stay on the phone.
   The app checks authorization and downloads models before recognition.
 - Nothing is uploaded until the pass is finished (§3.8). Then the
-  server receives up to eight metadata-free JPEGs without a further
+  server receives up to 24 metadata-free JPEGs of at most eight leaves without a further
   question. Live confirmation does not write server history, publish
   a post, issue a feedback token or add any training examples.
 - A finished scan, its overview and its submitted leaf photos are saved only
@@ -750,8 +790,14 @@ checks. Track-level calibration still requires labelled scans.
 - `android/app/src/main/assets/privacy_policy.html` and the hosted `privacy.html`
   describe the live scan. The hosted copy goes out together with the server that
   runs this version, not before.
-- **Test measurements stay local.** The debug overlay shows frame rate, stage
-  timings, delegate and thermal status. The optional JSON report contains the
+- **Test measurements.** The phone of a signed-in staff admin sends the JSON report of
+  a finished and saved scan to the server by itself (`LiveReportWorker`): once per pass,
+  when there is a network, with up to eight repeats. The server checks the role again.
+  Everybody else's report stays on the phone. The server keeps reports without
+  the account in `LIVE_REPORT_DIR`, the newest 2,000 for at most 180 days
+  (`live_reports.py`). They are read on the host only, no route returns them.
+  The debug overlay shows frame rate, stage
+  timings, delegate and thermal status. The report contains the
   device model, final detector backend and size, timings, track counts,
   verdicts, visited AR sector count and
   sampled peak process PSS in MB. Detector time averages complete updates
@@ -759,7 +805,9 @@ checks. Track-level calibration still requires labelled scans.
   every observation. After 4,096 observations per stage, p90 uses a uniform
   reservoir of 4,096 values. The report excludes images, world positions,
   account IDs and locations. PSS is sampled every five seconds and can miss
-  shorter peaks. Only an admin can share it (§3.6).
+  shorter peaks. Only an admin can share it (§3.6). `sides_target`, `judged_leaves` and
+  `swaps` describe the pass, and each track says how many `sides` were photographed,
+  whether it was `replaced` by a more suspicious leaf, and `server_views`.
   The image-free report fields also include `convert_*`, `detect_inference_*`,
   `detect_frame_*`, `decode_nms_*`, `tracker_*`, `aqua_crop_*`,
   `aqua_inference_*`, `aqua_frame_*` and `jpeg_*` mean/p90 pairs,
@@ -863,7 +911,9 @@ A spot model still needs independent location annotations and evaluation.
 estimate for eight frames uses the four-core timings in §2. Measure on the
 test host. Admission covers upload parsing, decoding, quota authorization
 and sequential Gamma analysis, then at most two Frontier analyses. The
-pass has one deadline of 45 s for both models (`LIVE_PASS_TIMEOUT`). If Gamma
+pass has one deadline of 45 s for both models (`LIVE_PASS_TIMEOUT`), or 75 s with
+several photos of a leaf (`LIVE_VIEWS_TIMEOUT`), of which second and third photos may
+use the first 60%. If Gamma
 does not finish by then, the check fails and can run again. If Frontier does
 not, Gamma's answers stand (`timeout`, §4.3). Frontier time per frame is not measured
 on the reference host. Public capacity and accelerator needs remain open.
@@ -900,7 +950,8 @@ interpreter integration still need device tests.
 | `util/live/ArCoverage.kt`, `ArScanGuide.kt` | Directions around the plant and movement hints |
 | `util/live/ArDepthSnapshot.kt` | Leaf places from feature points and reprojection for short rescans |
 | `util/live/LiveFrameAnalyzer.kt`, `LivePass.kt`, `LiveCandidates.kt`, `ScanPlan.kt`, `LeafMemory.kt`, `Guidance.kt` | Frame quality, bounded evidence, goal and end of a pass, hints, review and the pass id |
-| `util/live/LiveConfirmationPolicy.kt`, `LiveSessionReport.kt` | Acceptance checks and image-free report |
+| `util/live/PhoneAim.kt`, `LeafSides.kt`, `LiveUpload.kt` | Line of sight in 2D, the photos of a leaf from different sides, their order in the upload |
+| `util/live/LiveConfirmationPolicy.kt`, `LiveSessionReport.kt`, `worker/LiveReportWorker.kt` | Acceptance checks, the image-free report and its upload from an admin's phone |
 | `util/live/LeafSensitivity.kt` | On-demand approximate highlights |
 | `util/live/LeafDetector.kt`, `DetectorRuntime.kt`, `LeafTiles.kt` | LiteRT backend checks, tiled detection, letterbox through `PilResize` |
 | `ui/live/PlantCamera.kt` | CameraX streams, focus, torch and zoom in 2D |
@@ -917,6 +968,7 @@ interpreter integration still need device tests.
 | File | What |
 |---|---|
 | `routes_live.py`, `live_confirm.py` | `register(router, m)` registers the downloads for both phones and delegates the two POST routes. All of them depend on `deps.live_access(m)` (§4.3). |
+| `live_reports.py` | Checks and stores the reports of admins' scans |
 | `tools/export_live_detector.py`, `tools/audit_live_scan.py` | Detector conversion and parity, offline audit of labelled reports |
 | `bundle.py`, `tools/verify_bundle.py` | The `live` artefact group |
 | `tests/test_live_routes.py` | 401, 403, 503 (roles unavailable) and 200 for each route |
@@ -938,15 +990,16 @@ with leaf photos, never as a percentage or an estimate of the plant's size.
   that comes back under another ID does not raise it. The goal grows when more
   leaves come into view, and shrinks when the peak is older than three seconds,
   never below the leaves already collected.
-- **Done.** The pass ends when the goal is collected. A goal of three to seven
+- **Done.** The pass ends when the goal is collected, each leaf from three sides, and
+  every whole leaf in view had a look. A goal of three to seven
   has to stand for three seconds after the first leaf. It also ends when every
-  leaf in view is collected and nothing new came for four seconds. With one or
+  leaf in view is collected like that and nothing new came for four seconds. With one or
   two leaves this is the only way, so that a person who shows leaf after leaf
   can reach the next one. When three or more
   leaves were seen together, it never ends by itself with fewer than three.
 - **Never stuck.** A leaf that is cut by the edge of the picture, too small or
-  blurred gets advice. After ten seconds without a new leaf it no longer holds
-  the pass up, a tapped one after 25. **Check N leaves** works at any time
+  blurred gets advice, and so does one that needs another side. After ten seconds without
+  a new leaf or side it no longer holds the pass up, a tapped one after 25. **Check N leaves** works at any time
   from the first leaf.
 - **Spread.** On a plant with eight leaves or more, at most four come from one
   third of its height (or width, for a flat row) while another third still shows

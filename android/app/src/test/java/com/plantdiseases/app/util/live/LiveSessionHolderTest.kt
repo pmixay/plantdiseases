@@ -9,6 +9,7 @@ import com.plantdiseases.app.data.account.AuthProvider
 import com.plantdiseases.app.data.local.AppDatabase
 import com.plantdiseases.app.data.local.PlantEntity
 import com.plantdiseases.app.data.model.LiveConfirmation
+import com.plantdiseases.app.data.model.LiveViews
 import com.plantdiseases.app.data.model.LiveScanRecord
 import com.plantdiseases.app.data.remote.PlantApiClient
 import com.plantdiseases.app.data.repository.LiveScanRepository
@@ -44,17 +45,24 @@ class LiveSessionHolderTest {
     private val holder = LiveSessionHolder
     private var current: LiveResultSession? = null
 
-    private fun publish(owner: String? = "owner", leaves: List<Int> = listOf(42), plantId: Long? = null): LiveResultSession {
+    private fun publish(
+        owner: String? = "owner",
+        leaves: List<Int> = listOf(42),
+        plantId: Long? = null,
+        sides: Int = 1,
+        sendsReport: Boolean = false,
+    ): LiveResultSession {
         val candidates = LiveCandidates()
         for (id in leaves) {
             val ledger = EvidenceLedger()
             ledger.observe(123L, mapOf("healthy" to 0.1f, "pests" to 0.9f), Quality(320, 200.0, 0.5f), false)
             candidates.offer(id, ledger, 123L, resultBox, byteArrayOf(7))
+            candidates.keepSides(id, List(sides - 1) { LeafPhoto(byteArrayOf((8 + it).toByte()), resultBox, 800, 600) })
         }
         candidates.place(mapOf(42 to 1))
         val report = LiveSessionReport("test", 500L, 3, 5.0, 0, covered = true)
         val review = LiveReview(report, candidates, byteArrayOf(1, 2))
-        holder.publish(review, owner, plantId)
+        holder.publish(review, owner, plantId, sendsReport)
         return requireNotNull(holder.find(review.passId)).also { current = it }
     }
 
@@ -144,7 +152,8 @@ class LiveSessionHolderTest {
         val server = MockWebServer().apply { start() }
         val online = MutableStateFlow(true)
         val live = LiveScanRepository(PlantApiClient(server.url("/").toString()), auth, online)
-        val store = LiveScanStore(db.liveScanDao(), File(context.filesDir, "holder_network_test"))
+        val reports = mutableListOf<String>()
+        val store = LiveScanStore(db.liveScanDao(), File(context.filesDir, "holder_network_test")) { reports += it }
 
         /** A garden plant that a scan can belong to. */
         fun plant() = runBlocking { db.plantDao().insert(PlantEntity(name = "Ficus")) }
@@ -219,6 +228,48 @@ class LiveSessionHolderTest {
             List(6) { "/api/live/confirm" } + "/api/live/identify",
             requests.map { it.path?.substringBefore('?') },
         )
+    }
+
+    @Test
+    fun threeSidesOfALeafGetOneAnswerAndTheirPhotosAreSavedBehindTheOneItIsAbout() = Phone().use { phone ->
+        val session = publish(FakeAccountApi.session().sessionId, sides = 3, sendsReport = true)
+        val views = PESTS.replace("\"abstained\":false", "\"abstained\":false,\"views\":{\"judged\":3,\"agree\":2,\"lead\":1}")
+        phone.answer(
+            json("""{"available":true,"results":[$views]}"""),
+            json("""{"available":true,"results":[]}"""),
+        )
+        session.start(phone.live, phone.store, "en")
+        awaitAttempts { session.stage.value == ReviewStage.DONE }
+        assertNull(session.problem)
+        assertEquals("/api/live/confirm?views=3", phone.requests().first().path)
+        val leaf = session.leaves().single()
+        assertEquals(2, leaf.sides)
+        assertEquals(LiveViews(3, 2, 1), leaf.response?.views)
+        val passId = session.review.passId
+        assertArrayEquals(byteArrayOf(8), phone.store.leafPhoto(passId, 0).readBytes())
+        assertArrayEquals(byteArrayOf(7), phone.store.sidePhoto(passId, 0, 0).readBytes())
+        assertArrayEquals(byteArrayOf(9), phone.store.sidePhoto(passId, 0, 1).readBytes())
+        val saved = requireNotNull(runBlocking { phone.store.find(passId) }?.toResultData(phone.store))
+        assertEquals(listOf(2), saved.sides.map { it.size })
+        assertArrayEquals(byteArrayOf(9), saved.sides.single().last()())
+        assertEquals(listOf(passId), phone.reports)
+    }
+
+    @Test
+    fun onlyAnAdminsReportIsSentAndOnlyOnce() = Phone().use { phone ->
+        val session = publish(FakeAccountApi.session().sessionId)
+        phone.answer(
+            json("""{"available":true,"results":[$PESTS]}"""),
+            json("""{"available":true,"results":[]}"""),
+        )
+        session.start(phone.live, phone.store, "en")
+        awaitAttempts { session.stage.value == ReviewStage.DONE }
+        assertEquals(SaveState.SAVED, session.saved.value)
+        assertTrue(phone.reports.isEmpty())
+        // The page learned the role after the scan was saved, and asks again after a rotation.
+        session.sendReport(phone.store)
+        session.sendReport(phone.store)
+        assertEquals(listOf(session.review.passId), phone.reports)
     }
 
     @Test

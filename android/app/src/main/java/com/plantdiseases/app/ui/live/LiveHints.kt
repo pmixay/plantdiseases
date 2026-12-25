@@ -16,6 +16,8 @@ internal fun Hint.line(): Int = when (this) {
     Hint.HOLD_LEAF -> R.string.live_scan_hold_leaf
     Hint.HOLD_FOR_PHOTO -> R.string.live_scan_hold_photo
     Hint.TRY_ANGLE -> R.string.live_scan_angle
+    Hint.MOVE_ASIDE -> R.string.live_scan_side
+    Hint.GO_BACK -> R.string.live_scan_go_back
     Hint.FIT_LEAF -> R.string.live_scan_fit_leaf
     Hint.MORE_LIGHT -> R.string.live_scan_dark
     Hint.REDUCE_GLARE -> R.string.live_scan_bright
@@ -30,7 +32,7 @@ internal fun Hint.pill(): Int? = when (this) {
     Hint.CLOSER -> R.string.live_pill_closer
     Hint.ZOOM_IN -> R.string.live_pill_zoom
     Hint.HOLD_STILL, Hint.HOLD_LEAF -> R.string.live_pill_still
-    Hint.TRY_ANGLE -> R.string.live_pill_angle
+    Hint.TRY_ANGLE, Hint.MOVE_ASIDE -> R.string.live_pill_angle
     Hint.FIT_LEAF -> R.string.live_pill_fit
     Hint.MORE_LIGHT -> R.string.live_pill_dark
     Hint.REDUCE_GLARE -> R.string.live_pill_glare

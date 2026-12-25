@@ -49,6 +49,19 @@ class OverlayLeavesTest {
     }
 
     @Test
+    fun theMarkPopsWhenALeafIsCollectedAndWithEveryFurtherSide() {
+        val taken = leaf(1, 0.2f).copy(collected = true, partial = true, sides = 1)
+        leaves.update(listOf(leaf(1, 0.2f)), still, 0L)
+        leaves.update(listOf(taken), still, 1_000L)
+        assertThat(leaves[0].checkScale(1_000L)).isNotEqualTo(leaves[0].checkScale(3_000L))
+        val settled = leaves[0].checkScale(3_000L)
+        leaves.update(listOf(taken), still, 4_000L)
+        assertThat(leaves[0].checkScale(4_000L)).isEqualTo(settled)
+        leaves.update(listOf(taken.copy(sides = 2)), still, 5_000L)
+        assertThat(leaves[0].checkScale(5_000L)).isNotEqualTo(settled)
+    }
+
+    @Test
     fun aLeafOutOfViewIsNeitherDrawnNorTapped() {
         leaves.update(listOf(leaf(1, 0.2f)), still, 0L)
         assertThat(leaves[0].place({ null }, 100L)).isFalse()

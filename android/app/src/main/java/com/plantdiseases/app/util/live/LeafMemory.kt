@@ -21,6 +21,11 @@ internal class LeafMemory<T : Any> {
         if (appearance != null) places[leaf]?.appearance = appearance
     }
 
+    /** The leaf lost its place to another one. */
+    fun forget(leaf: T) {
+        places.remove(leaf)
+    }
+
     /** Leaves out of view move with the camera too. An unknown camera move makes their place unknown. */
     fun carry(shift: FrameShift?, now: Long) {
         for (place in places.values) {

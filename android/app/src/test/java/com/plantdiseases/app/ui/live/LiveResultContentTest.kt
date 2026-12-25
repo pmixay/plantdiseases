@@ -11,6 +11,7 @@ import com.google.common.truth.Truth.assertWithMessage
 import com.plantdiseases.app.R
 import com.plantdiseases.app.data.model.AnalysisResponse
 import com.plantdiseases.app.data.model.LiveScanRecord
+import com.plantdiseases.app.data.model.LiveViews
 import com.plantdiseases.app.data.model.PredictionSet
 import com.plantdiseases.app.databinding.ActivityLiveResultBinding
 import com.plantdiseases.app.util.DiseaseLabels
@@ -260,6 +261,23 @@ class LiveResultContentTest {
         assertThat(leaf.status.checkProgress.isVisible).isFalse()
         assertThat(leaf.status.noticeTitle.text.toString()).isEqualTo(context.getString(R.string.live_scan_unknown_reason))
         assertThat(leaf.symptomChecker.isVisible).isTrue()
+    }
+
+    @Test
+    fun aLeafSaysHowManyOfItsPhotosAgree() {
+        fun summary(views: LiveViews?): String {
+            content.leaf(leaf, LiveLeafRow(8, spots.copy(views = views), true, resultBox))
+            return leaf.status.summary.text.toString()
+        }
+        assertThat(summary(null)).doesNotContain("sides")
+        assertThat(summary(LiveViews(judged = 1))).doesNotContain("sides")
+        assertThat(summary(LiveViews(3, 2, 0))).endsWith("Photos from different sides: 3, the same result in 2")
+        // Frontier decided on one of them.
+        assertThat(summary(LiveViews(3, null, 2))).endsWith("Photos from different sides: 3")
+
+        val doubtful = spots.copy(views = LiveViews(3, 2, 0), warnings = listOf("views_disagree"))
+        content.leaf(leaf, LiveLeafRow(8, doubtful, false, resultBox))
+        assertThat(leaf.warningTitle.text.toString()).isEqualTo("The photos show different things")
     }
 
     @Test

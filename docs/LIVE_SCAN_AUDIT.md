@@ -22,9 +22,12 @@ design](LIVE_SCAN.md). Nothing here makes a release decision.
 
 - Use Android phones. The iPhone's JSON has another format, which the tool does not
   read.
-- Share one image-free JSON per completed pass from the result page, as a staff admin.
-  Wait for the answer first. Exports from before and after the answer differ, so the
-  same pass would count twice. Keep the files private.
+- Scan as a staff admin. The phone sends the image-free JSON of a completed and saved
+  pass to the server by itself, and there it lies as `<pass id>.json` in
+  `/data/live_reports` ([deploy](../deploy/README.md) §8.6). The tool reads these files
+  as they are. You can also share the JSON from the result page. Wait for the answer
+  first: exports from before and after the answer differ, so the same pass would count
+  twice, and so would a stored and a shared copy. Keep the files private.
 - Keep models, thresholds, app version and capture protocol fixed. The report's
   `model_version` identifies the detector only, so write down the app version, the
   detector and Aqua bundle identities, the Gamma release and the conditions separately.
@@ -42,6 +45,8 @@ design](LIVE_SCAN.md). Nothing here makes a release decision.
   all share one condition, or one leaf held apart from the rest. Give a plant with
   healthy and sick leaves separate passes for each. Leave out a pass where the label of
   any judged track is in doubt, and write down when the tracker switched leaves.
+- A track with `"replaced": true` gave its place to a more suspicious leaf and was not
+  sent. Its votes still count, so it needs a label too.
 - Label every judged track, also when the server could not confirm it. A track in state
   `SCANNING` was not judged by the phone. It needs a label only when the server answered
   for it, so when its `confirmed_class` is set.

@@ -11,6 +11,7 @@ import com.plantdiseases.app.data.remote.PlantApiClient
 import com.plantdiseases.app.data.remote.RetryInterceptor
 import com.plantdiseases.app.testutil.FakeAccountApi
 import com.plantdiseases.app.testutil.FakeScanDao
+import com.plantdiseases.app.util.live.passesByItself
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
@@ -222,6 +223,55 @@ class LiveScanRepositoryNetworkTest {
             assertThat(body).contains("first-frame")
             assertThat(body.indexOf("second-frame")).isGreaterThan(body.indexOf("first-frame"))
             assertThat(body).doesNotContain("training_consent")
+        }
+    }
+
+    @Test
+    fun severalPhotosOfALeafGetOneAnswer() {
+        val live = LiveScanRepository(client, authRepository, flowOf(true))
+        val session = FakeAccountApi.session().sessionId
+        server.enqueue(
+            MockResponse().setHeader("Content-Type", "application/json")
+                .setBody("""{"available":true,"results":[${validAnalysisBody()},${validAnalysisBody()}]}"""),
+        )
+        val frames = List(5) { sanitizedBytes }
+        val result = runBlocking { live.confirm(frames, passId, session, views = listOf(3, 2)).getOrThrow() }
+        assertThat(result.results).hasSize(2)
+        val request = server.takeRequest()
+        assertThat(request.requestUrl?.queryParameter("views")).isEqualTo("3,2")
+        assertThat(request.body.readUtf8().split("only-sanitized-pixels")).hasSize(6)
+        // A batch that does not add up never leaves the phone.
+        val wrong = listOf(listOf(3, 3), listOf(4, 1), listOf(5, 0), List(9) { 1 }, emptyList())
+        for (views in wrong) {
+            val error = runBlocking { live.confirm(frames, passId, session, views = views) }.exceptionOrNull()
+            assertThat(error).isInstanceOf(IllegalArgumentException::class.java)
+        }
+        assertThat(server.requestCount).isEqualTo(1)
+    }
+
+    @Test
+    fun anAdminsReportGoesUnderItsPassId() {
+        val live = LiveScanRepository(client, authRepository, flowOf(true))
+        fun answer(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
+        server.enqueue(answer("""{"stored":true}"""))
+        val report = """{"device_model":"demo","tracks":[]}"""
+        assertThat(runBlocking { live.sendReport(passId, report) }.isSuccess).isTrue()
+        val request = server.takeRequest()
+        assertThat(request.path).isEqualTo("/api/live/report?platform=android")
+        assertThat(request.getHeader("Authorization")).isEqualTo("Bearer access-1")
+        assertThat(request.getHeader("X-Idempotency-Key")).isEqualTo(passId)
+        assertThat(request.getHeader("Content-Type")).contains("application/json")
+        assertThat(request.body.readUtf8()).isEqualTo(report)
+
+        // A full disk may have room later. A server without this route, or a lost role, ends it.
+        server.enqueue(answer("""{"stored":false}"""))
+        val full = runBlocking { live.sendReport(passId, report) }.exceptionOrNull()
+        assertThat(full?.passesByItself).isTrue()
+        for (status in listOf(403, 404)) {
+            server.enqueue(answer("{}").setResponseCode(status))
+            val refused = runBlocking { live.sendReport(passId, report) }.exceptionOrNull()
+            assertThat(refused).isNotNull()
+            assertThat(refused?.passesByItself).isFalse()
         }
     }
 

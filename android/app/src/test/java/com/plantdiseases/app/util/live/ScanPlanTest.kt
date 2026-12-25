@@ -79,6 +79,33 @@ class ScanPlanTest {
     }
 
     @Test
+    fun missingSidesHoldThePassBackWhileTheyComeIn() {
+        see(0L, 12, 0)
+        plan.update(PlanUpdate(100L, 12, 12, 4, 8, gained = true, partial = 8))
+        assertFalse(plan.complete)
+        for (time in 200L..9_000L step 100L) plan.update(PlanUpdate(time, 12, 12, 4, 8, partial = 8))
+        // Another side is progress, and the patience starts anew.
+        plan.update(PlanUpdate(9_100L, 12, 12, 4, 8, gained = true, partial = 1))
+        for (time in 9_200L..19_000L step 100L) plan.update(PlanUpdate(time, 12, 12, 4, 8, partial = 1))
+        assertFalse(plan.complete)
+        plan.update(PlanUpdate(19_100L, 12, 12, 4, 8, partial = 1))
+        assertTrue(plan.complete)
+        val quick = ScanPlan()
+        quick.update(PlanUpdate(0L, 12, 12, 4, 8, gained = true, partial = 1))
+        quick.update(PlanUpdate(100L, 12, 12, 4, 8, gained = true))
+        assertTrue(quick.complete)
+    }
+
+    @Test
+    fun aLeafNobodyLookedAtYetHoldsAFullPassBack() {
+        see(0L, 12, 0)
+        plan.update(PlanUpdate(100L, 12, 12, 4, 8, gained = true, unseen = 2))
+        assertFalse(plan.complete)
+        plan.update(PlanUpdate(200L, 12, 12, 4, 8))
+        assertTrue(plan.complete)
+    }
+
+    @Test
     fun oneOrTwoLeavesLeaveTimeToShowTheNextOne() {
         see(0L, 2, 0)
         see(1_000L, 2, 2, gained = true)

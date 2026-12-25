@@ -310,6 +310,8 @@ services:
       USAGE_METRICS_DB_PATH: /data/usage_metrics.db
       PLANT_PHOTO_CACHE_DIR: /data/plant_photo_cache
       AI_CACHE_DIR: /data/ai_cache
+      # Reports of the admins' live scans, without photos (docs/LIVE_SCAN.md §4.6).
+      LIVE_REPORT_DIR: /data/live_reports
       # Offline GeoLite2 file for the anonymous country totals (fetched by
       # tools/fetch_geoip.py). Without the file the totals say "unknown".
       # PROD_GEOIP_DB_PATH= in the env file (blank) switches the lookup off.

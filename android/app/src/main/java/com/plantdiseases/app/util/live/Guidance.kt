@@ -35,6 +35,8 @@ enum class Hint {
     HOLD_LEAF,
     HOLD_FOR_PHOTO,
     TRY_ANGLE,
+    MOVE_ASIDE,
+    GO_BACK,
     FIT_LEAF,
     MORE_LIGHT,
     REDUCE_GLARE,
@@ -54,6 +56,10 @@ internal data class LeafSight(
     val whole: Boolean = true,
     val collected: Boolean = false,
     val locked: Boolean = false,
+    /** Collected, and photos from other sides are still missing. */
+    val partial: Boolean = false,
+    /** For the order of the advice only. */
+    val suspicious: Boolean = false,
 )
 
 /** One instruction, and the leaf it is about when it is about a single one. */
@@ -70,7 +76,8 @@ object Guidance {
     /**
      * The single most useful next step. [patient] is false once a problem has lasted for a while:
      * then the same advice will not help and another way is offered. [held] is the leaf of the
-     * instruction on screen, kept while it still fits so that the mark does not jump around.
+     * instruction on screen, kept while it still fits so that the mark does not jump around. [away] is
+     * true while a leaf that needs another side is out of view.
      */
     internal fun advise(
         leaves: List<LeafSight>,
@@ -79,10 +86,12 @@ object Guidance {
         patient: Boolean = true,
         zoom: Boolean = true,
         held: Int? = null,
+        away: Boolean = false,
     ): Advice {
         val tapped = leaves.firstOrNull { it.locked && !it.collected }
         val open = leaves.filter { !it.collected }
         val whole = open.filter { it.whole }
+        val partial = leaves.filter { it.partial }
         return when {
             tapped != null -> Advice(
                 if (tapped.whole) insist(tapped.problem ?: Hint.HOLD_LEAF, patient, zoom) else Hint.FIT_LEAF,
@@ -93,11 +102,18 @@ object Guidance {
             still -> Advice(Hint.HOLD_FOR_PHOTO)
             // A leaf with nothing against it is collected within moments.
             whole.any { it.problem == null } -> Advice(Hint.KEEP_GOING)
+            // One step to the side helps all of them at once.
+            partial.isNotEmpty() && partial.size >= whole.size -> Advice(Hint.MOVE_ASIDE, target(partial, held).id)
             whole.isNotEmpty() -> common(whole, patient, zoom, held)
+            away -> Advice(Hint.GO_BACK)
             leaves.none { it.collected } -> Advice(Hint.FIT_LEAF, (open.firstOrNull { it.id == held } ?: open.maxBy { it.size }).id)
             else -> Advice(Hint.SHOW_MORE)
         }
     }
+
+    /** The leaf the mark is on while several need another side: the tapped one, then a suspicious one. */
+    private fun target(leaves: List<LeafSight>, held: Int?): LeafSight =
+        leaves.maxWith(compareBy({ it.locked }, { it.suspicious }, { it.id == held }, { it.size }))
 
     /** The problem most leaves share, shown on the leaf that is easiest to fix. */
     private fun common(leaves: List<LeafSight>, patient: Boolean, zoom: Boolean, held: Int?): Advice {

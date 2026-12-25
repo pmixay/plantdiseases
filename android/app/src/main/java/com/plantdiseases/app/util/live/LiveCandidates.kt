@@ -2,7 +2,7 @@ package com.plantdiseases.app.util.live
 
 import com.plantdiseases.app.data.model.AnalysisResponse
 
-/** One immutable upload slot. Its box marks the target leaf in its own upright photo. */
+/** One immutable upload slot. Each box marks the target leaf in its own upright photo. */
 class LiveCandidate internal constructor(
     val id: Int,
     val timestampMs: Long,
@@ -12,15 +12,28 @@ class LiveCandidate internal constructor(
     /** The third of the collected leaves it sits in: 0 upper, 1 middle, 2 lower. Null when unknown. */
     val band: Int?,
     private val bytes: ByteArray,
-    private val merge: (AnalysisResponse) -> Boolean,
+    /** The same leaf from other sides. */
+    private val sides: List<LeafPhoto> = emptyList(),
+    private val merge: (AnalysisResponse, Box) -> Boolean,
 ) {
     val jpeg: ByteArray get() = bytes.copyOf()
 
-    fun apply(analysis: AnalysisResponse): Boolean = merge(analysis)
+    /** How many photos of the leaf there are. The first one is [jpeg], the best. */
+    val photoCount get() = 1 + sides.size
+
+    internal fun jpegAt(index: Int): ByteArray = if (index == 0) jpeg else sides[index - 1].jpeg
+
+    internal fun boxAt(index: Int): Box = if (index == 0) box else sides[index - 1].box
+
+    /** The photo an answer is about. Its detection means nothing on the others. */
+    internal fun leadOf(analysis: AnalysisResponse?): Int = analysis?.views?.lead?.takeIf { it in 0..sides.size } ?: 0
+
+    fun apply(analysis: AnalysisResponse): Boolean = merge(analysis, boxAt(leadOf(analysis)))
 }
 
 /**
- * The photos of the collected leaves, one per leaf and at most eight, all of them for the server.
+ * The photos of the collected leaves, at most eight leaves, all of them for the server. Each leaf has
+ * its best photo and those from other sides.
  * A later, less sharp look can change a leaf's local state without replacing its photo, so the
  * ledger is read again before ranking or applying a response.
  */
@@ -31,7 +44,10 @@ class LiveCandidates {
         val timestampMs: Long,
         val box: Box,
         val bytes: ByteArray,
+        val sides: List<LeafPhoto> = emptyList(),
     ) {
+        fun with(sides: List<LeafPhoto>) = Photo(id, ledger, timestampMs, box, bytes, sides)
+
         val verdict get() = ledger.verdict
         val risk get() = EvidenceLedger.risk(verdict.probabilities)
     }
@@ -69,8 +85,22 @@ class LiveCandidates {
         if (previous == null && photos.size == MAX_PHOTOS) return false
         if (previous != null && (previous.ledger !== ledger || previous.timestampMs >= timestampMs)) return false
         if (selected) chosen.add(trackId)
-        photos[trackId] = Photo(trackId, ledger, timestampMs, box, jpeg.copyOf())
+        photos[trackId] = Photo(trackId, ledger, timestampMs, box, jpeg.copyOf(), previous?.sides.orEmpty())
         return true
+    }
+
+    /** The leaf from its other sides. Replaces the ones kept so far. */
+    @Synchronized
+    internal fun keepSides(trackId: Int, sides: List<LeafPhoto>) {
+        val best = photos[trackId] ?: return
+        photos[trackId] = best.with(sides.filter { it.usable }.take(MAX_SIDES - 1))
+    }
+
+    /** Another leaf takes this place. */
+    @Synchronized
+    internal fun drop(trackId: Int) {
+        photos.remove(trackId)
+        chosen.remove(trackId)
     }
 
     /** Tapped leaves, then suspicious ones, then the rest, the ones the phone could not judge last. */
@@ -87,11 +117,11 @@ class LiveCandidates {
         .map { photo ->
             val snapshot = photo.verdict
             val audit = snapshot.state == LeafState.SEEN || snapshot.state == LeafState.HEALTHY
-            LiveCandidate(photo.id, photo.timestampMs, photo.box, audit, bands[photo.id], photo.bytes) { analysis ->
+            LiveCandidate(photo.id, photo.timestampMs, photo.box, audit, bands[photo.id], photo.bytes, photo.sides) { analysis, box ->
                 synchronized(this) {
                     photos[photo.id] === photo &&
                         photo.verdict === snapshot &&
-                        photo.ledger.applyConfirmation(analysis, photo.timestampMs, photo.box)
+                        photo.ledger.applyConfirmation(analysis, photo.timestampMs, box)
                 }
             }
         }
@@ -105,6 +135,9 @@ class LiveCandidates {
 
     internal companion object {
         const val MAX_PHOTOS = 8
+
+        /** Photos of one leaf. */
+        const val MAX_SIDES = 3
         const val MAX_PHOTO_BYTES = 1024 * 1024
         const val MAX_PHOTO_SIDE = 1024
     }

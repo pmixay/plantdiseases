@@ -144,6 +144,8 @@ data class AnalysisResponse(
     @SerialName("abstention_reason") val abstentionReason: String? = null,
     @SerialName("verdict_status") val verdictStatus: String? = null,
     @SerialName("prediction_set") val predictionSet: PredictionSet? = null,
+    /** Live scan only, for a leaf sent with several photos. */
+    @SerialName("views") val views: LiveViews? = null,
     /**
      * Toxic-to-pets surface. `toxicitySource` is `"db"` when the
      * server matched the species against its ASPCA-derived table,

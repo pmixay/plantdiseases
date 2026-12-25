@@ -47,6 +47,29 @@ class GuidanceTest {
     }
 
     @Test
+    fun aStepToTheSideForLeavesThatNeedAnotherOne() {
+        val partial = LeafSight(1, 0.5f, collected = true, partial = true)
+        val sick = LeafSight(2, 0.2f, collected = true, partial = true, suspicious = true)
+        val far = LeafSight(3, 0.1f, Hint.CLOSER)
+        assertEquals(Advice(Hint.MOVE_ASIDE, 2), Guidance.advise(listOf(partial, sick, far)))
+        assertEquals(Advice(Hint.MOVE_ASIDE, 1), Guidance.advise(listOf(partial.copy(locked = true), sick)))
+        // The mark stays where it is among leaves that matter alike.
+        val other = partial.copy(id = 4, size = 0.3f)
+        assertEquals(Advice(Hint.MOVE_ASIDE, 4), Guidance.advise(listOf(partial, other), held = 4))
+        // A leaf that can be taken at once goes first, and so do several that cannot be taken yet.
+        assertEquals(Advice(Hint.KEEP_GOING), Guidance.advise(listOf(partial, LeafSight(5, 0.3f))))
+        assertEquals(Hint.CLOSER, Guidance.advise(listOf(partial, far, far.copy(id = 6))).hint)
+    }
+
+    @Test
+    fun aLeafOutOfViewIsAskedForWhenNothingElseIsLeft() {
+        val done = LeafSight(1, 0.5f, collected = true)
+        assertEquals(Advice(Hint.GO_BACK), Guidance.advise(listOf(done), away = true))
+        assertEquals(Advice(Hint.KEEP_GOING), Guidance.advise(listOf(done, LeafSight(2, 0.3f)), away = true))
+        assertEquals(Advice(Hint.FIND_LEAVES), Guidance.advise(emptyList(), away = true))
+    }
+
+    @Test
     fun oneStepAtATimeForAWholePlant() {
         val done = LeafSight(1, 0.5f, collected = true)
         val open = LeafSight(2, 0.3f)

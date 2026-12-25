@@ -82,6 +82,13 @@ internal class LiveResultImages(
         scope.launch { picture.await()?.let(view::setImageBitmap) }
     }
 
+    /** One more photo of the leaf on the leaf page. It holds little else, so it is shown as it is. */
+    fun side(view: ImageView, photo: LivePhoto) {
+        scope.launch {
+            withContext(Dispatchers.IO) { photo()?.let { decode(it, 2) } }?.let(view::setImageBitmap)
+        }
+    }
+
     private fun crop(bitmap: Bitmap, box: Box): Bitmap {
         val left = ((box.left - CROP_MARGIN) * bitmap.width).toInt().coerceIn(0, bitmap.width - 1)
         val top = ((box.top - CROP_MARGIN) * bitmap.height).toInt().coerceIn(0, bitmap.height - 1)
