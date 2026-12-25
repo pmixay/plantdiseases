@@ -8,7 +8,8 @@ Before that it needs a verified detector release, tests on real phones and label
 plant scans (§4.7). See [P4 in the roadmap](ROADMAP.md),
 [detector export](LIVE_DETECTOR_EXPORT.md) and [the audit procedure](LIVE_SCAN_AUDIT.md).
 This document describes Android. The iPhone app follows the same design and server
-contract, its own engine is described in [ios/README.md](../ios/README.md).
+contract, including the manifest's side count, grouped uploads and one result
+per leaf. [ios/README.md](../ios/README.md) describes its engine.
 
 ### Trying a pass
 
@@ -813,6 +814,11 @@ checks. Track-level calibration still requires labelled scans.
   `aqua_inference_*`, `aqua_frame_*` and `jpeg_*` mean/p90 pairs,
   `detector_accelerator`, `aqua_accelerator`, `fallback_reason`,
   `xnnpack_threads`, `achieved_fps`, `thermal_start` and `thermal_end`.
+- The iPhone sends the admin report to `/api/live/report?platform=ios` after
+  saving the scan. Its timing and compute plan fields describe Core ML. Pending
+  reports can retry on launch, on returning to the foreground or when connectivity
+  returns, with a fresh admin check and at most eight attempts per pass. The
+  report contains no photos. Deleting the scan cancels pending delivery.
 
 ### 4.7 What the closed test has to answer
 

@@ -20,6 +20,7 @@ struct LiveRelease {
   let std: [Float]
   /// A server setting beside the model: how much to soften a leaf's fused probabilities.
   let trackTemperature: Double
+  let views: Int
 
   static func parse(_ data: Data) throws -> LiveRelease? {
     let json = try AquaJSON.parse(data)
@@ -57,12 +58,14 @@ struct LiveRelease {
       let n = limit.number, (1...256).contains(n), n.rounded() == n
     else { throw APIError.invalid }
     let temperature = json["tuning"]?["track_temperature"]?.number ?? 1
+    let views = json["tuning"]?["views"]?.number ?? 1
     return LiveRelease(
       version: version, graph: graph, partner: partner, bytes: Int(count),
       classes: Data(classes.canonical.utf8), classesDigest: classesDigest, bundleDigest: bundleDigest,
       thresholds: LiveThresholds(score: Float(s), iou: Float(i), limit: Int(n)),
       mean: mean.map { Float($0) }, std: std.map { Float($0) },
-      trackTemperature: (0.5...5).contains(temperature) ? temperature : 1)
+      trackTemperature: (0.5...5).contains(temperature) ? temperature : 1,
+      views: views.rounded() == views ? Int(min(3, max(1, views))) : 1)
   }
 
   var digestInput: Data {

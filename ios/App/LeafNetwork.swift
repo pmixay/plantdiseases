@@ -51,3 +51,16 @@ struct LeafNetwork: LeafLink {
     return body
   }
 }
+
+extension Session {
+  func sendLeafReports(_ archive: LeafArchive, saved: UUID? = nil, owner: String? = nil, confirmed: Bool = false) {
+    guard !demo, let actor = member?.actorID, saved == nil || owner == actor else { return }
+    Task {
+      var allowed = confirmed
+      if saved != nil && !allowed { allowed = await leafAdmin() }
+      let key = Aqua.sha256(Data(actor.utf8))
+      await LeafReports.deliver(archive, link: LeafNetwork(session: self), member: actor, owner: key,
+                                demo: demo, saved: saved, confirmed: allowed)
+    }
+  }
+}

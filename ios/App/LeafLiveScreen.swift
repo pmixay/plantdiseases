@@ -62,6 +62,8 @@ extension Store {
     case .steady: return r("live_scan_still")
     case .hold: return r("live_scan_hold_leaf")
     case .still: return r("live_scan_hold_photo")
+    case .moveAside: return r("live_scan_side")
+    case .goBack: return r("live_scan_go_back")
     case .angle: return r("live_scan_angle")
     case .fit: return r("live_scan_fit_leaf")
     case .dark: return r("live_scan_dark")
@@ -95,12 +97,15 @@ struct LeafLiveScreen: View {
   @State private var light = false
   @State private var metrics = false
   @State private var metricsAllowed = false
+  @State private var confirmedAdmin: String?
   @State private var pending: LeafUpload?
-  /// The answers so far, in the order of the photos.
+  /// The answers so far, in the order of the leaves.
   @State private var answers = [Diagnosis?]()
   /// Why the pass has no answer, once the automatic attempts are over.
   @State private var trouble: LeafTrouble?
   @State private var attempt = 0
+  @State private var checkingLeaves = false
+  @State private var longCheck = false
   @State private var failure: (title: String, body: String)?
   @State private var message: String?
   @State private var closing = false
@@ -136,6 +141,12 @@ struct LeafLiveScreen: View {
         } else if let pending {
           checking(pending)
           .task(id: attempt) { await check(pending) }
+          .task(id: checkingLeaves) {
+            longCheck = false
+            guard checkingLeaves else { return }
+            try? await Task.sleep(for: .seconds(LeafUpload.longCheckSeconds))
+            if !Task.isCancelled { longCheck = true }
+          }
           .alert(s.r("live_scan_check_in_progress_title"), isPresented: $closing) {
             Button(s.r("live_scan_keep_checking"), role: .cancel) {
               // A check that has stopped goes on with this. A running one needs nothing.
@@ -148,7 +159,10 @@ struct LeafLiveScreen: View {
             .task(id: run) { await start(run) }
             .task(id: network.online || session.leafDemo ? run : nil) {
               let allowed = await session.leafAdmin()
-              if !Task.isCancelled { metricsAllowed = allowed }
+              if !Task.isCancelled {
+                metricsAllowed = allowed
+                if allowed { confirmedAdmin = session.member?.actorID }
+              }
             }
         }
       }
@@ -182,7 +196,7 @@ struct LeafLiveScreen: View {
   /// the last one. When the check stops, the page says why and what can be done about it.
   private func checking(_ upload: LeafUpload) -> some View {
     let photos = upload.batch.photos
-    let rows = zip(photos, answers).map { LeafAnswer($0.0, $0.1) }
+    let rows = zip(photos, answers).map { LeafAnswer($0.0.leading($0.1), $0.1) }
     let done = rows.filter { $0.response != nil }
     let text = checkingText(upload, done: done.count)
     return ScrollView {
@@ -234,7 +248,8 @@ struct LeafLiveScreen: View {
     guard let trouble else {
       let title = done > 0 ? s.r("live_scan_progress_leaves", done, total)
         : s.rq("live_scan_checking_photos", total)
-      return (title, s.r(network.online ? "live_scan_checking_time" : "live_scan_wait_network"))
+      if !network.online { return (title, s.r("live_scan_wait_network")) }
+      return (title, longCheck ? s.r("live_scan_checking_long") : s.r("live_scan_checking_time"))
     }
     let names = trouble.text(accepted: upload.accepted)
     var body = s.r(names.body)
@@ -270,7 +285,7 @@ struct LeafLiveScreen: View {
       }
       ZStack {
         if let camera {
-          LeafPreview(camera: camera, display: display).id(run)
+          LeafPreview(camera: camera, display: display, angle: s.r("live_pill_angle")).id(run)
         } else if s.demo, let data = display?.submission.overview, let image = UIImage(data: data) {
           Image(uiImage: image).resizable().scaledToFit()
         } else {
@@ -303,7 +318,7 @@ struct LeafLiveScreen: View {
         : (display.map { s.leafHint($0.snapshot.advice.hint) } ?? s.r("live_scan_preparing")))
         .appFont(.title).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
       if let state = display?.snapshot, state.goal > 0 {
-        LeafSlots(photos: state.photos, goal: state.goal)
+        LeafSlots(photos: state.photos, goal: state.goal, sides: state.sides)
       }
       if let display, !display.submission.photos.isEmpty {
         Button(s.rq("live_scan_check", display.submission.photos.count)) { submit(camera?.display?.submission ?? display.submission) }
@@ -335,6 +350,7 @@ struct LeafLiveScreen: View {
     stop()
     metrics = false
     metricsAllowed = false
+    confirmedAdmin = nil
     paused = false
     permissionDenied = false
     failure = nil
@@ -368,6 +384,7 @@ struct LeafLiveScreen: View {
       let admin = await session.leafAdmin()
       guard id == run, !Task.isCancelled, !paused else { return }
       guard admin else { dismiss(); return }
+      confirmedAdmin = session.member?.actorID
     }
     ownerID = session.member?.actorID
     #if DEBUG
@@ -405,6 +422,9 @@ struct LeafLiveScreen: View {
       let worker = Task.detached(priority: .userInitiated) {
         try await LeafWorker(camera: source, models: models).run { update in
           guard id == run, pending == nil, !paused, camera === source else { return }
+          if update.snapshot.steps > (display?.snapshot.steps ?? 0) {
+            UISelectionFeedbackGenerator().selectionChanged()
+          }
           display = update
           if update.snapshot.complete { submit(update.submission) }
         }
@@ -444,7 +464,7 @@ struct LeafLiveScreen: View {
     do {
       let record = try await answer(upload)
       guard session.phase.holds(upload.owner) else { return }
-      await saveConfirmed(record)
+      await saveConfirmed(record, owner: upload.owner)
       guard !Task.isCancelled && session.phase.holds(upload.owner) else { return }
       result = record
       checkingSpecies = true
@@ -468,7 +488,7 @@ struct LeafLiveScreen: View {
     if session.leafDemo { return try LeafDemo.record(upload.batch) }
     #endif
     guard !s.demo else { throw LeafTrouble.refused(APIError.unavailable) }
-    return try await upload.confirm { answers = upload.answers }
+    return try await upload.confirm(checking: { checkingLeaves = $0 }) { answers = upload.answers }
   }
 
   /// Adds the plant's name to the saved scan, and to the page unless a new scan has begun.
@@ -495,7 +515,7 @@ struct LeafLiveScreen: View {
     return (name, best.common_names?.first)
   }
 
-  private func saveConfirmed(_ record: LeafRecord) async {
+  private func saveConfirmed(_ record: LeafRecord, owner: String?) async {
     let archive = s.leafArchive
     do {
       // Finishing the local write no longer depends on the lifetime of the screen.
@@ -503,6 +523,9 @@ struct LeafLiveScreen: View {
         let thumbnails = LeafThumbnail.strip(record.photos)
         try await archive.save(record, thumbnails: thumbnails)
       }.value
+      if !s.demo, let owner {
+        session.sendLeafReports(archive, saved: record.id, owner: owner, confirmed: owner == confirmedAdmin)
+      }
       saved = true
       s.newResult = true
       s.liveChanges += 1
@@ -540,15 +563,36 @@ enum LeafThumbnail {
 struct LeafSlots: View {
   let photos: [LeafPhoto]
   let goal: Int
+  var sides = 1
   var body: some View {
     HStack(spacing: Space.xs) {
       ForEach(0..<goal, id: \.self) { index in
         ZStack {
           Circle().strokeBorder(lineWidth: 1.5)
-          if index < photos.count { LeafSlot(photo: photos[index]) }
+          if index < photos.count {
+            LeafSlot(photo: photos[index]).id(photos[index].id)
+            if photos[index].count < sides {
+              bars(photos[index].count)
+            } else {
+              Circle().strokeBorder(tone("live_accent"), lineWidth: 2)
+            }
+          }
         }.aspectRatio(1, contentMode: .fit).frame(maxWidth: 44)
       }
     }.frame(height: 44)
+  }
+
+  private func bars(_ taken: Int) -> some View {
+    GeometryReader { proxy in
+      let side = proxy.size.width
+      HStack(spacing: side * 0.06) {
+        ForEach(0..<sides, id: \.self) { i in
+          Capsule().fill(i < taken ? tone("live_accent") : Color.white.opacity(0.5))
+            .frame(height: side * 0.08)
+            .background(Capsule().fill(tone("live_ink")).padding(-side * 0.035))
+        }
+      }.frame(width: side * 0.6).position(x: side * 0.5, y: side * 0.78)
+    }
   }
 }
 

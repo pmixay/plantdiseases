@@ -164,3 +164,53 @@ enum LeafAppearance {
     }
   }
 }
+
+/// Device motion and camera exposure times are both measured from boot.
+struct LeafAim {
+  private var samples = [(time: Int, view: LeafAttitude)]()
+
+  private var conjugate = false
+
+  mutating func add(_ view: LeafAttitude, at time: Int) {
+    if let last = samples.last, time - last.time < 15 { return }
+    // With Z vertical, the measured gravity must turn into (0, 0, -1).
+    // Remember the direction even when a flat phone cannot distinguish the two rotations.
+    if abs(view.gravityZ - view.inverse.gravityZ) > 0.1 {
+      conjugate = view.inverse.gravityZ < view.gravityZ
+    }
+    samples.append((time, conjugate ? view.inverse : view))
+    if samples.count > 128 { samples.removeFirst() }
+  }
+
+  func at(_ time: Int) -> LeafAttitude? {
+    guard let near = samples.min(by: { abs($0.time - time) < abs($1.time - time) }),
+      abs(near.time - time) <= 100 else { return nil }
+    return near.view
+  }
+}
+
+struct LeafAttitude {
+  let w, x, y, z: Float
+  let gravity: LeafPoint
+  var zoom: Float = 1
+
+  var inverse: Self { Self(w: w, x: -x, y: -y, z: -z, gravity: gravity, zoom: zoom) }
+  var gravityZ: Float { turn(gravity.x, gravity.y, gravity.z).z }
+
+  /// Hamilton rotation of a device vector into the room.
+  private func turn(_ a: Float, _ b: Float, _ c: Float) -> LeafPoint {
+    let i = y*c - z*b + w*a, j = z*a - x*c + w*b, k = x*b - y*a + w*c
+    return LeafPoint(a + 2*(y*k - z*j), b + 2*(z*i - x*k), c + 2*(x*j - y*i))
+  }
+
+  func sight(_ box: LiveBox, aspect: Float) -> LeafPose {
+    let reach = tan(32.5 * Float.pi / 180) * min(1, 0.75 / aspect) / zoom
+    let right = (box.x - 0.5) * 2 * reach * aspect
+    let up = (0.5 - box.y) * 2 * reach
+    // The rear camera sees along -Z. Reverse the ray to look from the leaf to the phone.
+    let from = turn(-right, -up, 1)
+    let radius = hypot(from.x, from.y)
+    return LeafPose(angle: atan2(from.y, from.x) * 180 / .pi, distance: 1, relativeToLeaf: true,
+                    elevation: atan2(from.z, radius) * 180 / .pi)
+  }
+}

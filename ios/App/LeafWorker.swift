@@ -1,5 +1,6 @@
 import ARKit
 import CoreVideo
+import Darwin
 import Foundation
 
 /// One additional Metal destination can be filled during inference. A dropped
@@ -74,7 +75,11 @@ final class LeafWorker {
   init(camera: LeafCamera, models: LiveModels) {
     self.camera = camera
     self.models = models
-    pass = LeafPass(ar: camera.ar != nil, temperature: models.trackTemperature)
+    pass = LeafPass(ar: camera.ar != nil, temperature: models.trackTemperature, sides: models.views)
+    var info = utsname()
+    if uname(&info) == 0 {
+      metrics.device_model = withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    }
     metrics.version = models.version
     metrics.track_temperature = models.trackTemperature
     metrics.thermalStart = ProcessInfo.processInfo.thermalState.rawValue
@@ -96,7 +101,7 @@ final class LeafWorker {
       guard let display = try await processNext() else { continue }
       try Task.checkCancellation()
       camera.publish(display)
-      let next = display.snapshot.photos.count
+      let next = display.snapshot.steps
       if display.snapshot.complete || next != count || display.time - lastUI >= 150 {
         lastUI = display.time
         count = next
@@ -171,8 +176,15 @@ final class LeafWorker {
     if let id = camera.takeTap() { pass.tap(id) }
     var spots = [LeafSpot]()
     var rays = 0
+    func sight(_ track: LeafTrack) -> LeafPose? {
+      if let phone = view.phone { return phone.sight(track.box, aspect: Float(view.aspect)) }
+      guard let cameraPose = view.pose else { return nil }
+      if let point = track.world,
+        let relative = LeafPose.from(point, camera: cameraPose.origin, relativeToLeaf: true) { return relative }
+      return centre.flatMap { LeafPose.from($0, camera: cameraPose.origin) }
+    }
     let slots = pass.begin(boxes, at: now, shift: shift, still: packet.still, upright: view.upright,
-                           aspect: Float(view.aspect), locate: { box in
+                           aspect: Float(view.aspect), poseOf: sight, locate: { box in
       guard let session = self.camera.ar, let pose = view.pose else { return nil }
       rays += 1
       let point = pose.locate(box, depth: packet.depth, session: session, raycast: rays <= 8)
@@ -209,12 +221,7 @@ final class LeafWorker {
         metrics.aquaMS += sample.timing.predictionMS
         look.probabilities = sample.value.all_probs ?? [:]
         look.abstained = sample.value.reason != nil
-        look.pose = pose
-        if let point = t.world, let cameraPose = view.pose,
-          var relative = LeafPose.from(point, camera: cameraPose.origin) {
-          relative.relativeToLeaf = true
-          look.pose = relative
-        }
+        look.pose = sight(t)
       }
       looks[t.id] = look
     }
@@ -231,15 +238,11 @@ final class LeafWorker {
     metrics.frames += 1
     if packet.still { metrics.stills += 1 }
     metrics.elapsedMS = LiveTiming.now - Double(start ?? now)
-    metrics.tracks = pass.total
     metrics.directions = snapshot.directions.covered.count
     metrics.goal = snapshot.goal
-    metrics.local = pass.collected.map {
-      LeafMetrics.Local(id: $0.id, views: $0.views, rank: $0.rank, probabilities: $0.fused)
-    }
     let submission = LeafSubmission(photos: pass.selected, overview: pass.overview,
-                                    outlines: pass.outlines, metrics: metrics)
+                                    outlines: pass.outlines, metrics: pass.report(metrics))
     return LeafDisplay(snapshot: snapshot, time: now, scene: view,
-                       marks: pass.collected.compactMap(\.world), submission: submission)
+                       marks: pass.collected.filter { !$0.partial }.compactMap(\.world), submission: submission)
   }
 }

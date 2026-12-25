@@ -116,15 +116,151 @@ final class LeafPassTests: XCTestCase {
 
   func testDensePlantSendsEightIncludingHealthy() {
     let p = LeafPass()
-    for t in stride(from: 0, through: 400, by: 100) {
-      let state = see(p, t, dense) { _ in self.look(healthy: 1) }
-      XCTAssertEqual(state.photos.count, t / 50)
-      XCTAssertEqual(state.complete, t == 400)
+    var seen = Set<Int>()
+    for t in stride(from: 0, through: 600, by: 100) {
+      let state = see(p, t, dense) { id in
+        XCTAssertTrue(seen.insert(id).inserted)
+        return self.look(healthy: 1)
+      }
+      XCTAssertEqual(state.photos.count, min(8, t / 50))
+      XCTAssertEqual(state.complete, t == 600)
     }
+    XCTAssertEqual(seen.count, 12)
     XCTAssertEqual(p.snapshot.goal, 8)
     XCTAssertEqual(Set(p.selected.map(\.jpeg)).count, 8)
     XCTAssertTrue(p.collected.allSatisfy { $0.rank == .seen })
     XCTAssertEqual(p.total, 12)
+  }
+
+  private var ordered: [LiveBox] {
+    dense.enumerated().map { i, b in
+      LiveBox(left: b.left, top: b.top, right: b.right - Float(i) * 0.003, bottom: b.bottom, score: 1)
+    }
+  }
+
+  func testWorseLeavesTakeTheHealthiestPlacesOnlyWithEnoughGain() {
+    for gain: Float in [0.29, 0.3, 1] {
+      let p = LeafPass()
+      for t in stride(from: 0, through: 600, by: 100) {
+        see(p, t, ordered) { id in self.look(healthy: id > 10 ? 1 - gain : 1) }
+      }
+      XCTAssertTrue(p.snapshot.complete)
+      let report = p.report(LeafMetrics())
+      XCTAssertEqual(report.judged_leaves, 12)
+      XCTAssertEqual(report.swaps, gain < 0.3 ? 0 : 2)
+      XCTAssertEqual(report.local.filter { $0.replaced == true && $0.sides == 0 }.count, report.swaps)
+      XCTAssertEqual(report.local.filter { $0.sides == 1 }.count, 8)
+      if gain >= 0.3 {
+        XCTAssertEqual(p.selected.prefix(2).map(\.id), [11, 12])
+        XCTAssertEqual(p.snapshot.photos.prefix(2).map(\.id), [11, 12])
+      }
+    }
+  }
+
+  func testTapProtectsAPlaceAndTakesOneWhenFull() throws {
+    let p = LeafPass(sides: 3)
+    for t in stride(from: 0, through: 400, by: 100) {
+      see(p, t, ordered) { self.look(healthy: $0 == 1 ? 1 : 0.8) }
+    }
+    p.tap(1)
+    for t in [500, 600] { see(p, t, ordered) }
+    let ids = Set(p.selected.map(\.id))
+    XCTAssertEqual(ids.count, 8)
+    XCTAssertTrue(ids.isSuperset(of: [1,9,10,11,12]))
+    let free = try XCTUnwrap((1...12).first { !ids.contains($0) })
+    p.tap(free)
+    see(p, 700, ordered) { _ in self.look(healthy: 1) }
+    XCTAssertEqual(Set(p.selected.prefix(2).map(\.id)), [1, free])
+    XCTAssertEqual(p.selected.count, 8)
+    XCTAssertEqual(p.selected.first(where: { $0.id == free })?.time, 700)
+  }
+
+  func testFailedReplacementKeepsTheOldPhotoAndVotes() {
+    let p = LeafPass(sides: 2)
+    for t in stride(from: 0, through: 400, by: 100) { see(p, t, ordered) { _ in self.look(healthy: 1) } }
+    see(p, 500, ordered, fail: true)
+    XCTAssertEqual(p.selected.map(\.id), Array(1...8))
+    XCTAssertEqual(p.report(LeafMetrics()).swaps, 0)
+    XCTAssertTrue(p.collected.allSatisfy { $0.views == 1 })
+  }
+
+  @discardableResult
+  private func side(_ pass: LeafPass, _ boxes: [LiveBox], at time: Int, degrees: Float,
+                    sick: Set<Int> = []) -> [Int] {
+    let pose = LeafPose(angle: degrees, distance: 1)
+    let slots = pass.begin(boxes, at: time, shift: LeafShift(), poseOf: { _ in pose })
+    var looks = [Int: LeafLook]()
+    for t in slots {
+      var sample = look(healthy: sick.contains(t.id) ? 0 : 1)
+      sample.pose = pose
+      looks[t.id] = sample
+    }
+    pass.finish(looks, photo: { id, _ in
+      LeafPhoto(id: id, time: time, target: self.target, jpeg: LeafFake.jpeg(tag: time / 100 + id * 20))
+    }, wide: { nil })
+    return slots.map(\.id)
+  }
+
+  func testThreeSidesAndAReviewWithNinePhotos() {
+    let p = LeafPass(sides: 3), boxes = Array(ordered.prefix(3))
+    for t in stride(from: 0, through: 4500, by: 100) { side(p, boxes, at: t, degrees: 0) }
+    XCTAssertFalse(p.snapshot.complete)
+    XCTAssertEqual(p.snapshot.sides, 3)
+    XCTAssertEqual(p.snapshot.advice.hint, .moveAside)
+    XCTAssertNotNil(p.snapshot.advice.id)
+    XCTAssertTrue(p.snapshot.leaves.allSatisfy { $0.partial && $0.sides == 1 })
+    for t in stride(from: 4600, through: 5500, by: 100) { side(p, boxes, at: t, degrees: 10) }
+    XCTAssertTrue(p.selected.allSatisfy { $0.count == 1 })
+    for t in stride(from: 5600, through: 6200, by: 100) { side(p, boxes, at: t, degrees: 16) }
+    XCTAssertTrue(p.selected.allSatisfy { $0.count == 2 })
+    for t in stride(from: 6300, through: 7000, by: 100) { side(p, boxes, at: t, degrees: -20) }
+    XCTAssertTrue(p.snapshot.complete)
+    XCTAssertTrue(p.snapshot.leaves.allSatisfy { !$0.partial && $0.sides == 3 })
+    XCTAssertEqual(p.snapshot.steps, 6)
+    XCTAssertEqual(p.report(LeafMetrics()).sides_target, 3)
+    XCTAssertTrue(p.report(LeafMetrics()).local.allSatisfy { $0.sides == 3 })
+    XCTAssertTrue(p.selected.allSatisfy { $0.time <= 200 })
+    XCTAssertEqual(Set(LeafParts(p.selected).frames.map(\.jpeg)).count, 9)
+  }
+
+  func testSickLeavesGetTheNextSideFirst() {
+    let p = LeafPass(sides: 3), boxes = Array(ordered.prefix(6))
+    for t in stride(from: 0, through: 1000, by: 100) { side(p, boxes, at: t, degrees: 0, sick: [5,6]) }
+    XCTAssertEqual(Set(side(p, boxes, at: 1300, degrees: 20, sick: [5,6])), [5,6])
+  }
+
+  func testMissingLeafAndThePatienceForASide() {
+    let p = LeafPass(sides: 3), boxes = Array(ordered.prefix(3))
+    for t in stride(from: 0, through: 1000, by: 100) { side(p, boxes, at: t, degrees: 0) }
+    for t in stride(from: 1100, through: 4500, by: 100) {
+      side(p, Array(boxes.dropFirst()), at: t, degrees: t <= 2000 ? 20 : 40)
+    }
+    XCTAssertFalse(p.snapshot.complete)
+    XCTAssertTrue(p.snapshot.leaves.allSatisfy { !$0.partial })
+    XCTAssertEqual(p.snapshot.advice.hint, .goBack)
+    let stuck = LeafPass(sides: 3)
+    for t in stride(from: 0, through: 10200, by: 100) {
+      side(stuck, boxes, at: t, degrees: 0)
+      XCTAssertEqual(stuck.snapshot.complete, t == 10200)
+    }
+    XCTAssertEqual(stuck.selected.map(\.count), [1,1,1])
+  }
+
+  func testMissingSidesAndUnseenLeavesHoldEvenAFullPass() {
+    var p = LeafPlan()
+    for t in stride(from: 0, through: 19100, by: 100) {
+      p.update(now: t, visible: 12, counted: 12, open: 4, collected: 8,
+               gained: t == 0 || t == 9100, partial: t < 9100 ? 8 : 1)
+      XCTAssertEqual(p.complete, t == 19100)
+    }
+    for partial in [0, 1] {
+      p = LeafPlan()
+      p.update(now: 0, visible: 12, counted: 12, open: 4, collected: 8, gained: true,
+               partial: partial, unseen: 1 - partial)
+      XCTAssertFalse(p.complete)
+      p.update(now: 100, visible: 12, counted: 12, open: 4, collected: 8)
+      XCTAssertTrue(p.complete)
+    }
   }
 
   func testThirdsSplitFromTopOrLeftAndGiveWay() {

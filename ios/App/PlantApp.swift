@@ -238,6 +238,9 @@ struct RootTabs: View {
       s.downloadAqua(automatic: true)
       Task { await s.refresh() }
     }
+    .onChange(of: phase == .active && network.online ? session.member?.actorID : nil, initial: true) { _, member in
+      if !s.demo, member != nil { session.sendLeafReports(s.leafArchive) }
+    }
     .task { await offerAccount() }
     // New answers for the member: asked at launch, after sign-in or sign-out and each time
     // the app comes back to the front. There is no push on iPhone.

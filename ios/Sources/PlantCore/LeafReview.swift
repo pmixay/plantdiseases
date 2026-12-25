@@ -3,6 +3,43 @@ import Foundation
 import FoundationNetworking
 #endif
 
+struct LeafViews: Codable, Equatable {
+  let judged: Int
+  let agree: Int?
+  let lead: Int
+
+  enum CodingKeys: String, CodingKey { case judged, agree, lead }
+
+  func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(judged, forKey: .judged)
+    try c.encode(agree, forKey: .agree)
+    try c.encode(lead, forKey: .lead)
+  }
+}
+
+extension LeafViews {
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    judged = try c.decodeIfPresent(Int.self, forKey: .judged) ?? 1
+    agree = try c.decodeIfPresent(Int.self, forKey: .agree)
+    lead = try c.decodeIfPresent(Int.self, forKey: .lead) ?? 0
+  }
+}
+
+extension LeafPhoto {
+  /// Only the lead has a detection. Put it first once, before saving the record.
+  func leading(_ response: Diagnosis?) -> Self {
+    guard let lead = response?.views?.lead, lead > 0, var rest = others, lead <= rest.count else { return self }
+    var first = self
+    first.others = nil
+    var next = rest.remove(at: lead - 1)
+    next.band = band
+    next.others = [first] + rest
+    return next
+  }
+}
+
 struct LeafBatch: Decodable {
   struct Frontier: Decodable { var status: String? }
   let available: Bool
@@ -55,6 +92,14 @@ struct LeafAnswer: Identifiable {
   var id: Int { photo.id }
   var healthy: Bool { answer?.class_name == "healthy" }
   var confidence: Float { answer?.confidence ?? 0 }
+  var views: LeafViews? {
+    guard let views = response?.views, views.judged > 1 else { return nil }
+    return LeafViews(judged: views.judged, agree: answer == nil ? nil : views.agree, lead: views.lead)
+  }
+  var disagree: Bool {
+    guard let answer, let flags = answer.warnings, flags.contains("views_disagree") else { return false }
+    return !healthy || !flags.contains { $0.hasPrefix("disease_suspected:") }
+  }
 
   init(_ photo: LeafPhoto, _ response: Diagnosis?) {
     self.photo = photo
@@ -122,7 +167,29 @@ struct LeafMetrics: Codable {
     let probabilities: [String: Float]
     var confirmed: String?
     var frontier = false
+    var sides: Int? = 0
+    var replaced: Bool? = false
+    var server_views: LeafViews?
+
+    enum CodingKeys: String, CodingKey {
+      case id, views, rank, probabilities, confirmed, frontier, sides, replaced, server_views
+    }
+
+    func encode(to encoder: Encoder) throws {
+      var c = encoder.container(keyedBy: CodingKeys.self)
+      try c.encode(id, forKey: .id)
+      try c.encode(views, forKey: .views)
+      try c.encode(rank, forKey: .rank)
+      try c.encode(probabilities, forKey: .probabilities)
+      try c.encodeIfPresent(confirmed, forKey: .confirmed)
+      try c.encode(frontier, forKey: .frontier)
+      try c.encode(sides ?? 1, forKey: .sides)
+      try c.encode(replaced ?? false, forKey: .replaced)
+      try c.encode(server_views, forKey: .server_views)
+    }
   }
+  var device_model = "iPhone"
+  var sides_target = 1, judged_leaves = 0, swaps = 0
   var version = ""
   var backend = ""
   var classifier = ""
@@ -135,6 +202,62 @@ struct LeafMetrics: Codable {
   var frontierStatus: String?
   /// `LiveRelease.trackTemperature` as applied. Missing in older scans, which used 1.
   var track_temperature: Double? = 1
+  private enum CodingKeys: String, CodingKey {
+    case device_model, sides_target, judged_leaves, swaps, version, backend, classifier, detectorPlan, aquaPlan
+    case warmMS, thermalStart, thermalEnd, frames, tiles, crops, small, classified, stills, directions, goal
+    case prepareMS, detectorMS, decodeMS, aquaMS, frontierStatus, track_temperature
+    case tracks = "track_count", local = "tracks", elapsedMS = "elapsed_ms"
+  }
+
+  /// The original archive called the count tracks and the list local.
+  private enum Legacy: String, CodingKey { case tracks, local, elapsedMS }
+  init() {}
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    let old = try decoder.container(keyedBy: Legacy.self)
+    if old.contains(.local) {
+      tracks = try old.decode(Int.self, forKey: .tracks)
+      local = try old.decode([Local].self, forKey: .local)
+      elapsedMS = try old.decode(Double.self, forKey: .elapsedMS)
+    } else {
+      tracks = try c.decode(Int.self, forKey: .tracks)
+      local = try c.decode([Local].self, forKey: .local)
+      elapsedMS = try c.decode(Double.self, forKey: .elapsedMS)
+      device_model = try c.decode(String.self, forKey: .device_model)
+      sides_target = try c.decode(Int.self, forKey: .sides_target)
+      judged_leaves = try c.decode(Int.self, forKey: .judged_leaves)
+      swaps = try c.decode(Int.self, forKey: .swaps)
+    }
+    version = try c.decode(String.self, forKey: .version)
+    backend = try c.decode(String.self, forKey: .backend)
+    classifier = try c.decode(String.self, forKey: .classifier)
+    detectorPlan = try c.decodeIfPresent(LiveBackend.self, forKey: .detectorPlan)
+    aquaPlan = try c.decodeIfPresent(LiveBackend.self, forKey: .aquaPlan)
+    warmMS = try c.decode(Double.self, forKey: .warmMS)
+    thermalStart = try c.decode(Int.self, forKey: .thermalStart)
+    thermalEnd = try c.decode(Int.self, forKey: .thermalEnd)
+    frames = try c.decode(Int.self, forKey: .frames)
+    tiles = try c.decode(Int.self, forKey: .tiles)
+    crops = try c.decode(Int.self, forKey: .crops)
+    small = try c.decode(Int.self, forKey: .small)
+    classified = try c.decode(Int.self, forKey: .classified)
+    stills = try c.decode(Int.self, forKey: .stills)
+    directions = try c.decode(Int.self, forKey: .directions)
+    goal = try c.decode(Int.self, forKey: .goal)
+    prepareMS = try c.decode(Double.self, forKey: .prepareMS)
+    detectorMS = try c.decode(Double.self, forKey: .detectorMS)
+    decodeMS = try c.decode(Double.self, forKey: .decodeMS)
+    aquaMS = try c.decode(Double.self, forKey: .aquaMS)
+    frontierStatus = try c.decodeIfPresent(String.self, forKey: .frontierStatus)
+    track_temperature = try c.decodeIfPresent(Double.self, forKey: .track_temperature)
+  }
+
+  func json() throws -> Data {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    return try encoder.encode(report)
+  }
+
   /// As exported: the report always names the temperature.
   var report: LeafMetrics {
     var copy = self
@@ -176,7 +299,12 @@ final class LeafSubmission: Identifiable {
   private var identified = false
 
   init(photos: [LeafPhoto], overview: Data?, outlines: [LiveBox], metrics: LeafMetrics) {
-    self.photos = photos.filter(\.sendable)
+    self.photos = photos.filter(\.sendable).map { photo in
+      var best = photo
+      let extra = (photo.others ?? []).filter { $0.id == photo.id && $0.sendable }.prefix(2)
+      best.others = extra.isEmpty ? nil : Array(extra)
+      return best
+    }
     self.overview = overview
     self.outlines = outlines
     self.metrics = metrics
@@ -188,17 +316,20 @@ final class LeafSubmission: Identifiable {
     sent = true
     let boundary = UUID().uuidString
     var data = Data()
-    for (index, photo) in photos.enumerated() {
+    let parts = LeafParts(photos)
+    for (index, photo) in parts.frames.enumerated() {
       data.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"frames\"; filename=\"leaf\(index).jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".utf8))
       data.append(photo.jpeg)
       data.append(Data("\r\n".utf8))
     }
     data.append(Data("--\(boundary)--\r\n".utf8))
-    var request = API.request("live/confirm", body: data, type: "multipart/form-data; boundary=\(boundary)")
+    var query = [String: String]()
+    if let counts = parts.views { query["views"] = counts.map { String($0) }.joined(separator: ",") }
+    var request = API.request("live/confirm", query: query, body: data, type: "multipart/form-data; boundary=\(boundary)")
     request.setValue(id.uuidString, forHTTPHeaderField: "X-Idempotency-Key")
     request.setValue("application/x-ndjson", forHTTPHeaderField: "Accept")
     // Longer than the server's silence: it sends a line every eight seconds.
-    request.timeoutInterval = 60
+    request.timeoutInterval = 120
     return request
   }
 
@@ -210,14 +341,16 @@ final class LeafSubmission: Identifiable {
     answered = true
     var report = metrics
     report.frontierStatus = batch.frontier?.status
-    for (photo, result) in zip(photos, results) {
+    let ordered = zip(photos, results).map { $0.0.leading($0.1) }
+    for (photo, result) in zip(ordered, results) {
       if let i = report.local.firstIndex(where: { $0.id == photo.id }) {
         let row = LeafAnswer(photo, result)
         report.local[i].confirmed = row.certain ? result.class_name : nil
         report.local[i].frontier = result.family == "frontier"
+        report.local[i].server_views = result.views
       }
     }
-    return LeafRecord(id: id, date: Date(), photos: photos, overview: overview,
+    return LeafRecord(id: id, date: Date(), photos: ordered, overview: overview,
                       outlines: outlines, results: results, metrics: report, plant: plant)
   }
 

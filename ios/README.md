@@ -33,7 +33,10 @@ attachment keep their own admin checks in both cases.
 A guest can read, share as text or delete a saved result on this phone.
 
 Point the camera at the leaves. Tap a leaf to prioritise it and tap again to
-release. Pinch to zoom in 2D. Each filled slot represents a retained leaf photo.
+release. Pinch to zoom in 2D. Each filled slot represents one leaf. Move slowly
+sideways to fill its ring and the bars on its thumbnail. A check mark means all
+requested sides are photographed. The live manifest sets `tuning.views` from one
+to three. A missing setting gives one photo per leaf.
 A steady phone can take a higher-resolution still when at least three leaves
 are too small. On supported phones AR starts a new pass, sets the centre from
 the leaves and records directions around the plant. Resetting the centre
@@ -41,12 +44,22 @@ preserves the collected photos. If tracking fails, the screen restarts in 2D.
 The blur check scales each crop with Pillow's antialiased filter (`PilResize.plane`), as
 the server does, so noise does not pass for sharpness. The detector manifest carries the
 temperature for a track's class probabilities (`tuning.track_temperature`).
+In 2D the leaf's position in the image and the nearest Core Motion reading at
+exposure give its line of sight. AR uses the camera position relative to the leaf
+or plant. Sides must differ by 15 degrees, unless the leaf itself turns (§3.3 of
+[Live scan](../docs/LIVE_SCAN.md)). Every whole leaf gets a look even when all
+eight places are filled. A risk gain of at least 0.3 replaces the healthiest
+untapped leaf. Suspicious leaves get their other sides first. A new side resets
+the ten-second wait for progress.
 
 Closing while collecting discards the pass. It finishes automatically or with
-Check leaves. The server receives up to eight metadata-free crops in one
-`live/confirm` request, then one available overview through `live/identify`
+Check leaves. The server receives up to 24 metadata-free crops of up to eight
+leaves in one `live/confirm` request, then one available overview through `live/identify`
 for PlantNet, both carrying the same operation UUID. A crop the server would
 refuse is left out, and a pass without any crop is not sent.
+The best photo goes first in each group. The query carries the group sizes
+in `views` only if a leaf has several photos. To fit 11 MiB, the last leaves
+give up their third photos first, then their second ones.
 
 `live/confirm` streams NDJSON: each leaf appears as its answer arrives, the plant
 gets its verdict after the last one. A plain JSON answer is read too. `LeafUpload`
@@ -77,7 +90,16 @@ the scan. Live scans do not count towards plant health.
 
 My scans interleaves live and ordinary results. Confirmation saves the result before
 species lookup. The live archive in private Application Support is excluded from backup.
-No saved result is resubmitted.
+The server's `views.lead` selects the photo and box shown for that leaf. Tap any
+of its photos to enlarge it. Earlier scans still open with one photo per leaf.
+Reopening a scan never resubmits photos.
+
+After a successful save, a staff admin's phone automatically sends the same
+image-free JSON as the share button to `live/report?platform=ios`. The app uses
+the pass UUID and a bearer token. A private queue holds up to 32 pending IDs
+with attempt counts and an account digest. Launch, foregrounding and reconnecting
+retry temporary failures after checking the role again, up to eight attempts
+per pass. Removing the scan drops its pending report. Demo mode makes no requests.
 
 ### Inference and verification
 

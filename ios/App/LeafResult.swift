@@ -237,9 +237,7 @@ struct LeafResultPage: View {
   private func export() async {
     guard allowed, await session.leafAdmin() else { admin = false; return }
     // Construct the attachment only after a fresh role check. Never serialize the record.
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    guard let data = try? encoder.encode(record.metrics.report) else { message = s.r("live_scan_share_error"); return }
+    guard let data = try? record.metrics.json() else { message = s.r("live_scan_share_error"); return }
     report = LeafReport(data: data)
   }
 
@@ -391,6 +389,13 @@ private struct LeafDetail: View {
     ScrollView {
       VStack(alignment: .leading, spacing: Space.md) {
         LeafPicture(data: row.photo.jpeg, boxes: [row.photo.target], color: status.strong)
+        if let sides = row.photo.others, !sides.isEmpty {
+          HStack(spacing: Space.sm) {
+            ForEach(sides.indices, id: \.self) { i in
+              LeafPicture(data: sides[i].jpeg, boxes: [], color: .white).frame(maxWidth: 120, maxHeight: 120)
+            }
+          }.accessibilityElement(children: .contain).accessibilityLabel(s.r("live_scan_other_sides"))
+        }
         VStack(alignment: .leading, spacing: Space.sm) {
           Text(s.leafTitle(row.answer, certain: row.certain)).appFont(.headline)
           if let reason = s.leafReason(row) { Text(reason).appFont(.body) }
@@ -401,9 +406,18 @@ private struct LeafDetail: View {
           if let model = row.response?.family, model == "gamma" || model == "frontier" {
             Text(s.r("live_scan_model", model.capitalized)).appFont(.bodyMedium)
           }
+          if let views = row.views {
+            Text(views.agree.map { s.r("live_scan_views_agree", views.judged, $0) }
+              ?? s.r("live_scan_views", views.judged)).appFont(.bodyMedium)
+          }
         }.frame(maxWidth: .infinity, alignment: .leading).statusPanel(status)
         if let d = row.answer {
-          if let notice = ResultState.notice(d) { warning(notice) }
+          if row.disagree {
+            VStack(alignment: .leading, spacing: Space.sm) {
+              Text(s.r("warning_views_disagree_title")).appFont(.bodyMedium)
+              Text(s.r("warning_views_disagree")).appFont(.body)
+            }.statusPanel(.warning)
+          } else if let notice = ResultState.notice(d) { warning(notice) }
           Text((s.russian ? d.description_ru : d.description) ?? "").appFont(.body)
           LeafCare(d: d)
           let alternatives = ResultState.alternatives(d)

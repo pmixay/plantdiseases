@@ -55,6 +55,64 @@ actor LeafArchive {
   private let files = FileManager.default
   private let encoder = PropertyListEncoder()
   private let decoder = PropertyListDecoder()
+  private struct Pending: Codable {
+    let id: UUID
+    let owner: String
+    var attempts = 0
+  }
+  private var sending = Set<UUID>()
+  private var queue: URL { root.appendingPathComponent("pending-reports") }
+
+  private func pending() throws -> [Pending] {
+    guard files.fileExists(atPath: queue.path) else { return [] }
+    return try decoder.decode([Pending].self, from: Data(contentsOf: queue))
+  }
+
+  private func store(_ list: [Pending]) throws {
+    try encoder.encode(Array(list.suffix(32))).write(to: queue, options: options)
+  }
+
+  func enqueue(_ id: UUID, owner: String) throws -> Bool {
+    let marker = folder(id).appendingPathComponent("report-queued")
+    guard files.fileExists(atPath: folder(id).path), !files.fileExists(atPath: marker.path) else { return false }
+    let list = try pending()
+    guard !list.contains(where: { $0.id == id }) else { return false }
+    try store(list + [Pending(id: id, owner: owner)])
+    try Data().write(to: marker, options: options)
+    return true
+  }
+
+  func reports(for owner: String) throws -> [UUID] {
+    try pending().filter { $0.owner == owner && !sending.contains($0.id) }.map(\.id)
+  }
+
+  /// Count before the request so even a process exit cannot reset the limit.
+  func claim(_ id: UUID, owner: String) throws -> Bool {
+    var list = try pending()
+    guard !sending.contains(id), let i = list.firstIndex(where: { $0.id == id && $0.owner == owner }) else { return false }
+    if list[i].attempts >= 8 || !files.fileExists(atPath: folder(id).path) {
+      list.remove(at: i)
+      try store(list)
+      return false
+    }
+    list[i].attempts += 1
+    try store(list)
+    sending.insert(id)
+    return true
+  }
+
+  func report(_ id: UUID) throws -> Data {
+    struct Measurements: Decodable { let metrics: LeafMetrics }
+    let data = try Data(contentsOf: folder(id).appendingPathComponent("result-v1"), options: .mappedIfSafe)
+    return try decoder.decode(Measurements.self, from: data).metrics.json()
+  }
+
+  func finishReport(_ id: UUID, retry: Bool) {
+    sending.remove(id)
+    guard let list = try? pending(), let item = list.first(where: { $0.id == id }) else { return }
+    if !retry || item.attempts >= 8 { try? store(list.filter { $0.id != id }) }
+  }
+
   init(root: URL) {
     self.root = root.appendingPathComponent("live-scans", isDirectory: true)
     encoder.outputFormat = .binary
@@ -144,8 +202,12 @@ actor LeafArchive {
     return record
   }
 
-  func delete(_ id: UUID) throws { try files.removeItem(at: folder(id)) }
+  func delete(_ id: UUID) throws {
+    try files.removeItem(at: folder(id))
+    finishReport(id, retry: false)
+  }
   func clear() throws {
+    sending.removeAll()
     if files.fileExists(atPath: root.path) { try files.removeItem(at: root) }
   }
 }

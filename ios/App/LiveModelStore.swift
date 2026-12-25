@@ -7,6 +7,7 @@ struct LiveModels {
   let aqua: any LeafClassifying
   let iou: Float
   let trackTemperature: Double
+  let views: Int
 }
 
 /// Only the public classifier stays warm between scans. The detector requires
@@ -54,7 +55,8 @@ actor LiveModelStore {
     })
     return LiveModels(version: release.version,
                       detector: LeafDetectorCoreML(program: program, thresholds: release.thresholds),
-                      aqua: aqua, iou: release.thresholds.iou, trackTemperature: release.trackTemperature)
+                      aqua: aqua, iou: release.thresholds.iou, trackTemperature: release.trackTemperature,
+                      views: release.views)
   }
 
   func sync() async throws -> AquaSync {

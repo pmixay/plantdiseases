@@ -26,6 +26,107 @@ final class LeafReviewTests: XCTestCase {
                    metrics: LeafMetrics())
   }
 
+  private func group(_ id: Int, _ tags: [Int]) -> LeafPhoto {
+    var items = tags.map { LeafPhoto(id: id, time: $0, target: box, jpeg: LeafFake.jpeg(tag: $0)) }
+    var first = items.removeFirst()
+    first.others = items
+    return first
+  }
+
+  func testUploadBudgetDropsLateThirdsThenSecondsButNeverTheFirst() {
+    let photos = [group(1, [1,2,3]), group(2, [4,5,6]), group(3, [7,8])]
+    let size = photos[0].jpeg.count
+    XCTAssertEqual(LeafParts.maximum, 11 * 1024 * 1024)
+    XCTAssertEqual(LeafParts(photos).views, [3,3,2])
+    XCTAssertEqual(LeafParts(photos).frames.map(\.time), Array(1...8))
+    let small = LeafParts(photos, limit: 7 * size)
+    XCTAssertEqual(small.frames.map(\.time), [1,2,3,4,5,7,8])
+    XCTAssertEqual(small.views, [3,2,2])
+    XCTAssertEqual(LeafParts(photos, limit: 4 * size).views, [2,1,1])
+    let least = LeafParts(photos, limit: 1)
+    XCTAssertEqual(least.frames.map(\.time), [1,4,7])
+    XCTAssertNil(least.views)
+  }
+
+  func testGroupingUsesOnlySendableSidesAndOneResultPerLeaf() throws {
+    var a = group(1, [1,2,3,4])
+    a.others?.insert(LeafPhoto(id: 1, time: 0, target: box, jpeg: Data()), at: 0)
+    a.others?.insert(photo(2), at: 1)
+    let pair = LeafSubmission(photos: [a, group(2, [5,6])], overview: nil, outlines: [], metrics: LeafMetrics())
+    let request = try pair.confirm()
+    XCTAssertEqual(request.url?.query, "views=3,2")
+    XCTAssertGreaterThan(request.timeoutInterval, 75)
+    let body = try XCTUnwrap(request.httpBody)
+    XCTAssertEqual(String(decoding: body, as: UTF8.self).components(separatedBy: "name=\"frames\"").count, 6)
+    var start = body.startIndex
+    for tag in [1,2,3,5,6] {
+      start = try XCTUnwrap(body.range(of: LeafFake.jpeg(tag: tag), in: start..<body.endIndex)).upperBound
+    }
+    let record = try pair.merge(LeafBatch(available: true, results: [answer(), answer()]))
+    XCTAssertEqual(record.summary.checked, 2)
+    XCTAssertEqual(record.photos.map(\.count), [3,2])
+    XCTAssertNil(try batch().confirm().url?.query)
+  }
+
+  func testDetectionAndArchiveFollowTheLeadPhoto() async throws {
+    var a = group(1, [7,8,9])
+    a.band = 2
+    let right = LiveBox(left: 0.5, top: 0.1, right: 1, bottom: 0.9, score: 1)
+    a.others?[0] = LeafPhoto(id: 1, time: 8, target: right, jpeg: LeafFake.jpeg(tag: 8))
+    var d = answer()
+    let region = Diagnosis.Detection.Region(x: 400, y: 60, width: 400, height: 480)
+    d.detection?.primary_region = region
+    d.detection?.regions = [region]
+    let left = LiveBox(left: 0, top: 0.1, right: 0.5, bottom: 0.9, score: 1)
+    let original = LeafPhoto(id: 1, time: 7, target: left, jpeg: a.jpeg, band: a.band, others: a.others)
+    XCTAssertFalse(LeafAnswer(original, d).certain)
+    XCTAssertEqual(original.leading(nil).time, 7)
+    d.views = LeafViews(judged: 3, agree: 2, lead: 7)
+    XCTAssertEqual(original.leading(d).time, 7)
+    d.views = LeafViews(judged: 3, agree: 2, lead: 1)
+    XCTAssertTrue(LeafAnswer(original.leading(d), d).certain)
+    var metrics = LeafMetrics()
+    metrics.local = [.init(id: 1, views: 1, rank: .seen, probabilities: ["healthy": 1], sides: 3)]
+    let submission = LeafSubmission(photos: [original], overview: nil, outlines: [], metrics: metrics)
+    _ = try submission.confirm()
+    let record = try submission.merge(LeafBatch(available: true, results: [d]))
+    XCTAssertEqual(record.metrics.local.first?.server_views, d.views)
+    XCTAssertEqual(record.metrics.local.first?.confirmed, "pests")
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let archive = LeafArchive(root: root)
+    try await archive.save(record, thumbnails: [])
+    try await archive.replaceSpecies(record.id, species: "Plant", common: nil)
+    let opened = try await archive.open(record.id)
+    let row = try XCTUnwrap(opened.rows.first)
+    XCTAssertTrue(row.certain)
+    XCTAssertEqual(row.photo.target, right)
+    XCTAssertEqual(row.photo.band, 2)
+    XCTAssertEqual(row.photo.jpeg, LeafFake.jpeg(tag: 8))
+    XCTAssertEqual(row.photo.others?.map(\.time), [7,9])
+    XCTAssertEqual(row.views, d.views)
+  }
+
+  func testAgreementIsShownOnlyWithSeveralJudgedPhotosAndAnAnswer() {
+    var d = answer()
+    XCTAssertNil(LeafAnswer(photo(), d).views)
+    d.views = LeafViews(judged: 1, agree: 1, lead: 0)
+    XCTAssertNil(LeafAnswer(photo(), d).views)
+    d.views = LeafViews(judged: 3, agree: nil, lead: 2)
+    XCTAssertEqual(LeafAnswer(photo(), d).views, d.views)
+    d.views = LeafViews(judged: 3, agree: 2, lead: 1)
+    d.warnings = ["views_disagree"]
+    let uncertain = LeafAnswer(photo(), d)
+    XCTAssertFalse(uncertain.certain)
+    XCTAssertTrue(uncertain.disagree)
+    XCTAssertEqual(uncertain.views?.agree, 2)
+    d.detection = nil
+    let rejected = LeafAnswer(photo(), d)
+    XCTAssertFalse(rejected.disagree)
+    XCTAssertNil(rejected.views?.agree)
+    XCTAssertEqual(rejected.views?.judged, 3)
+  }
+
   func testFamilyAgreementConfidenceWarningsPredictionSetAndAbstentions() {
     for family in ["frontier", "gamma"] {
       let valid = answer("pests", 0.75, family: family)
@@ -244,6 +345,48 @@ final class LeafReviewTests: XCTestCase {
     } catch {}
     let cards = try await archive.list()
     XCTAssertTrue(cards.isEmpty)
+  }
+
+  func testReportSchemaAndLegacyMetrics() throws {
+    var metrics = LeafMetrics()
+    metrics.frames = 45
+    metrics.elapsedMS = 2500
+    metrics.tracks = 7
+    metrics.sides_target = 3
+    metrics.judged_leaves = 5
+    metrics.swaps = 1
+    let views = LeafViews(judged: 3, agree: 2, lead: 1)
+    metrics.local = [
+      .init(id: 1, views: 2, rank: .suspicious, probabilities: ["pests": 1], sides: 3, server_views: views),
+      .init(id: 2, views: 1, rank: .seen, probabilities: ["healthy": 1], sides: 0, replaced: true)
+    ]
+    let data = try metrics.json()
+    let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    XCTAssertEqual(json["device_model"] as? String, "iPhone")
+    XCTAssertEqual(json["elapsed_ms"] as? Int, 2500)
+    XCTAssertEqual(json["frames"] as? Int, 45)
+    XCTAssertEqual(json["track_count"] as? Int, 7)
+    XCTAssertEqual(json["sides_target"] as? Int, 3)
+    XCTAssertEqual(json["judged_leaves"] as? Int, 5)
+    XCTAssertEqual(json["swaps"] as? Int, 1)
+    let tracks = try XCTUnwrap(json["tracks"] as? [[String: Any]])
+    XCTAssertEqual(tracks[0]["sides"] as? Int, 3)
+    XCTAssertEqual(tracks[1]["replaced"] as? Bool, true)
+    XCTAssertTrue(tracks[1]["server_views"] is NSNull)
+    XCTAssertEqual(try JSONDecoder().decode(LeafMetrics.self, from: data).local.first?.server_views, views)
+
+    var legacy = json
+    legacy["elapsedMS"] = legacy.removeValue(forKey: "elapsed_ms")
+    legacy["tracks"] = legacy.removeValue(forKey: "track_count")
+    legacy["local"] = tracks.map { row in row.filter { !["sides","replaced","server_views"].contains($0.key) } }
+    for key in ["device_model","sides_target","judged_leaves","swaps"] { legacy.removeValue(forKey: key) }
+    let old = try PropertyListSerialization.data(fromPropertyList: legacy, format: .binary, options: 0)
+    let opened = try PropertyListDecoder().decode(LeafMetrics.self, from: old)
+    XCTAssertEqual(opened.tracks, 7)
+    XCTAssertEqual(opened.local.map(\.id), [1,2])
+    XCTAssertEqual(opened.elapsedMS, 2500)
+    XCTAssertEqual(opened.sides_target, 1)
+    XCTAssertNoThrow(try opened.json())
   }
 
   func testHistoryRoundTripAndImageFreeReport() async throws {

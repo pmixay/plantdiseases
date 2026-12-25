@@ -21,8 +21,7 @@ struct LeafLook {
 
   func distinct(from old: Self) -> Bool {
     if let a = pose, let b = old.pose, a.relativeToLeaf == b.relativeToLeaf,
-      a.angle.isFinite, b.angle.isFinite, a.distance.isFinite, b.distance.isFinite,
-      a.distance > 0, b.distance > 0 {
+      a.valid, b.valid {
       return a.turn(to: b) >= 15 || abs(a.distance - b.distance) / b.distance >= 0.25
     }
     guard let hash, let other = old.hash else { return false }
@@ -36,6 +35,9 @@ struct LeafPhoto: Codable {
   let jpeg: Data
   /// Which part of the plant the leaf is in (`LeafBand`). Nil when unknown, as in older scans.
   var band: Int?
+  /// Other sides in descending quality order. Older scans have only the main photo.
+  var others: [LeafPhoto]?
+  var count: Int { 1 + (others?.count ?? 0) }
   var usable: Bool { target.valid && (1...1048576).contains(jpeg.count) }
   /// One photo the server refuses would fail the whole pass.
   var sendable: Bool { target.valid && Self.accepted(jpeg) }
@@ -73,6 +75,26 @@ final class LeafEvidence {
   var quality: LeafQuality?
   var refusals = 0
   var chosen = false
+  var risk: Float?
+  private(set) var sides: LeafSides
+  var partial: Bool { collected && sides.missing > 0 }
+  var danger: Float { LeafLook.risk(fused) }
+
+  var local: LeafMetrics.Local {
+    LeafMetrics.Local(id: id, views: views, rank: rank, probabilities: fused, sides: sides.count)
+  }
+
+  func release() {
+    photo = nil
+    appearance = nil
+    votes.removeAll()
+    sides.clear()
+    best = 0
+    last = -1
+    fused = [:]
+    rank = .unclear
+  }
+
   var position: LiveBox?
   var lastSeen = 0
   var world: LeafPoint?
@@ -94,7 +116,8 @@ final class LeafEvidence {
   /// The median, since one depth reading can be of the floor behind a thin leaf.
   var height: Float? { heights.isEmpty ? nil : heights.sorted()[heights.count / 2] }
 
-  init(_ id: Int, temperature: Double = 1) {
+  init(_ id: Int, temperature: Double = 1, sides: Int = 1) {
+    self.sides = LeafSides(sides)
     self.id = id
     self.temperature = temperature
   }
@@ -113,11 +136,18 @@ final class LeafEvidence {
     last = now
     let clear = look.accepted && (votes.isEmpty || Set(look.probabilities.keys) == Set(fused.keys))
     let score = look.quality.weight + (clear ? 1 : 0)
-    if !collected || score >= best + 0.1 {
+    let view = LeafSides.View(rank: score, pose: look.pose, hash: look.hash, size: look.quality.side)
+    let better = !collected || score >= best + 0.1
+    if better || sides.wants(view) {
       if let next = take(), next.usable, next.id == id, next.time == now {
-        best = score
-        photo = next
-        if let hash = look.hash { appearance = hash }
+        sides.put(view, next)
+        if better {
+          best = score
+          photo = next
+          if let hash = look.hash { appearance = hash }
+        }
+        let other = sides.others(photo?.time)
+        photo?.others = other.isEmpty ? nil : other
       }
     }
     guard collected, clear, views < 4, votes.allSatisfy({ look.distinct(from: $0) }) else { return }
@@ -171,6 +201,8 @@ struct LeafSnapshot {
   var leaves = [LeafSight]()
   var advice = LeafAdvice(hint: .find)
   var goal = 0
+  var sides = 1
+  var steps: Int { photos.count + photos.filter { $0.count >= sides }.count }
   var complete = false
   var wantsStill = false
   var photos = [LeafPhoto]()
@@ -193,7 +225,20 @@ final class LeafPass {
   private var aspect: Float = 1
   private var stillSince: Int?
   private var emptyStills = 0
-  private var lastID = 0
+  private let sides: Int
+  private var reports = [LeafMetrics.Local]()
+  private var judged = 0, swaps = 0
+
+  func report(_ base: LeafMetrics) -> LeafMetrics {
+    var copy = base
+    copy.tracks = total
+    copy.local = reports
+    copy.sides_target = sides
+    copy.judged_leaves = judged
+    copy.swaps = swaps
+    return copy
+  }
+
   private var overviewRank: Float = 0
   private let temperature: Double
   private(set) var overview: Data?
@@ -219,7 +264,8 @@ final class LeafPass {
     return LeafBand.thirds(more, aspect: aspect)
   }
 
-  init(ar: Bool = false, temperature: Double = 1) {
+  init(ar: Bool = false, temperature: Double = 1, sides: Int = 1) {
+    self.sides = min(3, max(1, sides))
     self.temperature = temperature
     plan.ar = ar
   }
@@ -261,7 +307,8 @@ final class LeafPass {
   }
 
   func begin(_ boxes: [LiveBox], at now: Int, shift: LeafShift? = nil, still: Bool = false,
-             upright: Bool = true, aspect: Float = 1, locate: (LiveBox) -> LeafPoint? = { _ in nil },
+             upright: Bool = true, aspect: Float = 1,
+             poseOf: (LeafTrack) -> LeafPose? = { _ in nil }, locate: (LiveBox) -> LeafPoint? = { _ in nil },
              projects: (LeafPoint, LiveBox) -> Bool = { _, _ in false }) -> [LeafTrack] {
     guard !snapshot.complete, now > time else { return [] }
     time = now
@@ -281,12 +328,13 @@ final class LeafPass {
     appeared = false
     for t in tracks {
       if active[t.id] == nil {
+        let id = reports.count + 1
+        reports.append(LeafMetrics.Local(id: id, views: 0, rank: .unclear, probabilities: [:]))
         if let old = known(t) {
           bind(old, to: t)
           old.attempted = now
         } else {
-          lastID += 1
-          active[t.id] = LeafEvidence(lastID, temperature: temperature)
+          active[t.id] = LeafEvidence(id, temperature: temperature, sides: sides)
           appeared = true
         }
       }
@@ -296,33 +344,33 @@ final class LeafPass {
       if leaf.collected { leaf.remember(t, upright: upright) }
     }
     let bands = still ? nil : spread()
-    var open = [LeafTrack](), improve = [LeafTrack]()
+    let room = plan.room(collected.count) > 0
+    var options = [LeafInspection]()
     for t in tracks where t.box.whole() {
       let leaf = active[t.id]!
-      if leaf.collected {
-        if !still && now - (leaf.attempted ?? 0) >= 700 { improve.append(t) }
-      } else if t.id == locked || (plan.room(collected.count) > 0 && leaf.sightings >= 2 && bands?.waits(t.id) != true) {
-        if still || t.id == locked || (leaf.quality?.side ?? 160) >= 160 || now - (leaf.attempted ?? 0) >= 300 {
-          open.append(t)
+      if !leaf.collected && t.id != locked {
+        guard leaf.sightings >= 2 else { continue }
+        if !room || bands?.waits(t.id) == true {
+          if let risk = leaf.risk {
+            guard rival(risk) != nil else { continue }
+          } else if leaf.refusals >= 2 { continue }
         }
       }
+      options.append(LeafInspection(track: t, collected: leaf.collected, locked: t.id == locked,
+        small: (leaf.quality?.side ?? 160) < 160, attempted: leaf.attempted, partial: leaf.partial,
+        turned: leaf.partial && leaf.sides.turned(poseOf(t)), suspicious: leaf.rank == .suspicious))
     }
-    func order(_ a: LeafTrack, _ b: LeafTrack) -> Bool {
-      if a.id == locked || b.id == locked { return a.id == locked && b.id != locked }
-      let x = active[a.id]!, y = active[b.id]!
-      if (x.attempted == nil) != (y.attempted == nil) { return x.attempted == nil }
-      let small = (x.quality?.side ?? 160) < 160
-      if small != ((y.quality?.side ?? 160) < 160) { return !small }
-      if x.attempted != y.attempted { return (x.attempted ?? 0) < (y.attempted ?? 0) }
-      return min(a.box.width, a.box.height) > min(b.box.width, b.box.height)
-    }
-    slots = Array(open.sorted(by: order).prefix(still ? 12 : 2))
-    let better = improve.min { a, b in
-      if a.id == locked || b.id == locked { return a.id == locked && b.id != locked }
-      return (active[a.id]?.attempted ?? 0) < (active[b.id]?.attempted ?? 0)
-    }
-    if slots.count < 2, let better { slots.append(better) }
+    slots = LeafInspection.choose(options, now: now, still: still)
     return slots
+  }
+
+  private var weakest: Int? {
+    collected.indices.filter { !collected[$0].chosen }.min { collected[$0].danger < collected[$1].danger }
+  }
+
+  private func rival(_ risk: Float) -> Int? {
+    guard let index = weakest, risk >= collected[index].danger + 0.3 else { return nil }
+    return index
   }
 
   private func spread(waiting: Set<Int>? = nil) -> LeafSpread? {
@@ -339,7 +387,7 @@ final class LeafPass {
               centred: Bool = false, canTakeStill: Bool = true, exposure: Float = 0.5,
               photo: (Int, LiveBox) -> LeafPhoto?, wide: () -> Data?) -> LeafSnapshot {
     guard !snapshot.complete else { return snapshot }
-    let before = collected.count
+    var gained = false, sideTaken = false
     var candidates = [LeafTrack]()
     var sharpness: Float = 0
     for t in slots {
@@ -348,26 +396,40 @@ final class LeafPass {
       leaf.quality = still ? nil : look.quality
       guard look.quality.problem == nil else { continue }
       sharpness = max(sharpness, look.quality.weight)
-      if !look.accepted { leaf.refusals += 1 }
+      if look.accepted {
+        if leaf.risk == nil { judged += 1 }
+        leaf.risk = LeafLook.risk(look.probabilities)
+      } else { leaf.refusals += 1 }
       if leaf.collected {
+        let before = leaf.sides.count
         leaf.observe(look, at: time) { photo(leaf.id, t.box) }
+        if leaf.sides.count > before { sideTaken = true }
+        reports[leaf.id - 1] = leaf.local
       } else if look.accepted || still || leaf.refusals >= 2 { candidates.append(t) }
     }
-    func take(_ t: LeafTrack) {
-      guard collected.count < 8, let leaf = active[t.id], let look = looks[t.id] else { return }
+    func take(_ t: LeafTrack, replacing index: Int? = nil) {
+      guard collected.count < 8 || index != nil, let leaf = active[t.id], let look = looks[t.id] else { return }
       if recognize(t, appearance: look.hash) { return }
       leaf.observe(look, at: time) { photo(leaf.id, t.box) }
-      if leaf.collected {
-        leaf.chosen = t.id == locked
-        leaf.remember(t, upright: upright)
-        collected.append(leaf)
-      }
+      guard leaf.collected else { return }
+      leaf.chosen = t.id == locked
+      leaf.remember(t, upright: upright)
+      if let index {
+        let old = collected[index]
+        reports[old.id - 1].replaced = true
+        reports[old.id - 1].sides = 0
+        old.release()
+        collected[index] = leaf
+        swaps += 1
+      } else { collected.append(leaf) }
+      reports[leaf.id - 1] = leaf.local
+      gained = true
     }
     func risk(_ t: LeafTrack) -> Float {
       guard let look = looks[t.id], look.accepted else { return -1 }
       return LeafLook.risk(look.probabilities)
     }
-    if let tap = candidates.first(where: { $0.id == locked }) { take(tap) }
+    if let tap = candidates.first(where: { $0.id == locked }) { take(tap, replacing: collected.count == 8 ? weakest : nil) }
     let reserved = tracks.contains { $0.id == locked && active[$0.id]?.collected == false } ? 1 : 0
     var rest = candidates.filter { $0.id != locked }.sorted { risk($0) > risk($1) }
     var bands = spread(waiting: still ? Set(rest.map(\.id)) : nil)
@@ -378,6 +440,10 @@ final class LeafPass {
         bands?.tried(t.id, collected: active[t.id]?.collected == true)
         return false
       }
+    }
+    for t in rest {
+      guard let index = rival(risk(t)) else { continue }
+      take(t, replacing: plan.room(collected.count) <= reserved ? index : nil)
     }
     let rank = Float(tracks.filter { $0.box.whole(0.02) }.count) + sharpness * 0.5
     if sharpness > 0, overview == nil || rank > overviewRank + 0.25,
@@ -393,12 +459,14 @@ final class LeafPass {
     let held = tracker.held(at: time).filter { t in !tracks.contains { active[$0.id] === active[t.id] } }
     let shown = (tracks + held).compactMap { t -> LeafSight? in
       guard let leaf = active[t.id] else { return nil }
-      return LeafSight(track: t, collected: leaf.collected, locked: t.id == locked, problem: leaf.quality?.problem)
+      return LeafSight(track: t, collected: leaf.collected, locked: t.id == locked, problem: leaf.quality?.problem,
+                       sides: leaf.sides.count, partial: leaf.partial, suspicious: leaf.rank == .suspicious)
     }
     let whole = shown.filter { $0.track.box.whole() }
     let counted = whole.filter { (active[$0.track.id]?.sightings ?? 0) >= 2 }
     let open = whole.filter { !$0.collected }
-    let gained = before < collected.count
+    let partial = collected.filter(\.partial).count
+    let unseen = counted.filter { !$0.collected && $0.track.seen == time && active[$0.track.id]?.attempted == nil }.count
     var directions = snapshot.directions
     directions.observe(pose, visible: !tracks.isEmpty)
     // Without the missed ones: a leaf that was lost and found again would count as two.
@@ -406,16 +474,18 @@ final class LeafPass {
     plan.update(now: time, visible: shown.count, counted: together,
                 open: counted.filter { !$0.collected }.count, collected: collected.count,
                 rest: counted.count < whole.count || shown.contains { !$0.collected && !$0.track.box.whole() },
-                appeared: appeared, gained: gained, tapped: shown.contains { $0.locked && !$0.collected },
+                appeared: appeared, gained: gained || sideTaken, partial: partial, unseen: unseen,
+                tapped: shown.contains { $0.locked && !$0.collected },
                 direction: tracks.isEmpty ? nil : directions.current)
     if still { emptyStills += 1; stillSince = nil }
     if gained { emptyStills = 0 }
     let wants = !plan.ar && canTakeStill && !plan.complete && plan.room(collected.count) > 0
       && emptyStills < 2 && !open.contains(where: \.locked) && open.filter { $0.problem == .closer }.count >= 3
     stillSince = wants ? (stillSince ?? time) : nil
-    var next = LeafAdvice.choose(shown, still: wants && time - (stillSince ?? time) < 3000,
+    let targets = plan.room(collected.count) > 0 ? shown : shown.filter { $0.collected || $0.locked }
+    var next = LeafAdvice.choose(targets.isEmpty ? shown : targets, still: wants && time - (stillSince ?? time) < 3000,
                                  move: plan.move(collected.count), patient: plan.idle < 5000,
-                                 zoom: !plan.ar, held: advice.shown?.id)
+                                 zoom: !plan.ar, held: advice.shown?.id, away: partial > 0)
     if shown.isEmpty {
       let light = LeafQuality(side: 160, variance: 50, exposure: exposure)
       if let problem = light.problem { next = LeafAdvice(hint: problem) }
@@ -429,7 +499,7 @@ final class LeafPass {
     if plan.complete { next = LeafAdvice(hint: .done) }
     let heldAdvice = advice.next(next, at: time, urgent: plan.complete || locked != lastLock)
     lastLock = locked
-    snapshot = LeafSnapshot(leaves: shown, advice: heldAdvice, goal: plan.goal, complete: plan.complete,
+    snapshot = LeafSnapshot(leaves: shown, advice: heldAdvice, goal: plan.goal, sides: sides, complete: plan.complete,
                             wantsStill: wants, photos: collected.compactMap(\.photo), directions: directions)
     return snapshot
   }

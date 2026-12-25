@@ -1,5 +1,6 @@
 import ARKit
 import AVFoundation
+import CoreMedia
 import CoreMotion
 import UIKit
 import simd
@@ -82,6 +83,7 @@ struct LeafScene {
   var aspect: CGFloat = 0.75
   /// 2D: this image can place leaves (`LeafBand.upright`).
   var upright = false
+  var phone: LeafAttitude?
 }
 
 /// Capture and all device configuration live on one serial queue. The delegate queue
@@ -108,6 +110,9 @@ final class LeafCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
   private let motion = LeafLuma()
   /// 2D only: AR measures heights itself. Used on `frames`.
   private let attitude: CMMotionManager?
+  private let readings = OperationQueue()
+  private var aim = LeafAim()
+  private var zoomRatio: Float = 1
   private let lock = NSLock()
   private var device: AVCaptureDevice?
   private var baseZoom: CGFloat = 1
@@ -126,8 +131,6 @@ final class LeafCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
   private var stopping = false
   private var stopped = false
   private var stillReady = false, taking = false
-  /// How the phone was held when the still was asked for: the picture itself comes later.
-  private var stillUpright = false
   private var retryAt = 0
   private var spacing = 66
   private var preparer: LeafPreparer?
@@ -180,6 +183,8 @@ final class LeafCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     control.async { self.adjust { d in
       let z = max(d.minAvailableVideoZoomFactor, self.baseZoom * factor)
       d.videoZoomFactor = min(d.maxAvailableVideoZoomFactor, z)
+      let ratio = Float(d.videoZoomFactor / self.baseZoom)
+      self.lock.withLock { self.zoomRatio = ratio }
     } }
   }
   func torch(_ enabled: Bool) {
@@ -210,8 +215,17 @@ final class LeafCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
   func start() {
     frames.async {
       self.watch()
-      self.attitude?.deviceMotionUpdateInterval = 1.0 / 30
-      self.attitude?.startDeviceMotionUpdates()
+      self.readings.maxConcurrentOperationCount = 1
+      self.attitude?.deviceMotionUpdateInterval = 1.0 / 60
+      self.attitude?.startDeviceMotionUpdates(using: .xArbitraryZVertical, to: self.readings) { [weak self] motion, _ in
+        guard let self, let motion else { return }
+        let q = motion.attitude.quaternion, g = motion.gravity
+        self.lock.withLock {
+          let view = LeafAttitude(w: Float(q.w), x: Float(q.x), y: Float(q.y), z: Float(q.z),
+                                  gravity: LeafPoint(Float(g.x), Float(g.y), Float(g.z)), zoom: self.zoomRatio)
+          self.aim.add(view, at: Int(motion.timestamp * 1000))
+        }
+      }
     }
     control.async {
       if let ar = self.ar {
@@ -239,10 +253,11 @@ final class LeafCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     }
   }
 
-  /// False until the sensors have answered: without them no leaf is placed.
-  private var upright: Bool {
-    guard let g = attitude?.deviceMotion?.gravity else { return false }
-    return LeafBand.upright(LeafPoint(Float(g.x), Float(g.y), Float(g.z)))
+  private func phone(at timestamp: CMTime) -> LeafAttitude? {
+    guard timestamp.isNumeric, let clock = capture.synchronizationClock else { return nil }
+    let time = CMSyncConvertTime(timestamp, from: clock, to: CMClockGetHostTimeClock()).seconds
+    guard time.isFinite else { return nil }
+    return lock.withLock { aim.at(Int(time * 1000)) }
   }
 
   private func watch() {
@@ -334,7 +349,6 @@ final class LeafCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
       let now = Int(LiveTiming.now)
       guard self.stillReady, !self.taking, self.motion.steady, now >= self.retryAt else { return }
       self.taking = true
-      self.stillUpright = self.upright
       self.retryAt = now + 2000
       self.control.async {
         guard self.capture.isRunning else { return }
@@ -346,14 +360,14 @@ final class LeafCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
   }
 
   func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
-    let image = photo.pixelBuffer
+    let image = photo.pixelBuffer, timestamp = photo.timestamp
     frames.async {
       guard error == nil, let image, CVPixelBufferGetPixelFormatType(image) == self.format else {
         self.stillReady = false
         self.taking = false
         return
       }
-      self.offer(image, still: true)
+      self.offer(image, still: true, phone: self.phone(at: timestamp))
     }
   }
   func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings,
@@ -369,7 +383,9 @@ final class LeafCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
 
   func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
                      from connection: AVCaptureConnection) {
-    if let image = CMSampleBufferGetImageBuffer(sampleBuffer) { offer(image) }
+    if let image = CMSampleBufferGetImageBuffer(sampleBuffer) {
+      offer(image, phone: phone(at: CMSampleBufferGetPresentationTimeStamp(sampleBuffer)))
+    }
   }
 
   func session(_ session: ARSession, didUpdate frame: ARFrame) {
@@ -387,14 +403,15 @@ final class LeafCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
   func sessionWasInterrupted(_ session: ARSession) { failed() }
 
   private func offer(_ image: CVPixelBuffer, still: Bool = false, pose: LeafCameraPose? = nil,
-                     depth: CVPixelBuffer? = nil) {
+                     depth: CVPixelBuffer? = nil, phone: LeafAttitude? = nil) {
     let now = Int(LiveTiming.now)
     guard !stopped else { return }
     received = now
     if !still { motion.track(image, now: now) }
     var view = LeafScene(transform: motion.transform, generation: motion.generation, pose: pose)
     view.exposure = motion.exposure
-    view.upright = still ? stillUpright : upright
+    view.phone = phone
+    view.upright = phone.map { LeafBand.upright($0.gravity) } ?? false
     view.aspect = CGFloat(CVPixelBufferGetHeight(image)) / CGFloat(CVPixelBufferGetWidth(image))
     if !still { lock.withLock { latest = view } }
     guard let preparer else { return }

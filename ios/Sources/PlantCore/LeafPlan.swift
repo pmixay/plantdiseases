@@ -45,19 +45,25 @@ struct LeafPose {
   /// Degrees between the two lines of sight. Above a leaf the angle around it alone jumps with
   /// every tremor of the hand.
   func turn(to other: Self) -> Float {
-    let round = (angle - other.angle) * .pi / 180
-    let here = elevation * .pi / 180, there = other.elevation * .pi / 180
+    let round = Double(angle - other.angle) * .pi / 180
+    let here = Double(elevation) * .pi / 180, there = Double(other.elevation) * .pi / 180
     let cosine = sin(here) * sin(there) + cos(here) * cos(there) * cos(round)
-    return acos(min(1, max(-1, cosine))) * 180 / .pi
+    return Float(acos(min(1, max(-1, cosine))) * 180 / .pi)
   }
 
-  static func from(_ centre: LeafPoint, camera: LeafPoint) -> Self? {
+  var valid: Bool { angle.isFinite && elevation.isFinite && distance.isFinite && distance > 0 }
+
+  static func from(_ centre: LeafPoint, camera: LeafPoint, relativeToLeaf: Bool = false) -> Self? {
     let d = camera - centre
     let radius = hypot(d.x, d.z)
-    guard (0.12...4).contains(radius), abs(atan2(d.y, radius)) <= 70 * Float.pi / 180 else { return nil }
+    let distance = hypot(radius, d.y)
+    guard distance.isFinite, distance > 0 else { return nil }
+    // A view from above a known leaf is useful even when it gives no direction around the plant.
+    let elevation = atan2(d.y, radius) * 180 / Float.pi
+    if !relativeToLeaf && (!(0.12...4).contains(radius) || abs(elevation) > 70) { return nil }
     let degrees = atan2(d.x, -d.z) * 180 / Float.pi
-    return Self(angle: degrees < 0 ? degrees + 360 : degrees, distance: hypot(radius, d.y),
-                elevation: atan2(d.y, radius) * 180 / Float.pi)
+    return Self(angle: degrees < 0 ? degrees + 360 : degrees, distance: distance,
+                relativeToLeaf: relativeToLeaf, elevation: elevation)
   }
 }
 
@@ -116,7 +122,7 @@ struct LeafPlan {
 
   mutating func update(now: Int, visible: Int, counted: Int, open: Int, collected: Int,
                        rest: Bool = false, appeared: Bool = false, gained: Bool = false,
-                       tapped: Bool = false, direction: Int? = nil) {
+                       partial: Int = 0, unseen: Int = 0, tapped: Bool = false, direction: Int? = nil) {
     let step = min(500, max(0, now - (updated ?? now)))
     updated = now
     let returned = visible > 0 && (seen == nil || now - (seen ?? now) >= 600)
@@ -146,7 +152,8 @@ struct LeafPlan {
     let settled = full || now - (first ?? now) >= 3000
     guard collected >= floor else { return }
     complete = idle >= (tapped ? 25000 : 10000)
-      || (around && !waiting && ((reached && settled && goal >= 3) || now - changed >= 4000))
+      || (around && !waiting && partial == 0 && unseen == 0
+          && ((reached && settled && goal >= 3) || now - changed >= 4000))
   }
 }
 
@@ -183,7 +190,7 @@ struct LeafSpread {
 
 enum LeafHint: Equatable {
   case find, closer, zoom, steady, hold, still, angle, fit, dark, glare, keep, more, move, done
-  case left, right, tracking, range, aim
+  case left, right, tracking, range, aim, moveAside, goBack
 }
 
 struct LeafQuality {
@@ -235,6 +242,9 @@ struct LeafSight {
   let track: LeafTrack
   let collected, locked: Bool
   var problem: LeafHint?
+  var sides = 0
+  var partial = false
+  var suspicious = false
   var size: Float { min(track.box.width, track.box.height) }
 }
 
@@ -243,7 +253,7 @@ struct LeafAdvice: Equatable {
   var id: Int?
 
   static func choose(_ leaves: [LeafSight], still: Bool, move: Bool, patient: Bool, zoom: Bool,
-                     held: Int?) -> Self {
+                     held: Int?, away: Bool = false) -> Self {
     func insist(_ problem: LeafHint) -> LeafHint {
       if !patient && problem == .steady { return .angle }
       if !patient && problem == .closer && zoom { return .zoom }
@@ -261,6 +271,15 @@ struct LeafAdvice: Equatable {
     if still { return Self(hint: .still) }
     let whole = open.filter { $0.track.box.whole() }
     if whole.contains(where: { $0.problem == nil }) { return Self(hint: .keep) }
+    let partial = leaves.filter(\.partial)
+    if partial.count >= whole.count, let target = partial.max(by: { a, b in
+      if a.locked != b.locked { return b.locked }
+      if a.suspicious != b.suspicious { return b.suspicious }
+      if (a.track.id == held) != (b.track.id == held) { return b.track.id == held }
+      return a.size < b.size
+    }) {
+      return Self(hint: .moveAside, id: target.track.id)
+    }
     if !whole.isEmpty {
       var best = [LeafSight]()
       for leaf in whole {
@@ -270,6 +289,7 @@ struct LeafAdvice: Equatable {
       }
       return Self(hint: insist(best.first?.problem ?? .keep), id: preferred(best)?.track.id)
     }
+    if away { return Self(hint: .goBack) }
     if open.count == leaves.count { return Self(hint: .fit, id: preferred(open)?.track.id) }
     return Self(hint: .more)
   }

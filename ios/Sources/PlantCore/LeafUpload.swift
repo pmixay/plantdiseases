@@ -4,6 +4,24 @@ import Foundation
   import FoundationNetworking
 #endif
 
+/// Trim third photos before second ones, starting at the low-risk end of each round.
+struct LeafParts {
+  static let maximum = 11 * 1024 * 1024
+  let frames: [LeafPhoto]
+  let views: [Int]?
+
+  init(_ photos: [LeafPhoto], limit: Int = maximum) {
+    var groups = photos.map { [$0] + ($0.others ?? []) }
+    var bytes = groups.flatMap { $0 }.reduce(0) { $0 + $1.jpeg.count }
+    while bytes > limit, let most = groups.map(\.count).max(), most > 1,
+      let last = groups.lastIndex(where: { $0.count == most }) {
+      bytes -= groups[last].removeLast().jpeg.count
+    }
+    frames = groups.flatMap { $0 }
+    views = groups.contains { $0.count > 1 } ? groups.map(\.count) : nil
+  }
+}
+
 /// Why a sent pass has no answer yet.
 enum LeafTrouble: Error {
   /// The connection broke, or the account of this phone cannot be checked. The same photos may
@@ -117,6 +135,7 @@ struct LeafLines {
 /// the server charges the pass once and repeats the answers it already has.
 @MainActor
 final class LeafUpload {
+  static let longCheckSeconds = 50
   private struct Event: Decodable {
     struct Row: Decodable {
       let value: Diagnosis
@@ -135,7 +154,7 @@ final class LeafUpload {
   let batch: LeafSubmission
   /// The member whose pass it is. A guest's pass has none.
   let owner: String?
-  /// The answers so far, in the order of the photos.
+  /// The answers so far, in the order of the leaves.
   private(set) var answers: [Diagnosis?]
   /// The server has taken the photos and paid for the pass.
   private(set) var accepted = false
@@ -153,7 +172,14 @@ final class LeafUpload {
   /// Sends the photos, again by itself after a failure that can pass. `update` hears of every
   /// new answer. Throws a `LeafTrouble`, or `CancellationError` when the caller is cancelled.
   func confirm(update: () -> Void) async throws -> LeafRecord {
-    try await repeated([1, 2, 4, 8]) { try await attempt(update) }
+    try await confirm(checking: { _ in }, update: update)
+  }
+
+  func confirm(checking: (Bool) -> Void, update: () -> Void) async throws -> LeafRecord {
+    try await repeated([1, 2, 4, 8]) {
+      defer { checking(false) }
+      return try await attempt(checking, update)
+    }
   }
 
   /// The species of the whole plant, for the same pass and charge. Only after its leaves. Sent
@@ -178,7 +204,7 @@ final class LeafUpload {
     return try await call()
   }
 
-  private func attempt(_ update: () -> Void) async throws -> LeafRecord {
+  private func attempt(_ checking: (Bool) -> Void, _ update: () -> Void) async throws -> LeafRecord {
     try await reading {
       var done: LeafBatch?
       let batch = self.batch
@@ -187,7 +213,9 @@ final class LeafUpload {
         guard !line.isEmpty else { return false }
         let event = try JSONDecoder().decode(Event.self, from: line)
         switch event.event {
-        case "accepted": self.accepted = true
+        case "accepted":
+          self.accepted = true
+          checking(true)
         case "leaf":
           guard let i = event.index, self.answers.indices.contains(i) else { throw APIError.invalid }
           self.answers[i] = event.result?.value ?? Diagnosis(available: false)

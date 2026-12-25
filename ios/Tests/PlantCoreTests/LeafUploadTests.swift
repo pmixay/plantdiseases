@@ -95,11 +95,137 @@ final class LeafUploadTests: XCTestCase {
     return nil
   }
 
+  func testStreamIsIndexedByLeafAndFrontierMayChangeTheLead() async throws {
+    func result(_ family: String, _ lead: Int) -> String {
+      var d = LeafFake.answer()
+      d.family = family
+      d.requested_family = family
+      d.views = LeafViews(judged: 3, agree: lead == 0 ? 2 : nil, lead: lead)
+      return #"{"event":"leaf","index":0,"result":\#(Self.json(d))}"#
+    }
+    let link = FakeLink(.guest, [.lines([result("gamma", 0), #"{"event":"wait"}"#, result("frontier", 2),
+                                         #"{"event":"done"}"#])])
+    var photo = LeafPhoto(id: 1, time: 0, target: LeafFake.box, jpeg: LeafFake.jpeg())
+    photo.others = [1,2].map { LeafPhoto(id: 1, time: $0, target: LeafFake.box, jpeg: LeafFake.jpeg(tag: $0)) }
+    let batch = LeafSubmission(photos: [photo], overview: nil, outlines: [], metrics: LeafMetrics())
+    let upload = LeafUpload(batch, owner: nil, link: link)
+    var times = [Int]()
+    let record = try await upload.confirm { times.append(batch.photos[0].leading(upload.answers[0]).time) }
+    XCTAssertEqual(times, [0,2])
+    XCTAssertEqual(record.photos.map(\.time), [2])
+    XCTAssertEqual(record.photos[0].others?.map(\.time), [0,1])
+    XCTAssertEqual(link.sent.first?.url?.query, "views=3")
+    XCTAssertEqual(LeafUpload.longCheckSeconds, 50)
+  }
+
+  private var staff: FakeLink.Turn {
+    .plain(200, #"{"available":true,"roles":[{"role":"admin"}]}"#)
+  }
+
+  private func deliver(_ archive: LeafArchive, _ link: FakeLink, saved: UUID? = nil,
+                       confirmed: Bool = false, demo: Bool = false) async {
+    await LeafReports.deliver(archive, link: link, member: "a", owner: "scope", demo: demo,
+                              saved: saved, confirmed: confirmed)
+  }
+
+  func testOnlySavedAdminPassesSendTheExportOnce() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let archive = LeafArchive(root: root)
+    let link = FakeLink(member, [.plain(200, #"{"stored":true}"#)])
+    let record = LeafFake.record([("s", 1)])
+    await deliver(archive, link, saved: record.id, confirmed: true)
+    try await archive.save(record, thumbnails: [])
+    await deliver(archive, link, saved: record.id)
+    await deliver(archive, link, saved: record.id, confirmed: true, demo: true)
+    link.account = .guest
+    await deliver(archive, link, saved: record.id, confirmed: true)
+    link.account = .member(Self.profile("b"))
+    await deliver(archive, link, saved: record.id, confirmed: true)
+    XCTAssertTrue(link.sent.isEmpty)
+    link.account = member
+    await deliver(archive, link, saved: record.id, confirmed: true)
+    await deliver(archive, link, saved: record.id, confirmed: true)
+    await deliver(archive, link)
+    XCTAssertEqual(link.sent.count, 1)
+    let request = try XCTUnwrap(link.sent.first)
+    XCTAssertEqual(request.url?.path, "/api/live/report")
+    XCTAssertEqual(request.url?.query, "platform=ios")
+    XCTAssertEqual(request.httpMethod, "POST")
+    XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+    XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer token-a")
+    XCTAssertEqual(request.value(forHTTPHeaderField: "X-Idempotency-Key"), record.id.uuidString)
+    XCTAssertEqual(request.httpBody, try record.metrics.json())
+  }
+
+  func testTransientFailuresRetryAfterRelaunchWithTheSameKey() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let archive = LeafArchive(root: root)
+    let record = LeafFake.record([("s", 1)])
+    try await archive.save(record, thumbnails: [])
+    let link = FakeLink(member, [.fail(URLError(.networkConnectionLost)), staff, .plain(500, "{}"),
+                                 staff, .plain(200, #"{"stored":false}"#), staff, .plain(200, #"{"stored":true}"#)])
+    await deliver(archive, link, saved: record.id, confirmed: true)
+    let other = try await archive.reports(for: "different")
+    XCTAssertTrue(other.isEmpty)
+    for _ in 0..<4 { await deliver(LeafArchive(root: root), link) }
+    XCTAssertEqual(link.sent.count, 7)
+    let posts = link.sent.filter { $0.httpMethod == "POST" }
+    XCTAssertEqual(posts.count, 4)
+    for post in posts {
+      XCTAssertEqual(post.value(forHTTPHeaderField: "X-Idempotency-Key"), record.id.uuidString)
+      XCTAssertEqual(post.httpBody, try record.metrics.json())
+    }
+  }
+
+  func testReportStopsAfterEightTriesAndEveryRefusalIsFinal() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let archive = LeafArchive(root: root)
+    for status in [401,403,404,413,429,503] {
+      let record = LeafFake.record([("h", nil)])
+      try await archive.save(record, thumbnails: [])
+      let response = FakeLink.Turn.plain(status, "{}")
+      let link = FakeLink(member, [response] + Array(repeating: [staff, response], count: 10).flatMap { $0 })
+      await deliver(archive, link, saved: record.id, confirmed: true)
+      for _ in 0..<10 { await deliver(archive, link) }
+      let pending = try await archive.reports(for: "scope")
+      XCTAssertTrue(pending.isEmpty)
+      XCTAssertEqual(link.sent.filter { $0.httpMethod == "POST" }.count, status == 503 ? 8 : 1)
+      XCTAssertEqual(link.renewals, 0)
+    }
+  }
+
+  func testReportSkipsOversizeDeletedAndRevoked() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let archive = LeafArchive(root: root)
+    var large = LeafFake.record([("s", 1)])
+    large.metrics.version = String(repeating: "a", count: 256 * 1024)
+    try await archive.save(large, thumbnails: [])
+    let link = FakeLink(member, [.plain(200, #"{"available":true,"roles":[{"role":"moderator"}]}"#)])
+    await deliver(archive, link, saved: large.id, confirmed: true)
+    for delete in [true, false] {
+      let record = LeafFake.record([("s", 1)])
+      try await archive.save(record, thumbnails: [])
+      _ = try await archive.enqueue(record.id, owner: "scope")
+      if delete { try await archive.delete(record.id) }
+      await deliver(archive, link)
+    }
+    XCTAssertEqual(link.sent.map { $0.url?.path }, ["/api/community/admin/me"])
+    let pending = try await archive.reports(for: "scope")
+    XCTAssertTrue(pending.isEmpty)
+  }
+
   func testRowsFillInAndTheRecordComesWithDone() async throws {
     let link = FakeLink(.guest, [.lines(whole)])
     let upload = upload(link)
-    var seen = [Int]()
-    let record = try await upload.confirm { seen.append(upload.answers.compactMap { $0 }.count) }
+    var seen = [Int](), checking = [Bool]()
+    let record = try await upload.confirm(checking: { checking.append($0) }) {
+      seen.append(upload.answers.compactMap { $0 }.count)
+    }
+    XCTAssertEqual(checking, [true, false])
     XCTAssertEqual(seen, [1, 2])
     XCTAssertEqual(record.rows.map(\.certain), [true, true])
     XCTAssertEqual(record.metrics.frontierStatus, "not_needed")

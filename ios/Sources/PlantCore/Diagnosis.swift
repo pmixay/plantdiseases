@@ -87,6 +87,7 @@ struct Diagnosis: Codable {
   var is_repeat: Bool?
   var requested_family: String?
   var family_fallback_reason: String?
+  var views: LeafViews?
 
   var reason: String? {
     let flags = (warnings ?? []).map {
