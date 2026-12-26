@@ -1,72 +1,170 @@
 import SwiftUI
+import UIKit
 import UserNotifications
 
-// Notifications beyond the watering one that `PlantApp.swift` schedules: feeding and the
-// plant's own reminders, worded as Android's PlantReminderWorker words them. Nothing is
-// scheduled in demo mode, and a plant that is gone leaves no request behind.
-
-extension Store {
-  /// Reschedules every notification of a plant: watering, feeding and custom reminders.
-  /// Call it after anything that changes a plant's care, and after deleting it.
-  func scheduleCare(_ id: UUID) {
-    scheduleWatering(id)
-    scheduleExtras(id)
+@MainActor
+final class CareAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+  func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+  ) -> Bool {
+    let store = Store.shared
+    guard !store.demo else { return true }
+    UNUserNotificationCenter.current().delegate = self
+    store.registerCareActions()
+    store.refreshCare()
+    return true
   }
 
-  private func scheduleExtras(_ id: UUID) {
+  // UIKit asserts that a response is completed on the main thread. The async forms of these
+  // methods complete on a background one when nonisolated, so both use the handler.
+  nonisolated func userNotificationCenter(
+    _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+    let action = CareNotice.Action(rawValue: response.actionIdentifier)
+    let id = response.notification.request.identifier
+    Task { @MainActor in
+      if let action { await Store.shared.handleCareAction(action, id: id) }
+      completionHandler()
+    }
+  }
+
+  nonisolated func userNotificationCenter(
+    _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+    withCompletionHandler completionHandler:
+      @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    completionHandler([.banner, .list, .sound])
+  }
+}
+
+extension Store {
+  func registerCareActions() {
     guard !demo else { return }
-    let center = UNUserNotificationCenter.current()
-    let prefix = Plant.noticePrefix(id)
-    let notices = garden.plant(id)?.careNotices(russian: russian) ?? []
-    let texts = notices.map { careNoticeText($0) }
+    // garden.json has complete file protection. Unlocking makes it available
+    // without requiring a foreground scene.
+    let done = UNNotificationAction(
+      identifier: CareNotice.Action.done.rawValue, title: r("reminder_action_done"),
+      options: [.authenticationRequired])
+    let snooze = UNNotificationAction(
+      identifier: CareNotice.Action.snooze.rawValue, title: r("reminder_action_snooze"),
+      options: [.authenticationRequired])
+    let category = UNNotificationCategory(
+      identifier: CareRequest.category, actions: [done, snooze], intentIdentifiers: [])
+    UNUserNotificationCenter.current().setNotificationCategories([category])
+  }
+
+  fileprivate func handleCareAction(_ action: CareNotice.Action, id: String) async {
+    guard !demo, readable else { return }
+    var next = garden
+    guard next.respond(to: id, action: action, now: Date()), update({ $0 = next }) else { return }
+    await refreshCare()?.value
+  }
+
+  /// Only the existing in-app care edits may ask for permission.
+  func scheduleCare(_ id: UUID) {
+    guard !demo, readable else { return }
+    guard garden.plant(id)?.reminderRows.contains(where: { $0.enabled }) == true else {
+      refreshCare()
+      return
+    }
     Task {
-      let pending = await center.pendingNotificationRequests()
-      center.removePendingNotificationRequests(
-        withIdentifiers: pending.map(\.identifier).filter { $0.hasPrefix(prefix) })
-      guard !notices.isEmpty else { return }
-      do {
-        guard try await center.requestAuthorization(options: [.alert, .sound]) else {
-          throw APIError.unavailable
-        }
-        for (notice, text) in zip(notices, texts) {
-          let content = UNMutableNotificationContent()
-          content.title = text.title
-          content.body = text.body
-          content.sound = .default
-          let parts = Calendar.current.dateComponents(
-            [.year, .month, .day, .hour, .minute, .second], from: notice.date)
-          let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
-          try await center.add(
-            UNNotificationRequest(identifier: notice.id, content: content, trigger: trigger))
-        }
-      } catch {
+      let allowed = try? await UNUserNotificationCenter.current().requestAuthorization(
+        options: [.alert, .sound])
+      if allowed == false {
         update { g in
           guard let i = g.plants.firstIndex(where: { $0.id == id }) else { return }
+          g.plants[i].wateringReminder = false
           g.plants[i].feedingReminder = false
+          g.plants[i].snoozes = nil
           for j in (g.plants[i].reminders ?? []).indices { g.plants[i].reminders?[j].notify = false }
         }
-        message = r("reminder_notifications_permission")
+      }
+      if allowed != true { message = r("reminder_notifications_permission") }
+      refreshCare()
+    }
+  }
+
+  @discardableResult
+  func refreshCare() -> Task<Void, Never>? {
+    guard !demo, readable else { return nil }
+    return careRefresh.request { [self] in
+      let plan = CareNoticePlanner.plan(garden, now: Date()).map { careRequest($0) }
+      let success = await CareRequest.reconcile(plan)
+      if !success {
+        message = t(
+          "Some reminders could not be scheduled.",
+          "Не удалось запланировать часть напоминаний.")
       }
     }
   }
 
-  /// Android's wording: a reminder with its own name is "Name - Plant", the legacy types
-  /// have their own sentence; the body is the description, or the reminder's name.
-  private func careNoticeText(_ notice: CareNotice) -> (title: String, body: String) {
+  /// Android's PlantReminderWorker uses the description or the reminder's name for the body.
+  private func careRequest(_ notice: CareNotice) -> CareRequest {
     let plant = notice.title
-    let name = notice.label ?? careReminderName(notice.type)
+    let row = notice.row
+    let name = row.label ?? careReminderName(row.type)
     let title: String
-    if let label = notice.label {
+    if let label = row.label {
       title = r("reminder_notif_generic", label, plant)
     } else {
-      switch notice.type {
+      switch row.type {
       case "watering": title = r("reminder_notif_watering", plant)
       case "check": title = r("reminder_notif_check", plant)
       case "fertilize": title = r("reminder_notif_fertilize", plant)
       default: title = r("reminder_notif_generic", name, plant)
       }
     }
-    return (title, notice.note ?? name)
+    return CareRequest(id: notice.id, date: notice.date, title: title, body: row.description ?? name)
+  }
+}
+
+/// Keep notification framework objects local to this operation.
+private struct CareRequest: Sendable {
+  static let category = "plant.care"
+  let id: String
+  let date: Date
+  let title: String
+  let body: String
+
+  static func reconcile(_ plan: [CareRequest]) async -> Bool {
+    let center = UNUserNotificationCenter.current()
+    let status = await center.notificationSettings().authorizationStatus
+    let allowed = status == .authorized || status == .provisional || status == .ephemeral
+    let desired = allowed ? plan : []
+    let pending = await center.pendingNotificationRequests()
+    let obsolete = CareNoticePlanner.obsolete(
+      pending: pending.map(\.identifier), keeping: Set(desired.map(\.id)))
+    if !obsolete.isEmpty { center.removePendingNotificationRequests(withIdentifiers: obsolete) }
+
+    // Pin each local wall time to the instant the planner chose. This also
+    // disambiguates repeated hours and preserves a 24-hour snooze across DST.
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    var success = true
+    for item in desired where item.date > Date() {
+      if let old = pending.first(where: { $0.identifier == item.id }),
+        old.content.title == item.title, old.content.body == item.body,
+        old.content.categoryIdentifier == category
+      { continue }
+
+      let content = UNMutableNotificationContent()
+      content.title = item.title
+      content.body = item.body
+      content.sound = .default
+      content.categoryIdentifier = category
+      let parts = calendar.dateComponents(
+        [.calendar, .timeZone, .year, .month, .day, .hour, .minute, .second], from: item.date)
+      let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
+      do {
+        try await center.add(UNNotificationRequest(identifier: item.id, content: content, trigger: trigger))
+      } catch {
+        // Keep the other jobs and all switches intact. The next refresh retries missing requests.
+        success = false
+      }
+    }
+    return success
   }
 }
 
@@ -117,10 +215,12 @@ struct ReminderScheduleSheet: View {
     .padding(.top, Space.sm)
   }
 
-  private func write(_ next: Plant) -> Bool {
-    guard s.update({ garden in
-      if let i = garden.plants.firstIndex(where: { $0.id == plantID }) { garden.plants[i] = next }
-    }) else { return false }
+  private func write(_ change: (inout Plant) -> Void) -> Bool {
+    // Apply just the edit to the current plant. A background action may have
+    // updated its anchors and log while the sheet was open.
+    guard let i = s.garden.plants.firstIndex(where: { $0.id == plantID }),
+      s.update({ change(&$0.plants[i]) })
+    else { return false }
     s.scheduleCare(plantID)
     return true
   }
@@ -131,7 +231,7 @@ struct ReminderScheduleSheet: View {
 struct ReminderList: View {
   @EnvironmentObject var s: Store
   let plant: Plant
-  let write: (Plant) -> Bool
+  let write: ((inout Plant) -> Void) -> Bool
   let saved: (String) -> Void
   @State private var editing: ReminderEditTarget?
 
@@ -145,9 +245,7 @@ struct ReminderList: View {
             enabled: Binding(
               get: { row.enabled },
               set: { on in
-                var next = plant
-                next.setReminder(row.source, enabled: on)
-                _ = write(next)
+                _ = write { $0.setReminder(row.source, enabled: on) }
               }),
             open: { editing = ReminderEditTarget(row: row) })
         }
@@ -172,9 +270,7 @@ struct ReminderList: View {
         description: target.row.flatMap { reminderNote($0) },
         label: { key in s.careReminderName(key) },
         save: { draft in
-          var next = plant
-          next.save(draft, editing: target.row?.source)
-          guard write(next) else { return false }
+          guard write({ $0.save(draft, editing: target.row?.source) }) else { return false }
           saved(s.r("reminder_saved"))
           return true
         },
@@ -190,9 +286,7 @@ struct ReminderList: View {
   private func deleteAction(_ row: ReminderRow?) -> (() -> Bool)? {
     guard let row, !row.isPlantCare else { return nil }
     return {
-      var next = plant
-      next.deleteReminder(row.source)
-      guard write(next) else { return false }
+      guard write({ $0.deleteReminder(row.source) }) else { return false }
       saved(s.r("reminder_deleted"))
       return true
     }

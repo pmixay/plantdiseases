@@ -37,14 +37,14 @@ struct Plant: Identifiable, Codable {
   /// File name, in the garden folder, of the photo the owner chose as the plant's cover.
   var cover: String?
 
-  func reminderDate(now: Date = Date(), calendar: Calendar = .current) -> Date? {
-    guard wateringReminder == true else { return nil }
-    let due = nextWatering(in: calendar)
-    guard let morning = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: due) else {
-      return nil
-    }
-    return max(morning, now.addingTimeInterval(60))
-  }
+  /// Missing times in older gardens mean 09:00.
+  var wateringHour: Int?
+  var wateringMinute: Int?
+  var feedingHour: Int?
+  var feedingMinute: Int?
+  /// At most one deferred alert per job, persisted alongside its care anchor.
+  var snoozes: [String: CareSnooze]?
+
   func nextWatering(in calendar: Calendar = .current) -> Date {
     calendar.date(byAdding: .day, value: interval, to: lastWatered) ?? lastWatered
   }
@@ -58,14 +58,6 @@ struct Plant: Identifiable, Codable {
   func nextFeeding(in calendar: Calendar = .current) -> Date? {
     guard let days = fertilizeInterval, days > 0 else { return nil }
     return calendar.date(byAdding: .day, value: days, to: feedAnchor)
-  }
-
-  /// When the feeding notification should go off (9:00 on the due day), nil when it is off.
-  func feedingReminderDate(now: Date = Date(), calendar: Calendar = .current) -> Date? {
-    guard feedingReminder == true, let days = fertilizeInterval, days > 0 else { return nil }
-    let due = CareSchedule.scheduledDueAt(
-      anchor: feedAnchor, intervalDays: days, hour: 9, minute: 0, calendar: calendar)
-    return CareSchedule.fireDate(due: due, now: now)
   }
 
   // MARK: Species category
@@ -84,20 +76,22 @@ struct Plant: Identifiable, Codable {
   // MARK: Recurring care
 
   /// Every recurring job of this plant as projection input: watering always, feeding when an
-  /// interval is set, then the enabled custom reminders. Watering and feeding run at 9:00.
+  /// interval is set, then the enabled custom reminders. The calendar and notifications share times.
   func careJobs(russian: Bool = false) -> [CareQueue.Reminder] {
     var jobs = [
       CareQueue.Reminder(
         id: ReminderPresets.watering, plantID: id, type: ReminderPresets.watering,
         title: ReminderPresets.preset(forType: ReminderPresets.watering).label(ru: russian),
-        intervalDays: interval, hour: 9, minute: 0, enabled: interval > 0, anchor: lastWatered)
+        intervalDays: interval, hour: wateringHour ?? 9, minute: wateringMinute ?? 0,
+        enabled: interval > 0, anchor: lastWatered)
     ]
     if let days = fertilizeInterval, days > 0 {
       jobs.append(
         CareQueue.Reminder(
           id: ReminderPresets.fertilize, plantID: id, type: ReminderPresets.fertilize,
           title: ReminderPresets.preset(forType: ReminderPresets.fertilize).label(ru: russian),
-          intervalDays: days, hour: 9, minute: 0, enabled: true, anchor: feedAnchor))
+          intervalDays: days, hour: feedingHour ?? 9, minute: feedingMinute ?? 0,
+          enabled: true, anchor: feedAnchor))
     }
     for item in reminders ?? [] {
       jobs.append(
@@ -220,6 +214,7 @@ struct Garden: Codable {
   // MARK: Care actions
 
   private mutating func note(_ item: String, plant index: Int, at date: Date) {
+    plants[index].snoozes?[item] = nil
     var log = plants[index].log ?? []
     log.append(CareEvent(item: item, at: date))
     if log.count > Garden.logLimit { log.removeFirst(log.count - Garden.logLimit) }

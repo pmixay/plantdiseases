@@ -194,8 +194,12 @@ final class ReminderScheduleTests: XCTestCase {
     var water = ReminderDraft(row: nil, label: label)
     water.pick("watering", label: "<watering>")
     water.interval = 4
+    water.hour = 16
+    water.slot = 3
     plant.save(water, editing: nil, now: now)
     XCTAssertEqual(plant.interval, 4)
+    XCTAssertEqual(plant.wateringHour, 16)
+    XCTAssertEqual(plant.wateringMinute, 45)
     XCTAssertEqual(plant.wateringReminder, true)
     XCTAssertEqual(plant.reminders?.count, 1)
     // A second health check merges into the first.
@@ -224,9 +228,10 @@ final class ReminderScheduleTests: XCTestCase {
     plant.reminders = [
       CareReminder(type: "mist", label: " Spray ", note: " Rain ", interval: 2, anchor: at(c, 2026, 8, 5, 12))
     ]
-    let notice = plant.careNotices(now: at(c, 2026, 8, 6), calendar: c).first
+    let notice = CareNoticePlanner.plan(
+      Garden(plants: [plant]), now: at(c, 2026, 8, 6), calendar: c).first?.row
     XCTAssertEqual(notice?.type, "mist")
     XCTAssertEqual(notice?.label, "Spray")
-    XCTAssertEqual(notice?.note, "Rain")
+    XCTAssertEqual(notice?.description, "Rain")
   }
 }

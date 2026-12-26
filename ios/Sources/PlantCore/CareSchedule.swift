@@ -147,10 +147,6 @@ enum CareSchedule {
       anchor: now, intervalDays: intervalDays, hour: hour, minute: minute, calendar: calendar)
     return max(0, target.timeIntervalSince(now))
   }
-
-  /// When the phone should show a notification for a task due at `due`: the due time, but
-  /// never earlier than a minute from now.
-  static func fireDate(due: Date, now: Date) -> Date { max(due, now.addingTimeInterval(60)) }
 }
 
 /// The projection of recurring care into dated tasks (CareQueue.project and friends).

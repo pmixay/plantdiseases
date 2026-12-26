@@ -1,8 +1,8 @@
 import Foundation
 
 // The reminder list and editor of Android's ReminderScheduleSheet, over the phone's model:
-// watering and feeding live on the Plant (interval, last care, a notification switch) and run
-// at 9:00; every other reminder is a CareReminder. The list shows all of them as Android
+// watering and feeding live on the Plant (interval, time, last care, a notification switch).
+// Every other reminder is a CareReminder. The list shows all of them as Android
 // shows its reminder rows, enabled ones first.
 
 /// One row of the reminder list (Android item_reminder_row).
@@ -34,7 +34,7 @@ struct ReminderRow: Identifiable, Equatable {
     }
   }
 
-  /// Watering and feeding keep the phone's fixed 9:00 and their own name.
+  /// Watering and feeding keep their own name.
   var isPlantCare: Bool { source == .watering || source == .feeding }
 }
 
@@ -45,14 +45,15 @@ extension Plant {
     var rows = [
       ReminderRow(
         source: .watering, icon: ReminderPresets.watering, type: ReminderPresets.watering,
-        label: nil, description: nil, interval: interval, hour: 9, minute: 0,
+        label: nil, description: nil, interval: interval, hour: wateringHour ?? 9, minute: wateringMinute ?? 0,
         enabled: wateringReminder == true)
     ]
     if feeds {
       rows.append(
         ReminderRow(
           source: .feeding, icon: ReminderPresets.fertilize, type: ReminderPresets.fertilize,
-          label: nil, description: nil, interval: fertilizeInterval ?? 14, hour: 9, minute: 0,
+          label: nil, description: nil, interval: fertilizeInterval ?? 14,
+          hour: feedingHour ?? 9, minute: feedingMinute ?? 0,
           enabled: feedingReminder == true))
     }
     for item in reminders ?? [] {
@@ -74,11 +75,14 @@ extension Plant {
     switch source {
     case .watering:
       wateringReminder = enabled
+      if !enabled { snoozes?[ReminderPresets.watering] = nil }
     case .feeding:
       feedingReminder = enabled
+      if !enabled { snoozes?[ReminderPresets.fertilize] = nil }
     case .custom(let id):
       guard let i = reminders?.firstIndex(where: { $0.id == id }) else { return }
       reminders?[i].enabled = enabled
+      snoozes?[id.uuidString] = nil
       if enabled {
         reminders?[i].notify = true
         reminders?[i].anchor = now
@@ -88,48 +92,55 @@ extension Plant {
 
   /// Removes one of the plant's own reminders. Watering and feeding cannot be deleted.
   mutating func deleteReminder(_ source: ReminderRow.Source) {
-    if case .custom(let id) = source { reminders?.removeAll { $0.id == id } }
+    if case .custom(let id) = source {
+      reminders?.removeAll { $0.id == id }
+      snoozes?[id.uuidString] = nil
+    }
   }
 
   /// Saves the editor's draft: an edit of `source`, or a new reminder when it is nil. A new
   /// reminder of a type the plant already has once (watering, feeding, a health check)
   /// merges into that one, as Android keeps one row per legacy type.
   mutating func save(_ draft: ReminderDraft, editing source: ReminderRow.Source?, now: Date = Date()) {
+    var target = source
+    if target == nil {
+      switch draft.icon {
+      case ReminderPresets.watering:
+        target = .watering
+        wateringReminder = true
+      case ReminderPresets.fertilize:
+        target = .feeding
+        feedingReminder = true
+      case ReminderPresets.check:
+        if let check = reminders?.first(where: { $0.type == ReminderPresets.check }) {
+          target = .custom(check.id)
+        }
+      default: break
+      }
+    }
+
     let days = min(max(draft.interval, ReminderDraft.intervals.lowerBound), ReminderDraft.intervals.upperBound)
-    switch source {
+    switch target {
     case .watering?:
       interval = days
+      wateringHour = draft.hour
+      wateringMinute = draft.minute
     case .feeding?:
       fertilizeInterval = days
+      feedingHour = draft.hour
+      feedingMinute = draft.minute
       lastFed = lastFed ?? now
     case .custom(let id)?:
       guard let i = reminders?.firstIndex(where: { $0.id == id }), var item = reminders?[i] else {
         return
       }
       draft.apply(to: &item, now: now)
+      snoozes?[id.uuidString] = nil
       reminders?[i] = item
     case nil:
-      switch draft.icon {
-      case ReminderPresets.watering:
-        interval = days
-        wateringReminder = true
-      case ReminderPresets.fertilize:
-        fertilizeInterval = days
-        lastFed = lastFed ?? now
-        feedingReminder = true
-      default:
-        if draft.icon == ReminderPresets.check,
-          let i = reminders?.firstIndex(where: { $0.type == ReminderPresets.check }),
-          var item = reminders?[i]
-        {
-          draft.apply(to: &item, now: now)
-          reminders?[i] = item
-        } else {
-          var item = CareReminder(type: draft.icon)
-          draft.apply(to: &item, now: now)
-          reminders = (reminders ?? []) + [item]
-        }
-      }
+      var item = CareReminder(type: draft.icon)
+      draft.apply(to: &item, now: now)
+      reminders = (reminders ?? []) + [item]
     }
   }
 }

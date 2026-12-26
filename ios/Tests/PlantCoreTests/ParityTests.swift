@@ -152,16 +152,17 @@ extension ParityTests {
     let epoch = Date(timeIntervalSinceReferenceDate: 0)
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
-    XCTAssertNil(plant.reminderDate(now: epoch, calendar: calendar))
+    func first(_ now: Date) -> Date? {
+      CareNoticePlanner.plan(Garden(plants: [plant]), now: now, calendar: calendar).first?.date
+    }
+    XCTAssertNil(first(epoch))
     XCTAssertNil(plant.treatment)
     plant.wateringReminder = true
-    XCTAssertEqual(
-      plant.reminderDate(now: epoch, calendar: calendar), epoch.addingTimeInterval(81 * 3600))
+    XCTAssertEqual(first(epoch), epoch.addingTimeInterval(81 * 3600))
     let later = epoch.addingTimeInterval(4 * 86400)
-    XCTAssertEqual(plant.reminderDate(now: later, calendar: calendar), later.addingTimeInterval(60))
+    XCTAssertEqual(first(later), epoch.addingTimeInterval(153 * 3600))
     plant.lastWatered = later
-    XCTAssertEqual(
-      plant.reminderDate(now: later, calendar: calendar), later.addingTimeInterval(81 * 3600))
+    XCTAssertEqual(first(later), later.addingTimeInterval(81 * 3600))
   }
 }
 

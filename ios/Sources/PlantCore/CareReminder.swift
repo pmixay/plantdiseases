@@ -84,16 +84,6 @@ struct CareReminder: Identifiable, Codable, Equatable {
 
   /// The preset key of the icon: the explicit icon, then the type's, then the bell.
   var iconKey: String { (ReminderPresets.byKey(icon) ?? ReminderPresets.preset(forType: type)).key }
-
-  func due(calendar: Calendar = .current) -> Date {
-    CareSchedule.scheduledDueAt(
-      anchor: anchor, intervalDays: interval, hour: hour, minute: minute, calendar: calendar)
-  }
-
-  /// When the notification should go off, nil when the reminder or its notification is off.
-  func fireDate(now: Date = Date(), calendar: Calendar = .current) -> Date? {
-    enabled && notify ? CareSchedule.fireDate(due: due(calendar: calendar), now: now) : nil
-  }
 }
 
 /// One finished care action, kept per plant so the calendar can show it as done and the app

@@ -150,17 +150,22 @@ final class GardenModelTests: XCTestCase {
     var plant = Plant(name: "Fern", lastWatered: at(c, 2026, 8, 1, 12))
     plant.fertilizeInterval = 10
     plant.lastFed = at(c, 2026, 8, 1, 12)
-    XCTAssertNil(plant.feedingReminderDate(now: at(c, 2026, 8, 2), calendar: c))
+    func first(_ now: Date) -> Date? {
+      CareNoticePlanner.plan(Garden(plants: [plant]), now: now, calendar: c).first?.date
+    }
+    let start = at(c, 2026, 8, 2)
+    XCTAssertNil(first(start))
     plant.feedingReminder = true
-    XCTAssertEqual(plant.feedingReminderDate(now: at(c, 2026, 8, 2), calendar: c), at(c, 2026, 8, 11, 9))
-    let late = at(c, 2026, 9, 1)
-    XCTAssertEqual(plant.feedingReminderDate(now: late, calendar: c), late.addingTimeInterval(60))
+    XCTAssertEqual(first(start), at(c, 2026, 8, 11, 9))
+    XCTAssertEqual(first(at(c, 2026, 9, 1)), at(c, 2026, 9, 10, 9))
     plant.fertilizeInterval = nil
-    XCTAssertNil(plant.feedingReminderDate(now: late, calendar: c))
-    var reminder = CareReminder(type: "check", interval: 3, hour: 18, minute: 30, anchor: at(c, 2026, 8, 1, 12))
-    XCTAssertEqual(reminder.fireDate(now: at(c, 2026, 8, 2), calendar: c), at(c, 2026, 8, 4, 18, 30))
-    reminder.enabled = false
-    XCTAssertNil(reminder.fireDate(now: at(c, 2026, 8, 2), calendar: c))
+    XCTAssertNil(first(start))
+    plant.reminders = [
+      CareReminder(type: "check", interval: 3, hour: 18, minute: 30, anchor: at(c, 2026, 8, 1, 12))
+    ]
+    XCTAssertEqual(first(start), at(c, 2026, 8, 4, 18, 30))
+    plant.reminders?[0].enabled = false
+    XCTAssertNil(first(start))
   }
 }
 
@@ -352,31 +357,33 @@ final class CareNoticeTests: XCTestCase {
       CareReminder(type: "prune", interval: 3, enabled: false, anchor: at(c, 2026, 8, 5, 12)),
     ]
     let now = at(c, 2026, 8, 6, 8)
-    let notices = plant.careNotices(now: now, calendar: c)
-    let feeding = notices.filter { $0.id.contains(".fertilize.") }
-    XCTAssertEqual(feeding.map(\.date), [at(c, 2026, 8, 11, 9), at(c, 2026, 8, 21, 9), at(c, 2026, 8, 31, 9)])
+    let notices = CareNoticePlanner.plan(Garden(plants: [plant]), now: now, calendar: c)
+    let feeding = notices.filter { $0.row.source == .feeding }
+    XCTAssertEqual(feeding.prefix(3).map(\.date), [
+      at(c, 2026, 8, 11, 9), at(c, 2026, 8, 21, 9), at(c, 2026, 8, 31, 9)
+    ])
     XCTAssertEqual(feeding.first?.title, "Fern")
-    XCTAssertEqual(feeding.first?.body, "Time to fertilize.")
-    let mist = notices.filter { $0.body.hasPrefix("Misting") }
-    XCTAssertEqual(mist.map(\.date), [at(c, 2026, 8, 7, 18, 30), at(c, 2026, 8, 9, 18, 30), at(c, 2026, 8, 11, 18, 30)])
-    XCTAssertEqual(mist.first?.body, "Misting, Use rain water")
-    XCTAssertEqual(notices.count, 6)
-    XCTAssertTrue(notices.allSatisfy { $0.id.hasPrefix(Plant.noticePrefix(plant.id)) })
+    let mist = notices.filter { $0.row.type == "mist" }
+    XCTAssertEqual(mist.prefix(3).map(\.date), [
+      at(c, 2026, 8, 7, 18, 30), at(c, 2026, 8, 9, 18, 30), at(c, 2026, 8, 11, 18, 30)
+    ])
+    XCTAssertEqual(mist.first?.row.description, "Use rain water")
+    XCTAssertGreaterThan(feeding.count, 3)
+    XCTAssertGreaterThan(mist.count, 3)
+    XCTAssertEqual(feeding.count + mist.count, notices.count)
     XCTAssertEqual(Set(notices.map(\.id)).count, notices.count)
   }
 
-  func testNothingWhenRemindersAreOffOrTheDateHasPassed() {
+  func testDisabledAndLongOverdueFeeding() {
     var plant = Plant(name: "Fern", lastWatered: at(c, 2026, 8, 1, 12))
     plant.fertilizeInterval = 10
-    XCTAssertTrue(plant.careNotices(now: at(c, 2026, 8, 2), calendar: c).isEmpty)
+    let now = at(c, 2026, 8, 2)
+    XCTAssertTrue(CareNoticePlanner.plan(Garden(plants: [plant]), now: now, calendar: c).isEmpty)
     plant.feedingReminder = true
     plant.lastFed = at(c, 2026, 1, 1)
-    // The first occurrence is long overdue: it fires a minute from now, the later ones are
-    // past and dropped.
-    let now = at(c, 2026, 8, 2)
-    let notices = plant.careNotices(now: now, calendar: c)
-    XCTAssertEqual(notices.map(\.date), [now.addingTimeInterval(60)])
-    XCTAssertEqual(plant.careNotices(now: now, calendar: c, russian: true).first?.body, "Пора удобрить растение.")
+    let notices = CareNoticePlanner.plan(Garden(plants: [plant]), now: now, calendar: c)
+    XCTAssertEqual(notices.first?.date, at(c, 2026, 8, 9, 9))
+    XCTAssertTrue(notices.allSatisfy { $0.date > now })
   }
 
   func testRoomChoices() {

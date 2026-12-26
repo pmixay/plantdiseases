@@ -12,6 +12,7 @@ struct CareUndo: Equatable {
   /// The anchors of the plant's own reminders, by reminder id.
   let anchors: [UUID: Date]
   let log: [CareEvent]?
+  let snoozes: [String: CareSnooze]?
   /// The done flags of the treatment steps, by step id.
   let steps: [UUID: Bool]
 }
@@ -26,7 +27,7 @@ extension Garden {
     for step in plant.treatment?.steps ?? [] { steps[step.id] = step.done }
     return CareUndo(
       plantID: plantID, lastWatered: plant.lastWatered, lastFed: plant.lastFed, anchors: anchors,
-      log: plant.log, steps: steps)
+      log: plant.log, snoozes: plant.snoozes, steps: steps)
   }
 
   /// Puts the care state back. Reminders and steps added or removed since are left alone.
@@ -35,6 +36,7 @@ extension Garden {
     plants[i].lastWatered = undo.lastWatered
     plants[i].lastFed = undo.lastFed
     plants[i].log = undo.log
+    plants[i].snoozes = undo.snoozes
     if var list = plants[i].reminders {
       for j in list.indices {
         if let anchor = undo.anchors[list[j].id] { list[j].anchor = anchor }
@@ -64,6 +66,11 @@ extension Garden {
     guard !entry.done, let undo = undoPoint(entry.plant.id) else { return nil }
     switch entry.kind {
     case .job(let item):
+      // A notification may have completed the row while its detail screen was open.
+      guard let original = entry.plant.careJobs().first(where: { $0.id == item }),
+        let current = plant(entry.plant.id)?.careJobs().first(where: { $0.id == item }),
+        current.enabled, original.anchor == current.anchor
+      else { return nil }
       complete(job: item, of: entry.plant.id, at: date)
     case .step(let id):
       if plant(entry.plant.id)?.treatment?.steps.first(where: { $0.id == id })?.done == true {

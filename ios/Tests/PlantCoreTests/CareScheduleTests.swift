@@ -74,10 +74,19 @@ final class CareScheduleTests: XCTestCase {
       due.timeIntervalSince(anchor))
   }
 
-  func testFireDateIsNeverInThePast() {
-    let now = Date(timeIntervalSince1970: 1000)
-    XCTAssertEqual(CareSchedule.fireDate(due: now.addingTimeInterval(-500), now: now), now.addingTimeInterval(60))
-    XCTAssertEqual(CareSchedule.fireDate(due: now.addingTimeInterval(500), now: now), now.addingTimeInterval(500))
+  func testImminentAlertStaysPutAndDailySnoozeDoesNotDuplicateTomorrow() throws {
+    let c = testCalendar()
+    let plant = Plant(name: "Ivy", interval: 1, lastWatered: at(c, 2026, 6, 9), wateringReminder: true)
+    var garden = Garden(plants: [plant])
+    let now = at(c, 2026, 6, 10, 9)
+    let before = CareNoticePlanner.plan(garden, now: now.addingTimeInterval(-15), calendar: c)
+    let firing = try XCTUnwrap(before.first)
+    XCTAssertEqual(firing.date, now)
+    XCTAssertTrue(garden.respond(to: firing.id, action: .snooze, now: now))
+    let after = CareNoticePlanner.plan(garden, now: now, calendar: c)
+    XCTAssertEqual(after.first?.date, at(c, 2026, 6, 11, 9))
+    XCTAssertEqual(Array(after.dropLast()), Array(before.dropFirst()))
+    XCTAssertEqual(Set(after.map(\.id)).count, after.count)
   }
 }
 

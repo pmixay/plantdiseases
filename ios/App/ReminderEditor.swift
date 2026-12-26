@@ -3,8 +3,7 @@ import SwiftUI
 /// Android's reminder composer (dialog_reminder_editor.xml in ReminderScheduleSheet) as a
 /// form sheet: the name, an optional description, the preset icons, "Every N days" with a
 /// wheel of 1 to 30, "At HH:MM" with an hour wheel and a quarter-hour wheel, and Delete for an
-/// existing reminder. Watering and feeding run at the phone's fixed 9:00 under their own
-/// name, so for them only the interval can change.
+/// existing reminder. Watering and feeding keep their names and icons.
 struct ReminderEditorSheet: View {
   @EnvironmentObject var s: Store
   @Environment(\.dismiss) private var dismiss
@@ -104,17 +103,15 @@ struct ReminderEditorSheet: View {
       Text(s.r("reminder_at_time", draft.hour, draft.minute)).appFont(.bodySmall)
         .foregroundStyle(ink)
         .frame(maxWidth: .infinity, alignment: .leading)
-      if !plantCare {
-        wheel(selection: $draft.hour, values: Array(0...23), width: 70) {
-          String(format: "%02d", $0)
-        }
-        .accessibilityLabel(Text(s.t("Hour", "Часы")))
-        Text(":").appFont(size: 18).foregroundStyle(ink).padding(.horizontal, Space.xs)
-        wheel(selection: $draft.slot, values: Array(0...3), width: 70) {
-          String(format: "%02d", ReminderDraft.minutes[$0])
-        }
-        .accessibilityLabel(Text(s.t("Minute", "Минуты")))
+      wheel(selection: $draft.hour, values: Array(0...23), width: 70) {
+        String(format: "%02d", $0)
       }
+      .accessibilityLabel(Text(s.t("Hour", "Часы")))
+      Text(":").appFont(size: 18).foregroundStyle(ink).padding(.horizontal, Space.xs)
+      wheel(selection: $draft.slot, values: Array(0...3), width: 70) {
+        String(format: "%02d", ReminderDraft.minutes[$0])
+      }
+      .accessibilityLabel(Text(s.t("Minute", "Минуты")))
     }
   }
 

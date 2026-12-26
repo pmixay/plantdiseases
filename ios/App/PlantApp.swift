@@ -1,8 +1,11 @@
 import SwiftUI
-import UserNotifications
 
 @MainActor
 final class Store: ObservableObject {
+  /// The app delegate can receive a notification response before the first scene.
+  static let shared = Store()
+  let careRefresh = CareRefreshQueue()
+
   @Published var garden = Garden()
   @Published var tab = 0
   @Published var message: String?
@@ -32,7 +35,7 @@ final class Store: ObservableObject {
   let demo: Bool
   /// A UI test asked for the first-launch pages, which demo mode otherwise skips.
   let demoIntro: Bool
-  private var readable = true
+  private(set) var readable = true
   private static let liveKey = "liveScanOpen"
   var locale: String { russian ? "ru" : "en" }
   func t(_ en: String, _ ru: String) -> String { russian ? ru : en }
@@ -154,7 +157,9 @@ final class Store: ObservableObject {
 
 @main
 struct PlantApp: App {
-  @StateObject private var s = Store()
+  @UIApplicationDelegateAdaptor(CareAppDelegate.self) private var appDelegate
+  @Environment(\.scenePhase) private var phase
+  @StateObject private var s = Store.shared
   @StateObject private var session = Session()
   /// The first-launch pages were finished (Android's `onboarding_done`).
   @AppStorage("introSeen") private var introSeen = false
@@ -181,6 +186,13 @@ struct PlantApp: App {
         }
       }
       .environmentObject(s)
+      .onChange(of: phase) { _, next in
+        if next == .active { s.refreshCare() }
+      }
+      .onChange(of: s.russian) { _, _ in
+        s.registerCareActions()
+        s.refreshCare()
+      }
       .environmentObject(session)
       .environment(\.locale, Locale(identifier: s.locale))
       .tint(leaf)
@@ -274,41 +286,5 @@ struct RootTabs: View {
     guard !s.demo, UserDefaults.standard.bool(forKey: RootTabs.offerAccountKey) else { return }
     UserDefaults.standard.set(false, forKey: RootTabs.offerAccountKey)
     _ = await session.requireAccount(.general)
-  }
-}
-
-extension Store {
-  func scheduleWatering(_ id: UUID) {
-    guard !demo else { return }
-    let center = UNUserNotificationCenter.current()
-    let key = "watering." + id.uuidString
-    center.removePendingNotificationRequests(withIdentifiers: [key])
-    guard garden.plants.first(where: { $0.id == id })?.wateringReminder == true else { return }
-    Task {
-      do {
-        let allowed = try await center.requestAuthorization(options: [.alert, .sound])
-        guard let plant = garden.plants.first(where: { $0.id == id }),
-          let date = plant.reminderDate()
-        else { return }
-        guard allowed else { throw APIError.unavailable }
-        let content = UNMutableNotificationContent()
-        // Android's PlantReminderWorker: "Time to water Ficus!" under the reminder's name.
-        content.title = r("reminder_notif_watering", plant.name)
-        content.body = r("reminder_watering")
-        content.sound = .default
-        let parts = Calendar.current.dateComponents(
-          [.year, .month, .day, .hour, .minute, .second], from: date)
-        let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
-        try await center.add(
-          UNNotificationRequest(identifier: key, content: content, trigger: trigger))
-      } catch {
-        update { g in
-          if let i = g.plants.firstIndex(where: { $0.id == id }) {
-            g.plants[i].wateringReminder = false
-          }
-        }
-        message = r("reminder_notifications_permission")
-      }
-    }
   }
 }
