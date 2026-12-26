@@ -316,6 +316,9 @@ class LeafDetector:
         opts.intra_op_num_threads = onnx_intra_op_threads()
         opts.inter_op_num_threads = 1
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        # Both layouts require the same fixed input on every call, including
+        # warmup. Reuse this workspace across photos in a live scan.
+        opts.enable_cpu_mem_arena = True
 
         self.model = ort.InferenceSession(
             str(path),

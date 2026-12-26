@@ -85,7 +85,11 @@ def _graph(root, outputs, layout="detr_cxcywh_v1"):
     path.write_bytes(model.SerializeToString())
     meta = {} if layout is None else {"detector": {"output_layout": layout}}
     (root / "classes.json").write_text(json.dumps(meta))
-    return detector.LeafDetector(path)
+    loaded = detector.LeafDetector(path)
+    options = loaded.model.get_session_options()
+    assert options.enable_cpu_mem_arena
+    assert options.enable_mem_pattern
+    return loaded
 
 
 def test_detr_graph_matches_legacy_yolo_and_preserves_gate_score(tmp_path):
@@ -115,7 +119,7 @@ def test_detr_graph_fails_closed_on_contract_errors(tmp_path, case):
     boxes = np.full((1, 2, 4), .5, dtype=np.float32)
     scores = np.full((1, 2, 1), .8, dtype=np.float32)
     outputs = {"boxes": boxes, "scores": scores}
-    layout = "detr_cxcywh_v1"
+    layout: str | None = "detr_cxcywh_v1"
     if case == "names":
         outputs["logits"] = outputs.pop("scores")
     elif case == "count":

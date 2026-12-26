@@ -178,11 +178,17 @@ container at boot. There is no demo or fallback model.
   `FRONTIER_MODELS_DIR` (`/app/models/frontier`); the gamma bundle's check
   ignores that folder. Verify it with
   `dc run --rm --no-deps prod-app-api python tools/verify_bundle.py /app/models/frontier`.
-  It runs on the CPU: a 336 px FP32 frontier scan takes several seconds per
-  photo, holds about 1 GB more memory than gamma alone, and shares the one
-  inference slot (`INFER_WORKERS`) with gamma scans. A missing or broken
+  A 336 px Frontier scan can take several seconds on the CPU. It shares the
+  one worker (`INFER_WORKERS`) with Gamma. A missing or broken
   frontier bundle only logs an error: gamma keeps serving and frontier
   requests answer HTTP 200 with `available:false`.
+
+Size the app for the largest crop batch, including flipped images. Both
+classifiers free their temporary buffers after each run. The worker asks
+glibc to return free pages after every Frontier photo and after Gamma batches
+larger than two inputs, counting flips. Small Gamma runs can reuse those
+pages during live scans. Model weights and the fixed detector workspaces stay
+loaded. Check both peak and idle memory when changing bundles.
 
 To replace the model: extract the new archive into a new directory (and the
 frontier bundle into its `frontier/`, if frontier is on), build the iPhone's
