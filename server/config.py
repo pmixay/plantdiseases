@@ -1,22 +1,22 @@
 """
 Server configuration loader.
 
-Replaces the previous ``os.getenv(...)`` scatter-shot with a single
-``config.json`` file (located alongside this module) that the server
-parses at import time. Environment variables are still consulted as a
-fallback so existing CI / systemd deployments continue to work, but the
-primary, documented configuration channel is the file.
+Deployments configure the server through environment variables only: the
+containers get them from the compose file (``deploy/compose.yml`` in
+production, ``deploy/local/compose.yml`` for the local stack) and no config
+file exists in an image. Every setting is read once, at import.
 
-The config file is JSON so we don't take a YAML dependency. A
-``config.example.json`` is committed; the operator copies it to
-``config.json`` for non-secret settings. Direct secrets are accepted only in
-an explicitly declared test/development environment; production-like
-deployments use owner-only secret files.
+A developer running the server outside a container may put overrides in an
+optional, gitignored ``config.json`` beside this module (or at the path in
+``PLANTDISEASES_CONFIG``). Sections in it are decorative: keys are flattened
+to the same UPPERCASE names as the environment variables. Direct secrets are
+accepted only in an explicitly declared test/development environment;
+production uses owner-only secret files (``get_secret``).
 
 Lookup order for any key:
   1. ``config.json`` (if present and contains the key)
   2. environment variable with the same name
-  3. hard-coded default in this module
+  3. hard-coded default at the call site
 """
 
 from __future__ import annotations
@@ -77,10 +77,9 @@ def get(key: str, default: Any = None, cast: type | None = None) -> Any:
     the hard-coded default.
     """
     raw: Any = _FILE_DATA.get(key.upper())
-    # A blank file value (e.g. the empty ``""`` secrets shipped in
-    # config.example.json) counts as "unset" so a real value injected via
-    # the environment still wins — otherwise the empty string would shadow
-    # it and silently disable env-configured deployments.
+    # A blank file value counts as "unset" so a real value from the
+    # environment still wins: otherwise the empty string would shadow it and
+    # silently disable an env-configured integration.
     if isinstance(raw, str) and not raw.strip():
         raw = None
     if raw is None:

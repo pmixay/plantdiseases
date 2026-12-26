@@ -11,6 +11,12 @@ interface AccountApi {
         email: String,
         password: String,
         installationId: String,
+    ): EmailVerificationResponse
+
+    suspend fun verifyEmail(
+        pendingSignupToken: String,
+        code: String,
+        installationId: String,
     ): ExchangeResult.ProfileRequired
 
     suspend fun loginEmail(
@@ -18,6 +24,28 @@ interface AccountApi {
         password: String,
         installationId: String,
     ): ExchangeResult
+
+    suspend fun requestPasswordReset(email: String): PasswordResetRequestedResponse
+
+    /** [resetToken]: the token the reset request returned; the code works only with it. */
+    suspend fun confirmPasswordReset(
+        email: String,
+        code: String,
+        newPassword: String,
+        resetToken: String?,
+    )
+
+    suspend fun addEmail(
+        accessToken: String,
+        email: String,
+        password: String,
+        reauthToken: String,
+    ): EmailCodeSentResponse
+
+    suspend fun confirmAddEmail(
+        accessToken: String,
+        code: String,
+    ): LinkResponse
 
     suspend fun completeSignup(
         pendingSignupToken: String,
@@ -76,12 +104,16 @@ interface AccountApi {
      * client preference or an unverified store callback. */
     suspend fun entitlements(accessToken: String): EntitlementsResponse
 
-    suspend fun verifyRustorePurchase(
+    suspend fun startYooKassaCheckout(
         accessToken: String,
-        productId: String,
-        purchaseId: String,
-        sandbox: Boolean,
-    ): EntitlementsResponse
+        plan: String,
+        period: String,
+        requestId: String,
+    ): YooKassaCheckout
+
+    suspend fun yooKassaCheckoutStatus(accessToken: String, orderId: String): YooKassaCheckout
+
+    suspend fun currentYooKassaCheckout(accessToken: String): YooKassaCheckout?
 
     suspend fun changeNickname(accessToken: String, nickname: String): NicknameResponse
 

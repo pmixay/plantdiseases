@@ -124,9 +124,11 @@ def pipeline():
 
 def per_class():
     classes = ["gray mold", "healthy", "scorch", "leaf spot", "not a plant", "nutrient def.", "pests", "powdery mildew", "viral"]
-    recall = [0.92, 0.93, 0.72, 0.82, 0.97, 0.86, 0.93, 0.93, 0.91]
-    prec = [0.84, 0.90, 0.73, 0.89, 0.98, 0.77, 0.95, 0.93, 0.91]
-    support = [88, 581, 90, 233, 489, 65, 265, 91, 196]
+    # 2.7.6 gamma, ledger #32 (deployed 2026-12-18): model card per_class_{precision,recall}_ci_realworld.
+    recall = [0.80, 0.92, 0.82, 0.91, 0.99, 0.85, 0.91, 0.94, 0.91]
+    prec = [0.83, 0.94, 0.87, 0.86, 0.98, 0.73, 0.96, 0.91, 0.85]
+    support = [86, 621, 117, 245, 479, 65, 265, 102, 152]
+    weakest = {"gray mold", "nutrient def."}
     W, H = 1100, 540
     L, R, T, B = 64, 24, 104, 130
     pw, ph = W - L - R, H - T - B
@@ -137,7 +139,7 @@ def per_class():
 
     g = [f'<rect width="{W}" height="{H}" rx="18" fill="#F6F9F5" stroke="#B8C6BB"/>',
          f'<text x="28" y="42" font-size="22" font-weight="700" fill="{INK}" {FONT}>Where the deployed model is strong — and where it is not</text>',
-         f'<text x="28" y="70" font-size="16" fill="{INK2}" {FONT}>Model 2.7.5 · per-class precision and recall on val_realworld (classifier-only argmax, n = 2,098). Weak class: scorch.</text>']
+         f'<text x="28" y="70" font-size="16" fill="{INK2}" {FONT}>Model 2.7.6 gamma · per-class precision and recall on val_realworld (classifier-only argmax, n = 2,132). Weakest: gray mold, nutrient def.</text>']
     for v in (0.5, 0.6, 0.7, 0.8, 0.9, 1.0):
         g.append(f'<line x1="{L}" y1="{Y(v):.1f}" x2="{W - R}" y2="{Y(v):.1f}" stroke="#C9D3C7" stroke-width="1"/>'
                  f'<text x="{L - 10}" y="{Y(v) + 5:.1f}" text-anchor="end" font-size="14" fill="{INK2}" {MONO}>{v:.1f}</text>')
@@ -146,7 +148,7 @@ def per_class():
     bw = 32
     for i, c in enumerate(classes):
         cx = L + slot * (i + 0.5)
-        weak = c == "scorch"
+        weak = c in weakest
         if weak:
             g.append(f'<rect x="{cx - slot / 2 + 4:.1f}" y="{T - 8}" width="{slot - 8:.1f}" height="{ph + 16}" rx="8" fill="#EB6834" fill-opacity=".10"/>')
         for j, (v, col) in enumerate(((prec[i], "#2A78D6"), (recall[i], "#EB6834"))):
@@ -162,7 +164,7 @@ def per_class():
              f'<rect x="{L + 120}" y="{ly - 12}" width="14" height="14" rx="2" fill="#EB6834"/><text x="{L + 142}" y="{ly}" font-size="15" fill="{INK}" {FONT}>recall</text>'
              f'<text x="{L}" y="{H - 18}" font-size="14" fill="{INK2}" {FONT}>Y axis starts at 0.5. The eval slice is re-drawn every run — compare releases in docs/MODEL_HISTORY.md, not here.</text>')
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" '
-            f'aria-label="Per-class precision and recall of model 2.7.5">{"".join(g)}</svg>\n')
+            f'aria-label="Per-class precision and recall of model 2.7.6 gamma">{"".join(g)}</svg>\n')
 
 
 OUT.mkdir(parents=True, exist_ok=True)

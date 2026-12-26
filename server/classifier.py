@@ -26,9 +26,11 @@ head exactly or boot aborts.
 
 from __future__ import annotations
 
+import ctypes
 import json
 import logging
 import math
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -42,8 +44,25 @@ except ImportError:  # pragma: no cover — flat layout (run from server/)
 
 logger = logging.getLogger(__name__)
 
+# The Linux image uses glibc. Other allocators may have no trim operation.
+_malloc_trim = None
+if sys.platform == "linux":
+    try:
+        _malloc_trim = ctypes.CDLL(None).malloc_trim
+        _malloc_trim.argtypes = [ctypes.c_size_t]
+        _malloc_trim.restype = ctypes.c_int
+    except (AttributeError, OSError):
+        pass
+
+
+def _trim_heap() -> None:
+    """Ask glibc to return free pages across its heaps, including worker heaps."""
+    if _malloc_trim is not None:
+        _malloc_trim(0)
+
 
 DEFAULT_IMG_SIZE = 224
+_WARMUP_BATCH = 2
 # Train/serve crop parity: the notebook eval/calibration transform is
 # ``Resize(int(img_size * EVAL_RESIZE_RATIO)) -> CenterCrop(img_size)``
 # (a mild center zoom that trims the border). Conformal q_hat and the
@@ -265,6 +284,10 @@ def _resolve_onnx_candidates(
 class DiseaseClassifier:
     """Houseplant disease classifier (ONNX only)."""
 
+    # Live scans submit one photo at a time. Let small Gamma batches reuse
+    # the heap pages they just freed, up to the batch size used at startup.
+    _trim_above_batch = _WARMUP_BATCH
+
     def __init__(
         self,
         model_path: Path | None = None,
@@ -291,6 +314,8 @@ class DiseaseClassifier:
         self.eval_resize_ratio = _resolve_eval_resize_ratio(meta)
         self.architecture = _resolve_architecture(meta)
         self.model_family = _resolve_model_family(meta)
+        if self.model_family == "frontier":
+            self._trim_above_batch = 0  # Even one Frontier view can be expensive.
         self.tta = _resolve_tta(meta)
         self.norm_mean, self.norm_std = _resolve_normalization(meta)
         self.CLASS_NAMES = _resolve_class_names(meta)
@@ -332,6 +357,9 @@ class DiseaseClassifier:
                 self._has_embedding = False
                 self._embedding_dim = None
                 logger.error("Classifier candidate %s is unusable: %s", onnx_path, e)
+            finally:
+                # The warmup's inputs and outputs have gone out of scope.
+                _trim_heap()
         else:
             raise ClassifierLoadError(
                 "No usable ONNX classifier in the bundle. " + " | ".join(errors)
@@ -353,6 +381,9 @@ class DiseaseClassifier:
         opts.intra_op_num_threads = onnx_intra_op_threads()
         opts.inter_op_num_threads = 1
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        # A session arena would keep the largest crop/TTA batch. Keep ORT's
+        # per-shape memory plans, but let each run free the actual buffers.
+        opts.enable_cpu_mem_arena = False
 
         sess = ort.InferenceSession(
             str(path),
@@ -463,7 +494,7 @@ class DiseaseClassifier:
         # submits several detector crops (plus an optional whole-frame vote),
         # so a graph with a nominally dynamic input but an internal batch-1
         # reshape must fail readiness rather than the first user request.
-        warm_n = 2
+        warm_n = _WARMUP_BATCH
         warm = np.zeros((warm_n, 3, self.img_size, self.img_size), dtype=np.float32)
         warm_out = sess.run(None, {inp.name: warm})
         expected_shapes: list[tuple[int, int | None]] = [(warm_n, self.NUM_CLASSES)]
@@ -487,12 +518,25 @@ class DiseaseClassifier:
     # ── public API ───────────────────────────────────────────────────
 
     def classify(self, img: Image.Image) -> dict:
-        return self._classify_onnx(img)
+        try:
+            return self._classify_onnx(img)
+        finally:
+            self._release_batch(1)
 
     def classify_batch(self, imgs: list[Image.Image]) -> list[dict]:
         if not imgs:
             return []
-        return self._classify_onnx_batch(imgs)
+        try:
+            return self._classify_onnx_batch(imgs)
+        finally:
+            self._release_batch(len(imgs))
+
+    def _release_batch(self, members: int) -> None:
+        # Run on the worker after preprocessing and inference unwind, even
+        # if the HTTP waiter timed out. Count both views in a flipped batch.
+        batch = members * (2 if self.tta == "hflip" else 1)
+        if batch > self._trim_above_batch:
+            _trim_heap()
 
     # ── preprocessing (NumPy) ────────────────────────────────────────
 

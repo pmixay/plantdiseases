@@ -79,20 +79,10 @@
                         android:layout_height="40dp"
                         android:background="?attr/selectableItemBackgroundBorderless"
                         android:contentDescription="@string/garden_search_hint"
-                        android:src="@android:drawable/ic_menu_search"
+                        android:src="@drawable/ic_search"
                         app:tint="@color/on_surface" />
 
                 </LinearLayout>
-
-                <TextView
-                    android:id="@+id/garden_summary_body"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/space_xs"
-                    android:lineSpacingExtra="3dp"
-                    android:textColor="@color/on_surface"
-                    android:textSize="@dimen/text_body"
-                    android:visibility="gone" />
 
             </LinearLayout>
 
@@ -113,6 +103,8 @@
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/garden_care_calendar_button"
                     style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -124,6 +116,8 @@
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/garden_add_room"
                     style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="@dimen/space_sm"
@@ -199,7 +193,7 @@
                 app:boxCornerRadiusTopEnd="@dimen/radius_md"
                 app:boxCornerRadiusBottomStart="@dimen/radius_md"
                 app:boxCornerRadiusBottomEnd="@dimen/radius_md"
-                app:startIconDrawable="@android:drawable/ic_menu_search"
+                app:startIconDrawable="@drawable/ic_search"
                 app:startIconTint="@color/on_surface_secondary"
                 app:endIconMode="clear_text"
                 app:hintEnabled="false"

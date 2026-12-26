@@ -1,0 +1,82 @@
+name: PlantDiseases
+options:
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    GENERATE_INFOPLIST_FILE: YES
+    MARKETING_VERSION: "2.0"
+    CURRENT_PROJECT_VERSION: 20
+targets:
+  PlantDiseases:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+        excludes: [Resources, PrivacyInfo.xcprivacy]
+      - path: App/PrivacyInfo.xcprivacy
+        buildPhase: resources
+      - path: App/Resources/tour_morning.m4a
+        buildPhase: resources
+      - Sources/PlantCore
+      - path: ../docs/assets/classes
+        buildPhase: resources
+      # The community rules an account accepts and the privacy policy: one text for both apps.
+      - path: ../android/app/src/main/assets/community_rules.html
+        buildPhase: resources
+      - path: ../android/app/src/main/assets/privacy_policy.html
+        buildPhase: resources
+      # The same bundled photos and artwork as the Android guided tour.
+      - path: ../android/app/src/main/res/drawable-nodpi/onboarding_intro_leaf.webp
+        buildPhase: resources
+      - path: ../android/app/src/main/res/drawable-nodpi/tour_canopy.webp
+        buildPhase: resources
+      - path: ../android/app/src/main/res/drawable-nodpi/tour_glass.webp
+        buildPhase: resources
+      - path: ../android/app/src/main/res/drawable-nodpi/tour_neighbor03.webp
+        buildPhase: resources
+      - path: ../android/app/src/main/res/drawable-nodpi/tour_neighbor04.webp
+        buildPhase: resources
+      - path: ../android/app/src/main/res/drawable-nodpi/tour_relief.webp
+        buildPhase: resources
+      - path: ../android/app/src/main/res/drawable-nodpi/tour_tree.webp
+        buildPhase: resources
+      - path: ../android/app/src/main/res/drawable-nodpi/tour_window.webp
+        buildPhase: resources
+      - path: ../android/app/src/main/res/drawable-nodpi/tour_worry.webp
+        buildPhase: resources
+    dependencies:
+      - sdk: Accelerate.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.plantdiseases.ios
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # The generated catalog holds Android's names (a colour named "primary" and the like),
+        # and Swift symbols generated for them could collide with the system's.
+        ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS: NO
+        ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: NO
+        INFOPLIST_FILE: Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: PlantDiseases
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UIRequiresFullScreen: YES
+  PlantUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests, App/FilledPhoto.swift]
+    dependencies:
+      - target: PlantDiseases
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.plantdiseases.ios.uitests
+        TEST_TARGET_NAME: PlantDiseases
+schemes:
+  PlantDiseases:
+    build:
+      targets:
+        PlantDiseases: all
+        PlantUITests: [test]
+    test:
+      targets: [PlantUITests]

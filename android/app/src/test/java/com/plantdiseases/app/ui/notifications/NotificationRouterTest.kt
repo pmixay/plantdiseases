@@ -45,6 +45,14 @@ class NotificationRouterTest {
     }
 
     @Test
+    fun decisionPrefix_opensTheNotificationCentreOnThatDecision() {
+        // The decisions page is gone: a decision opens in place in the centre.
+        val intent = NotificationRouter.intentFor(ctx, "forum_decision:m7")
+        assertThat(intent!!.component?.className).isEqualTo(NotificationsActivity::class.java.name)
+        assertThat(intent.getStringExtra("decision")).isEqualTo("m7")
+    }
+
+    @Test
     fun unusableDeeplinks_resolveToNullInsteadOfThrowing() {
         // null / blank / no separator / unknown or retired prefix / non-numeric
         // plant id all mean "just open Home" — none may throw. "community:" was

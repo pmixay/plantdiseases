@@ -9,6 +9,7 @@ import android.widget.PopupMenu
 import androidx.test.core.app.ApplicationProvider
 import com.google.android.material.button.MaterialButton
 import com.google.common.truth.Truth.assertThat
+import com.plantdiseases.app.BuildConfig
 import com.plantdiseases.app.R
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -24,19 +25,40 @@ class ReleaseAccountPresentationTest {
     )
 
     @Test
-    fun releaseLayoutDefaultsToYandexAvailableAndVkHidden() {
+    fun releaseLayoutDefaultsToYandexAndEmailAvailableWithVkHidden() {
         val root = LayoutInflater.from(context).inflate(R.layout.activity_account, null)
         val yandex = root.findViewById<MaterialButton>(R.id.btn_yandex)
+        val email = root.findViewById<MaterialButton>(R.id.btn_email_sign_in)
         val vk = root.findViewById<MaterialButton>(R.id.btn_vk)
 
+        assertThat(BuildConfig.EMAIL_PASSWORD_AUTH_ENABLED).isTrue()
         assertThat(yandex.visibility).isEqualTo(View.VISIBLE)
         assertThat(yandex.isEnabled).isTrue()
         assertThat(yandex.icon).isNotNull()
+        assertThat(email.visibility).isEqualTo(View.VISIBLE)
+        assertThat(email.isEnabled).isTrue()
+        assertThat(email.icon).isNotNull()
+        assertThat(email.text.toString()).isEqualTo(context.getString(R.string.account_email_sign_in))
         // A provider that isn't configured is not shown at all (no "coming
         // soon" state); AccountActivity reveals VK only when it is enabled.
         assertThat(vk.visibility).isEqualTo(View.GONE)
         assertThat(vk.isEnabled).isFalse()
         assertThat(vk.text.toString()).isEqualTo(context.getString(R.string.account_continue_vk))
+    }
+
+    @Test
+    fun releaseQuickSignInSheetShowsYandexAndEmailButtons() {
+        val root = LayoutInflater.from(context).inflate(R.layout.sheet_quick_sign_in, null)
+        val yandex = root.findViewById<MaterialButton>(R.id.btn_quick_yandex)
+        val email = root.findViewById<MaterialButton>(R.id.btn_quick_email)
+
+        assertThat(BuildConfig.EMAIL_PASSWORD_AUTH_ENABLED).isTrue()
+        assertThat(yandex.visibility).isEqualTo(View.VISIBLE)
+        assertThat(yandex.isEnabled).isTrue()
+        assertThat(email.visibility).isEqualTo(View.VISIBLE)
+        assertThat(email.isEnabled).isTrue()
+        assertThat(email.icon).isNotNull()
+        assertThat(email.text.toString()).isEqualTo(context.getString(R.string.account_email_sign_in))
     }
 
     @Test

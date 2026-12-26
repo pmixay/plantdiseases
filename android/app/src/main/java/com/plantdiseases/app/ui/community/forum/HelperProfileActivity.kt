@@ -36,7 +36,7 @@ import javax.inject.Inject
 /**
  * A member's level, helper stats and achievements. On your own profile it
  * also shows the PRO discount your achievements have earned (2 % each, up to
- * 40 %) — only while PRO is offered at all ([ProUi.ENABLED]).
+ * 40 %) — only once plans can be bought ([ProUi.PAYMENTS_OPEN]).
  */
 @AndroidEntryPoint
 class HelperProfileActivity : AppCompatActivity() {
@@ -112,6 +112,14 @@ class HelperProfileActivity : AppCompatActivity() {
         binding.tvStatAccepted.text = statText(getString(R.string.forum_stat_accepted, profile.stats.acceptedAnswers))
         binding.tvStatSaved.text = statText(getString(R.string.forum_stat_saved, profile.stats.plantsSaved))
         binding.tvStatTaught.text = statText(getString(R.string.forum_stat_taught, profile.stats.labelsTaught))
+        listOf(binding.tvStatAccepted, binding.tvStatSaved, binding.tvStatTaught).forEach { tile ->
+            tile.setOnClickListener {
+                MaterialAlertDialogBuilder(this)
+                    .setMessage(R.string.helper_counts)
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
+            }
+        }
         renderDiscount(profile.discount)
         binding.tvAchievementsTitle.text = getString(R.string.forum_achievements_title, profile.earned, profile.total)
         binding.rvAchievements.adapter = AchievementAdapter(profile.achievements, ::explain)
@@ -127,9 +135,9 @@ class HelperProfileActivity : AppCompatActivity() {
     }
 
     private fun renderDiscount(discount: DiscountState?) {
-        // The discount only exists for the viewer's own profile, and only while
-        // PRO is offered; otherwise the card stays hidden.
-        if (discount == null || !ProUi.ENABLED) {
+        // The discount only exists for the viewer's own profile, and only once
+        // plans can be bought; otherwise the card stays hidden.
+        if (discount == null || !ProUi.PAYMENTS_OPEN) {
             binding.cardDiscount.visibility = View.GONE
             return
         }

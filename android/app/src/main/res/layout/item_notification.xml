@@ -3,83 +3,164 @@
     One row in the notification centre: a type icon on a tinted disc, title +
     body, a relative timestamp and, while unread, a red dot. Swipe to dismiss
     (wired in NotificationsActivity via ItemTouchHelper); tap marks it read
-    and opens NotificationRouter.intentFor(deeplink).
+    and opens NotificationRouter.intentFor(deeplink). A moderator's decision
+    opens in place instead: the details block under the text shows the post,
+    an active mute or ban, the appeal state and the Appeal and Open buttons.
 -->
 <LinearLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="?attr/selectableItemBackground"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
+    android:orientation="vertical"
     android:paddingHorizontal="@dimen/space_lg"
     android:paddingVertical="@dimen/space_md">
 
-    <ImageView
-        android:id="@+id/iv_notification_icon"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
-        android:layout_marginEnd="@dimen/space_md"
-        android:background="@drawable/bg_forum_menu_icon"
-        android:contentDescription="@null"
-        android:padding="9dp"
-        tools:src="@drawable/ic_community" />
-
     <LinearLayout
-        android:layout_width="0dp"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_weight="1"
-        android:orientation="vertical">
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:id="@+id/iv_notification_icon"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="@dimen/space_md"
+            android:background="@drawable/bg_forum_menu_icon"
+            android:contentDescription="@null"
+            android:padding="9dp"
+            tools:src="@drawable/ic_community" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tv_notification_title"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif-medium"
+                    android:maxLines="1"
+                    android:textColor="@color/on_surface"
+                    android:textSize="@dimen/text_body"
+                    tools:text="New answer" />
+
+                <TextView
+                    android:id="@+id/tv_notification_time"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_sm"
+                    android:textColor="@color/on_surface"
+                    android:textSize="@dimen/text_caption"
+                    tools:text="2h" />
+
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tv_notification_body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:textColor="@color/on_surface"
+                android:textSize="@dimen/text_body_sm"
+                tools:text="Likikkpa answered “Pyrus”" />
+
+        </LinearLayout>
+
+        <View
+            android:id="@+id/dot_notification_unread"
+            android:layout_width="8dp"
+            android:layout_height="8dp"
+            android:layout_marginStart="@dimen/space_md"
+            android:background="@drawable/bg_circle_surface_variant"
+            android:backgroundTint="@color/disease_red" />
+
+    </LinearLayout>
+
+    <!-- A decision's details, under the text column (40dp icon + its 12dp margin). -->
+    <LinearLayout
+        android:id="@+id/decision_details"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="52dp"
+        android:layout_marginTop="@dimen/space_xs"
+        android:orientation="vertical"
+        android:visibility="gone"
+        tools:visibility="visible">
+
+        <TextView
+            android:id="@+id/tv_decision_post"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="4"
+            android:textColor="@color/on_surface"
+            android:textSize="@dimen/text_body_sm"
+            tools:text="“Brown edges on my fig”" />
+
+        <TextView
+            android:id="@+id/tv_decision_sanction"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_xs"
+            android:background="@color/disease_red_bg"
+            android:drawablePadding="@dimen/space_sm"
+            android:gravity="center_vertical"
+            android:padding="@dimen/space_sm"
+            android:textColor="@color/on_surface"
+            android:textSize="@dimen/text_body_sm"
+            app:drawableStartCompat="@drawable/ic_ban"
+            app:drawableTint="@color/disease_red"
+            tools:text="You cannot post until 24 Dec" />
+
+        <TextView
+            android:id="@+id/tv_decision_meta"
+            style="@style/Forum.Meta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_xs"
+            tools:text="automatic, appeal under review" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
+            android:layout_marginTop="@dimen/space_xs"
             android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/tv_notification_title"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:ellipsize="end"
-                android:fontFamily="sans-serif-medium"
-                android:maxLines="1"
-                android:textColor="@color/on_surface"
-                android:textSize="@dimen/text_body"
-                tools:text="New answer" />
-
-            <TextView
-                android:id="@+id/tv_notification_time"
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_decision_appeal"
+                style="@style/Widget.Material3.Button.TonalButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="@dimen/space_sm"
-                android:textColor="@color/on_surface"
-                android:textSize="@dimen/text_caption"
-                tools:text="2h" />
+                android:layout_marginEnd="@dimen/space_xs"
+                android:minHeight="36dp"
+                android:text="@string/mod_appeal" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_decision_open"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minHeight="36dp"
+                android:text="@string/mod_open" />
 
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/tv_notification_body"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:ellipsize="end"
-            android:maxLines="2"
-            android:textColor="@color/on_surface"
-            android:textSize="@dimen/text_body_sm"
-            tools:text="Likikkpa answered “Pyrus”" />
-
     </LinearLayout>
-
-    <View
-        android:id="@+id/dot_notification_unread"
-        android:layout_width="8dp"
-        android:layout_height="8dp"
-        android:layout_marginStart="@dimen/space_md"
-        android:background="@drawable/bg_circle_surface_variant"
-        android:backgroundTint="@color/disease_red" />
 
 </LinearLayout>

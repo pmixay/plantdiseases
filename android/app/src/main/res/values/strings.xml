@@ -5,34 +5,71 @@
     <string name="account_manage">Manage account</string>
     <string name="account_edit_profile">Edit profile</string>
     <string name="account_sign_in_or_create">Sign in or create account</string>
-    <string name="account_login_title">Log in to your account</string>
+    <string name="account_login_title">Sign in</string>
     <string name="account_restoring">Restoring account…</string>
     <string name="account_temporarily_unavailable">Account temporarily unavailable. Check your connection and try again later.</string>
     <string name="account_retry">Retry account connection</string>
-    <string name="account_login_pitch">Enjoy more features and a better experience.</string>
+    <string name="account_login_pitch">Get more scans per day.</string>
     <string name="account_later">Continue as guest</string>
     <string name="account_disclosure_title">Before you sign in</string>
     <string name="account_disclosure_body">With Yandex or VK, PlantDiseases receives your provider identity, display name, and avatar. With email sign-in, your email address and password are sent directly to the PlantDiseases account service; the password is stored only as a memory-hard hash. The app and account service use stable installation and session identifiers to secure and manage your account. Community posts, linked methods, account push notifications, and deletion are associated with your account. Local scans and garden entries remain on this device.</string>
-    <string name="account_disclosure_acknowledge">Acknowledge and continue</string>
+    <string name="account_disclosure_acknowledge">Accept and continue</string>
+    <string name="account_disclosure_rules_body">By creating an account you accept the Community Rules: what you may publish in Community and how moderation works.</string>
     <string name="account_disclosure_privacy">Privacy policy</string>
     <string name="account_disclosure_save_failed">The acknowledgement could not be saved. Sign-in was not started.</string>
     <string name="account_privacy_open_failed">The privacy policy could not be opened.</string>
     <string name="account_continue_yandex">Sign in with Yandex ID</string>
     <string name="account_continue_vk">Continue with VK ID</string>
-    <string name="account_email_beta_label">Email beta</string>
     <string name="account_email">Email address</string>
     <string name="account_password">Password</string>
-    <string name="account_password_requirements">15-128 characters</string>
+    <string name="account_password_requirements">8 to 128 characters. Avoid common passwords.</string>
     <string name="account_email_sign_in">Sign in with email</string>
-    <string name="account_email_create">Create with email</string>
-    <string name="account_email_beta_warning">Beta warning: email verification, password reset and recovery are not ready. Do not reuse a password from another service.</string>
     <string name="account_email_invalid">Enter a valid email address.</string>
-    <string name="account_password_invalid">Use a password between 15 and 128 characters.</string>
+    <string name="account_password_invalid">Choose a password with 8 to 128 characters. Common passwords are not allowed.</string>
     <string name="account_email_reauth_title">Confirm with your password</string>
     <string name="account_email_reauth_body">Enter your PlantDiseases password. It is sent only for this confirmation and is not saved by the app.</string>
     <string name="account_email_reauth_confirm">Confirm</string>
+    <string name="email_auth_tab_sign_in">Sign in</string>
+    <string name="email_auth_tab_sign_up">Create account</string>
+    <string name="email_auth_sign_in_title">Sign in with email</string>
+    <string name="email_auth_sign_in_subtitle">Enter your email address and password to continue.</string>
+    <string name="email_auth_sign_in_submit">Sign in</string>
+    <string name="email_auth_forgot_password">Forgot password?</string>
+    <string name="email_auth_sign_up_title">Create account</string>
+    <string name="email_auth_sign_up_subtitle">We will email a 6-digit verification code to confirm your address.</string>
+    <string name="email_auth_confirm_password">Confirm password</string>
+    <string name="email_auth_passwords_do_not_match">Passwords do not match.</string>
+    <string name="email_auth_send_code">Send verification code</string>
+    <string name="email_auth_verify_title">Enter verification code</string>
+    <string name="email_auth_verify_body">Enter the 6-digit code sent to %1$s. The code expires in %2$d minutes.</string>
+    <string name="email_auth_code_hint">6-digit code</string>
+    <string name="email_auth_code_caption">6 digits from the email. Check spam if you do not see it.</string>
+    <string name="email_auth_code_invalid">Enter the 6-digit code from the email.</string>
+    <string name="email_auth_verify_submit">Confirm code</string>
+    <string name="email_auth_change_email">Use a different email</string>
+    <string name="email_auth_reset_title">Reset password</string>
+    <string name="email_auth_reset_subtitle">Enter your email address. If it is registered, we will send a 6-digit code.</string>
+    <string name="email_auth_reset_send">Send reset code</string>
+    <string name="email_auth_reset_have_code">I already have a code</string>
+    <string name="email_auth_reset_confirm_title">Set a new password</string>
+    <string name="email_auth_reset_confirm_body">If %1$s is registered, a 6-digit code was sent (valid for %2$d minutes). Changing your password signs out all devices.</string>
+    <string name="email_auth_new_password">New password</string>
+    <string name="email_auth_reset_submit">Change password</string>
+    <string name="email_auth_reset_request_again">Request a new code</string>
+    <string name="email_auth_reset_done">Password updated. Sign in with your new password.</string>
+    <string name="email_auth_add_title">Add email</string>
+    <string name="email_auth_add_subtitle">Add an email address and password as another way to sign in to this account. When you continue, you confirm it\'s you with the method you signed in with.</string>
+    <string name="email_auth_add_done">Email sign-in added to your account.</string>
+    <string name="email_auth_error_invalid_code">That code did not work. Check the 6 digits or request a new code.</string>
+    <string name="email_auth_error_code_expired">That code has expired. Start again to get a new code.</string>
+    <string name="email_auth_error_rate_limited">Too many attempts. Wait a few minutes and try again.</string>
+    <string name="email_auth_error_already_registered">This email is already registered. Sign in with it, or reset the password if you forgot it.</string>
+    <string name="email_auth_error_unavailable">Email sign-in is temporarily unavailable. Try again later.</string>
+    <string name="email_auth_error_deletion_pending">This account is scheduled for deletion and cannot sign in.</string>
+    <string name="email_auth_error_reauth_cancelled">Not confirmed. Press the button again when you are ready.</string>
+    <string name="email_auth_error_reauth_expired">Confirmation expired. Start adding your email again.</string>
     <string name="account_finish_profile">Choose a nickname</string>
-    <string name="account_finish_profile_body">A public nickname is required before the account is created. You can cancel and return to Guest.</string>
+    <string name="account_finish_profile_body">Your nickname will be public.</string>
     <string name="account_nickname">Nickname</string>
     <string name="account_nickname_required">Enter a nickname</string>
     <string name="account_create">Create account</string>
@@ -50,6 +87,7 @@
     <string name="account_provider_vk">VK ID</string>
     <string name="account_provider_email">Email</string>
     <string name="account_provider_unknown">Sign-in provider</string>
+    <string name="account_link_email">Add email</string>
     <string name="account_link_yandex">Link Yandex ID</string>
     <string name="account_link_vk">Link VK ID</string>
     <string name="account_devices">Devices</string>
@@ -117,6 +155,122 @@
     <string name="tab_guide">Guide</string>
 
     <!-- Camera -->
+    <string name="live_scan_open">Live scan</string>
+    <string name="live_scan_plant_wait">Looking up the plant\'s name…</string>
+    <string name="live_scan_plant_failed">Species unavailable</string>
+    <string name="live_pill_closer">Closer</string>
+    <string name="live_pill_still">Hold still</string>
+    <string name="live_pill_dark">Too dark</string>
+    <string name="live_pill_glare">Glare</string>
+    <string name="live_pill_angle">Change angle</string>
+    <string name="live_pill_fit">Show whole leaf</string>
+    <string name="live_scan_around">Move around the plant</string>
+    <string name="live_scan_no_selection">None of the leaf photos was clear enough to send, so nothing was used up. Come closer to the leaves in good light.</string>
+    <string name="live_scan_leaf">Leaf %1$d, %2$s</string>
+    <string name="live_scan_unconfirmed">The result could not be matched to this leaf alone.</string>
+    <string name="live_scan_use_ar">Restart in AR</string>
+    <string name="live_scan_use_2d">Restart in 2D</string>
+    <string name="live_scan_explain">Show approximate highlights</string>
+    <string name="live_scan_explaining">Checking which parts affected Aqua on this phone…</string>
+    <string name="live_scan_hide_map">Hide highlights</string>
+    <string name="live_scan_no_map">Aqua could not isolate a reliable area.</string>
+    <string name="live_scan_map_note">Gold shows where covering the leaf changed the Aqua score. Highlights are approximate and cannot establish disease location, size or severity.</string>
+    <string name="live_scan_ar_install">AR mode needs Google Play Services for AR</string>
+    <string name="live_scan_metrics">Toggle performance details</string>
+    <string name="live_scan_share">Share session report without photos</string>
+    <string name="live_scan_share_error">Could not share the report</string>
+    <string name="live_scan_again">Start again</string>
+    <string name="live_scan_new_scan">New scan</string>
+    <string name="live_scan_check_in_progress_title">The check is not finished</string>
+    <string name="live_scan_check_in_progress_body">Closing discards the photos and answers that are not saved yet. A scan already sent may still count toward your daily limit.</string>
+    <string name="live_scan_keep_checking">Keep checking</string>
+    <string name="live_scan_close_anyway">Close</string>
+    <string name="live_scan_dark">Move into better light</string>
+    <string name="live_scan_bright">Avoid direct glare</string>
+    <string name="live_scan_done">Scan finished</string>
+    <string name="live_scan_badge">Live scan</string>
+    <string name="live_scan_card_label">Live scan: %1$s, %2$s, %3$s</string>
+    <string name="live_scan_checking_label">Checking</string>
+    <string name="live_scan_count_of">%1$d of %2$d</string>
+    <plurals name="live_scan_leaf_share">
+        <item quantity="one">%1$d of %2$d leaf</item>
+        <item quantity="other">%1$d of %2$d leaves</item>
+    </plurals>
+    <string name="live_scan_finding_detail">%1$s, average confidence %2$d%%</string>
+    <string name="live_scan_judged_healthy">Judged leaves look healthy</string>
+    <string name="live_scan_leaf_position">Leaf %1$d of %2$d</string>
+    <string name="live_scan_model">Model: %1$s</string>
+    <string name="live_scan_views">Photos from different sides: %1$d</string>
+    <string name="live_scan_views_agree">Photos from different sides: %1$d, the same result in %2$d</string>
+    <string name="live_scan_other_sides">The leaf from other sides</string>
+    <string name="live_scan_more_leaves">+%1$d</string>
+    <string name="live_scan_row_affected">Leaves with this problem</string>
+    <string name="live_scan_row_healthy">Healthy leaves</string>
+    <string name="live_scan_row_judged">Leaves judged</string>
+    <string name="live_scan_saved_line">Live scan, %1$s</string>
+    <string name="live_scan_save_error">Could not save this scan to your history</string>
+    <string name="live_scan_open_error">Could not open this scan</string>
+    <string name="live_scan_basic_plan">Basic care based on the main finding</string>
+    <string name="live_scan_diseases_found">Diseases found</string>
+    <string name="live_scan_checked_leaves">Checked leaves</string>
+    <string name="live_scan_could_not_judge">Could not judge</string>
+    <string name="live_scan_result_uncertain">Too few clear results</string>
+    <string name="live_scan_leaf_confidence">%1$d%% confidence, %2$s</string>
+    <string name="live_scan_unknown_reason">No usable answer from the server.</string>
+    <string name="live_scan_warning">The server flagged this result as uncertain.</string>
+    <string name="live_scan_ambiguous">Several diagnoses are possible.</string>
+    <string name="live_scan_retake">For a clearer answer, scan this leaf again up close and in good light.</string>
+    <string name="live_scan_likely">This is the most likely result, but it is not certain.</string>
+    <string name="live_scan_not_certain">%1$s, not certain</string>
+    <string name="live_scan_possible">Possible: %1$s.</string>
+    <string name="live_scan_previous">Previous leaf</string>
+    <string name="live_scan_next">Next leaf</string>
+    <string name="live_scan_back">Back to plant result</string>
+    <string name="live_scan_all_healthy">All checked leaves look healthy</string>
+    <string name="live_scan_one_healthy">The leaf looks healthy</string>
+    <string name="live_scan_possible_problems">Possible problems</string>
+    <string name="live_scan_retake_plant">For a clearer answer, scan the plant again up close and in good light.</string>
+    <plurals name="live_scan_unresolved">
+        <item quantity="one">Could not judge %1$d leaf.</item>
+        <item quantity="other">Could not judge %1$d leaves.</item>
+    </plurals>
+    <plurals name="live_scan_sending_photos">
+        <item quantity="one">Sending %1$d photo</item>
+        <item quantity="other">Sending %1$d photos</item>
+    </plurals>
+    <plurals name="live_scan_checking_photos">
+        <item quantity="one">The server is checking %1$d leaf</item>
+        <item quantity="other">The server is checking %1$d leaves</item>
+    </plurals>
+    <string name="live_scan_sending_next">Keep the app open. The server checks the leaves next.</string>
+    <string name="live_scan_checking_time">This usually takes less than a minute. Keep the app open.</string>
+    <string name="live_scan_checking_long">This is taking longer than usual. The server has the photos, and the answer will appear here.</string>
+    <string name="live_scan_waiting_photos">Leaf photos</string>
+    <string name="live_scan_send_again">Send again</string>
+    <string name="live_scan_photo_scan">Photo scan</string>
+    <string name="live_scan_no_photos_title">No clear leaf photos</string>
+    <string name="live_scan_not_sent_title">The photos were not sent</string>
+    <string name="live_scan_not_sent">Check the internet connection and send them again. This does not use up another scan.</string>
+    <string name="live_scan_busy_title">The server is busy</string>
+    <string name="live_scan_busy">It could not check the photos right now. Send them again in a few seconds. This does not use up another scan.</string>
+    <string name="live_scan_network_limit_title">Too many live scans today</string>
+    <string name="live_scan_network_limit">Your network has reached its live scan limit for today. Photo scans still work.</string>
+    <string name="live_scan_already_used_title">This scan was already sent</string>
+    <string name="live_scan_already_used">The server no longer keeps the answer for these photos. Start a new scan.</string>
+    <string name="live_scan_no_answer_title">No answer from the server</string>
+    <string name="live_scan_no_answer">The photos were sent, but no complete answer came back. Sending them again now does not use up another scan.</string>
+    <string name="live_scan_check_failed_title">The check failed</string>
+    <string name="live_scan_check_failed">The server could not check these photos. This scan may count toward your daily limit.</string>
+    <string name="live_scan_wait_network">Waiting for the network. The photos stay on this page and are sent as soon as it is back.</string>
+    <string name="live_scan_sign_in_note">The photos are kept while this page is open. After signing in you can send them again.</string>
+    <string name="live_scan_signed_in_note">You are signed in. Send the photos again, and the scan counts towards your account.</string>
+    <string name="live_scan_progress_leaves">Checked %1$d of %2$d</string>
+    <string name="live_scan_band_upper">Mostly on the upper leaves</string>
+    <string name="live_scan_band_middle">Mostly on the middle leaves</string>
+    <string name="live_scan_band_lower">Mostly on the lower leaves</string>
+    <string name="live_scan_compare">Affected leaves: %1$d of %2$d. On %3$s: %4$d of %5$d.</string>
+    <string name="live_scan_compare_unclear">Affected leaves: %1$d of %2$d, %3$d unclear. On %4$s: %5$d of %6$d.</string>
+    <string name="live_scan_compare_note">Different leaves may have been checked.</string>
     <string name="take_photo">Take Photo</string>
     <string name="gallery">Gallery</string>
     <string name="flash">Flash</string>
@@ -146,6 +300,8 @@
     <string name="confidence_format">%d%%</string>
     <string name="status_healthy">Healthy</string>
     <string name="status_disease">Disease Detected</string>
+    <string name="status_uncertain_healthy">Not sure it is healthy</string>
+    <string name="status_uncertain_disease">Possible disease</string>
     <string name="status_not_a_plant">Not a Plant</string>
     <string name="not_a_plant_diagnosis_name">Not a plant in frame</string>
     <string name="not_a_plant_result_body">The model couldn\'t find a plant leaf in this photo. Try retaking the picture so the leaf fills most of the frame, with steady hands and good lighting.</string>
@@ -180,7 +336,6 @@
     <string name="accuracy_rate">Health Rate</string>
     <string name="most_common_disease">Most Common Issue</string>
     <string name="no_scans_yet">No scans yet</string>
-    <string name="start_scanning_hint">Start scanning your plants to see statistics here</string>
     <string name="clear_history">Clear All History</string>
     <string name="clear_history_confirm">This will permanently delete all scan history. Are you sure?</string>
     <string name="clear_all">Clear All</string>
@@ -191,12 +346,11 @@
 
     <!-- Independent optional privacy choices -->
     <string name="consent_privacy_url" translatable="false">https://pdis.arbuz.lol/privacy.html</string>
-    <string name="telemetry_prompt_title">Send minimal error reports?</string>
-    <string name="telemetry_prompt_body">Errors only: app version, Android version, technical categories and safe breadcrumbs. Never photos, messages, file paths, account, device model or location.</string>
+    <string name="telemetry_prompt_title">Send error reports?</string>
     <string name="telemetry_prompt_yes">Yes</string>
     <string name="telemetry_prompt_no">No</string>
-    <string name="telemetry_consent_title">Send minimal error reports</string>
-    <string name="telemetry_consent_subtitle">Errors-only reports containing allowlisted technical categories, app version, coarse Android API level, and safe breadcrumbs. No messages, images, paths, account, installation, hardware model, or location.</string>
+    <string name="telemetry_consent_title">Send error reports</string>
+    <string name="telemetry_consent_subtitle">We send the error type, scan model, app and Android versions, and recent in-app actions. No photos, messages, IDs or location.</string>
     <string name="community_sign_in_required">Sign in to take part in the community.</string>
     <string name="quick_sign_in_title">Sign in to take part in the community</string>
     <string name="quick_sign_in_benefit_like">Like posts and helpful answers</string>
@@ -204,15 +358,15 @@
     <string name="quick_sign_in_benefit_ask">Ask your own questions and share scans</string>
     <string name="quick_sign_in_benefit_scan_answers">Get the community\'s answers on your scans</string>
     <string name="quick_sign_in_done">Signed in as %1$s</string>
-    <string name="onboarding_title">Welcome to PlantDiseases</string>
-    <string name="onboarding_secure_title">Your data is secure</string>
-    <string name="onboarding_secure_body">Photos are re-encoded without EXIF or GPS before upload.</string>
-    <string name="onboarding_anonymous_title">Not linked to you</string>
-    <string name="onboarding_anonymous_body">No account, device or location ID is attached.</string>
-    <string name="onboarding_improve_title">Photos improve diagnosis</string>
-    <string name="onboarding_improve_body">Plant photos and results help train the model. They can\'t be withdrawn later, because nothing links them to you.</string>
-    <string name="onboarding_agree_note">By starting, you accept this use of your photos.</string>
-    <string name="onboarding_start">Start using the app</string>
+    <string name="onboarding_title">How we use your photos</string>
+    <string name="onboarding_secure_title">Before upload</string>
+    <string name="onboarding_secure_body">We remove photo metadata, including GPS coordinates.</string>
+    <string name="onboarding_anonymous_title">Anonymous scans</string>
+    <string name="onboarding_anonymous_body">We attach no account, device or location IDs.</string>
+    <string name="onboarding_improve_title">Model training</string>
+    <string name="onboarding_improve_body">We train the model on plant photos and results. Once anonymized, they can’t be withdrawn.</string>
+    <string name="onboarding_agree_note">By starting, you agree to this use of your photos.</string>
+    <string name="onboarding_start">Agree and start</string>
     <string name="consent_privacy_link">Privacy policy</string>
 
     <!-- Interactive contextual guidance -->
@@ -223,14 +377,14 @@
     <string name="guidance_title_profile">Profile</string>
     <string name="guidance_title_species">Species details</string>
     <string name="guidance_title_community">Community</string>
-    <string name="guidance_home_actions">Scan checks a plant’s health; Identify names an unknown species.</string>
-    <string name="guidance_home_tools">Measure light, calculate watering, check symptoms, or browse the plant guide.</string>
-    <string name="guidance_home_scan_nav">Open Scan to check a plant’s health.</string>
-    <string name="guidance_home_notifications">Replies, care reminders and garden alerts collect here.</string>
-    <string name="guidance_camera_permission">Allow camera access to photograph a leaf, or choose a photo from Gallery.</string>
+    <string name="guidance_home_actions">Check plant health or identify a species.</string>
+    <string name="guidance_home_tools">Check light, watering and symptoms or open the guide.</string>
+    <string name="guidance_home_scan_nav">Tap Scan to begin.</string>
+    <string name="guidance_home_notifications">Find replies, reminders and garden alerts here.</string>
+    <string name="guidance_camera_permission">Allow camera access or pick a photo from Gallery.</string>
     <string name="guidance_camera_preview">Frame one leaf in even light against a plain background.</string>
     <string name="guidance_camera_gallery">Choose a clear photo of one plant.</string>
-    <string name="guidance_camera_shutter">Hold still, focus on the leaf, then take the photo.</string>
+    <string name="guidance_camera_shutter">Hold still and focus on the leaf.</string>
     <string name="guidance_result">See the diagnosis, confidence, care, and alternatives here.</string>
     <string name="guidance_garden_hero">Keep plants, health history, notes, and reminders here.</string>
     <string name="guidance_garden_plants">Open a plant card to view its health and care history.</string>
@@ -240,32 +394,31 @@
     <string name="guidance_garden_plant_summary">See this plant’s identity, scans, notes, and watering history.</string>
     <string name="guidance_garden_plant_actions">Record watering or a note, start a scan, or open more actions.</string>
     <string name="guidance_garden_plant_care">View this plant’s care and treatment plan.</string>
-    <string name="guidance_garden_plant_history">Switch between health history, photos, and notes.</string>
+    <string name="guidance_garden_plant_history">See history in Overview. Switch to Care, the lunar calendar or the gallery.</string>
     <string name="guidance_garden_plant_assistant">Ask the AI assistant about plant care.</string>
     <string name="guidance_gallery_filters">Filter scans by all, healthy, or diseased.</string>
     <string name="guidance_gallery_results">Reopen completed scans here.</string>
     <string name="guidance_profile_settings">Set language, theme, and photo autosave.</string>
-    <string name="guidance_profile_statistics">See health rate, scan totals, activity, and common issues.</string>
-    <string name="guidance_profile_replay">Restart app guidance from here.</string>
+    <string name="guidance_profile_statistics">Track scan activity and common issues.</string>
+    <string name="guidance_profile_replay">Replay all tips here.</string>
     <string name="guidance_species_summary">See the species, description, photos, and Wikipedia link.</string>
     <string name="guidance_species_care">Expand Care Plan for watering, light, and other care advice.</string>
     <string name="guidance_species_flowering">Expand to see monthly flowering and indoor bloom tips.</string>
     <string name="guidance_species_native_range">Expand the map to see natural range and country growth.</string>
     <string name="guidance_community_scope">Switch between Nearby, Country, and Worldwide.</string>
-    <string name="guidance_community_feed">Your feed starts with recommended posts; use Sort by for strict newest-first order. Open a post to read its answers and add your own. The heart likes a post.</string>
+    <string name="guidance_community_feed">Open a post to reply. Tap the heart to like it. Sort by New for the latest posts.</string>
     <string name="guidance_previous">Previous step</string>
     <string name="guidance_next">Next step</string>
     <string name="guidance_activate_target">Activate highlighted control</string>
     <string name="guidance_step_counter">Step %1$d of %2$d</string>
     <string name="guidance_skip_section">Skip section</string>
     <string name="guidance_skip_all">Skip all</string>
-    <string name="guidance_skip_all_title">Skip all instructions?</string>
-    <string name="guidance_skip_all_body">No guidance chapters will appear again unless you choose Replay app guidance in Profile.</string>
+    <string name="guidance_skip_all_title">Skip all tips?</string>
+    <string name="guidance_skip_all_body">You can replay tips in Profile.</string>
     <string name="guidance_back_title">Leave this section?</string>
-    <string name="guidance_back_body">This is the first step on this screen. Continue the section or skip it permanently.</string>
-    <string name="guidance_continue">Continue guidance</string>
-    <string name="replay_guidance_title">Replay app guidance</string>
-    <string name="replay_guidance_subtitle">Restart every contextual guidance section</string>
+    <string name="guidance_back_body">You can replay skipped tips in Profile.</string>
+    <string name="guidance_continue">Continue</string>
+    <string name="replay_guidance_title">Replay all tips</string>
 
     <!-- Result -->
     <string name="new_scan">New Scan</string>
@@ -356,6 +509,7 @@
     <string name="community_anonymous_author">Plant grower</string>
     <string name="community_safety_error">Couldn\'t update community safety. Try again.</string>
     <string name="community_rules_action">Rules &amp; safety</string>
+    <string name="community_rules_page_title">Community Rules</string>
     <string name="community_rules_title">Community Rules &amp; safety</string>
     <string name="community_rules_body">Share only plant-related scans and helpful answers. Do not post people, personal or contact information, sexual or violent material, hate, harassment, threats, illegal or dangerous instructions, impersonation, spam, or misleading content.\n\nTo flag a shared scan, use Contact moderation below. On a forum post or answer, use Report for moderation and Block author for immediate mutual separation. Reports may lead to content removal or account action.</string>
     <string name="community_contact_moderation">Contact moderation</string>
@@ -373,7 +527,6 @@
     <string name="privacy_policy_title">Privacy Policy</string>
     <string name="privacy_lang_ru" translatable="false">RU</string>
     <string name="privacy_lang_en" translatable="false">EN</string>
-    <string name="privacy_policy_subtitle">See how scan photos and other app data are handled.</string>
     <string name="notifications_empty">Nothing yet - replies, reminders and garden alerts will show up here.</string>
     <string name="notifications_section_new">New</string>
     <string name="notifications_section_earlier">Earlier</string>
@@ -402,8 +555,7 @@
     <string name="channel_plant_reminders_desc">Care schedule reminders for your plants</string>
     <string name="channel_forum_answers_name">Community answers</string>
     <string name="channel_forum_answers_desc">Answers on your posts, replies to your answers and accepted answers</string>
-    <string name="forum_answer_notifs_title">Answers to my posts</string>
-    <string name="forum_answer_notifs_subtitle">Notify me when someone answers my question or replies to my answer.</string>
+    <string name="forum_answer_notifs_title">Notify me about replies</string>
     <string name="forum_notif_more_title">More community answers</string>
     <plurals name="forum_notif_answers_count">
         <item quantity="one">%1$d new answer on %2$s</item>
@@ -425,10 +577,12 @@
 
     <!-- Retry analysis -->
     <!-- One sentence per line: the advisory is scanned, not read. -->
-    <string name="inline_confidence_retake">The photo might be blurry.\nRetake it with the leaf filling most of the frame.</string>
+    <string name="inline_confidence_retake">Try again with one leaf filling most of the photo.</string>
 
     <!-- Pipeline warnings -->
     <string name="warning_very_low_confidence_title">Very low confidence</string>
+    <string name="warning_views_disagree_title">The photos show different things</string>
+    <string name="warning_views_disagree">One photo of this leaf shows signs of a disease and the others do not. Look at the leaf closely from several sides.</string>
     <string name="warning_uncertain_healthy_title">Could be disease</string>
     <string name="warning_uncertain_healthy">The model is not confident that the plant is healthy. Please check the alternative diagnoses below - they may apply.</string>
     <string name="warning_viral_variegation_title">Could be natural variegation</string>
@@ -438,12 +592,17 @@
     <string name="warning_low_confidence_title">Low confidence</string>
     <string name="warning_nap_ood_gated_title">Doesn\'t look like a leaf</string>
     <string name="warning_nap_ood_gated">This image didn\'t look like a plant leaf to the detector, so the result may be unreliable. Frame a single leaf filling most of the photo and try again.</string>
+    <string name="warning_uncertain_healthy_suspected">The model is not sure the plant is healthy: it also picked up signs of %1$s. Check the alternatives below.</string>
     <string name="warning_disease_suspected_title">Possible problem spotted</string>
     <string name="warning_disease_suspected">The plant looks mostly healthy, but the model also picked up signs of %1$s. Keep an eye on it and re-scan if it spreads.</string>
     <string name="warning_offline_scan_title">Offline scan</string>
     <string name="warning_offline_scan">Computed on your phone, offline - no server. Re-scan online for a more thorough diagnosis.</string>
     <string name="improve_online">Improve with online analysis</string>
     <string name="improve_online_no_network">Connect to the internet to improve this scan.</string>
+    <!-- Result screen: re-check an uncertain result with the frontier model -->
+    <string name="frontier_recheck">Check with the larger model</string>
+    <string name="frontier_recheck_unavailable">The larger model is not available right now.</string>
+    <string name="frontier_recheck_no_network">Connect to the internet to check with the larger model.</string>
 
     <!-- Empty states -->
     <string name="first_scan_cta">Take First Scan</string>
@@ -527,7 +686,7 @@
         <item quantity="one">%d overdue</item>
         <item quantity="other">%d overdue</item>
     </plurals>
-    <string name="calendar_all_caught_up">All caught up 🌿</string>
+    <string name="calendar_all_caught_up">All caught up</string>
     <string name="calendar_empty_day">Nothing scheduled for this day</string>
     <string name="calendar_show_done">Show completed (%1$d)</string>
     <string name="calendar_hide_done">Hide completed</string>
@@ -755,8 +914,6 @@
     <string name="water_calc_entry_title">Water Calculator</string>
     <string name="water_calc_entry_subtitle">Estimate how much and how often to water this plant.</string>
 
-    <!-- Accessibility: state announced on the selected model-family row -->
-    <string name="cd_selected">Selected</string>
 
     <!-- Symptom checker (no-photo diagnosis fallback) -->
     <string name="symptom_checker_title">Symptom checker</string>
@@ -821,8 +978,7 @@
     <string name="community_join_cta">Join</string>
     <string name="community_join_needs_location">Location access is needed to join the community</string>
     <string name="similar_scans_join_cta">Show scans near you</string>
-    <string name="autosave_title">Autosave photos to album</string>
-    <string name="autosave_subtitle">Save photos you snap to your device gallery.</string>
+    <string name="autosave_title">Autosave photos to gallery</string>
     <string name="autosave_album" translatable="false">PlantDiseases</string>
 
     <!-- Care Plan -->
@@ -965,28 +1121,16 @@
     <string name="progression_loading">Building progression sparkline…</string>
     <!-- Full-screen photo viewer -->
     <string name="photo_viewer_indicator">%1$d / %2$d</string>
+    <string name="result_photo_open_cd">Open the photo full screen</string>
     <!-- Plant detail → Light Meter shortcut -->
     <string name="light_meter_entry_title">Measure light here</string>
     <string name="light_meter_entry_subtitle">Use your phone\'s light sensor to check the lux level at this plant\'s spot.</string>
     <string name="light_meter_entry_subtitle_recorded">Last measured here: %1$d lx, %2$s</string>
 
-    <!-- Scan screen → model-family picker -->
-    <string name="model_family_title">Diagnosis model</string>
-    <string name="model_family_subtitle">Pick how this scan is analysed</string>
-    <string name="model_family_aqua">Aqua</string>
-    <string name="model_family_aqua_desc">Runs offline on your phone. Fast, works with no connection.</string>
-    <string name="model_family_gamma">Gamma</string>
-    <string name="model_family_gamma_desc">Balanced cloud model. Recommended for most scans.</string>
-    <string name="model_family_frontier">Frontier</string>
-    <string name="model_family_frontier_desc">Largest, most accurate cloud model.</string>
-    <string name="model_family_unavailable">Unavailable on this server</string>
     <string name="model_unavailable_title">Model unavailable</string>
-    <string name="model_unavailable_detail">This model tier became unavailable. Choose Gamma and try again.</string>
+    <string name="model_unavailable_detail">This model is not available right now. Try again later.</string>
     <string name="analysis_contract_error_title">Couldn\'t trust this result</string>
     <string name="analysis_contract_error_detail">The diagnosis came back incomplete or inconsistent. Retake a sharp, well-lit photo of a single leaf.</string>
-    <string name="model_family_offline_badge">Offline</string>
-    <string name="model_family_needs_connection">Needs a connection</string>
-    <string name="model_family_cd">Choose diagnosis model</string>
 
 
     <!-- Home -->
@@ -995,11 +1139,10 @@
     <string name="home_greeting_day">Good afternoon</string>
     <string name="home_greeting_evening">Good evening</string>
     <string name="home_greeting_night">Late-night plant care</string>
-    <string name="home_subtitle">What shall we do for your plants today?</string>
     <string name="home_scan_title">Scan health</string>
-    <string name="home_scan_sub">Diagnose a disease from a photo</string>
+    <string name="home_scan_sub">Check for disease</string>
     <string name="home_identify_title">Identify plant</string>
-    <string name="home_identify_sub">What species is this?</string>
+    <string name="home_identify_sub">Find the species</string>
     <string name="home_tool_light">Light meter</string>
     <string name="home_tool_water">Water Calculator</string>
     <string name="home_tool_symptom">Symptom check</string>
@@ -1328,57 +1471,79 @@
 <string name="about_difficulty_demanding">Demanding</string>
 
 <!-- PlantDiseases PRO -->
-<string name="pro_title">PlantDiseases PRO</string>
+<string name="pro_title">PlantDiseases Plus and Pro</string>
 <string name="pro_eyebrow">GROW WITH CONFIDENCE</string>
 <string name="pro_hero_title">More insight for every plant</string>
-<string name="pro_hero_body">Unlock the full lunar calendar and help fund careful, private plant intelligence.</string>
+<string name="pro_hero_body">Unlock the full lunar calendar and higher daily limits for cloud scans and AI care.</string>
 <string name="pro_status_free">Free plan</string>
 <string name="pro_status_active">PRO is active</string>
 <string name="pro_status_active_until">PRO is active until %1$s</string>
 <string name="pro_status_checking">Checking your plan…</string>
 <string name="pro_status_unavailable">Plan status is temporarily unavailable</string>
-<string name="pro_benefits_title">Included with PRO</string>
-<string name="pro_benefit_lunar">Full lunar calendar</string>
-<string name="pro_benefit_lunar_body">Browse the month, personalized tasks and favourable days for each plant.</string>
-<string name="pro_benefit_models">More cloud analysis</string>
-<string name="pro_benefit_models_body">Higher fair-use limits as server features become available. Offline Aqua stays free.</string>
-<string name="pro_benefit_care">More AI care guidance</string>
-<string name="pro_benefit_care_body">Higher daily limits for Plant Doctor questions and AI-polished care plans.</string>
 <string name="pro_choose_plan">Choose your plan</string>
 <string name="pro_monthly">Monthly</string>
 <string name="pro_yearly">Yearly</string>
-<string name="pro_price_loading">Fetching RuStore price…</string>
-<string name="pro_price_unavailable">Price unavailable</string>
-<string name="pro_subscribe">Continue in RuStore</string>
-<string name="pro_restore">Restore subscription</string>
+<string name="pro_subscribe">Continue to payment</string>
+<string name="plan_confirm_payment">%1$s, %2$s\nOne-time payment of %3$s. No automatic renewal.</string>
 <string name="pro_refresh">Refresh plan status</string>
 <string name="pro_manage_subscription">Manage subscription in RuStore</string>
 <string name="pro_manage_unavailable">Couldn\'t open RuStore subscription management. Open RuStore → Profile → Subscriptions.</string>
-<string name="pro_sign_in">Sign in to continue</string>
-<string name="pro_sign_in_required">Sign in to your PlantDiseases account before subscribing, so PRO can be restored safely.</string>
-<string name="pro_pay_unconfigured">Subscriptions are not configured in this build.</string>
-<string name="pro_pay_unavailable">RuStore payments are unavailable right now. You can keep using the free plan.</string>
+<string name="pro_sign_in_required">Sign in to your PlantDiseases account before subscribing, so your plan can be restored safely.</string>
 <string name="pro_verification_unavailable">Secure purchase verification is unavailable right now. Try again later; no local switch can bypass it.</string>
-<string name="pro_purchase_failed">The subscription was not completed. No PRO access was granted.</string>
-<string name="pro_purchase_verified">Welcome to PlantDiseases PRO.</string>
-<string name="pro_purchase_pending">RuStore accepted the purchase, but PRO is not active yet. Refresh again shortly; access remains server-verified.</string>
+<string name="pro_purchase_failed">Could not check the payment. Try again later.</string>
+<string name="pro_purchase_verified">Your subscription is active. Thank you!</string>
+<string name="pro_purchase_pending">Waiting for payment confirmation. Refresh access when you return.</string>
 <string name="pro_refresh_success">Plan status refreshed.</string>
-<string name="pro_restore_empty">No eligible RuStore subscription was found.</string>
-<string name="pro_restore_failed">Couldn\'t restore the subscription right now.</string>
-<string name="pro_restore_success">Your PRO subscription was restored.</string>
-<string name="pro_renewal_disclosure">The exact localized price and billing period are shown by RuStore before payment. Subscriptions renew automatically until cancelled in RuStore.</string>
-<string name="pro_locked_badge">PRO</string>
+<string name="pro_renewal_disclosure">Prices are preliminary. Existing RuStore subscriptions keep their terms.</string>
+<string name="pro_locked_badge">Plus</string>
 <string name="pro_lunar_locked_title">Unlock the full month</string>
-<string name="pro_lunar_locked_body">Today stays visible. PRO adds the month grid, tailored tasks and upcoming favourable days.</string>
-<string name="pro_unlock">See PRO</string>
+<string name="pro_lunar_locked_body">Today stays visible. Plus and Pro add the month grid, tailored tasks and upcoming favourable days.</string>
+<string name="pro_unlock">See plans</string>
 <string name="pro_profile_body">Full lunar planning and more room for cloud-powered plant care.</string>
-<string name="pro_profile_manage">Explore PRO</string>
+<string name="plan_plus_title">Plus</string>
+<string name="plan_plus_tagline">For everyday plant care</string>
+<string name="plan_plus_benefit_lunar">Full lunar calendar for every plant</string>
+<string name="plan_plus_benefit_scans">30 cloud scans a day</string>
+<string name="plan_plus_benefit_doctor">30 AI Plant Doctor questions a day</string>
+<string name="plan_plus_benefit_identify">60 species identifications a day</string>
+<string name="plan_plus_benefit_frontier">10 most accurate scans a day</string>
+<string name="plan_plus_benefit_priority">Your questions rank higher in the Community</string>
+<string name="plan_pro_benefit_priority">Your questions rank highest in the Community</string>
+<string name="plan_payment_conflict">Finish your pending payment or check your current plan.</string>
+<string name="plan_payment_canceled">Payment canceled.</string>
+<string name="plan_payments_soon">Payments are not open yet. Plans will be available to buy here soon.</string>
+<string name="plan_plus_benefit_doctor_quality">Smarter AI Plant Doctor answers</string>
+<string name="plan_pro_benefit_doctor_quality">The most capable AI Plant Doctor, with step-by-step plans</string>
+<string name="plan_benefit_future">New features as they arrive</string>
+<string name="plan_pro_title">Pro</string>
+<string name="plan_pro_tagline">For collectors and plants that need real help</string>
+<string name="plan_pro_benefit_everything">Everything in Plus</string>
+<string name="plan_pro_benefit_scans">60 cloud scans a day</string>
+<string name="plan_pro_benefit_doctor">60 AI Plant Doctor questions a day</string>
+<string name="plan_pro_benefit_identify">120 species identifications a day</string>
+<string name="plan_pro_benefit_frontier">20 most accurate scans a day</string>
+<string name="pro_yearly_hint">Preliminary price for one year</string>
+<string name="plan_monthly_hint">Preliminary price for one month</string>
+<string name="plan_status_plus_active">Plus is active</string>
+<string name="plan_status_plus_active_until">Plus is active until %1$s</string>
+<string name="plan_upgrade_to_pro">Upgrade to Pro</string>
+<string name="plan_current">Your current plan</string>
+<string name="plan_free_title">Free</string>
+<string name="plan_free_tagline">Included with a free account</string>
+<string name="plan_free_benefit_aqua">Aqua scans on your phone, no daily limit</string>
+<string name="plan_free_benefit_scans">15 cloud scans a day</string>
+<string name="plan_free_benefit_doctor">15 AI Plant Doctor questions a day</string>
+<string name="plan_free_benefit_identify">30 species identifications a day</string>
+<string name="plan_free_benefit_frontier">5 most accurate scans a day</string>
+<string name="plan_free_guest_note">Without an account: 7 cloud scans, 1 live scan, 2 most accurate scans, 10 Plant Doctor questions and 10 identifications a day.</string>
+<string name="plan_free_sign_in">Sign in for free</string>
+<string name="metered_quota_plus_body">You have used today\'s Plus allowance. Try again after the daily reset or upgrade to Pro for higher limits.</string>
 <string name="metered_pro_required_title">This cloud feature needs PRO</string>
-<string name="metered_pro_required_body">See PRO to unlock this option, or keep using the free tools.</string>
+<string name="metered_pro_required_body">Pro includes this feature. You can keep using the free tools.</string>
 <string name="metered_pro_active_unavailable_title">Cloud feature unavailable right now</string>
 <string name="metered_pro_required_active_body">PRO is already active, so no further upgrade is needed. Try again later.</string>
 <string name="metered_quota_title">Daily limit reached</string>
-<string name="metered_quota_free_body">You have used today\'s free cloud allowance. Try again after the daily reset or see PRO for higher limits.</string>
+<string name="metered_quota_free_body">You have used today\'s free cloud allowance. Try again after the daily reset or see Plus and Pro for higher limits.</string>
 <string name="metered_quota_pro_body">You have used today\'s PRO fair-use allowance. Try again after the daily reset.</string>
 <string name="metered_quota_body">You\'ve used today\'s allowance for this feature.</string>
 <string name="metered_unavailable_body">Sign in to a PlantDiseases account to get a daily allowance for this option.</string>
@@ -1392,6 +1557,8 @@
     <string name="metered_quota_body_chat">The treatment steps from your diagnosis are still there to follow.</string>
     <string name="metered_quota_title_care_plan">New care plans used up for today</string>
     <string name="metered_quota_body_care_plan">Plans you already opened and your reminders keep working.</string>
+    <string name="metered_quota_title_live_scan">Live scans used up for today</string>
+    <string name="metered_quota_body_live_scan">Photo scans still work. Live scans come back after the reset.</string>
     <string name="metered_quota_guest_hint">Signed-in accounts get a bigger daily allowance.</string>
     <string name="metered_unavailable_title_frontier">Frontier needs an account</string>
     <string name="metered_reset_in_at">Resets in %1$s, at %2$s</string>
@@ -1400,7 +1567,40 @@
     <string name="metered_duration_minutes">%1$d min</string>
     <string name="metered_duration_soon">less than a minute</string>
     <string name="metered_sign_in">Sign in</string>
-<string name="metered_view_pro">View PRO</string>
+<string name="metered_view_pro">See plans</string>
 <string name="metered_not_now">Not now</string>
 <string name="metered_retry_photo">Try this photo again</string>
+    <string name="helper_counts">An answer counts when the author accepts it. A recovery counts when the author later reports that the plant recovered. Labels count when your diagnosis matches the agreed label on a post shared for training.</string>
+    <string name="compare_feature">Features</string>
+    <string name="compare_free">Free</string>
+    <string name="compare_scans">Cloud scans / day</string>
+    <string name="compare_live">Live scans / day</string>
+    <string name="compare_doctor">AI questions / day</string>
+    <string name="compare_identify">Species IDs / day</string>
+    <string name="compare_frontier">High-precision scans / day</string>
+    <string name="compare_lunar">Full lunar calendar</string>
+    <string name="compare_priority">Community priority</string>
+    <string name="compare_better">Enhanced AI answers</string>
+    <string name="compare_steps">Step-by-step AI plans</string>
+    <string name="compare_included">Included</string>
+    <string name="compare_none">Not included</string>
+    <string name="compare_choice">%1$s - %2$s</string>
+    <string name="compare_high">High</string>
+    <string name="compare_top">Top</string>
+    <string name="room_add_plant_here">Add to %1$s</string>
+    <string name="scan_for_plant">For %1$s</string>
+    <string name="compare_title">Compare plans</string>
+    <string name="home_short_light">Light</string>
+    <string name="home_short_water">Water</string>
+    <string name="home_short_symptom">Symptoms</string>
+    <string name="home_short_guide">Guide</string>
+    <string name="plant_tab_lunar">Lunar</string>
+    <plurals name="plant_entry_count">
+        <item quantity="one">%d entry</item>
+        <item quantity="other">%d entries</item>
+    </plurals>
+    <plurals name="plant_watering_count">
+        <item quantity="one">%d watering</item>
+        <item quantity="other">%d waterings</item>
+    </plurals>
 </resources>

@@ -1,11 +1,8 @@
 """ISO-3166 alpha-2 country canonicalization + EN/RU display names.
 
 Shared by the HTTP layer (``main.py``) and the community store
-(``community.py``) so a country bucket is the SAME whether the client sent
-an ISO code (``"RU"``), an English name (``"Russia"``) or a localized name
-(``"Россия"``). Without this the corpus split one country across several
-representations and the popular / nearby aggregation disagreed per locale
-(an English-locale user saw a near-empty feed while Russian worked).
+(``community.py``) so a country bucket is the same uppercase code whatever
+case the client sent, and every screen shows the same localized name for it.
 
 Leaf module — imports nothing from the app, so both ``main`` and
 ``community`` can depend on it without an import cycle.
@@ -63,55 +60,14 @@ COUNTRY_NAMES: dict[str, tuple[str, str]] = {
     "VN": ("Vietnam", "Вьетнам"),
 }
 
-# Extra spellings a reverse-geocoder / older client might send, beyond the
-# canonical EN/RU names above. Keys are lowercased.
-_COUNTRY_ALIASES: dict[str, str] = {
-    "usa": "US",
-    "u.s.a.": "US",
-    "u.s.": "US",
-    "united states of america": "US",
-    "america": "US",
-    "uk": "GB",
-    "u.k.": "GB",
-    "great britain": "GB",
-    "britain": "GB",
-    "england": "GB",
-    "russian federation": "RU",
-    "republic of korea": "KR",
-    "korea": "KR",
-    "uae": "AE",
-    "türkiye": "TR",
-    "turkiye": "TR",
-    "czech republic": "CZ",
-    "viet nam": "VN",
-    "holland": "NL",
-}
-
-# name (lowercased, EN or RU) -> ISO code. Built once at import.
-_NAME_TO_CODE: dict[str, str] = {}
-for _code, (_en, _ru) in COUNTRY_NAMES.items():
-    _NAME_TO_CODE[_en.lower()] = _code
-    _NAME_TO_CODE[_ru.lower()] = _code
-_NAME_TO_CODE.update(_COUNTRY_ALIASES)
-
-
 def to_iso_alpha2(raw: str | None) -> str:
-    """Canonicalize a country string to its ISO-3166 alpha-2 code.
+    """Canonicalize a country code to uppercase ISO-3166 alpha-2.
 
-    Accepts a code (``"ru"`` / ``"RU"``), an English name (``"Russia"``) or a
-    localized name (``"Россия"``) and returns the uppercase 2-letter code. An
-    unknown value passes through trimmed (so a never-mapped country still
-    buckets consistently by its own string); empty in -> empty out.
+    Clients send the two-letter code (``"ru"`` / ``"RU"``). Anything else
+    passes through trimmed, so it still buckets consistently by its own
+    string; empty in -> empty out.
     """
     s = (raw or "").strip()
-    if not s:
-        return ""
-    # Name/alias map first so a 2-letter alias ("uk" -> GB) wins over the bare
-    # uppercase shortcut; a real ISO code ("ru") isn't a name key, so it falls
-    # through to the 2-letter branch and uppercases to "RU".
-    mapped = _NAME_TO_CODE.get(s.lower())
-    if mapped:
-        return mapped
     if len(s) == 2 and s.isalpha():
         return s.upper()
     return s

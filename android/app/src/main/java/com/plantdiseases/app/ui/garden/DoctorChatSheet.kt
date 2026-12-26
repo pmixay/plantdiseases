@@ -1,5 +1,6 @@
 package com.plantdiseases.app.ui.garden
 
+import android.animation.ValueAnimator
 import android.os.Bundle
 import android.text.InputFilter
 import android.text.Spannable
@@ -20,6 +21,8 @@ import androidx.fragment.app.FragmentManager
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.NestedScrollView
+import androidx.core.view.isVisible
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
@@ -37,6 +40,7 @@ import com.plantdiseases.app.data.repository.ScanRepository
 import com.plantdiseases.app.databinding.SheetDoctorChatBinding
 import com.plantdiseases.app.ui.common.MeteredAccessUi
 import com.plantdiseases.app.ui.guide.GuideDetailSheet
+import com.plantdiseases.app.ui.live.LiveDoctorContext
 import com.plantdiseases.app.util.Haptics
 import com.plantdiseases.app.util.LocaleHelper
 import com.plantdiseases.app.util.localizedSpeciesName
@@ -44,6 +48,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -66,15 +71,19 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
     @Inject
     lateinit var assistantRepository: AssistantRepository
 
-    // The chat runs in one of two modes:
+    // The chat runs in one of three modes:
     //   * plant mode — launched from the Garden plant detail; chat history
     //     is persisted in Room (chat_messages), keyed by the plant id.
     //   * scan mode — launched from the after-scan result screen before the
     //     plant is in the garden; history is persisted in Room
     //     (scan_chat_messages), keyed by the scan id, so reopening the chat
     //     for the same scan restores the transcript.
+    //   * live mode — launched from a live scan. With a garden plant it is that
+    //     plant's session, about this scan. Without one the transcript lives in
+    //     [liveTranscripts] until the app is closed: a live scan has no chat table.
     private var plant: PlantEntity? = null
     private var scan: ScanEntity? = null
+    private var live: LiveDoctorContext? = null
 
     /** Plant id to persist chat under, or null for a scan session. */
     private val persistPlantId: Long?
@@ -84,9 +93,15 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
     private val persistScanId: Long?
         get() = if (plant == null) scan?.id else null
 
+    /** The live scan that keeps its own transcript, or null. */
+    private val liveOwner: String?
+        get() = if (plant == null) live?.passId else null
+
     /** Stable per-owner key — also the base of the server session id. */
     private val ownerKey: String
-        get() = plant?.let { "plant_${it.id}" } ?: "scan_${scan?.id ?: 0L}"
+        get() = plant?.let { "plant_${it.id}" }
+            ?: live?.let { "live_${it.passId}" }
+            ?: "scan_${scan?.id ?: 0L}"
 
     /**
      * Stable per-session id sent to the server for turn/token budgeting.
@@ -120,7 +135,6 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
 
     private lateinit var messagesLayout: LinearLayout
     private lateinit var scrollView: NestedScrollView
-    private lateinit var suggestionsContainer: LinearLayout
     private lateinit var inputField: TextInputEditText
     private var thinkingView: View? = null
 
@@ -137,18 +151,14 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
         super.onViewCreated(view, savedInstanceState)
         messagesLayout = binding.chatMessages
         scrollView = binding.chatScroll
-        suggestionsContainer = binding.chatSuggestions
         inputField = binding.chatInput
         inputField.filters = arrayOf(InputFilter.LengthFilter(TEXT_FIELD_MAX_LENGTH))
-
-        // Suggestion chips — label comes from the layout; tapping one
-        // sends it verbatim.
-        listOf(binding.chatChip1, binding.chatChip2, binding.chatChip3).forEach { chip ->
-            chip.setOnClickListener {
-                Haptics.tick(requireContext())
-                sendMessage(chip.text.toString())
-            }
+        // The round send arrow lights up only when there is something to send.
+        inputField.doAfterTextChanged {
+            updateSendEnabled()
+            updateHintVisibility()
         }
+        startHintRotation()
 
         binding.chatClearBtn.setOnClickListener { clearChat() }
         binding.chatSendBtn.setOnClickListener {
@@ -169,8 +179,16 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
             }
         }
         ViewCompat.setOnApplyWindowInsetsListener(binding.chatInputRow) { v, insets ->
-            val bottomInset = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
-            v.setPadding(20.dp(), 8.dp(), 20.dp(), 12.dp() + bottomInset)
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            // An edge-to-edge bottom sheet already pads its own container (the
+            // parent of this layout's root) by the navigation bar. Adding the
+            // same inset here again is what left a tall empty band under the
+            // input, so only the part the container has not taken is added.
+            val absorbed = (_binding?.root?.parent as? View)?.paddingBottom ?: 0
+            val bottomInset = (maxOf(bars, ime) - absorbed).coerceAtLeast(0)
+            // Matches the layout's padding (small gap + the remaining inset).
+            v.setPadding(16.dp(), 4.dp(), 16.dp(), 8.dp() + bottomInset)
             insets
         }
 
@@ -183,14 +201,17 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
         behavior.maxHeight = maxHeight
         behavior.peekHeight = maxHeight
         behavior.skipCollapsed = true
+        behavior.setShouldRemoveExpandedCorners(false)
         behavior.state = BottomSheetBehavior.STATE_EXPANDED
 
+        live = LiveDoctorContext.from(arguments)
         // Resolve the session. Normal path: show() set plant/scan directly.
         // After process death the system recreates the fragment WITHOUT
         // calling show(), so fall back to the ids stashed in arguments and
         // reload from Room (both plant and scan chat history are persisted,
         // so either restores).
-        if (plant != null || scan != null) {
+        val savedPlant = arguments?.containsKey(ARG_PLANT_ID) == true
+        if (plant != null || scan != null || (live != null && !savedPlant)) {
             bindSession()
         } else {
             val savedPlantId = arguments?.getLong(ARG_PLANT_ID, -1L) ?: -1L
@@ -204,7 +225,8 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
                     savedPlantId > 0L -> plant = plantRepository.getPlant(savedPlantId)
                     savedScanId > 0L -> scan = scanRepository.getScanById(savedScanId)
                 }
-                if ((plant == null && scan == null) || _binding == null) {
+                // The plant of a live scan can be deleted meanwhile. The scan keeps its own chat then.
+                if ((plant == null && scan == null && live == null) || _binding == null) {
                     dismissAllowingStateLoss()
                     return@launch
                 }
@@ -214,16 +236,19 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
     }
 
     override fun onDestroyView() {
+        // The rotation job lives in the view lifecycle scope and is cancelled
+        // with it; stop a fade that is still running on the overlay too.
+        _binding?.chatHintOverlay?.animate()?.cancel()
         super.onDestroyView()
         _binding = null
     }
 
-    /** Bind session-dependent views. Safe once [plant] or [scan] is set. */
+    /** Bind session-dependent views. Safe once [plant], [scan] or [live] is set. */
     private fun bindSession() {
         binding.chatPlantName.text = if (scan?.let(scanRepository::isAbstainedScan) == true) {
             getString(R.string.inconclusive_diagnosis_name)
         } else {
-            resolveSubtitle(plant, scan, requireContext())
+            live?.takeIf { plant == null }?.title ?: resolveSubtitle(plant, scan, requireContext())
         }
         loadMessages()
     }
@@ -231,8 +256,10 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
     private fun loadMessages() {
         val pid = persistPlantId
         val sid = persistScanId
+        val pass = liveOwner
         lifecycleScope.launch {
             val msgs: List<Triple<String, String, Long>> = when {
+                pass != null -> liveTranscripts[pass].orEmpty()
                 pid != null -> plantRepository.getChatMessages(pid)
                     .map { Triple(it.role, it.content, it.timestamp) }
                 sid != null -> assistantRepository.getChatMessages(sid)
@@ -240,31 +267,65 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
                 else -> emptyList()
             }
             if (msgs.isNotEmpty() && _binding != null) {
-                suggestionsContainer.visibility = View.GONE
                 msgs.forEach { (role, content, ts) -> addMessageBubble(role, content, ts) }
                 scrollToBottom()
             }
         }
     }
 
+    /** The overlay hint shows only while the field is empty. */
+    private fun updateHintVisibility() {
+        val b = _binding ?: return
+        b.chatHintOverlay.isVisible = b.chatInput.text.isNullOrEmpty()
+    }
+
+    /**
+     * Cycles the suggestion lines in the overlay over the empty input: one
+     * line stays [HINT_VISIBLE_MS], fades out, the next fades in. With
+     * animations off (reduced motion) the first line is shown statically.
+     */
+    private fun startHintRotation() {
+        val overlay = binding.chatHintOverlay
+        val lines = hintLines(requireContext())
+        overlay.text = lines.first()
+        if (!ValueAnimator.areAnimatorsEnabled() || lines.size < 2) return
+        val slide = HINT_SLIDE_DP.dp().toFloat()
+        viewLifecycleOwner.lifecycleScope.launch {
+            var index = 0
+            while (true) {
+                delay(HINT_VISIBLE_MS)
+                // Paused while the user has typed something.
+                if (!overlay.isVisible) continue
+                overlay.animate().alpha(0f).translationY(-slide).setDuration(HINT_FADE_MS).start()
+                delay(HINT_FADE_MS)
+                index = nextHintIndex(index, lines.size)
+                overlay.text = lines[index]
+                overlay.translationY = slide
+                overlay.animate().alpha(1f).translationY(0f).setDuration(HINT_FADE_MS).start()
+                delay(HINT_FADE_MS)
+            }
+        }
+    }
+
+    private fun updateSendEnabled() {
+        val b = _binding ?: return
+        b.chatSendBtn.isEnabled = !isSending && !b.chatInput.text.isNullOrBlank()
+    }
+
     /** Lock / unlock the send controls while a reply is in flight. */
     private fun setSending(sending: Boolean) {
         isSending = sending
-        _binding?.chatSendBtn?.isEnabled = !sending
-        _binding?.let { b ->
-            listOf(b.chatChip1, b.chatChip2, b.chatChip3).forEach { it.isEnabled = !sending }
-        }
+        updateSendEnabled()
     }
 
     private fun sendMessage(text: String) {
         // Guard the brief window during a process-death restore where the
         // view exists but the session hasn't finished reloading yet — and
         // never allow a second send while a reply is still in flight.
-        if (plant == null && scan == null) return
+        if (plant == null && scan == null && live == null) return
         if (isSending) return
         setSending(true)
         inputField.setText("")
-        suggestionsContainer.visibility = View.GONE
 
         val plantRepo = plantRepository
         val scanRepo = scanRepository
@@ -288,6 +349,7 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
 
         val pid = persistPlantId
         val sid = persistScanId
+        val pass = liveOwner
         // Freeze the server session for this turn. Clear-chat may bump the
         // persisted epoch while this job is suspended, but an older request
         // must never migrate into (and consume budget from) the new session.
@@ -300,6 +362,7 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
                 // Persist the user message before the network round-trip so it
                 // survives a server timeout / process death.
                 when {
+                    pass != null -> rememberLive(pass, "user", text, now)
                     pid != null -> plantRepo.saveChatMessage(
                         ChatMessageEntity(plantId = pid, role = "user", content = text, timestamp = now),
                     )
@@ -310,8 +373,9 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
 
                 // Build a compact diagnosis context. The server caps this dict at
                 // 8 KB on the wire — we keep it tiny on purpose. Plant mode pulls
-                // the latest scan for the plant; scan mode uses the scan directly.
-                val diagnosis: Map<String, Any?>? = plant?.let { p ->
+                // the latest scan for the plant; scan mode uses the scan directly, and
+                // a live scan brings its own, whichever session it runs in.
+                val diagnosis: Map<String, Any?>? = live?.diagnosis(plant) ?: plant?.let { p ->
                     val latestScan = plantRepo.getLatestScanForPlant(p.id)
                     latestScan?.let {
                         val classKey = scanRepo.topClassKey(it)
@@ -390,6 +454,7 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
                     scrollToBottom()
                 }
                 when {
+                    pass != null -> rememberLive(pass, "bot", replyText, replyTime)
                     pid != null -> plantRepo.saveChatMessage(
                         ChatMessageEntity(
                             plantId = pid,
@@ -573,9 +638,10 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
     }
 
     private fun clearChat() {
-        if (plant == null && scan == null) return
+        if (plant == null && scan == null && live == null) return
         val pid = persistPlantId
         val sid = persistScanId
+        val pass = liveOwner
         val inFlight = sendJob
         activeSendToken = null
         sendJob = null
@@ -595,13 +661,13 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
                     // clear even if the sheet is dismissed while this is running.
                     inFlight?.cancelAndJoin()
                     when {
+                        pass != null -> liveTranscripts.remove(pass)
                         pid != null -> plantRepository.clearChat(pid)
                         sid != null -> assistantRepository.clearChat(sid)
                     }
                 }
                 if (_binding != null) {
                     messagesLayout.removeAllViews()
-                    suggestionsContainer.visibility = View.VISIBLE
                 }
             } finally {
                 _binding?.chatClearBtn?.isEnabled = true
@@ -625,6 +691,29 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
 
     companion object {
         private const val TEXT_FIELD_MAX_LENGTH = 1024
+        private const val HINT_VISIBLE_MS = 3_500L
+        private const val HINT_FADE_MS = 250L
+        private const val HINT_SLIDE_DP = 6
+
+        /** Lines rotated as the empty input's hint: the generic prompt first,
+         *  then the suggested questions. */
+        internal fun hintLines(context: android.content.Context): List<String> = listOf(
+            context.getString(R.string.doctor_hint),
+            context.getString(R.string.doctor_q1),
+            context.getString(R.string.doctor_q2),
+            context.getString(R.string.doctor_q3),
+        )
+
+        /** Role, text and time of each message, by pass id. */
+        private val liveTranscripts = mutableMapOf<String, List<Triple<String, String, Long>>>()
+
+        private fun rememberLive(passId: String, role: String, text: String, timestamp: Long) {
+            liveTranscripts[passId] = liveTranscripts[passId].orEmpty() + Triple(role, text, timestamp)
+        }
+
+        /** Next line in the loop; wraps around, safe for an empty list. */
+        internal fun nextHintIndex(current: Int, size: Int): Int =
+            if (size <= 0) 0 else (current + 1) % size
         private const val TAG = "DoctorChatSheet"
         private const val ARG_PLANT_ID = "arg_plant_id"
         private const val ARG_SCAN_ID = "arg_scan_id"
@@ -688,6 +777,15 @@ class DoctorChatSheet : BottomSheetDialogFragment() {
             val sheet = DoctorChatSheet().apply {
                 this.scan = scan
                 arguments = Bundle().apply { putLong(ARG_SCAN_ID, scan.id) }
+            }
+            sheet.show(fm, TAG)
+        }
+
+        /** Chat about a live scan, in the session of its garden plant when it has one. */
+        internal fun show(fm: FragmentManager, live: LiveDoctorContext, plant: PlantEntity?) {
+            val sheet = DoctorChatSheet().apply {
+                this.plant = plant
+                arguments = live.toBundle().apply { plant?.let { putLong(ARG_PLANT_ID, it.id) } }
             }
             sheet.show(fm, TAG)
         }

@@ -156,6 +156,7 @@ class CareCalendarActivity : AppCompatActivity() {
         val pendingCount = tasks.count { it.status == CareQueue.CareTask.Status.PENDING }
         val dateLabel = SimpleDateFormat("d MMMM", Locale.getDefault()).format(Date(todayStart))
         binding.careCalendarTodayTitle.text = getString(R.string.calendar_today_prefix, dateLabel)
+        binding.careCalendarTodayCard.visibility = if (pendingCount == 0) android.view.View.GONE else android.view.View.VISIBLE
         binding.careCalendarTodaySubtitle.text = if (pendingCount == 0) {
             getString(R.string.calendar_all_caught_up)
         } else {

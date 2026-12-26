@@ -33,6 +33,12 @@
     </style>
 
     <!-- A sentence-case caption (not the all-caps label of App.Caption). -->
+    <!-- Header subtitle: a regular caption, like every section header's. -->
+    <style name="TextAppearance.App.CarePlan.Subtitle" parent="">
+        <item name="android:textSize">@dimen/text_caption</item>
+        <item name="android:textColor">@color/on_surface</item>
+    </style>
+
     <style name="TextAppearance.App.CarePlan.Note" parent="">
         <item name="android:textSize">@dimen/text_caption</item>
         <item name="android:textColor">@color/on_surface</item>

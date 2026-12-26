@@ -1,19 +1,9 @@
 package com.plantdiseases.app.ui.result
 
 import android.os.Bundle
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.widget.NestedScrollView
 import androidx.lifecycle.lifecycleScope
-import com.bumptech.glide.Glide
-import com.bumptech.glide.load.DecodeFormat
-import com.bumptech.glide.load.resource.bitmap.CenterCrop
-import com.bumptech.glide.load.resource.bitmap.RoundedCorners
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.plantdiseases.app.R
 import com.plantdiseases.app.data.local.ScanEntity
 import com.plantdiseases.app.data.model.CarePlanRequest
@@ -23,8 +13,7 @@ import com.plantdiseases.app.data.repository.PlantRepository
 import com.plantdiseases.app.data.repository.AssistantRepository
 import com.plantdiseases.app.data.repository.ScanRepository
 import com.plantdiseases.app.databinding.ActivityResultBinding
-import com.plantdiseases.app.ui.common.dpx
-import com.plantdiseases.app.ui.common.sectionRow
+import com.plantdiseases.app.util.Hemisphere
 import com.plantdiseases.app.util.InAppReviewManager
 import com.plantdiseases.app.util.LocaleHelper
 import kotlinx.coroutines.CoroutineStart
@@ -67,66 +56,12 @@ class GardenAttachController(
             // Name + photo picker — getPlants() would build the full garden
             // summary (journal, reminders, plans, health verdict) and throw all
             // of it away.
-            val plants = plantRepository.getPlantsForPicker()
-            if (plants.isEmpty()) {
-                showCreatePlantForScanDialog(scan)
-                return@launch
-            }
-
-            lateinit var dialog: AlertDialog
-            val column = LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(activity.dpx(20), activity.dpx(4), activity.dpx(20), activity.dpx(4))
-            }
-            column.addView(
-                TextView(activity).apply {
-                    text = activity.getString(R.string.add_to_garden_hint)
-                    textSize = 13f
-                    setTextColor(activity.getColor(R.color.on_surface))
-                    setPadding(0, 0, 0, activity.dpx(12))
-                },
+            activity.showPlantPicker(
+                plants = plantRepository.getPlantsForPicker(),
+                onPick = { plantId -> attachScanToPlant(scan, plantId) },
+                onCreate = { showCreatePlantForScanDialog(scan) },
             )
-            plants.forEach { item ->
-                // Only pass a thumb loader when there's a real photo — sectionRow
-                // skips its own icon padding/tint whenever thumb is non-null (a
-                // photo needs neither), so a plant with no photo must get
-                // thumb = null and fall through to sectionRow's own tinted
-                // fallback icon rather than an untinted ic_garden that renders
-                // as a near-invisible white outline on the pale icon-circle bg.
-                val thumbSource = item.thumbnailSource
-                column.addView(
-                    activity.sectionRow(
-                        title = item.name,
-                        subtitle = null,
-                        iconRes = R.drawable.ic_garden,
-                        thumb = thumbSource?.let { source -> { iv: ImageView -> bindPlantThumb(iv, source) } },
-                        onClick = {
-                            attachScanToPlant(scan, item.id)
-                            dialog.dismiss()
-                        },
-                    ),
-                )
-            }
-
-            dialog = MaterialAlertDialogBuilder(activity)
-                .setTitle(R.string.add_to_garden)
-                .setView(NestedScrollView(activity).apply { addView(column) })
-                .setPositiveButton(R.string.create_new_plant) { _, _ ->
-                    showCreatePlantForScanDialog(scan)
-                }
-                .setNegativeButton(R.string.cancel, null)
-                .show()
         }
-    }
-
-    private fun bindPlantThumb(imageView: ImageView, source: String) {
-        Glide.with(activity)
-            .load(source)
-            .format(DecodeFormat.PREFER_RGB_565)
-            .transform(CenterCrop(), RoundedCorners(activity.dpx(17)))
-            .placeholder(R.drawable.ic_garden)
-            .error(R.drawable.ic_garden)
-            .into(imageView)
     }
 
     private fun attachScanToPlant(scan: ScanEntity, plantId: Long) {
@@ -241,6 +176,7 @@ class GardenAttachController(
                 species = speciesHint,
                 light = "bright_indirect",
                 locale = if (isRu) "ru" else "en",
+                season = Hemisphere.carePlanSeason(activity),
                 // Background checklist fill: the structured plan is enough,
                 // so it never spends the user's care-plan allowance.
                 purpose = CarePlanRequest.PURPOSE_CHECKLIST,

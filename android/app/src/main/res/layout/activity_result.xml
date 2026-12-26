@@ -34,12 +34,7 @@
             android:layout_height="wrap_content"
             app:layout_scrollFlags="scroll|exitUntilCollapsed"
             app:contentScrim="@color/background"
-            app:expandedTitleGravity="bottom"
-            app:expandedTitleMarginStart="@dimen/space_lg"
-            app:expandedTitleTextAppearance="@style/TextAppearance.App.Toolbar"
-            app:collapsedTitleTextAppearance="@style/TextAppearance.App.Toolbar"
-            app:expandedTitleTextColor="@color/toolbar_title"
-            app:collapsedTitleTextColor="@color/toolbar_title">
+            app:titleEnabled="false">
 
             <com.google.android.material.appbar.MaterialToolbar
                 android:id="@+id/toolbar"
@@ -215,20 +210,6 @@
                 app:contentPadding="0dp"
                 android:foreground="?attr/selectableItemBackground">
 
-                <!-- The gradient layer is only enabled for uncertain verdicts.
-                     It keeps the confidence advisory visually part of this
-                     card instead of creating a second warning card below it. -->
-                <FrameLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
-
-                    <View
-                        android:id="@+id/status_confidence_gradient"
-                        android:layout_width="match_parent"
-                        android:layout_height="match_parent"
-                        android:background="@drawable/bg_status_low_confidence"
-                        android:visibility="gone" />
-
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -342,8 +323,10 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="@dimen/space_sm"
                         app:indicatorColor="@color/primary"
+                        app:indicatorTrackGapSize="0dp"
                         app:trackColor="@color/primary_light"
                         app:trackCornerRadius="4dp"
+                        app:trackStopIndicatorSize="0dp"
                         app:trackThickness="8dp" />
 
                     <!-- Date row -->
@@ -376,6 +359,7 @@
                                 android:layout_width="20dp"
                                 android:layout_height="20dp"
                                 android:src="@drawable/ic_warning"
+                                app:tint="@color/on_surface"
                                 android:contentDescription="@null"
                                 android:importantForAccessibility="no" />
 
@@ -386,7 +370,7 @@
                                 android:layout_marginStart="@dimen/space_sm"
                                 android:layout_weight="1"
                                 android:fontFamily="sans-serif-medium"
-                                android:textColor="@color/warning_amber"
+                                android:textColor="@color/on_surface"
                                 android:textSize="@dimen/text_body" />
 
                         </LinearLayout>
@@ -396,31 +380,58 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="@dimen/space_xs"
+                            android:text="@string/inline_confidence_retake"
                             android:textColor="@color/on_surface"
                             android:textSize="@dimen/text_body_sm"
                             android:lineSpacingExtra="2dp" />
 
                     </LinearLayout>
 
-                </LinearLayout>
+                    <!-- Re-check an uncertain result with the frontier model
+                         (ModelSelector.offersFrontier). While the server does
+                         not offer frontier the button stays visible but
+                         disabled, and the caption says why. -->
+                    <LinearLayout
+                        android:id="@+id/frontier_recheck"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_sm"
+                        android:orientation="vertical"
+                        android:visibility="gone">
 
-                </FrameLayout>
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btn_frontier_recheck"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="-8dp"
+                            android:text="@string/frontier_recheck"
+                            android:textColor="@color/frontier_recheck_ink"
+                            app:icon="@drawable/ic_scan"
+                            app:iconTint="@color/frontier_recheck_ink" />
+
+                        <TextView
+                            android:id="@+id/tv_frontier_unavailable"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/frontier_recheck_unavailable"
+                            android:textColor="@color/on_surface"
+                            android:textSize="@dimen/text_caption"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+
+                    </LinearLayout>
+
+                </LinearLayout>
 
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- Universal species card. It is the first follow-up to the
-                 diagnosis: identity is more useful here than a long care
-                 section. The controller hides it when no species was found. -->
-            <com.plantdiseases.app.ui.common.SpeciesInfoCardView
-                android:id="@+id/card_species"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/space_md"
-                android:visibility="gone" />
-
             <!-- Non-confidence pipeline advisories that need their own context
-                 (for example, an offline scan or blurry image). Confidence
-                 itself is rendered inside the status card above. -->
+                 (for example, an offline scan, a blurry image or a disease the
+                 model suspects behind a healthy verdict). Confidence itself is
+                 rendered inside the status card above. It sits directly under
+                 that card, above the species card, so a hedge on the verdict is
+                 read with the verdict and not below the fold. -->
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/card_pipeline_warning"
                 android:layout_width="match_parent"
@@ -490,6 +501,17 @@
                 </LinearLayout>
 
             </com.google.android.material.card.MaterialCardView>
+
+            <!-- Universal species card. It is the first follow-up to the
+                 diagnosis and its advisories: identity is more useful here than
+                 a long care section. The controller hides it when no species
+                 was found. -->
+            <com.plantdiseases.app.ui.common.SpeciesInfoCardView
+                android:id="@+id/card_species"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_md"
+                android:visibility="gone" />
 
             <!-- Follow-up "get help with this verdict" pair: the AI Plant
                  Doctor and asking the community. Both live outside
@@ -628,24 +650,6 @@
                         android:textSize="@dimen/text_body_sm"
                         android:textColor="@color/on_surface" />
 
-                    <!-- Scans from the user's own area are a community-member
-                         feature (location + sharing, CommunityJoin). Shown to
-                         non-members only, above a blurred preview of the strip;
-                         joining re-fetches with location. -->
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btn_similar_join"
-                        style="@style/Widget.Material3.Button.TonalButton"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="@dimen/space_md"
-                        android:minHeight="48dp"
-                        android:text="@string/similar_scans_join_cta"
-                        android:visibility="gone"
-                        app:cornerRadius="@dimen/radius_md"
-                        app:icon="@drawable/ic_map"
-                        app:iconGravity="textStart"
-                        app:iconSize="20dp" />
-
                     <!-- Empty state shown when the region has no recent
                          scans yet. Keeps the card on screen so the user
                          understands the feature exists. -->
@@ -660,6 +664,12 @@
                         android:textColor="@color/on_surface"
                         android:visibility="gone" />
 
+                    <!-- Non-members see this strip blurred (lockNearbyPreview) with the
+                         join button centred on it: scans from the user's own area
+                         are a community-member feature (location + sharing,
+                         CommunityJoin); joining re-fetches with location. While
+                         locked the strip gets a minimum height in code, so the
+                         button always fits inside it. -->
                     <FrameLayout
                         android:id="@+id/similar_strip"
                         android:layout_width="match_parent"
@@ -674,8 +684,8 @@
                             android:clipToPadding="false"
                             android:paddingEnd="@dimen/space_md" />
 
-                        <!-- Non-members: the strip is blurred and a tap on it
-                             asks to join, like the button above. -->
+                        <!-- Non-members: a tap anywhere on the blurred strip asks to
+                             join, like the button centred on it. -->
                         <View
                             android:id="@+id/similar_lock_overlay"
                             android:layout_width="match_parent"
@@ -683,6 +693,17 @@
                             android:background="?attr/selectableItemBackground"
                             android:contentDescription="@string/similar_scans_join_cta"
                             android:visibility="gone" />
+
+                        <!-- Not blurred: the effect is on the RecyclerView only. -->
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btn_similar_join"
+                            style="@style/App.Button.NearbyJoin"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_gravity="center"
+                            android:text="@string/similar_scans_join_cta"
+                            android:visibility="gone"
+                            app:icon="@drawable/ic_map" />
 
                     </FrameLayout>
 
@@ -897,6 +918,7 @@
                     android:layout_height="48dp"
                     android:layout_weight="1.0"
                     android:layout_marginEnd="@dimen/space_sm"
+                    android:paddingHorizontal="@dimen/space_sm"
                     android:text="@string/new_scan"
                     android:maxLines="1"
                     android:ellipsize="end"

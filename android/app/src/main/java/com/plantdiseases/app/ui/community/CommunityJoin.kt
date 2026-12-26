@@ -96,13 +96,22 @@ class CommunityJoin(private val activity: ComponentActivity) {
 }
 
 /**
- * A members-only strip of nearby scans, as non-members see it: [strip] blurred
- * under [joinButton], with no taps, scrolling or screen-reader focus on its
- * cells; [overlay] (a clickable view laid over the strip) takes a tap anywhere
- * on it, so it can ask to join like the button. Members see it plain.
+ * A members-only strip of nearby scans, as non-members see it: [strip] (the
+ * RecyclerView) blurred, with no taps, scrolling or screen-reader focus on its
+ * cells. [overlay] (a clickable view laid over the strip) takes a tap anywhere
+ * on it, and [joinButton] sits centred on the blurred strip inside the same
+ * FrameLayout (above the overlay, never blurred itself: only [strip] gets the
+ * effect), so both ask to join. While locked that FrameLayout has a minimum
+ * height, so the button always fits whatever the cells' size. Members see the
+ * strip plain at its own height, with neither shown.
  */
 fun lockNearbyPreview(strip: View, overlay: View, joinButton: View, locked: Boolean) {
     val radius = NEARBY_PREVIEW_BLUR_DP * strip.resources.displayMetrics.density
+    (strip.parent as? View)?.minimumHeight = if (locked) {
+        strip.resources.getDimensionPixelSize(R.dimen.nearby_strip_min_height)
+    } else {
+        0
+    }
     strip.setRenderEffect(
         if (locked) RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP) else null,
     )

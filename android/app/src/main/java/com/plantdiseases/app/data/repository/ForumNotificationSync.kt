@@ -3,6 +3,7 @@ package com.plantdiseases.app.data.repository
 import android.content.Context
 import com.plantdiseases.app.R
 import com.plantdiseases.app.data.local.NotificationEntity
+import com.plantdiseases.app.data.model.ActiveSanction
 import com.plantdiseases.app.data.model.ForumActivityItem
 import com.plantdiseases.app.data.model.ModNotice
 import com.plantdiseases.app.ui.community.forum.ForumUi
@@ -28,9 +29,15 @@ class ForumNotificationSync @Inject constructor(
 ) {
     private val lock = Mutex()
 
-    /** Decisions as last fetched, for the one-time popup in Community. */
+    /** Decisions as last fetched, for the one-time popup in Community and the
+     *  decision rows the notification centre opens in place. */
     @Volatile
     var notices: List<ModNotice> = emptyList()
+        private set
+
+    /** The member's mute or ban as last fetched with [notices]. */
+    @Volatile
+    var sanction: ActiveSanction? = null
         private set
 
     /** What one [sync] stored: the new events, and whether this was the
@@ -42,8 +49,12 @@ class ForumNotificationSync @Inject constructor(
         val none = Imported(emptyList(), firstImport = false)
         if (!forum.isSignedIn) return@withLock none
         val activity = forum.activity(since = 0).getOrNull()?.items
-        val decisions = forum.notices().getOrNull()?.items
-        decisions?.let { notices = it }
+        val fetched = forum.notices().getOrNull()
+        fetched?.let {
+            notices = it.items
+            sanction = it.activeSanction
+        }
+        val decisions = fetched?.items
         if (activity == null && decisions == null) return@withLock none
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val watermark = prefs.getLong(KEY_WATERMARK, 0L)
@@ -133,6 +144,10 @@ class ForumNotificationSync @Inject constructor(
          *  post scrolled to that answer (NotificationRouter). */
         fun postLink(postId: String, answerId: String?): String =
             if (answerId.isNullOrBlank()) "$LINK_POST:$postId" else "$LINK_POST:$postId:$answerId"
+
+        /** The action id of a "forum_decision:<action>" deeplink, else null. */
+        fun decisionId(deeplink: String?): String? =
+            deeplink?.takeIf { it.startsWith("$LINK_DECISION:") }?.substringAfter(':')?.takeIf { it.isNotBlank() }
         private const val KEY_WATERMARK = "imported_until"
         private const val MILLIS = 1000L
         private const val FIRST_SYNC_UNREAD_S = 7 * 24 * 60 * 60L

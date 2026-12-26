@@ -1,9 +1,9 @@
 package com.plantdiseases.app.ui.garden.detail
 
-import android.text.InputFilter
-import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -11,13 +11,12 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.bumptech.glide.Glide
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.imageview.ShapeableImageView
 import com.google.android.material.shape.CornerFamily
 import com.google.android.material.shape.ShapeAppearanceModel
 import com.google.android.material.tabs.TabLayout
-import com.google.android.material.textfield.TextInputEditText
-import com.google.android.material.textfield.TextInputLayout
 import com.plantdiseases.app.R
 import com.plantdiseases.app.data.local.PlantEntity
 import com.plantdiseases.app.data.local.PlantJournalEntity
@@ -46,6 +45,7 @@ class DetailHeaderController(
     private val plantRepository: PlantRepository,
     private val onReload: () -> Unit,
     private val onRequestNewScan: () -> Unit,
+    private val onChooseCover: () -> Unit,
     private val onOpenHero: (PlantEntity, List<ScanEntity>) -> Unit,
 ) {
 
@@ -62,6 +62,7 @@ class DetailHeaderController(
         scans: List<ScanEntity>,
         journal: List<PlantJournalEntity>,
         health: PlantHealth.Verdict,
+        roomName: String?,
     ): View {
         // Cover photo (user-picked first, latest-scan image second) stays a
         // rounded image; with neither, the header is just the title block.
@@ -73,6 +74,13 @@ class DetailHeaderController(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { bottomMargin = 12.dp() }
+        }
+        val editCover = ImageButton(activity).apply {
+            setImageResource(R.drawable.ic_gallery)
+            contentDescription = activity.getString(R.string.cover_photo_set)
+            setBackgroundResource(R.drawable.bg_icon_circle)
+            setColorFilter(activity.getColor(R.color.on_surface))
+            setOnClickListener { onChooseCover() }
         }
         if (coverSrc != null) {
             val cover = ShapeableImageView(activity).apply {
@@ -88,14 +96,24 @@ class DetailHeaderController(
                 setOnClickListener { onOpenHero(plant, scans) }
             }
             Glide.with(activity).load(coverSrc).into(cover)
-            outer.addView(cover)
+            cover.contentDescription = plant.name
+            val coverFrame = FrameLayout(activity)
+            coverFrame.addView(cover)
+            val buttonParams = FrameLayout.LayoutParams(48.dp(), 48.dp(), Gravity.BOTTOM or Gravity.END).apply {
+                marginEnd = 10.dp()
+                bottomMargin = 10.dp()
+            }
+            coverFrame.addView(editCover, buttonParams)
+            outer.addView(coverFrame)
         }
         val body = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(4.dp(), 16.dp(), 4.dp(), 0)
         }
-        body.addView(
+        val nameRow = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
+        nameRow.addView(
             TextView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 text = plant.name
                 textSize = 30f
                 setTextColor(activity.getColor(R.color.on_surface))
@@ -105,6 +123,8 @@ class DetailHeaderController(
                 ellipsize = android.text.TextUtils.TruncateAt.END
             },
         )
+        if (coverSrc == null) nameRow.addView(editCover, 48.dp(), 48.dp())
+        body.addView(nameRow)
         body.addView(
             TextView(activity).apply {
                 text = localizedSpeciesName(
@@ -122,19 +142,36 @@ class DetailHeaderController(
                 ).apply { topMargin = 4.dp() }
             },
         )
+        if (roomName != null) {
+            body.addView(
+                TextView(activity).apply {
+                    text = roomName
+                    textSize = 14f
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setTextColor(activity.getColor(R.color.on_surface_secondary))
+                    setPadding(0, 6.dp(), 0, 0)
+                    setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_room, 0, 0, 0)
+                    compoundDrawablePadding = 6.dp()
+                    gravity = Gravity.CENTER_VERTICAL
+                },
+            )
+        }
         val healthLabel = activity.getString(PlantHealthUi.labelRes(health))
         body.addView(
             TextView(activity).apply {
-                text = health.score?.let { score ->
-                    activity.getString(R.string.plant_health_header_score, healthLabel, score)
-                } ?: activity.getString(R.string.plant_health_header_status, healthLabel)
+                text = when {
+                    health.scanCount == 0 -> healthLabel
+                    health.score != null -> activity.getString(R.string.plant_health_header_score, healthLabel, health.score)
+                    else -> activity.getString(R.string.plant_health_header_status, healthLabel)
+                }
                 textSize = 13f
                 setTextColor(activity.getColor(R.color.on_surface))
                 typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
                 setBackgroundResource(R.drawable.bg_stat_pill)
                 setPadding(12.dp(), 6.dp(), 12.dp(), 6.dp())
                 val icon = androidx.core.content.ContextCompat.getDrawable(activity, R.drawable.ic_healthy)?.mutate()
-                icon?.setTint(activity.getColor(R.color.primary))
+                icon?.setTint(activity.getColor(PlantHealthUi.colorRes(health.status)))
                 icon?.setBounds(0, 0, 16.dp(), 16.dp())
                 setCompoundDrawablesRelative(icon, null, null, null)
                 compoundDrawablePadding = 6.dp()
@@ -152,16 +189,16 @@ class DetailHeaderController(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = 14.dp() }
         }
-        stats.addView(activity.statPill(activity.getString(R.string.scans), scans.size.toString()))
-        stats.addView(activity.statPill(activity.getString(R.string.journal), journal.size.toString()))
-        stats.addView(
-            activity.statPill(
-                activity.getString(R.string.waterings),
-                journal.count { it.type == PlantRepository.JournalType.WATERING.value }.toString(),
-                endMargin = false,
-            ),
-        )
-        body.addView(stats)
+        val counters = listOf(
+            R.plurals.scan_count to scans.size,
+            R.plurals.plant_entry_count to journal.size,
+            R.plurals.plant_watering_count to journal.count { it.type == PlantRepository.JournalType.WATERING.value },
+        ).filter { it.second > 0 }
+        counters.forEachIndexed { index, (label, count) ->
+            val text = activity.resources.getQuantityString(label, count, count)
+            stats.addView(activity.statPill(text, index < counters.lastIndex))
+        }
+        if (counters.isNotEmpty()) body.addView(stats)
         outer.addView(body)
         return outer
     }
@@ -175,8 +212,8 @@ class DetailHeaderController(
         listOf(
             ActionSpec(R.string.log_watering, R.drawable.ic_watering) { showWateringDialog() },
             ActionSpec(R.string.add_note, R.drawable.ic_note_pencil) { showNoteDialog() },
-            ActionSpec(R.string.new_scan, R.drawable.ic_scan) { onRequestNewScan() },
-            ActionSpec(R.string.action_more, R.drawable.ic_clock) { showMoreActionsSheet() },
+            ActionSpec(R.string.tab_scan, R.drawable.ic_scan, R.string.new_scan) { onRequestNewScan() },
+            ActionSpec(R.string.action_more, R.drawable.ic_more_horiz) { showMoreActionsSheet() },
         ),
     ).apply {
         (layoutParams as LinearLayout.LayoutParams).topMargin = 12.dp()
@@ -201,11 +238,11 @@ class DetailHeaderController(
             ActionSpec(R.string.log_repotting, R.drawable.ic_garden) {
                 showLogDialog(JournalAction.REPOT)
             },
-            ActionSpec(R.string.log_misting, R.drawable.ic_warning) {
+            ActionSpec(R.string.log_misting, R.drawable.ic_watering) {
                 showLogDialog(JournalAction.MIST)
             },
         )
-        val sheet = com.google.android.material.bottomsheet.BottomSheetDialog(activity)
+        val sheet = BottomSheetDialog(activity)
         val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(8.dp(), 8.dp(), 8.dp(), 18.dp())
@@ -213,8 +250,7 @@ class DetailHeaderController(
         container.addView(
             TextView(activity).apply {
                 text = activity.getString(R.string.action_more_title)
-                textSize = 13f
-                letterSpacing = 0.06f
+                textSize = 20f
                 setTextColor(activity.getColor(R.color.on_surface))
                 typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
                 setPadding(16.dp(), 8.dp(), 16.dp(), 10.dp())
@@ -227,12 +263,14 @@ class DetailHeaderController(
                     gravity = Gravity.CENTER_VERTICAL
                     isClickable = true
                     foreground = activity.selectable()
-                    setPadding(16.dp(), 14.dp(), 16.dp(), 14.dp())
+                    setPadding(16.dp(), 8.dp(), 16.dp(), 8.dp())
                     addView(
                         ImageView(activity).apply {
                             setImageResource(spec.iconRes)
                             setColorFilter(activity.getColor(R.color.primary))
-                            layoutParams = LinearLayout.LayoutParams(24.dp(), 24.dp())
+                            setBackgroundResource(R.drawable.bg_icon_circle)
+                            setPadding(9.dp(), 9.dp(), 9.dp(), 9.dp())
+                            layoutParams = LinearLayout.LayoutParams(40.dp(), 40.dp())
                         },
                     )
                     addView(
@@ -258,9 +296,6 @@ class DetailHeaderController(
         sheet.show()
     }
 
-    /** Dialog kinds for the physiological-care journal actions. The
-     *  existing watering / note / photo dialogs stay separate because
-     *  each has its own bespoke flow (photo picker, etc.). */
     private enum class JournalAction(
         val titleRes: Int,
         val hintRes: Int,
@@ -273,72 +308,49 @@ class DetailHeaderController(
     }
 
     private fun showLogDialog(kind: JournalAction) {
-        val view = activity.layoutInflater.inflate(R.layout.dialog_gradient_input, null)
-        view.findViewById<ImageView>(R.id.iv_dialog_icon).setImageResource(kind.iconRes)
-        view.findViewById<TextView>(R.id.tv_dialog_title).setText(kind.titleRes)
-        view.findViewById<TextInputLayout>(R.id.til_dialog_input).hint = activity.getString(kind.hintRes)
-        val input = view.findViewById<TextInputEditText>(R.id.et_dialog_input).apply {
-            filters = arrayOf(InputFilter.LengthFilter(TEXT_FIELD_MAX_LENGTH))
-            inputType = InputType.TYPE_CLASS_TEXT or
-                InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
-                InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            minLines = 2
-            setSingleLine(false)
-        }
-        MaterialAlertDialogBuilder(activity)
-            .setView(view)
-            .setPositiveButton(R.string.reminder_save) { _, _ ->
-                val raw = input.text?.toString()
-                activity.lifecycleScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                    val rescheduledDays = withContext(NonCancellable) {
-                        when (kind) {
-                            JournalAction.FERTILISE -> plantRepository.addFertilising(plantId, raw)
-                            JournalAction.PRUNE -> plantRepository.addPruning(plantId, raw)
-                            JournalAction.REPOT -> plantRepository.addRepotting(plantId, raw)
-                            JournalAction.MIST -> plantRepository.addMisting(plantId, raw)
-                        }
-                        if (kind == JournalAction.FERTILISE) {
-                            rescheduleReminderAfterCare(
-                                com.plantdiseases.app.worker.PlantReminderWorker.TYPE_FERTILIZE,
-                            )
-                        } else {
-                            null
-                        }
+        showJournalEditor(activity, kind.titleRes, kind.hintRes, kind.iconRes, allowEmpty = true) { raw ->
+            activity.lifecycleScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                val rescheduledDays = withContext(NonCancellable) {
+                    when (kind) {
+                        JournalAction.FERTILISE -> plantRepository.addFertilising(plantId, raw)
+                        JournalAction.PRUNE -> plantRepository.addPruning(plantId, raw)
+                        JournalAction.REPOT -> plantRepository.addRepotting(plantId, raw)
+                        JournalAction.MIST -> plantRepository.addMisting(plantId, raw)
                     }
-                    if (!activity.isFinishing && !activity.isDestroyed) {
-                        rescheduledDays?.let(::showRescheduledToast)
-                        onReload()
+                    if (kind == JournalAction.FERTILISE) {
+                        rescheduleReminderAfterCare(
+                            com.plantdiseases.app.worker.PlantReminderWorker.TYPE_FERTILIZE,
+                        )
+                    } else {
+                        null
                     }
                 }
+                if (!activity.isFinishing && !activity.isDestroyed) {
+                    rescheduledDays?.let(::showRescheduledToast)
+                    onReload()
+                }
             }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        }
     }
 
-    /** Overview / Care / History / Gallery — the Garden refactor's
-     *  plant-profile restructure. Replaces the old Timeline / Photos /
-     *  Journal set; History now carries what Timeline + Journal used to
-     *  cover, Gallery is the renamed Photos tab. */
     fun buildTabs(
+        parent: LinearLayout,
         overviewContainer: () -> LinearLayout,
         careContainer: () -> LinearLayout,
-        historyContainer: () -> LinearLayout,
+        lunarContainer: () -> LinearLayout,
         galleryContainer: () -> LinearLayout,
     ): TabLayout {
-        val tabLayout = TabLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = 12.dp() }
+        val tabLayout = activity.layoutInflater.inflate(R.layout.detail_tabs, parent, false) as TabLayout
+        tabLayout.apply {
             addTab(newTab().setText(R.string.plant_tab_overview))
             addTab(newTab().setText(R.string.plant_tab_care))
-            addTab(newTab().setText(R.string.plant_tab_history))
+            addTab(newTab().setText(R.string.plant_tab_lunar).setContentDescription(R.string.lunar_title))
             addTab(newTab().setText(R.string.plant_tab_gallery))
             addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
                 override fun onTabSelected(tab: TabLayout.Tab) {
                     overviewContainer().visibility = if (tab.position == 0) View.VISIBLE else View.GONE
                     careContainer().visibility = if (tab.position == 1) View.VISIBLE else View.GONE
-                    historyContainer().visibility = if (tab.position == 2) View.VISIBLE else View.GONE
+                    lunarContainer().visibility = if (tab.position == 2) View.VISIBLE else View.GONE
                     galleryContainer().visibility = if (tab.position == 3) View.VISIBLE else View.GONE
                 }
 
@@ -349,7 +361,8 @@ class DetailHeaderController(
         return tabLayout
     }
 
-    fun showNoteDialog() = showTextDialog(
+    fun showNoteDialog() = showJournalEditor(
+        activity,
         titleRes = R.string.add_note,
         hintRes = R.string.note_hint,
         iconRes = R.drawable.ic_note_pencil,
@@ -360,7 +373,8 @@ class DetailHeaderController(
         }
     }
 
-    fun showWateringDialog() = showTextDialog(
+    fun showWateringDialog() = showJournalEditor(
+        activity,
         titleRes = R.string.log_watering,
         hintRes = R.string.watering_hint,
         iconRes = R.drawable.ic_watering,
@@ -416,41 +430,6 @@ class DetailHeaderController(
         ).show()
     }
 
-    private fun showTextDialog(
-        titleRes: Int,
-        hintRes: Int,
-        iconRes: Int = R.drawable.ic_garden,
-        allowEmpty: Boolean = false,
-        onSave: (String) -> Unit,
-    ) {
-        val view = activity.layoutInflater.inflate(R.layout.dialog_gradient_input, null)
-        view.findViewById<ImageView>(R.id.iv_dialog_icon).setImageResource(iconRes)
-        view.findViewById<TextView>(R.id.tv_dialog_title).setText(titleRes)
-        val inputLayout = view.findViewById<TextInputLayout>(R.id.til_dialog_input).apply {
-            hint = activity.getString(hintRes)
-        }
-        val input = view.findViewById<TextInputEditText>(R.id.et_dialog_input).apply {
-            filters = arrayOf(InputFilter.LengthFilter(TEXT_FIELD_MAX_LENGTH))
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            minLines = 3
-            maxLines = 6
-        }
-        val dialog = MaterialAlertDialogBuilder(activity)
-            .setView(view)
-            .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.save, null)
-            .show()
-        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val text = input.text?.toString()?.trim().orEmpty()
-            if (!allowEmpty && text.isEmpty()) {
-                inputLayout.error = activity.getString(R.string.journal_text_required)
-                return@setOnClickListener
-            }
-            onSave(text)
-            dialog.dismiss()
-        }
-    }
-
     fun confirmDeletePlant() {
         val plant = currentPlant ?: return
         MaterialAlertDialogBuilder(activity)
@@ -484,8 +463,4 @@ class DetailHeaderController(
     }
 
     private fun Int.dp(): Int = dp(activity)
-
-    private companion object {
-        private const val TEXT_FIELD_MAX_LENGTH = 1024
-    }
 }

@@ -40,6 +40,33 @@ class AquaInferenceTest {
     }
 
     @Test
+    fun resizedSize_matches_torchvision_resize_of_the_short_side() {
+        // References: torchvision Resize(int(224 * 1.05)) = Resize(235), which
+        // truncates the long side, int(235 * long / short).
+        val cases = mapOf(
+            (1024 to 768) to (313 to 235),
+            (768 to 1024) to (235 to 313),
+            (1500 to 2047) to (235 to 320),
+            (4032 to 3024) to (313 to 235),
+            (500 to 500) to (235 to 235),
+            (100 to 60) to (391 to 235),
+        )
+        for ((source, expected) in cases) {
+            assertThat(AquaClassifier.resizedSize(source.first, source.second, 224, 1.05f))
+                .isEqualTo(expected)
+        }
+    }
+
+    @Test
+    fun centerCropOffset_rounds_half_to_even_like_torchvision() {
+        // int(round((extent - 224) / 2)) in Python: 5.5 -> 6, 44.5 -> 44, 48 -> 48.
+        assertThat(AquaClassifier.centerCropOffset(235, 224)).isEqualTo(6)
+        assertThat(AquaClassifier.centerCropOffset(313, 224)).isEqualTo(44)
+        assertThat(AquaClassifier.centerCropOffset(320, 224)).isEqualTo(48)
+        assertThat(AquaClassifier.centerCropOffset(224, 224)).isEqualTo(0)
+    }
+
+    @Test
     fun buildResponse_picks_argmax_and_tags_family() {
         val probs = mapOf("healthy" to 0.1f, "leaf_spot" to 0.7f, "rust" to 0.2f)
         val r = AquaInference.buildResponse(probs)

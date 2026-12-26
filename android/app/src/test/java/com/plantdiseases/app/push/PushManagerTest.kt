@@ -83,4 +83,17 @@ class PushManagerTest {
             ),
         ).isFalse()
     }
+
+    @Test
+    fun onlyAForumActivityMessageWithAnActorIsAWakeUp() {
+        val actor = FakeAccountApi.ACTOR_ID
+
+        assertThat(PushManager.forumActivityTarget(mapOf("type" to "forum_activity", "actor" to actor)))
+            .isEqualTo(actor)
+        assertThat(PushManager.forumActivityTarget(mapOf("type" to "forum_activity"))).isNull()
+        assertThat(PushManager.forumActivityTarget(mapOf("type" to "forum_activity", "actor" to " "))).isNull()
+        assertThat(PushManager.forumActivityTarget(mapOf("type" to "promo", "actor" to actor))).isNull()
+        assertThat(PushManager.forumActivityTarget(mapOf("actor" to actor))).isNull()
+        assertThat(PushManager.forumActivityTarget(emptyMap())).isNull()
+    }
 }

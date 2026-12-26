@@ -19,7 +19,9 @@ import kotlinx.coroutines.launch
  * Gradle plugin, so Firebase is initialised manually from BuildConfig.FCM_*
  * (set at build time from your Firebase project). When those values are blank
  * — an unconfigured build — everything here no-ops and FCM stays dormant; the
- * WorkManager poll for community answers remains the fallback.
+ * WorkManager poll for community answers remains the fallback. Firebase is
+ * initialised, and a token created, only for a signed-in user who has answer
+ * notifications on.
  *
  * A plain Kotlin `object` — not an Android framework component — so Hilt
  * can't field-inject it via `@AndroidEntryPoint`; it resolves its repository
@@ -27,6 +29,9 @@ import kotlinx.coroutines.launch
  */
 object PushManager {
     private const val TAG = "PushManager"
+    private const val KEY_TYPE = "type"
+    private const val KEY_ACTOR = "actor"
+    private const val TYPE_FORUM_ACTIVITY = "forum_activity"
 
     private fun isConfigured(): Boolean =
         BuildConfig.FCM_APP_ID.isNotBlank() &&
@@ -82,12 +87,45 @@ object PushManager {
                     if (!registrationStillAllowed(ctx, authRepository.state.value, expectedSessionId)) {
                         return@launch
                     }
-                    authRepository.registerPush(token, expectedSessionId) {
+                    val registered = authRepository.registerPush(token, expectedSessionId) {
                         registrationStillAllowed(ctx, authRepository.state.value, expectedSessionId)
                     }
+                    if (registered.isSuccess) ForumNotificationPrefs.setPushRegistered(ctx, true)
                 }
             }
             .addOnFailureListener { Log.w(TAG, "FCM token fetch failed") }
+    }
+
+    /**
+     * Bring the server's record of this device in line with the Profile
+     * switch: register the token when answers are on, and ask the server to
+     * stop sending to this device when they are off. Called on start and on
+     * every switch change, so an opt-out that could not reach the server
+     * (offline) is repeated until it does.
+     */
+    fun syncRegistration(context: Context) {
+        val ctx = context.applicationContext
+        if (ForumNotificationPrefs.answersEnabled(ctx)) {
+            registerIfEnabled(ctx)
+            return
+        }
+        if (!ForumNotificationPrefs.pushRegistered(ctx)) return
+        val authRepository = appEntryPoint(ctx).authRepository()
+        if (authRepository.state.value !is AuthState.Authenticated) return
+        (ctx as PlantDiseasesApp).appScope.launch {
+            if (authRepository.disablePush().isSuccess) {
+                ForumNotificationPrefs.setPushRegistered(ctx, false)
+            }
+        }
+    }
+
+    /**
+     * The community actor a server wake-up is addressed to, or null when
+     * [data] is not one. The server sends `type` and `actor` and nothing else.
+     */
+    internal fun forumActivityTarget(data: Map<String, String>): String? {
+        if (data[KEY_TYPE] != TYPE_FORUM_ACTIVITY) return null
+        return data[KEY_ACTOR]?.takeIf { it.isNotBlank() }
     }
 
     internal fun registrationStillAllowed(

@@ -3,10 +3,9 @@
 # Pip + apt artefacts stay in this stage; only the resulting wheels
 # travel to the runtime image. Saves ~700 MB and trims the runtime
 # attack surface (no compiler, no apt-get, no pip cache).
-# Pinned to an exact patch AND its digest: the tag alone is mutable, and
-# This compatibility image exists only for the isolated account rollout;
-# ordinary server deployment follows DEPLOYMENT.md. Keep the reviewed tag and
-# digest aligned manually with the Python 3.14-only server CI contract.
+# This image is how the app API is deployed (deploy/README.md). The base is
+# pinned to an exact patch AND its digest, because the tag alone is mutable.
+# Keep the tag and digest aligned by hand with the Python 3.14-only server CI.
 FROM python:3.14.0-slim@sha256:0aecac02dc3d4c5dbb024b753af084cafe41f5416e02193f1ce345d671ec966e AS builder
 
 ENV PYTHONUNBUFFERED=1 \
@@ -38,7 +37,10 @@ ENV PYTHONUNBUFFERED=1 \
     # ViT forward is using the cores. With INFER_WORKERS=1 (one inference
     # at a time) that single scan gets the whole CPU.
     OMP_NUM_THREADS=1 \
-    MKL_NUM_THREADS=1
+    MKL_NUM_THREADS=1 \
+    # The ONNX Runtime wheel ships a usage-telemetry client. This keeps it
+    # off: the service reports nothing to third parties about its runs.
+    ORT_DISABLE_TELEMETRY=1
 
 WORKDIR /app
 
@@ -53,24 +55,25 @@ COPY --from=builder /install /usr/local
 # Application code — flat copy keeps `from main import …` working.
 COPY *.py ./
 COPY tools ./tools
+COPY admin_panel ./admin_panel
 # Guide example photos served by /api/guide/photo/<key> (moved out of the APK
 # to shrink the app; the client downloads + disk-caches them).
 COPY static ./static
 
-# Logs + models live on bind mounts; create dirs for the volume targets.
-# /app/data is the SQLite + thumbnail bind-mount target — declared here
-# so the container can run unmounted (dev mode) without crashing on a
-# missing path.
-RUN mkdir -p /app/logs /app/models /app/data \
+# The model bundle and all state come from mounts: production binds one host
+# directory at /data, the local stack mounts a volume per store under /data.
+# The directories exist here, owned by the service user, so those volumes
+# start out writable and the image can also run with nothing mounted. No
+# VOLUME is declared: every mount is named in the compose files, so a
+# container leaves no anonymous volume behind.
+RUN mkdir -p /app/logs /app/models \
         /data/community /data/community-thumbs /data/training \
-        /data/training-images /data/telemetry /data/legacy-push \
+        /data/training-images /data/telemetry \
         /data/app-cache /data/logs /run/internal-token && \
     adduser --disabled-password --gecos "" --uid 10001 plantd && \
     chown -R plantd:plantd /app /data && \
     chown 10002:10002 /run/internal-token && \
     chmod 0750 /run/internal-token
-
-VOLUME ["/app/models", "/app/data"]
 
 USER plantd
 

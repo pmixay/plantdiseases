@@ -1,12 +1,3 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!--
-    Camera bottom controls surface. Plain opaque ``surface`` colour
-    with a 24dp top corner radius — no translucency, no gradient.
--->
-<shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="rectangle">
-    <solid android:color="@color/surface" />
-    <corners
-        android:topLeftRadius="24dp"
-        android:topRightRadius="24dp" />
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient android:angle="90" android:startColor="#99000000" android:endColor="#00000000" />
 </shape>

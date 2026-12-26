@@ -1,7 +1,11 @@
 # Hosted Aqua on-device model
 
-Publish the exact **Aqua** subtree from one verified notebook-produced combined
-bundle here to let the app download and cache it. Never mix loose files/runs:
+The app downloads and caches the **Aqua** model from `AQUA_STATIC_DIR`. In
+production that is the `aqua/` folder of the deployed combined bundle
+(`AQUA_STATIC_DIR: /app/models/aqua` in `deploy/compose.yml`), so nothing is
+copied. This directory is only the code default, for running the server outside
+Docker. Either way the two files come from one verified notebook-produced
+combined bundle, never from loose files or two runs:
 
 - `aqua_classifier.tflite` — MobileNetV3-Small student (notebook §5).
 - `classes.json` — the sidecar the notebook writes next to it.

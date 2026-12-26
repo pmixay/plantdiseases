@@ -24,12 +24,20 @@ from app.db.models import (
 )
 from app.db.repository import AccountRepository
 from app.services.accounts import CurrentAccount
-from app.services.entitlements import EntitlementService, QuotaPolicy
+from app.services.entitlements import (
+    DEFAULT_FREE_LIMITS,
+    DEFAULT_PLUS_LIMITS,
+    DEFAULT_PRO_LIMITS,
+    EntitlementService,
+    QuotaPolicy,
+)
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 MONTHLY = "plantdiseases_pro_monthly"
 YEARLY = "plantdiseases_pro_yearly"
+PLUS_MONTHLY = "plantdiseases_plus_monthly"
+PLUS_YEARLY = "plantdiseases_plus_yearly"
 
 
 class _RuStore:
@@ -106,7 +114,8 @@ def _service(
         repository=repository,
         rustore_client=rustore,
         notification_decoder=decoder,
-        allowed_products=(MONTHLY, YEARLY),
+        allowed_products=(MONTHLY, YEARLY, PLUS_MONTHLY, PLUS_YEARLY),
+        plus_products=(PLUS_MONTHLY, PLUS_YEARLY),
         allow_sandbox=allow_sandbox,
         checkout_enabled=checkout_enabled,
         quota_policy=quota_policy,
@@ -123,9 +132,10 @@ def _verified(
     external_account_id: str | None,
     payment_state: int = 1,
     expires_at: datetime | None = None,
+    product_id: str = MONTHLY,
 ) -> VerifiedSubscription:
     return VerifiedSubscription(
-        product_id=MONTHLY,
+        product_id=product_id,
         purchase_id=purchase_id,
         sandbox=True,
         start_at=now - timedelta(days=1),
@@ -154,14 +164,8 @@ def test_free_entitlements_create_only_an_opaque_billing_identity(db_engine):
     assert result["products"] == []
     assert isinstance(result["billing_external_id"], uuid.UUID)
     limits = {item["feature"]: item["daily_limit"] for item in result["quotas"]}
-    assert limits == {
-        "gamma_analysis": 15,
-        "frontier_analysis": 5,
-        "plant_identification": 30,
-        "ai_doctor": 15,
-        "care_plan": 30,
-    }
-    assert result["quota_policy_version"] == "launch-2026-11-v2"
+    assert limits == dict(DEFAULT_FREE_LIMITS)
+    assert result["quota_policy_version"] == "launch-2026-12-v4"
 
 
 def test_free_quota_is_atomic_in_shape_and_idempotent_for_retries(db_engine):
@@ -169,6 +173,7 @@ def test_free_quota_is_atomic_in_shape_and_idempotent_for_retries(db_engine):
     repository, service = _service(db_engine, now=now)
     current = _account(repository, "QuotaFern")
     request_id = uuid.uuid4()
+    gamma_limit = DEFAULT_FREE_LIMITS["gamma_analysis"]
 
     first = service.consume(
         actor_id=current.community_actor_id,
@@ -180,7 +185,7 @@ def test_free_quota_is_atomic_in_shape_and_idempotent_for_retries(db_engine):
         feature="gamma_analysis",
         request_id=request_id,
     )
-    for _ in range(14):
+    for _ in range(gamma_limit - 1):
         service.consume(
             actor_id=current.community_actor_id,
             feature="gamma_analysis",
@@ -191,14 +196,6 @@ def test_free_quota_is_atomic_in_shape_and_idempotent_for_retries(db_engine):
         feature="gamma_analysis",
         request_id=uuid.uuid4(),
     )
-    frontier = [
-        service.consume(
-            actor_id=current.community_actor_id,
-            feature="frontier_analysis",
-            request_id=uuid.uuid4(),
-        )
-        for _ in range(5)
-    ]
     frontier_denied = service.consume(
         actor_id=current.community_actor_id,
         feature="frontier_analysis",
@@ -208,16 +205,16 @@ def test_free_quota_is_atomic_in_shape_and_idempotent_for_retries(db_engine):
     assert first["replayed"] is False
     assert retry["replayed"] is True
     assert {**first, "replayed": True} == retry
-    assert first["remaining"] == 14
+    assert first["remaining"] == gamma_limit - 1
     assert denied["allowed"] is False
     assert denied["reason"] == "quota_exhausted"
-    # Signed-in accounts get five frontier analyses a day, then the limit.
-    assert all(item["allowed"] for item in frontier)
-    assert frontier_denied["allowed"] is False
-    assert frontier_denied["reason"] == "quota_exhausted"
+    # Frontier has its own allowance: an exhausted gamma quota does not touch it.
+    # (A zero allowance answering pro_required is covered separately below.)
+    assert frontier_denied["allowed"] is True
+    assert frontier_denied["remaining"] == DEFAULT_FREE_LIMITS["frontier_analysis"] - 1
     with repository.transaction() as transaction:
-        assert transaction.scalar(select(func.sum(FeatureUsage.used))) == 20
-        assert transaction.scalar(select(func.count(FeatureUsageReceipt.id))) == 22
+        assert transaction.scalar(select(func.sum(FeatureUsage.used))) == gamma_limit + 1
+        assert transaction.scalar(select(func.count(FeatureUsageReceipt.id))) == gamma_limit + 2
 
 
 def test_purchase_requires_exact_server_issued_external_account_id(db_engine):
@@ -244,7 +241,7 @@ def test_purchase_requires_exact_server_issued_external_account_id(db_engine):
     assert result["status"] == "active"
     assert {item["feature"]: item["daily_limit"] for item in result["quotas"]}[
         "gamma_analysis"
-    ] == 30
+    ] == DEFAULT_PRO_LIMITS["gamma_analysis"]
 
     rustore.result = _verified(
         now=now,
@@ -281,6 +278,25 @@ def test_partial_billing_configuration_cannot_start_checkout_verification(db_eng
     assert result["products"] == []
     assert failure.value.code == "billing_unavailable"
     assert rustore.calls == 0
+    assert result["rustore_restore_products"] == []
+
+
+def test_first_rustore_verification_restores_purchase_with_checkout_off(db_engine):
+    now = datetime(2026, 8, 26, 12, tzinfo=UTC)
+    rustore = _RuStore()
+    repository, service = _service(db_engine, now=now, rustore=rustore, checkout_enabled=False)
+    member = _account(repository, "RestoreFern")
+    before = service.get_entitlements(member)
+    assert before["billing_available"] is False
+    assert before["products"] == []
+    assert MONTHLY in before["rustore_restore_products"]
+    assert before["rustore_active"] is False
+    purchase_id = uuid.uuid4()
+    rustore.result = _verified(now=now, purchase_id=purchase_id, external_account_id=str(before["billing_external_id"]))
+    after = service.verify_purchase(member, product_id=MONTHLY, purchase_id=purchase_id, sandbox=True)
+    assert after["plan"] == "pro"
+    assert after["rustore_active"] is True
+    assert after["billing_available"] is False
 
 
 def test_a_purchase_cannot_be_replayed_into_another_account(db_engine):
@@ -864,16 +880,7 @@ def test_checkout_rollback_keeps_callbacks_and_reconciliation_active(db_engine):
     rolled_back = service.get_entitlements(current)
     assert rolled_back["billing_available"] is False
     assert rolled_back["products"] == []
-    calls_before_rejected_verify = rustore.calls
-    with pytest.raises(AccountAPIError) as failure:
-        service.verify_purchase(
-            current,
-            product_id=MONTHLY,
-            purchase_id=uuid.uuid4(),
-            sandbox=True,
-        )
-    assert failure.value.code == "billing_unavailable"
-    assert rustore.calls == calls_before_rejected_verify
+    assert MONTHLY in rolled_back["rustore_restore_products"]
 
     rustore.result = _verified(
         now=now,
@@ -1328,6 +1335,7 @@ def test_a_zero_free_allowance_still_reports_pro_required(db_engine):
         "plant_identification",
         "ai_doctor",
         "care_plan",
+        "live_scan",
     )
     service.quota_policy = QuotaPolicy(
         version="zero-frontier-v1",
@@ -1356,6 +1364,7 @@ def test_quota_policy_replay_is_frozen_and_release_is_exactly_once(db_engine):
             "plant_identification",
             "ai_doctor",
             "care_plan",
+            "live_scan",
         )},
         pro={feature: 10 for feature in (
             "gamma_analysis",
@@ -1363,6 +1372,7 @@ def test_quota_policy_replay_is_frozen_and_release_is_exactly_once(db_engine):
             "plant_identification",
             "ai_doctor",
             "care_plan",
+            "live_scan",
         )},
     )
     repository, service = _service(
@@ -1560,3 +1570,109 @@ def test_notification_route_rate_limits_before_decryption_or_provider_fetch():
 
     assert failure.value.code == "rate_limited"
     assert calls == [("billing-notification", "203.0.113.8")]
+
+
+def _buy(service, rustore, current, *, now: datetime, product_id: str) -> dict:
+    external_id = service.get_entitlements(current)["billing_external_id"]
+    purchase_id = uuid.uuid4()
+    rustore.result = _verified(
+        now=now,
+        purchase_id=purchase_id,
+        external_account_id=str(external_id),
+        product_id=product_id,
+    )
+    return service.verify_purchase(
+        current, product_id=product_id, purchase_id=purchase_id, sandbox=True
+    )
+
+
+def test_plus_purchase_grants_plus_limits(db_engine):
+    now = datetime(2026, 8, 26, 12, tzinfo=UTC)
+    rustore = _RuStore()
+    repository, service = _service(db_engine, now=now, rustore=rustore)
+    current = _account(repository, "PlusFern")
+
+    result = _buy(service, rustore, current, now=now, product_id=PLUS_YEARLY)
+
+    assert result["plan"] == "plus"
+    assert result["status"] == "active"
+    limits = {item["feature"]: item["daily_limit"] for item in result["quotas"]}
+    assert limits == dict(DEFAULT_PLUS_LIMITS)
+    frontier = service.consume(
+        actor_id=current.community_actor_id,
+        feature="frontier_analysis",
+        request_id=uuid.uuid4(),
+    )
+    assert frontier["allowed"] is True
+    assert frontier["plan"] == "plus"
+    scan = service.consume(
+        actor_id=current.community_actor_id,
+        feature="gamma_analysis",
+        request_id=uuid.uuid4(),
+    )
+    assert scan["allowed"] is True and scan["remaining"] == DEFAULT_PLUS_LIMITS["gamma_analysis"] - 1
+
+
+def test_pro_outranks_plus_so_an_upgrade_applies_at_once(db_engine):
+    now = datetime(2026, 8, 26, 12, tzinfo=UTC)
+    rustore = _RuStore()
+    repository, service = _service(db_engine, now=now, rustore=rustore)
+    current = _account(repository, "UpgradeFern")
+
+    assert _buy(service, rustore, current, now=now, product_id=PLUS_YEARLY)["plan"] == "plus"
+    upgraded = _buy(service, rustore, current, now=now, product_id=MONTHLY)
+
+    # Both subscriptions run at once; the Pro one decides the plan.
+    assert upgraded["plan"] == "pro"
+    limits = {item["feature"]: item["daily_limit"] for item in upgraded["quotas"]}
+    assert limits == dict(DEFAULT_PRO_LIMITS)
+
+
+def test_plus_products_must_be_allowed():
+    with pytest.raises(ValueError):
+        EntitlementService(
+            repository=None,
+            rustore_client=None,
+            notification_decoder=None,
+            allowed_products=(MONTHLY,),
+            plus_products=(PLUS_MONTHLY,),
+            allow_sandbox=False,
+        )
+
+
+def test_live_scan_has_its_own_ladder_and_one_unit_per_pass(db_engine):
+    # The photo features double per plan; live scans deliberately do not.
+    assert DEFAULT_FREE_LIMITS["live_scan"] == 3
+    assert DEFAULT_PLUS_LIMITS["live_scan"] == 7
+    assert DEFAULT_PRO_LIMITS["live_scan"] == 15
+    for feature in ("gamma_analysis", "frontier_analysis", "plant_identification",
+                    "ai_doctor", "care_plan"):
+        assert DEFAULT_PLUS_LIMITS[feature] == 2 * DEFAULT_FREE_LIMITS[feature]
+        assert DEFAULT_PRO_LIMITS[feature] == 2 * DEFAULT_PLUS_LIMITS[feature]
+
+    now = datetime(2026, 12, 21, 12, tzinfo=UTC)
+    repository, service = _service(db_engine, now=now)
+    current = _account(repository, "LiveFern")
+    pass_id = uuid.uuid4()
+    first = service.consume(
+        actor_id=current.community_actor_id, feature="live_scan", request_id=pass_id,
+    )
+    # The pass's second request (identification) reuses the id and costs nothing.
+    again = service.consume(
+        actor_id=current.community_actor_id, feature="live_scan", request_id=pass_id,
+    )
+    assert first["allowed"] is True and first["replayed"] is False
+    assert first["limit"] == 3 and first["remaining"] == 2
+    assert again["replayed"] is True and again["remaining"] == 2
+    for _ in range(2):
+        assert service.consume(
+            actor_id=current.community_actor_id, feature="live_scan", request_id=uuid.uuid4(),
+        )["allowed"] is True
+    denied = service.consume(
+        actor_id=current.community_actor_id, feature="live_scan", request_id=uuid.uuid4(),
+    )
+    assert denied["allowed"] is False and denied["reason"] == "quota_exhausted"
+    # The photo allowances are untouched by live passes.
+    quotas = {item["feature"]: item for item in service.get_entitlements(current)["quotas"]}
+    assert quotas["live_scan"]["remaining"] == 0
+    assert quotas["gamma_analysis"]["remaining"] == DEFAULT_FREE_LIMITS["gamma_analysis"]

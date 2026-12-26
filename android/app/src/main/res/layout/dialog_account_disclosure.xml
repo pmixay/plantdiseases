@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The account disclosure shown before the first sign-in (AccountSignInSupport):
+     what the account service receives, and the Community Rules the member accepts. -->
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingHorizontal="@dimen/space_lg"
+    android:paddingTop="@dimen/space_sm">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/account_disclosure_body"
+        android:textColor="@color/on_surface"
+        android:textSize="@dimen/text_body" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/space_md"
+        android:text="@string/account_disclosure_rules_body"
+        android:textColor="@color/on_surface"
+        android:textSize="@dimen/text_body"
+        android:textStyle="bold" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btn_disclosure_rules"
+        style="@style/Widget.Material3.Button.TextButton.Icon"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/space_sm"
+        android:text="@string/community_rules_page_title"
+        app:icon="@drawable/ic_menu_book" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btn_disclosure_privacy"
+        style="@style/Widget.Material3.Button.TextButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/account_disclosure_privacy" />
+
+</LinearLayout>

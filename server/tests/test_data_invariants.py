@@ -764,36 +764,28 @@ def test_kaggle_strawberry_graymold_removed_entirely():
     assert "PRIOR_SOURCE_WEIGHTS['kaggle_strawberry']" not in src, "no 'kaggle_strawberry' prior weight"
 
 
-def test_kaggle_credentials_support_new_token_format_and_upload():
+def test_kaggle_credentials_come_from_the_environment():
     """Credentials must support Kaggle's NEW token format (KAGGLE_API_TOKEN env
-    / ~/.kaggle/access_token) in addition to the legacy username+key, and the
-    notebook must offer an upload helper that installs whichever file the user
-    provides (the new one-line token or a legacy kaggle.json)."""
+    / ~/.kaggle/access_token) in addition to the legacy username+key. They are
+    read from the kernel's environment; a missing token is asked for with
+    hidden input and never written to a file (behaviour:
+    tests/test_notebook_machine.py)."""
     src = _notebook_source()
-    # New-format detection in the downloader.
+    assert "def kaggle_credentials_present" in src
     assert "KAGGLE_API_TOKEN" in src and "access_token" in src, (
-        "_kaggle_download must recognise the new-format token "
+        "the credential check must recognise the new-format token "
         "(KAGGLE_API_TOKEN / access_token), not only legacy username+key"
     )
-    # Upload helper exists and handles both formats.
-    assert "def kaggle_install_api_config" in src, "API config upload helper missing"
-    assert "from google.colab import files" in src, (
-        "upload helper must use the Colab file uploader"
+    assert "kaggle.json" in src and "KAGGLE_USERNAME" in src
+    assert "def prompt_for_token" in src and "getpass.getpass(" in src, (
+        "a missing token is asked for with hidden input"
     )
-    assert "kaggle.json" in src and "access_token" in src, (
-        "upload helper must install either the new access_token or legacy kaggle.json"
-    )
-    # An opt-in cell that doesn't block a plain Run-all by default.
-    assert re.search(r"KAGGLE_UPLOAD_CREDS\s*=\s*False", src), (
-        "the upload trigger must default to False so Run-all never blocks on a dialog"
-    )
-    # Colab secrets are not auto-exported as env vars, so a KAGGLE_API_TOKEN
-    # secret must be pulled in explicitly via google.colab.userdata before the
-    # credential check, or a set secret reads as "no credentials".
-    assert "def _kaggle_load_colab_config" in src and "from google.colab import userdata" in src, (
-        "must bridge a Colab KAGGLE_API_TOKEN secret into the environment "
-        "(google.colab.userdata) — secrets are not auto-exported as env vars"
-    )
+    # A plain Run-all with the token already exported never blocks on a prompt,
+    # and an unattended run can switch the prompt off.
+    assert re.search(r"PROMPT_FOR_MISSING_TOKENS\s*=\s*True", src)
+    assert "if not _have_kaggle and PROMPT_FOR_MISSING_TOKENS:" in src
+    # The downloader and the credentials cell agree on what counts as present.
+    assert src.count("kaggle_credentials_present()") >= 3
 
 
 def test_classifier_exports_embedding_as_second_output():
@@ -1133,18 +1125,15 @@ def test_supplement_eval_is_model_era_and_capture_family_aware():
     assert "_planned[_k] = ('supplement_train_only',) + tuple(_plan[1:])" in src
 
 
-def test_private_v2_unseen_domain_set_is_diagnostic_not_ship_gate():
+def test_private_v3_classifier_gate_is_enabled():
     src = _notebook_source()
-    assert re.search(r"REQUIRE_OOD_BENCHMARK\s*=\s*False", src)
-    assert "'diagnostic_only': True, 'release_blocking': False" in src
+    assert "OOD_BENCHMARK_SLUG = 'maxayyt5/plantvision-ood-benchmark-v3'" in src
+    assert re.search(r"^REQUIRE_OOD_BENCHMARK\s*=\s*True\b", src, re.MULTILINE)
     assert "independent_family_count_verified" in src
-    assert "OOD SHIP GATE PASSED" not in src
 
 
 def test_unseen_domain_diagnostic_must_run_and_record_alerts():
-    """Non-blocking is not the same as optional: the sentinel must be scored on
-    every production run and its alerts must land in the artefact, not only in
-    the Colab log."""
+    """Even runs without measured limits must score v3 and record alerts."""
     src = _notebook_source()
     assert re.search(r"REQUIRE_OOD_DIAGNOSTIC_RUN\s*=\s*True", src)
     assert "raise RuntimeError(\n            'OOD DIAGNOSTIC NOT RUN: '" in src
@@ -1205,6 +1194,31 @@ def test_export_emits_checksummed_single_graph_serving_manifest():
         assert contract in src
 
 
+def test_live_detector_export_is_opt_in_and_bound_as_complete_group():
+    src = _notebook_source()
+    assert "LIVE_DETECTOR_EXPORT = False" in src
+    assert "PLANTVISION_LIVE_CONVERTER_PYTHON" in src
+    assert "_staged_checkpoint = _source_root / f'detector_{_size}.pt'" in src
+    assert "server/tools/export_live_detector.py" in src
+    assert "LIVE_DETECTOR_CONVERTER_PYTHON = AQUA_EXPORT_ENV / 'bin' / 'python'" in src
+    assert "Path(LIVE_DETECTOR_CONVERTER_PYTHON).expanduser().absolute()" in src
+    assert "str(converter), str(tool)" in src
+    assert src.index("if LIVE_DETECTOR_EXPORT:") < src.index("# §2 — Data acquisition")
+    assert "with torch.random.fork_rng():" in src
+    assert "base = YOLO('yolov8n.pt')" in src and "detector = YOLO('yolov8n.pt')" in src
+    assert "DetectionModel(cfg=deepcopy(base.model.yaml), nc=1" in src
+    assert "single.load(base.model)" in src
+    assert "_export_live_detector_profile(checkpoint, Path(tmp) / 'live')" in src
+    assert "_export_live_detector_profile(_live_checkpoint, _MODEL_STAGE / 'live')" in src
+    assert "LIVE_DETECTOR_VAL = _validate_live_detector(_live_checkpoint, patched)" in src
+    assert src.index("SHIP GATE PASSED") < src.index("final_metrics['live_detector_val']") < src.index(
+        "Path('models/training_metrics.json').write_text"
+    )
+    for role in ("live_detector_320", "live_detector_640", "live_classes", "live_manifest"):
+        assert f"'{role}': 'live/" in src
+    assert "globals().get('LIVE_DETECTOR_EXPORT_SUCCEEDED', False)" in src
+
+
 def test_notebook_run_boundary_is_fresh_gpu_only_and_manifest_owned():
     src = _notebook_source()
     assert "if not torch.cuda.is_available():" in src
@@ -1229,9 +1243,9 @@ def test_notebook_binds_data_run_and_backbone_revision():
     assert "'run_manifest': 'run_manifest.json'" in src
 
 
-def test_notebook_binds_mutable_sources_weights_and_colab_environment():
+def test_notebook_binds_mutable_sources_weights_and_the_image_environment():
     src = _notebook_source()
-    assert "PACKAGE_RESOLUTION_POLICY = 'colab_cuda_abi_runtime_resolved_manifest_bound_v1'" in src
+    assert "PACKAGE_RESOLUTION_POLICY = 'image_cuda_torch_runtime_resolved_manifest_bound_v1'" in src
     assert "_importlib_metadata.distributions()" in src
     assert "'recipe_environment_sha256': _recipe_environment_sha256" in src
     assert "_hf_resolve_dataset_revision(name)" in src
@@ -1268,14 +1282,14 @@ def test_historical_archive_narrative_is_explicitly_superseded():
     assert "pseudoreplicates" in src
 
 
-def test_evaluation_contract_documents_manifest_only_deploy_and_advisory_ood():
+def test_evaluation_contract_documents_manifest_only_deploy_and_ood_gate():
     markdown = _notebook_markdown()
     section = markdown.split("## §7 — Evaluation contract", 1)[1]
     assert "`fallback_allowed=false`" in section
     assert "exactly the graph that passed drift/calibration; never both" in section
     assert "`classifier.pth`, `detector.pt`, `classifier_fp32.onnx`" in section
     assert "are **not deploy artefacts**" in section
-    assert "`REQUIRE_OOD_BENCHMARK=False`" in section
+    assert "`REQUIRE_OOD_BENCHMARK=True`" in section
     assert "`served_gate_enabled=false`" in section
     assert "resample independent capture families" in section
 

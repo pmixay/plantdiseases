@@ -11,6 +11,7 @@ import androidx.core.view.updatePadding
 import com.google.android.material.chip.Chip
 import com.plantdiseases.app.R
 import com.plantdiseases.app.databinding.ActivityWaterCalculatorBinding
+import com.plantdiseases.app.util.Hemisphere
 import com.plantdiseases.app.util.LocaleHelper
 import java.util.Calendar
 import kotlin.math.roundToInt
@@ -42,11 +43,6 @@ class WaterCalculatorActivity : AppCompatActivity() {
 
         /** Optional common / free-text name — auto-detection fallback. */
         const val EXTRA_COMMON_NAME = "extra_common_name"
-
-        /** Northern-hemisphere default: treat Oct–Feb as the dormant rest
-         *  period. The user can flip the Season chips either way. */
-        private fun defaultDormant(month0: Int): Boolean = month0 >= Calendar.OCTOBER ||
-            month0 <= Calendar.FEBRUARY
     }
 
     override fun attachBaseContext(newBase: Context) {
@@ -65,7 +61,12 @@ class WaterCalculatorActivity : AppCompatActivity() {
             if (common.isNotBlank()) pick = PlantTypes.fromName(common)
         }
         typeIndex = pick.coerceIn(PlantTypes.GENERAL, PlantTypes.VEGETABLE)
-        dormant = defaultDormant(Calendar.getInstance().get(Calendar.MONTH))
+        // Oct-Feb is the dormant rest period, mirrored for the southern
+        // hemisphere. The user can flip the Season chips either way.
+        dormant = Hemisphere.defaultDormant(
+            Hemisphere.isSouthern(this),
+            Calendar.getInstance().get(Calendar.MONTH) + 1,
+        )
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
         binding = ActivityWaterCalculatorBinding.inflate(layoutInflater)

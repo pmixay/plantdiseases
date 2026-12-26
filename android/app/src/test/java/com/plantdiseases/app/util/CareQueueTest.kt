@@ -351,8 +351,8 @@ class CareQueueTest {
     @Test
     fun project_twoSameTypeRemindersOnOnePlant_completingOneLeavesTheOtherPending() {
         // Regression: DoneEvent used to be keyed on (plantId, type, day), but a
-        // plant may hold several reminders of the SAME type — MIGRATION_3_4
-        // dropped the (plant_id, type) unique index precisely so it can. Ticking
+        // plant may hold several reminders of the SAME type: the (plant_id, type)
+        // index is not unique, precisely so it can. Ticking
         // one of them therefore marked every same-type reminder done that day.
         val now = cal(2026, Calendar.AUGUST, 15, 12, 0).timeInMillis
         val anchor = now - 7L * CareSchedule.DAY_MS // occurrence 1 due today for both

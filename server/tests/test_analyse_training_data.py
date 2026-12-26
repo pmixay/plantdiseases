@@ -126,3 +126,12 @@ def test_analysis_refuses_missing_database(tmp_path):
         analyse_training_data.AnalysisError, match="database does not exist"
     ):
         analyse_training_data.analyse(tmp_path / "missing.db")
+
+
+def test_healthy_to_scorch_includes_low_confidence_corrections(analysis_db):
+    _row(analysis_db, "green", predicted="healthy", confidence=0.52,
+         correct=False, corrected="leaf_scorch_underwatering")
+    _row(analysis_db, "blue", predicted="healthy", confidence=0.9, correct=True)
+    result = analyse_training_data.analyse(analysis_db.TRAINING_DB_PATH)
+    assert result["feedback_quality"]["healthy_corrected_to_scorch"] == 1
+    assert not result["overconfident_errors"]

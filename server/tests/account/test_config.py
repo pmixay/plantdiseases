@@ -186,7 +186,7 @@ def test_malformed_boolean_and_rate_limit_are_rejected():
         Settings.from_env(_base_env() | {"PROVIDER_HTTP_TIMEOUT_SECONDS": "30"})
 
 
-def test_email_password_auth_is_fail_closed_and_beta_only(tmp_path: Path):
+def test_email_password_auth_needs_the_switch_and_a_mailer(tmp_path: Path):
     disabled = Settings.from_env(_base_env())
     enabled = Settings.from_env(
         _base_env() | {"EMAIL_PASSWORD_AUTH_ENABLED": "true"}
@@ -194,20 +194,79 @@ def test_email_password_auth_is_fail_closed_and_beta_only(tmp_path: Path):
     assert disabled.email_password_auth_enabled is False
     assert enabled.email_password_auth_enabled is True
 
-    disabled_request = SimpleNamespace(
-        app=SimpleNamespace(state=SimpleNamespace(settings=disabled))
-    )
-    enabled_request = SimpleNamespace(
-        app=SimpleNamespace(state=SimpleNamespace(settings=enabled))
-    )
-    with pytest.raises(AccountAPIError, match="email_auth_unavailable"):
-        _require_email_password_auth(disabled_request)
-    _require_email_password_auth(enabled_request)
+    def request(settings: Settings, *, mail: bool) -> SimpleNamespace:
+        service = SimpleNamespace(mail_available=mail)
+        return SimpleNamespace(
+            app=SimpleNamespace(
+                state=SimpleNamespace(settings=settings, account_service=service)
+            )
+        )
 
+    for unavailable in (
+        request(disabled, mail=True),
+        request(disabled, mail=False),
+        request(enabled, mail=False),
+    ):
+        with pytest.raises(AccountAPIError, match="email_auth_unavailable"):
+            _require_email_password_auth(unavailable)
+    _require_email_password_auth(request(enabled, mail=True))
+
+    # Production accepts the switch with or without mail settings: without
+    # them the routes answer 503 and the service still starts.
     production = _production_env(tmp_path)
     production["EMAIL_PASSWORD_AUTH_ENABLED"] = "true"
-    with pytest.raises(SettingsError, match="blocked in production"):
-        Settings.from_env(production)
+    assert Settings.from_env(production).email_password_auth_enabled is True
+
+
+def test_email_code_sending_limits_have_expected_defaults_and_env_overrides():
+    defaults = Settings.from_env(_base_env())
+    assert defaults.email_code_ip_hourly_limit == 10
+    assert defaults.email_code_ip_daily_limit == 30
+    assert defaults.email_code_address_15m_limit == 3
+    assert defaults.email_code_address_daily_limit == 5
+    assert defaults.email_code_global_daily_limit == 150
+    assert defaults.email_code_global_hard_daily_limit == 250
+
+    custom = Settings.from_env(
+        _base_env()
+        | {
+            "EMAIL_CODE_IP_HOURLY_LIMIT": "4",
+            "EMAIL_CODE_IP_DAILY_LIMIT": "12",
+            "EMAIL_CODE_ADDRESS_15M_LIMIT": "2",
+            "EMAIL_CODE_ADDRESS_DAILY_LIMIT": "4",
+            "EMAIL_CODE_GLOBAL_DAILY_LIMIT": "50",
+            "EMAIL_CODE_GLOBAL_HARD_DAILY_LIMIT": "80",
+        }
+    )
+    assert custom.email_code_ip_hourly_limit == 4
+    assert custom.email_code_ip_daily_limit == 12
+    assert custom.email_code_address_15m_limit == 2
+    assert custom.email_code_address_daily_limit == 4
+    assert custom.email_code_global_daily_limit == 50
+    assert custom.email_code_global_hard_daily_limit == 80
+
+    for var in (
+        "EMAIL_CODE_IP_HOURLY_LIMIT",
+        "EMAIL_CODE_IP_DAILY_LIMIT",
+        "EMAIL_CODE_ADDRESS_15M_LIMIT",
+        "EMAIL_CODE_ADDRESS_DAILY_LIMIT",
+        "EMAIL_CODE_GLOBAL_DAILY_LIMIT",
+        "EMAIL_CODE_GLOBAL_HARD_DAILY_LIMIT",
+    ):
+        with pytest.raises(SettingsError, match=var):
+            Settings.from_env(_base_env() | {var: "0"})
+        with pytest.raises(SettingsError, match=var):
+            Settings.from_env(_base_env() | {var: "abc"})
+
+    # The hard cap stops everyone, so it cannot sit below the soft cap.
+    with pytest.raises(SettingsError, match="EMAIL_CODE_GLOBAL_HARD_DAILY_LIMIT"):
+        Settings.from_env(
+            _base_env()
+            | {
+                "EMAIL_CODE_GLOBAL_DAILY_LIMIT": "100",
+                "EMAIL_CODE_GLOBAL_HARD_DAILY_LIMIT": "99",
+            }
+        )
 
 
 def test_remote_provider_mode_accepts_each_public_application_id_independently():
@@ -350,18 +409,18 @@ def test_entitlement_quota_policy_is_exact_versioned_and_operator_configurable()
             "ENTITLEMENT_QUOTA_POLICY_VERSION": "cohort-b-v2",
             "ENTITLEMENT_FREE_DAILY_LIMITS": (
                 "gamma_analysis=2,frontier_analysis=0,plant_identification=1,"
-                "ai_doctor=2,care_plan=4"
+                "ai_doctor=2,care_plan=4,live_scan=1"
             ),
             "ENTITLEMENT_PRO_DAILY_LIMITS": (
                 "gamma_analysis=20,frontier_analysis=2,plant_identification=4,"
-                "ai_doctor=12,care_plan=16"
+                "ai_doctor=12,care_plan=16,live_scan=9"
             ),
         }
     )
 
     assert settings.entitlement_quota_policy_version == "cohort-b-v2"
-    assert settings.entitlement_free_daily_limits == (2, 0, 1, 2, 4)
-    assert settings.entitlement_pro_daily_limits == (20, 2, 4, 12, 16)
+    assert settings.entitlement_free_daily_limits == (2, 0, 1, 2, 4, 1)
+    assert settings.entitlement_pro_daily_limits == (20, 2, 4, 12, 16, 9)
 
     with pytest.raises(SettingsError, match="each supported feature exactly once"):
         Settings.from_env(

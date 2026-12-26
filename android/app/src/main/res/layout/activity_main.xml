@@ -28,8 +28,7 @@
             android:layout_height="?attr/actionBarSize"
             android:background="@android:color/transparent"
             app:titleTextColor="@color/toolbar_title"
-            app:titleTextAppearance="@style/TextAppearance.App.Toolbar"
-            app:popupTheme="@style/ThemeOverlay.Material3.Light" />
+            app:titleTextAppearance="@style/TextAppearance.App.Toolbar" />
 
         <!-- Fixed seam under the bar. The tabs are ViewPager2 pages now, so
              they slide horizontally beneath this bar; a still hairline against

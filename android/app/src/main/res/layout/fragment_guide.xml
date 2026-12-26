@@ -27,7 +27,7 @@
         app:boxCornerRadiusTopEnd="@dimen/radius_md"
         app:boxCornerRadiusBottomStart="@dimen/radius_md"
         app:boxCornerRadiusBottomEnd="@dimen/radius_md"
-        app:startIconDrawable="@android:drawable/ic_menu_search"
+        app:startIconDrawable="@drawable/ic_search"
         app:startIconTint="@color/on_surface_secondary"
         app:endIconMode="clear_text"
         app:hintEnabled="false">

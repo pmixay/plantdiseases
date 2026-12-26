@@ -17,7 +17,7 @@
 
     <com.google.android.material.textfield.TextInputLayout
         android:id="@+id/reauth_password_layout"
-        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+        style="@style/App.TextInputLayout.Outlined"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="@dimen/space_md"
@@ -34,6 +34,7 @@
             android:inputType="textPassword"
             android:maxLength="128"
             android:maxLines="1"
-            android:saveEnabled="false" />
+            android:saveEnabled="false"
+            android:textColor="@color/on_surface" />
     </com.google.android.material.textfield.TextInputLayout>
 </LinearLayout>

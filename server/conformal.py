@@ -23,7 +23,7 @@ We support two scoring schemes:
   size penalty ``lambda * max(0, k - k_reg)`` that discourages
   pathologically large sets on hard examples.
 
-The calibration scheme is **inductive**: the Colab training notebook uses a
+The calibration scheme is **inductive**: the training notebook uses a
 held-out calibration split to produce one ``q_hat`` per ``alpha``. This server
 module deliberately contains only artifact loading and O(C log C) inference;
 it cannot fit or rewrite calibration artifacts.

@@ -1,36 +1,36 @@
 #!/usr/bin/env python3
-"""
-nbtool — inspect and navigate the PlantVision training notebook (or any .ipynb).
+"""nbtool: read and edit the PlantVision training notebook without loading it whole.
 
-The training notebook (`server/train_notebook.ipynb`) is large: a handful of
-code cells run into the thousands of lines. Reading it whole burns context and
-buries the part you actually need. This tool lets you map it, pull one section,
-or grep a config knob across every cell — cheaply, with stdlib only.
+`server/train_notebook.ipynb` has code cells thousands of lines long. Reading it
+whole burns context, and replacing a whole cell to change three lines is how
+unrelated lines get lost. Standard library only.
 
-Sections are detected from the notebook's own `§N` headers (markdown `## §2 …`
-and code `# §2 …`), so this stays correct as the notebook evolves and is not
-hard-coded to a particular cell count.
+    nbtool.py list   [NB]            one line per cell: index, section, type, size, first line
+    nbtool.py section N [NB]         print section N (its text cell and code cells)
+    nbtool.py grep PATTERN [NB]      case-insensitive regex over code cells, with cell:line
+    nbtool.py dump DIR [NB]          write every cell to DIR/cellNN_<kind>.{py,md}, so that
+                                     Read/Grep and `sed -n A,Bp` work with real line numbers
+    nbtool.py edit EDITS.py [NB]     apply exact text replacements (see below), all or nothing
+    nbtool.py check  [NB]            byte-stable round trip + every code cell parses
 
-Usage
------
-    # Map the notebook: one line per cell (type, size, header).
-    python nbtool.py list [NOTEBOOK]
+NB defaults to ./train_notebook.ipynb, then ./server/train_notebook.ipynb.
 
-    # Dump one section by number (markdown intro + code), e.g. §4 training loop.
-    python nbtool.py section 4 [NOTEBOOK]
+EDITS.py defines `EDITS = [(cell_index, old, new), ...]`. Each `old` must occur
+exactly once in that cell; `old = None` replaces the whole cell (text cells).
+Nothing is written unless every edit applies. The file is re-serialised the way
+Jupyter wrote it (indent 1, UTF-8 kept), so the diff holds only the lines that
+changed. After an edit run `check`, then the tests that read the notebook:
 
-    # Grep a knob/identifier across all code cells (case-insensitive regex).
-    python nbtool.py grep "LORA_|LABEL_SMOOTH|FAIL_DRIFT" [NOTEBOOK]
-
-    # Scaffold a fresh, repo-consistent analysis notebook next to the training one.
-    python nbtool.py scaffold OUT.ipynb
-
-NOTEBOOK defaults to ./train_notebook.ipynb, then ./server/train_notebook.ipynb.
+    cd server && pytest tests/test_data_invariants.py tests/test_notebook_*.py \\
+        tests/test_served_gate_mirror.py tests/test_training_boundary.py -q
 """
 from __future__ import annotations
 
+import ast
 import json
+import os
 import re
+import runpy
 import sys
 from pathlib import Path
 
@@ -50,7 +50,11 @@ def _find_notebook(arg: str | None) -> Path:
 
 
 def _load(path: Path) -> dict:
-    return json.loads(path.read_text())
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _dumps(nb: dict) -> str:
+    return json.dumps(nb, indent=1, ensure_ascii=False) + "\n"
 
 
 def _src(cell: dict) -> str:
@@ -58,18 +62,26 @@ def _src(cell: dict) -> str:
     return "".join(s) if isinstance(s, list) else s
 
 
+def _split(src: str) -> list[str]:
+    """A cell's source as Jupyter stores it: one string per line, newline kept."""
+    parts = src.split("\n")
+    lines = [ln + "\n" for ln in parts[:-1]]
+    if parts[-1]:
+        lines.append(parts[-1])
+    return lines
+
+
 def _section_of(cell: dict) -> int | None:
-    """Return the §N this cell belongs to, if its source opens with a §N header."""
+    """The section this cell opens, if its first lines carry a section header."""
     head = "\n".join(_src(cell).strip().splitlines()[:3])
     m = SECTION_RE.search(head)
     return int(m.group(1)) if m else None
 
 
-def _first_header(cell: dict) -> str:
+def _first_line(cell: dict) -> str:
     for ln in _src(cell).splitlines():
-        ln = ln.strip()
-        if ln:
-            return ln[:88]
+        if ln.strip():
+            return ln.strip()[:88]
     return "(empty)"
 
 
@@ -78,24 +90,19 @@ def cmd_list(nb: dict) -> None:
     cur = None
     for i, c in enumerate(nb["cells"]):
         sec = _section_of(c)
-        if sec is not None and sec != cur:
+        if sec is not None:
             cur = sec
         src = _src(c)
         nlines = src.count("\n") + 1 if src else 0
-        tag = f"§{cur}" if cur is not None else "  "
-        print(f"[{i:2}] {tag:>3} {c['cell_type']:8} {nlines:5}L  {_first_header(c)}")
+        tag = f"§{cur}" if cur is not None else ""
+        print(f"[{i:2}] {tag:>3} {c['cell_type']:8} {nlines:5}L  {_first_line(c)}")
 
 
 def cmd_section(nb: dict, n: int) -> None:
     cells = nb["cells"]
-    start = None
-    for i, c in enumerate(cells):
-        if _section_of(c) == n:
-            start = i
-            break
+    start = next((i for i, c in enumerate(cells) if _section_of(c) == n), None)
     if start is None:
-        sys.exit(f"§{n} not found. Run `list` to see available sections.")
-    # Run to the next cell that opens a DIFFERENT section header.
+        sys.exit(f"§{n} not found. Run `list` to see the sections.")
     end = len(cells)
     for j in range(start + 1, len(cells)):
         s = _section_of(cells[j])
@@ -103,109 +110,124 @@ def cmd_section(nb: dict, n: int) -> None:
             end = j
             break
     for j in range(start, end):
-        c = cells[j]
-        print(f"\n{'='*72}\n[cell {j}] {c['cell_type']}\n{'='*72}")
-        print(_src(c))
+        print(f"\n{'=' * 72}\n[cell {j}] {cells[j]['cell_type']}\n{'=' * 72}")
+        print(_src(cells[j]))
 
 
 def cmd_grep(nb: dict, pattern: str) -> None:
     rx = re.compile(pattern, re.IGNORECASE)
-    hits = 0
+    hits, sec = 0, None
     for i, c in enumerate(nb["cells"]):
+        s = _section_of(c)
+        if s is not None:
+            sec = s
         if c["cell_type"] != "code":
             continue
-        sec = None
-        for k in range(i, -1, -1):
-            sec = _section_of(nb["cells"][k])
-            if sec is not None:
-                break
         for lineno, ln in enumerate(_src(c).splitlines(), 1):
             if rx.search(ln):
-                tag = f"§{sec}" if sec is not None else "  "
-                print(f"{tag} cell{i:>2}:{lineno:<4} {ln.strip()[:108]}")
+                tag = f"§{sec}" if sec is not None else ""
+                print(f"{tag:>3} cell{i:>2}:{lineno:<5} {ln.strip()[:108]}")
                 hits += 1
     if not hits:
         print(f"no matches for /{pattern}/")
 
 
-SCAFFOLD_CELLS = [
-    ("markdown", "# Analysis — PlantVision\n\n"
-                 "Repo-consistent scratch notebook. Mirrors `train_notebook.ipynb` §1 "
-                 "conventions (SEED, taxonomy, disease-macro-F1) so any number you "
-                 "produce here is comparable to the ship gate.\n"),
-    ("code",
-     "# Canonical boilerplate — keep in sync with train_notebook.ipynb §1\n"
-     "import json, random\n"
-     "import numpy as np\n"
-     "from sklearn.metrics import f1_score, recall_score, confusion_matrix\n\n"
-     "SEED = 0\n"
-     "random.seed(SEED); np.random.seed(SEED)\n\n"
-     "# 9 trainable classes (alphabetical == sorted(ImageFolder.classes)).\n"
-     "CLASS_NAMES = [\n"
-     "    'gray_mold_botrytis', 'healthy', 'leaf_scorch_underwatering',\n"
-     "    'leaf_spot', 'not_a_plant', 'nutrient_deficiency',\n"
-     "    'pests', 'powdery_mildew', 'viral_disease',\n"
-     "]\n"
-     "NON_DISEASE = {'healthy', 'not_a_plant'}\n"
-     "DISEASE_IDX = [i for i, c in enumerate(CLASS_NAMES) if c not in NON_DISEASE]\n\n"
-     "def disease_macro_f1(y_true, y_pred):\n"
-     "    \"\"\"Macro-F1 over DISEASE classes only — the ship-gate metric.\n"
-     "    Matches tools/eval_bootstrap.py:disease_macro_f1.\"\"\"\n"
-     "    return float(f1_score(y_true, y_pred, labels=DISEASE_IDX,\n"
-     "                          average='macro', zero_division=0))\n"),
-    ("code",
-     "# Load predictions however your eval produced them, then:\n"
-     "# print('disease macro-F1:', disease_macro_f1(y_true, y_pred))\n"
-     "# For CIs / a paired A/B, prefer the repo tool:\n"
-     "#   from tools.eval_bootstrap import paired_bootstrap, bootstrap_macro_f1_ci\n"),
-]
+def cmd_dump(nb: dict, out_dir: str) -> None:
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    sec = None
+    for i, c in enumerate(nb["cells"]):
+        s = _section_of(c)
+        if s is not None:
+            sec = s
+        code = c["cell_type"] == "code"
+        name = f"cell{i:02d}_{'s' + str(sec) if sec is not None else 'intro'}.{'py' if code else 'md'}"
+        (out / name).write_text(_src(c), encoding="utf-8")
+        print(f"{name}  {_src(c).count(chr(10)) + 1} lines")
 
 
-def cmd_scaffold(out: str) -> None:
-    p = Path(out)
-    if p.exists():
-        sys.exit(f"refusing to overwrite existing file: {p}")
-    cells = []
-    for ctype, text in SCAFFOLD_CELLS:
-        cell = {"cell_type": ctype, "metadata": {}, "source": text.splitlines(keepends=True)}
-        if ctype == "code":
-            cell["outputs"] = []
-            cell["execution_count"] = None
-        cells.append(cell)
-    nb = {
-        "cells": cells,
-        "metadata": {"kernelspec": {"name": "python3", "display_name": "Python 3"}},
-        "nbformat": 4,
-        "nbformat_minor": 5,
-    }
-    p.write_text(json.dumps(nb, indent=1))
-    print(f"wrote {p}  ({len(cells)} cells)")
+def _strip_magics(src: str) -> str:
+    return "\n".join("pass" if ln.lstrip().startswith(("!", "%")) else ln for ln in src.split("\n"))
+
+
+def cmd_check(path: Path) -> None:
+    raw = path.read_text(encoding="utf-8")
+    nb = json.loads(raw)
+    problems = []
+    if _dumps(nb) != raw:
+        problems.append("file is not in Jupyter's own serialisation (an edit would rewrite every line)")
+    for i, c in enumerate(nb["cells"]):
+        if isinstance(c.get("source"), list) and _split(_src(c)) != c["source"]:
+            problems.append(f"cell {i}: source lines are not split one per line")
+        if c["cell_type"] == "code":
+            try:
+                ast.parse(_strip_magics(_src(c)))
+            except SyntaxError as exc:
+                problems.append(f"cell {i}: SyntaxError line {exc.lineno}: {exc.msg}")
+            if c.get("outputs"):
+                problems.append(f"cell {i}: has saved outputs (the repo keeps the notebook clean)")
+    if problems:
+        sys.exit("\n".join(problems))
+    print(f"{path}: {len(nb['cells'])} cells, round trip exact, every code cell parses")
+
+
+def cmd_edit(path: Path, edits_file: str) -> None:
+    edits = runpy.run_path(edits_file)["EDITS"]
+    raw = path.read_text(encoding="utf-8")
+    nb = json.loads(raw)
+    if _dumps(nb) != raw:
+        sys.exit("refusing to edit: the file is not in Jupyter's own serialisation (run `check`)")
+    failed = 0
+    for n, (ci, old, new) in enumerate(edits):
+        cell = nb["cells"][ci]
+        if old is None:
+            cell["source"] = _split(new)
+            continue
+        src = _src(cell)
+        count = src.count(old)
+        if count != 1:
+            print(f"edit {n} (cell {ci}): {count} matches for {old[:70]!r}")
+            failed += 1
+            continue
+        cell["source"] = _split(src.replace(old, new))
+    if failed:
+        sys.exit(f"{failed} edit(s) did not apply; nothing written")
+    path.write_text(_dumps(nb), encoding="utf-8")
+    print(f"applied {len(edits)} edit(s) to {path}")
 
 
 def main(argv: list[str]) -> None:
-    if not argv:
+    if not argv or argv[0] in ("-h", "--help"):
         print(__doc__)
         return
-    cmd = argv[0]
-    if cmd == "scaffold":
-        if len(argv) < 2:
-            sys.exit("usage: nbtool.py scaffold OUT.ipynb")
-        cmd_scaffold(argv[1])
-        return
-    if cmd == "list":
-        cmd_list(_load(_find_notebook(argv[1] if len(argv) > 1 else None)))
-    elif cmd == "section":
-        if len(argv) < 2 or not argv[1].lstrip("§").isdigit():
-            sys.exit("usage: nbtool.py section N [NOTEBOOK]")
-        n = int(argv[1].lstrip("§"))
-        cmd_section(_load(_find_notebook(argv[2] if len(argv) > 2 else None)), n)
-    elif cmd == "grep":
-        if len(argv) < 2:
-            sys.exit("usage: nbtool.py grep PATTERN [NOTEBOOK]")
-        cmd_grep(_load(_find_notebook(argv[2] if len(argv) > 2 else None)), argv[1])
-    else:
+    cmd, rest = argv[0], argv[1:]
+    takes_arg = {"section": "N", "grep": "PATTERN", "dump": "DIR", "edit": "EDITS.py"}
+    if cmd in takes_arg:
+        if not rest:
+            sys.exit(f"usage: nbtool.py {cmd} {takes_arg[cmd]} [NOTEBOOK]")
+        arg, rest = rest[0], rest[1:]
+    elif cmd not in ("list", "check"):
         sys.exit(f"unknown command: {cmd}\n{__doc__}")
+    path = _find_notebook(rest[0] if rest else None)
+    if cmd == "list":
+        cmd_list(_load(path))
+    elif cmd == "section":
+        if not arg.lstrip("§").isdigit():
+            sys.exit("usage: nbtool.py section N [NOTEBOOK]")
+        cmd_section(_load(path), int(arg.lstrip("§")))
+    elif cmd == "grep":
+        cmd_grep(_load(path), arg)
+    elif cmd == "dump":
+        cmd_dump(_load(path), arg)
+    elif cmd == "edit":
+        cmd_edit(path, arg)
+    else:
+        cmd_check(path)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    try:
+        main(sys.argv[1:])
+    except BrokenPipeError:  # `nbtool.py grep X | head`: the reader left, not an error
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        sys.exit(0)

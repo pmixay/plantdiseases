@@ -24,26 +24,17 @@ def region_char_ok(ch: str) -> bool:
 
 
 def normalise_country(raw: str | None) -> str:
-    """Sanitise the top-level country bucket.
+    """Sanitise the top-level country bucket (an ISO alpha-2 code).
 
-    Accepts the new explicit country form ("GB", "Germany") and the
-    legacy "City, Country" composite that older clients still send —
-    in the latter case we keep the segment after the last comma. The
-    result is trimmed, charset-checked and capped at 80 chars; an
-    empty string means "rejected".
+    The result is trimmed, charset-checked, capped at 80 chars and
+    uppercased when it is a two-letter code; an empty string means
+    "rejected".
     """
     if not raw:
         return ""
-    if "," in raw:
-        raw = raw.rsplit(",", 1)[-1]
     cleaned = raw.strip()[:80]
     if not cleaned or any(not region_char_ok(ch) for ch in cleaned):
         return ""
-    # Canonicalize to an ISO-3166 alpha-2 code so "RU" / "ru" / "Russia" /
-    # "Россия" all collapse into one bucket — otherwise the same country
-    # splits across locale-specific representations and the popular / nearby
-    # aggregation (and the curated ``popular_for`` map, which only matches
-    # 2-letter codes) disagree per locale.
     return countries.to_iso_alpha2(cleaned)
 
 
@@ -62,16 +53,9 @@ def normalise_locality(raw: str | None) -> str:
     return cleaned
 
 
-# There is no "worldwide" bucket any more — every scope is a real country.
-# When an IP can't be located at all (private/VPN/no .mmdb) we fall back to
-# this primary-market country so the feed + carousels still have a scope.
-# Legacy sentinel still present in old DB rows; only used to scrub them on read.
-GLOBAL_COUNTRY = "GLOBAL"
-
-
 def country_display(country: str | None) -> dict:
     code = (country or "").strip().upper()
-    if not code or code == GLOBAL_COUNTRY:
+    if not code:
         # No location (community off / permission denied) → worldwide.
         return {
             "country": None,
@@ -89,17 +73,15 @@ def country_display(country: str | None) -> dict:
 
 
 def localize_item_country(row: dict) -> None:
-    """Annotate one community-feed row with localized country *names* and
-    scrub the internal ``GLOBAL`` bucket sentinel.
+    """Annotate one community-feed row with localized country *names*.
 
     Each row stores ``country`` as an ISO alpha-2 code (e.g. ``"PL"``) — the
     raw code is useless to a reader, so the feed cards used to print "PL".
-    We attach ``country_name_en`` / ``country_name_ru`` (so the client can
-    show "Poland" / "Польша" per locale) and blank the ``GLOBAL`` sentinel
-    that detection-failed uploads carry, since it isn't a real place.
+    We attach ``country_name_en`` / ``country_name_ru`` so the client can
+    show "Poland" / "Польша" per locale.
     """
     code = str(row.get("country") or "").strip().upper()
-    if not code or code == GLOBAL_COUNTRY:
+    if not code:
         row["country"] = ""
         row["country_name_en"] = None
         row["country_name_ru"] = None

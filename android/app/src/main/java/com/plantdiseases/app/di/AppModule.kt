@@ -1,7 +1,6 @@
 package com.plantdiseases.app.di
 
 import android.content.Context
-import com.plantdiseases.app.BuildConfig
 import com.plantdiseases.app.auth.AccountEndpointScope
 import com.plantdiseases.app.auth.AccountLogoutEndpointRegistry
 import com.plantdiseases.app.auth.AdditionalLogoutRevocationTargets
@@ -18,19 +17,18 @@ import com.plantdiseases.app.auth.OfficialProviderSessionCleaner
 import com.plantdiseases.app.auth.ProviderSessionCleaner
 import com.plantdiseases.app.auth.RefreshTokenVault
 import com.plantdiseases.app.auth.SignupCompletionStore
-import com.plantdiseases.app.billing.ProPaymentClient
-import com.plantdiseases.app.billing.RuStorePayConfiguration
-import com.plantdiseases.app.billing.RuStoreProPaymentClient
 import com.plantdiseases.app.data.account.AccountApi
 import com.plantdiseases.app.data.account.AccountApiClient
 import com.plantdiseases.app.data.local.AppDatabase
 import com.plantdiseases.app.data.remote.PlantApiClient
+import com.plantdiseases.app.data.remote.PlantApiUsageDailyApi
 import com.plantdiseases.app.data.repository.CareRepository
 import com.plantdiseases.app.data.repository.CommunityUploader
 import com.plantdiseases.app.data.repository.NotificationRepository
 import com.plantdiseases.app.data.repository.PlantRepository
 import com.plantdiseases.app.data.repository.RoomRepository
 import com.plantdiseases.app.data.repository.ForumRepository
+import com.plantdiseases.app.data.repository.LiveScanStore
 import com.plantdiseases.app.data.repository.ScanRepository
 import com.plantdiseases.app.data.repository.CommunityScanRepository
 import com.plantdiseases.app.data.repository.AssistantRepository
@@ -41,17 +39,25 @@ import com.plantdiseases.app.util.ConnectivityObserver
 import com.plantdiseases.app.ui.onboarding.guidance.OnboardingStateStore
 import com.plantdiseases.app.util.DefaultUploadImageSanitizer
 import com.plantdiseases.app.util.FeedbackReceiptStore
+import com.plantdiseases.app.util.ModelFamilyPrefs
 import com.plantdiseases.app.util.PrivacyConsentPrefs
 import com.plantdiseases.app.util.ReachabilityReporter
 import com.plantdiseases.app.util.SharedPreferencesFeedbackReceiptStore
 import com.plantdiseases.app.util.ServerConfig
 import com.plantdiseases.app.util.UploadImageSanitizer
+import com.plantdiseases.app.util.usage.AndroidUsageEnvironment
+import com.plantdiseases.app.util.usage.SharedPreferencesUsageStateStorage
+import com.plantdiseases.app.util.usage.UsageReporter
+import com.plantdiseases.app.util.usage.UsageStatsStore
+import com.plantdiseases.app.worker.LiveReportWorker
 import com.plantdiseases.app.worker.WorkManagerLogoutRetryScheduler
+import com.plantdiseases.app.worker.WorkManagerUsageReportScheduler
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import java.io.File
 import javax.inject.Singleton
 
 /**
@@ -74,17 +80,6 @@ object AppModule {
     @Provides
     @Singleton
     fun provideAccountApi(): AccountApi = AccountApiClient()
-
-    @Provides
-    @Singleton
-    fun provideProPaymentClient(): ProPaymentClient = RuStoreProPaymentClient(
-        RuStorePayConfiguration(
-            consoleAppId = BuildConfig.RUSTORE_CONSOLE_APP_ID,
-            monthlyProductId = BuildConfig.RUSTORE_PRO_MONTHLY_PRODUCT_ID,
-            yearlyProductId = BuildConfig.RUSTORE_PRO_YEARLY_PRODUCT_ID,
-            enabled = BuildConfig.RUSTORE_PAY_CONFIGURED,
-        ),
-    )
 
     @Provides
     @Singleton
@@ -167,7 +162,6 @@ object AppModule {
         logoutRetryScheduler,
         additionalLogoutTargets.values,
         signupCompletionStore,
-        accountUiEnabled = BuildConfig.ACCOUNT_UI_ENABLED,
     )
 
     @Provides
@@ -238,17 +232,32 @@ object AppModule {
     @Provides
     @Singleton
     fun provideScanRepository(
+        @ApplicationContext context: Context,
         database: AppDatabase,
         apiClient: PlantApiClient,
         imageSanitizer: UploadImageSanitizer,
         feedbackReceiptStore: FeedbackReceiptStore,
         authRepository: AuthRepository,
+        liveScans: LiveScanStore,
     ): ScanRepository = ScanRepository(
         database.scanDao(),
         apiClient,
         imageSanitizer,
         feedbackReceiptStore,
         authRepository,
+        liveScans,
+        rememberLiveScanOpen = { open -> ModelFamilyPrefs.setLiveScanOpen(context, open) },
+    )
+
+    @Provides
+    @Singleton
+    fun provideLiveScanStore(
+        @ApplicationContext context: Context,
+        database: AppDatabase,
+    ): LiveScanStore = LiveScanStore(
+        database.liveScanDao(),
+        File(context.filesDir, LiveScanStore.DIRECTORY),
+        sendReport = { passId -> LiveReportWorker.enqueue(context, passId) },
     )
 
     @Provides
@@ -338,4 +347,20 @@ object AppModule {
     @Singleton
     fun provideNotificationRepository(database: AppDatabase): NotificationRepository =
         NotificationRepository(database.notificationDao())
+
+    // Anonymous daily usage report (server: routes_meta.py). The
+    // POST goes through the app API client without any bearer; the auth
+    // repository is read only for the signed-in boolean.
+    @Provides
+    @Singleton
+    fun provideUsageReporter(
+        @ApplicationContext context: Context,
+        apiClient: PlantApiClient,
+        authRepository: AuthRepository,
+    ): UsageReporter = UsageReporter(
+        store = UsageStatsStore(SharedPreferencesUsageStateStorage(context)),
+        api = PlantApiUsageDailyApi(apiClient),
+        environment = AndroidUsageEnvironment(context, authRepository),
+        scheduler = WorkManagerUsageReportScheduler(context),
+    )
 }

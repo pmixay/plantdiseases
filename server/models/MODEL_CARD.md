@@ -238,7 +238,7 @@ This notebook is the **only training/export boundary**. Server and Android code
 load verified artefacts and perform inference only; they contain no optimizer,
 fit, calibration-fit, conversion, or model-export entry point. A regression
 test enforces that boundary. The notebook hard-fails on CPU and is intended to
-run as a self-contained Colab upload.
+run as one self-contained file on a rented GPU machine.
 
 - **§2 — data + splits.** Group-aware, class-aware splits over a mix of
   PlantDoc, PlantVillage, iNaturalist, DoctorP and a Kaggle eval supplement,
@@ -414,8 +414,8 @@ extent; medium/high severity claims require a future severity-labelled target.
 - **Bilingual by contract.** Every diagnosis, caveat and error surface exists
   in EN and RU (`server/diseases_data.py`, `res/values*/strings.xml`) — a
   user must be able to read the uncertainty, not just the label.
-- **User photos feed retraining.** Negative feedback stores the image bytes
-  server-side, content-addressed by SHA-256 (`server/feedback.py`); the data
+- **User photos feed retraining.** With consent, feedback stores the image bytes
+  server-side, content-addressed by SHA-256 (`server/training_store.py`); the data
   loop and its retention rules are in `docs/DATASET_LABELING_PLAN.md`, and
   the user-facing disclosure is the bundled privacy policy.
 - **Provenance is shipped, not remembered.** Seed, hyper-parameters, per-source

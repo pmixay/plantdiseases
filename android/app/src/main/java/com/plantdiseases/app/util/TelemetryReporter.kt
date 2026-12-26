@@ -88,6 +88,7 @@ object TelemetryReporter {
         "http_error",
         "model_unavailable",
         "invalid_envelope",
+        "quota_denied",
     )
     private val allowedFamilies = setOf("aqua", "gamma", "frontier", "unknown")
     private val allowedBreadcrumbs = setOf(

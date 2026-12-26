@@ -19,8 +19,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Process-wide, server-authoritative entitlement state. Store callbacks only
- * become access after [AccountApi.verifyRustorePurchase] succeeds.
+ * Process-wide, server-authoritative entitlement state. Only the account server's
+ * answer gives access, never a payment result on the phone.
  */
 @Singleton
 class EntitlementRepository @Inject constructor(
@@ -105,35 +105,6 @@ class EntitlementRepository @Inject constructor(
             }
     }
 
-    suspend fun verifyRustorePurchase(
-        productId: String,
-        purchaseId: String,
-        sandbox: Boolean,
-    ): Result<EntitlementSnapshot> {
-        val expectedSessionId = authenticatedSessionId()
-            ?: return Result.failure(AuthenticationRequiredException())
-        val previous = sessionState.snapshotFor(expectedSessionId)
-            ?.takeUnless { it == EntitlementSnapshot.FREE }
-        return authRepository.authenticatedCall { token ->
-            accountApi.verifyRustorePurchase(token, productId, purchaseId, sandbox)
-        }.map { response -> response.toEntitlementSnapshot() }
-            .onSuccess {
-                if (authenticatedSessionId() == expectedSessionId) {
-                    sessionState.publish(expectedSessionId, EntitlementState.Ready(it))
-                }
-            }
-            // A failed canonical verification must also close the purchase
-            // surface until a fresh server entitlement request succeeds.
-            .onFailure {
-                if (authenticatedSessionId() == expectedSessionId) {
-                    sessionState.publish(
-                        expectedSessionId,
-                        EntitlementState.Unavailable(previous),
-                    )
-                }
-            }
-    }
-
     private fun authenticatedSessionId(): String? =
         (authRepository.state.value as? AuthState.Authenticated)?.session?.sessionId
 }
@@ -189,10 +160,6 @@ internal class SessionBoundEntitlementState {
         RefreshStart(previous)
     }
 
-    fun snapshotFor(expectedSessionId: String): EntitlementSnapshot? = synchronized(lock) {
-        snapshotLocked().takeIf { sessionId == expectedSessionId }
-    }
-
     fun publish(expectedSessionId: String, value: EntitlementState): Boolean = synchronized(lock) {
         if (sessionId != expectedSessionId) return@synchronized false
         mutableState.value = value
@@ -213,6 +180,7 @@ internal fun EntitlementsResponse.toEntitlementSnapshot() = EntitlementSnapshot(
     billingAvailable = billingAvailable,
     billingExternalId = billingExternalId,
     products = products,
+    rustoreActive = rustoreActive,
     quotaPolicyVersion = quotaPolicyVersion,
     quotas = quotas.associateBy { it.feature },
 )

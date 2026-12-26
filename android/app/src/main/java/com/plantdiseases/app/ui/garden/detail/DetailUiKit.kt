@@ -57,39 +57,26 @@ internal fun AppCompatActivity.baseCard(): MaterialCardView = MaterialCardView(t
     ).apply { bottomMargin = 12.dp(this@baseCard) }
 }
 
-internal fun AppCompatActivity.statPill(
-    label: String,
-    value: String,
-    endMargin: Boolean = true,
-): View {
-    val box = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
+internal fun AppCompatActivity.statPill(label: String, endMargin: Boolean = true): View =
+    TextView(this).apply {
+        text = label
+        textSize = 14f
+        typeface = Typeface.DEFAULT_BOLD
         gravity = Gravity.CENTER
-        background = getDrawable(R.drawable.bg_stat_pill)
-        setPadding(10.dp(this@statPill), 10.dp(this@statPill), 10.dp(this@statPill), 10.dp(this@statPill))
+        setTextColor(getColor(R.color.on_surface))
+        setBackgroundResource(R.drawable.bg_stat_pill)
+        val padding = 10.dp(this@statPill)
+        setPadding(padding, padding, padding, padding)
         layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             .apply { if (endMargin) marginEnd = 8.dp(this@statPill) }
     }
-    box.addView(
-        TextView(this).apply {
-            text = value
-            textSize = 18f
-            setTextColor(getColor(R.color.on_surface))
-            typeface = Typeface.DEFAULT_BOLD
-        },
-    )
-    box.addView(
-        TextView(this).apply {
-            text = label
-            textSize = 12f
-            setTextColor(getColor(R.color.on_surface))
-            typeface = Typeface.DEFAULT_BOLD
-        },
-    )
-    return box
-}
 
-internal data class ActionSpec(val labelRes: Int, val iconRes: Int, val onClick: () -> Unit)
+internal data class ActionSpec(
+    val labelRes: Int,
+    val iconRes: Int,
+    val descriptionRes: Int = labelRes,
+    val onClick: () -> Unit,
+)
 
 internal fun AppCompatActivity.actionRow(specs: List<ActionSpec>): LinearLayout {
     val row = LinearLayout(this).apply {
@@ -101,7 +88,7 @@ internal fun AppCompatActivity.actionRow(specs: List<ActionSpec>): LinearLayout 
     }
     specs.forEachIndexed { idx, spec ->
         row.addView(
-            actionTile(spec.labelRes, spec.iconRes, spec.onClick).apply {
+            actionTile(spec).apply {
                 layoutParams = LinearLayout.LayoutParams(0, 66.dp(this@actionRow), 1f).apply {
                     if (idx > 0) marginStart = 8.dp(this@actionRow)
                 }
@@ -111,11 +98,7 @@ internal fun AppCompatActivity.actionRow(specs: List<ActionSpec>): LinearLayout 
     return row
 }
 
-internal fun AppCompatActivity.actionTile(
-    labelRes: Int,
-    iconRes: Int,
-    action: () -> Unit,
-): MaterialCardView =
+private fun AppCompatActivity.actionTile(spec: ActionSpec): MaterialCardView =
     MaterialCardView(this).apply {
         radius = 18.dp(this@actionTile).toFloat()
         cardElevation = 0f
@@ -124,10 +107,10 @@ internal fun AppCompatActivity.actionTile(
         setCardBackgroundColor(getColor(R.color.surface))
         isClickable = true
         foreground = selectable()
-        contentDescription = getString(labelRes)
+        contentDescription = getString(spec.descriptionRes)
         setOnClickListener {
             Haptics.tick(this@actionTile)
-            action()
+            spec.onClick()
         }
         addView(
             LinearLayout(this@actionTile).apply {
@@ -140,14 +123,14 @@ internal fun AppCompatActivity.actionTile(
                 setPadding(4.dp(this@actionTile), 7.dp(this@actionTile), 4.dp(this@actionTile), 6.dp(this@actionTile))
                 addView(
                     ImageView(this@actionTile).apply {
-                        setImageResource(iconRes)
+                        setImageResource(spec.iconRes)
                         setColorFilter(getColor(R.color.primary))
                         layoutParams = LinearLayout.LayoutParams(24.dp(this@actionTile), 24.dp(this@actionTile))
                     },
                 )
                 addView(
                     TextView(this@actionTile).apply {
-                        text = getString(labelRes)
+                        text = getString(spec.labelRes)
                         textSize = 12f
                         gravity = Gravity.CENTER
                         maxLines = 1

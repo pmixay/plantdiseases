@@ -2,8 +2,7 @@
 
 A published scan is bound to a server-issued analysis token minted when the
 server analysed the photo; ``record_analysis_scan`` checks the token and the
-exact image before writing, ``record_scan`` is the legacy client-supplied
-write. Thumbnails are re-encoded here before they reach
+exact image before writing. Thumbnails are re-encoded here before they reach
 ``community.COMMUNITY_THUMB_DIR``. The connection, write lock, identity
 helpers and schema stay in ``community.py``."""
 
@@ -199,101 +198,6 @@ def _save_thumbnail(scan_id: str, image_bytes: bytes) -> str | None:
     return filename
 
 
-def record_scan(
-    *,
-    scan_id: str,
-    user_pseudo_id: str | None = None,
-    account_actor_id: str | None = None,
-    country: str,
-    region: str = "",
-    city: str | None = None,
-    lat: float | None = None,
-    lon: float | None = None,
-    disease: str,
-    confidence: float | None = None,
-    species: str | None = None,
-    species_score: float | None = None,
-    image_bytes: bytes | None = None,
-    locale: str | None = None,
-    nickname: str | None = None,
-    author_id: str | None = None,
-    client_ip: str | None = None,
-) -> int:
-    """Append a community-shared scan row. Returns the new row id.
-
-    ``region``/``city`` are the display locality and ``lat``/``lon`` the
-    rounded coarse coords — all client-supplied. ``nickname`` is the author's
-    generated plant-vibe handle shown in the feed.
-    """
-    community.init_db()
-    legacy_id, actor_id = community._identity(user_pseudo_id, account_actor_id)
-    now = int(time.time())
-    # The connection address may be used by the in-memory HTTP limiter, but it
-    # is never persisted on account-era community rows.
-    ip_hash = None
-    # Canonicalize the country bucket to an ISO alpha-2 code at the write so
-    # the corpus never splits one country across code / name / localized-name
-    # representations (the HTTP layer already canonicalizes, but a direct
-    # caller — tests, future code — gets the same guarantee).
-    country = to_iso_alpha2(country)
-    region_value = region or ""
-    species_lower = species.lower() if species else None
-    with community._write_lock, community._connect() as conn:
-        if community._actor_is_deleted(conn, actor_id):
-            raise ValueError("deleted account actor")
-        # Dedup by scan_id. The community upload is fire-and-forget, so the
-        # same scan can be offered twice; we never want two feed rows for one
-        # scan. (There's no UNIQUE constraint on
-        # scan_id for back-compat with legacy rows, so we guard here.)
-        # The dedup check runs BEFORE the thumbnail write — writing first
-        # leaked an orphan thumbnail file per duplicate upload that no
-        # prune path ever swept.
-        existing = conn.execute(
-            "SELECT id FROM community_scans WHERE scan_id = ? LIMIT 1",
-            (scan_id,),
-        ).fetchone()
-        if existing:
-            if author_id:
-                conn.execute(
-                    "UPDATE community_scans SET author_id = COALESCE(author_id, ?) "
-                    "WHERE id = ?",
-                    (author_id, int(existing[0])),
-                )
-            return int(existing[0])
-        thumb_path = _save_thumbnail(scan_id, image_bytes) if image_bytes else None
-        cur = conn.execute(
-            "INSERT INTO community_scans ("
-            "  scan_id, user_pseudo_id, account_actor_id, country, region, city, lat, lon, "
-            "  disease, confidence, "
-            "  species, species_lower, species_score, thumb_path, locale, "
-            "  nickname, author_id, client_ip_hash, public_id, created_at"
-            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                scan_id,
-                legacy_id,
-                actor_id,
-                country,
-                region_value,
-                city,
-                lat,
-                lon,
-                disease,
-                confidence,
-                species,
-                species_lower,
-                species_score,
-                thumb_path,
-                locale,
-                (nickname or None),
-                author_id,
-                ip_hash,
-                community.public_scan_token(scan_id),
-                now,
-            ),
-        )
-        return int(cur.lastrowid or 0)
-
-
 def record_analysis_scan(
     *,
     scan_id: str,
@@ -331,8 +235,7 @@ def record_analysis_scan(
     image_binding = hashlib.sha256(
         token.encode("utf-8") + b"\0" + hashlib.sha256(image_bytes).digest()
     ).hexdigest()
-    _legacy_id, actor_id = community._identity(None, account_actor_id)
-    assert actor_id is not None
+    actor_id = community._actor(account_actor_id)
     now = int(time.time())
     country_value = to_iso_alpha2(country)
     region_value = region or ""

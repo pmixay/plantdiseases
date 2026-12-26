@@ -40,7 +40,7 @@ os.environ.setdefault("RATE_LIMIT_RPS", "1000")
 # throwaway directory. They default to ``server/ai_cache/``, so without this a
 # test that exercises a real polish/lookup path writes into the working tree —
 # and, worse, the entry it leaves behind is a cache HIT for the next run, which
-# turns "did this call OpenRouter?" tests into order-dependent flakes. Set
+# turns "did this call the chat backend?" tests into order-dependent flakes. Set
 # before any test module imports ai_services (it reads the dir at import).
 _AI_CACHE_TMPDIR = tempfile.mkdtemp(prefix="plantvision-ai-cache-")
 os.environ.setdefault("AI_CACHE_DIR", _AI_CACHE_TMPDIR)
@@ -84,11 +84,17 @@ class _TestAccountAuthenticator:
             raise AccountAuthenticationError from None
 
 
-class _AccountAwareTestClientMixin:
-    """Translate legacy test identity fields into signed-test principals.
+def _test_actor_id(identity: str) -> str:
+    """The community actor id a signed test token for ``identity`` resolves to."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"test-account:{identity}"))
 
-    Production handlers never inspect these fields; this adapter keeps older
-    endpoint fixtures readable while exercising the new claim-derived path.
+
+class _AccountAwareTestClientMixin:
+    """Sign community requests as a test account.
+
+    A request that carries no ``Authorization`` header is signed in as the
+    default test account; a test that needs another one passes
+    ``headers={"Authorization": f"Bearer {_test_access_token(identity)}"}``.
     """
 
     def request(self, method, url, **kwargs):
@@ -100,15 +106,8 @@ class _AccountAwareTestClientMixin:
         ):
             data = kwargs.get("data") if isinstance(kwargs.get("data"), dict) else {}
             body = kwargs.get("json") if isinstance(kwargs.get("json"), dict) else {}
-            params = kwargs.get("params") if isinstance(kwargs.get("params"), dict) else {}
-            identity = (
-                data.get("user_pseudo_id")
-                or body.get("user_pseudo_id")
-                or params.get("user_pseudo_id")
-                or "default-account"
-            )
             nickname = data.get("nickname") or body.get("nickname") or "Test Fern"
-            headers["Authorization"] = f"Bearer {_test_access_token(str(identity), str(nickname))}"
+            headers["Authorization"] = f"Bearer {_test_access_token('default-account', str(nickname))}"
         response = super().request(method, url, headers=headers, **kwargs)
         _assert_app_can_decode(method, request_path, response)
         return response
@@ -122,13 +121,29 @@ def _assert_app_can_decode(method: str, path: str, response) -> None:
 
     if not 200 <= response.status_code < 300:
         return
-    if "application/json" not in response.headers.get("content-type", ""):
+    content_type = response.headers.get("content-type", "")
+    streamed = "application/x-ndjson" in content_type
+    if not streamed and "application/json" not in content_type:
         return
-    class_name = app_contract.class_for(method, path)
+    class_name = app_contract.STREAMS.get((method.upper(), path)) if streamed else app_contract.class_for(method, path)
     if class_name is None:
         return
-    problems = app_contract.violations(response.json(), class_name)
-    assert not problems, f"{method} {path} would not decode in the app ({class_name}): {problems}"
+    for answer in map(json.loads, response.text.splitlines()) if streamed else [response.json()]:
+        problems = app_contract.violations(answer, class_name)
+        assert not problems, f"{method} {path} would not decode in the app ({class_name}): {problems}"
+
+
+@pytest.fixture(autouse=True)
+def _fresh_species_lookup_state(tmp_path, monkeypatch):
+    """Species answers are kept on disk and a throttled upstream is remembered
+    per process: neither may carry from one test into the next."""
+    import species_info
+    import wikimedia_http
+
+    monkeypatch.setattr(species_info, "STORE_DIR", tmp_path / "species-info")
+    wikimedia_http.reset_state()
+    yield
+    wikimedia_http.reset_state()
 
 
 @pytest.fixture(autouse=True)
@@ -158,7 +173,24 @@ def _reset_abuse_counters():
     with server_main._admission_lock:
         server_main._inference_inflight = 0
         server_main._inference_inflight_by_ip.clear()
-        server_main._inference_busy_rejections = 0
+    # The prune loop's last-pass times outlive a TestClient; a stale
+    # ``failed_at`` from an earlier test would mark background jobs degraded.
+    for key in server_main._prune_last:
+        server_main._prune_last[key] = None
+    # The admin pages read codex-lb's GET /v1/usage; tests never reach the
+    # network (``_real_fetch_gateway_usage`` stays for the tests of it), and
+    # the chat backend's last replies and usage read never leak between tests.
+    import ai_services
+
+    if not hasattr(ai_services, "_real_fetch_gateway_usage"):
+        ai_services._real_fetch_gateway_usage = ai_services._fetch_gateway_usage
+    ai_services._fetch_gateway_usage = lambda: {
+        "reachable": True, "supported": False, "http_status": 404,
+    }
+    with ai_services._gateway_lock:
+        ai_services._gateway_usage.clear()
+    with ai_services._upstream_limits_lock:
+        ai_services._upstream_limits.clear()
     yield
 
 
@@ -246,6 +278,22 @@ class FakePipeline:
             "elapsed_ms": 0.0,
         }
 
+    def combine_views(self, views: list[dict]) -> dict:
+        # The real rules: they need nothing but the class names.
+        import pipeline
+
+        return pipeline._RealPipelineForTests.combine_views(self, views)
+
+    @staticmethod
+    def _is_diseased(final: dict) -> bool:
+        import pipeline
+
+        return pipeline._RealPipelineForTests._is_diseased(final)
+
+    @staticmethod
+    def _build_prediction_set(probs, class_name=None, *, rejected=False) -> None:
+        return None
+
 
 @pytest.fixture(autouse=True, scope="session")
 def _stub_pipeline_for_lifespan(tmp_path_factory):
@@ -278,6 +326,7 @@ def _stub_pipeline_for_lifespan(tmp_path_factory):
 
     training_store.TRAINING_DB_PATH = state_dir / "training.db"
     training_store.TRAINING_IMAGE_DIR = state_dir / "training-images"
+    server_main.LIVE_REPORT_DIR = state_dir / "live-reports"
     training_store._initialised = False
 
     community.COMMUNITY_DB_PATH = state_dir / "community.db"
@@ -294,14 +343,19 @@ def _stub_pipeline_for_lifespan(tmp_path_factory):
     telemetry.TELEMETRY_DB_PATH = state_dir / "telemetry.db"
     telemetry._initialised = False
 
+    # The anonymous usage totals and the GeoIP reader: a session store, and
+    # no GeoIP database unless a test provides one.
+    import geoip
+    import usage_metrics
+    usage_metrics.USAGE_METRICS_DB_PATH = state_dir / "usage_metrics.db"
+    usage_metrics.discard_pending()
+    geoip.GEOIP_DB_PATH = ""
+    geoip.reset()
+
     async def _skip_external_warmup() -> None:
         return None
 
     server_main._warm_placeholder_images = _skip_external_warmup
-    # /api/metrics shares its store aggregates for a few seconds in production.
-    # Tests read their own writes back through it, so the snapshot is off here;
-    # the caching itself is tested with the TTL switched back on.
-    server_main.METRICS_SNAPSHOT_TTL_SECONDS = 0.0
     server_main._daily_write_counts.clear()
     yield
 
@@ -344,15 +398,16 @@ def community_http_store(community_strict_http_store, monkeypatch):
     ``/api/community/scan`` publishes a scan the server itself analysed: it
     needs a server-issued analysis token and takes disease and species from
     that record. These tests post made-up ids with client-supplied fields, so
-    every id counts as issued and the write goes through ``record_scan`` with
+    every id counts as issued and the write goes through ``seed_scan`` with
     the client's values. The rejection paths are tested explicitly elsewhere.
     """
     import community_scans
+    from tests.community_seed import seed_scan
 
     comm = community_strict_http_store
 
     def legacy_analysis_write(**kwargs):
-        return community_scans.record_scan(
+        return seed_scan(
             scan_id=kwargs["scan_id"],
             account_actor_id=kwargs["account_actor_id"],
             country=kwargs["country"],
@@ -420,6 +475,7 @@ def client():
         with server_main._guest_feature_lock:
             server_main._guest_feature_counts.clear()
             server_main._guest_feature_receipts.clear()
+        server_main._live_passes.clear()
         with server_main._quota_lock:
             server_main._in_memory_quotas.clear()
             server_main._api_key_feature_receipts.clear()
@@ -455,6 +511,7 @@ def rate_limited_client():
         with server_main._guest_feature_lock:
             server_main._guest_feature_counts.clear()
             server_main._guest_feature_receipts.clear()
+        server_main._live_passes.clear()
         with server_main._quota_lock:
             server_main._in_memory_quotas.clear()
             server_main._api_key_feature_receipts.clear()

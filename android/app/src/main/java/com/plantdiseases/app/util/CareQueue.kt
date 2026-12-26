@@ -42,8 +42,8 @@ object CareQueue {
     /** A completed occurrence of a recurring reminder, identified by the
      *  reminder it belongs to plus the calendar day (in the device's default
      *  time zone) it was done on. Both halves are load-bearing: a plant may
-     *  hold several reminders of the same type — MIGRATION_3_4 dropped the
-     *  (plant_id, type) unique index precisely so it can — so keying on type
+     *  hold several reminders of the same type (the (plant_id, type) index is
+     *  not unique, precisely so it can), so keying on type
      *  alone would let ticking one of them mark all the others done. */
     data class DoneEvent(
         val plantId: Long,

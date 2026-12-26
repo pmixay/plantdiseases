@@ -1,8 +1,12 @@
 package com.plantdiseases.app.ui.profile
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
@@ -12,13 +16,13 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.bumptech.glide.Glide
-import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.plantdiseases.app.BuildConfig
 import com.plantdiseases.app.MainActivity
 import com.plantdiseases.app.PlantDiseasesApp
@@ -36,6 +40,7 @@ import com.plantdiseases.app.data.repository.NotificationRepository
 import com.plantdiseases.app.data.repository.ScanRepository
 import com.plantdiseases.app.databinding.FragmentProfileBinding
 import com.plantdiseases.app.databinding.ItemProfileLinkRowBinding
+import com.plantdiseases.app.push.PushManager
 import com.plantdiseases.app.ui.account.AccountActivity
 import com.plantdiseases.app.ui.account.QuickSignIn
 import com.plantdiseases.app.ui.common.AvatarImage
@@ -108,11 +113,14 @@ class ProfileFragment : Fragment() {
     // Community-only rows (achievements) offer sign-in in place.
     private val quickSignIn = QuickSignIn.of(this)
 
-    // Turning answer notifications on asks for the Android 13+ permission;
-    // without it the switch stays on and the notification centre still fills.
+    // Turning answer notifications on asks for the Android 13+ permission. The
+    // switch then shows what Android allows: a refusal leaves it off (the
+    // notification centre still fills either way).
     private val notificationPermission = registerForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
-    ) { }
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        if (_binding != null) bindForumAnswerSwitch()
+    }
 
     private val avatarCropLauncher = registerForActivityResult(CropContract()) { result ->
         completeAvatarEdit(result)
@@ -144,31 +152,28 @@ class ProfileFragment : Fragment() {
 
         binding.root.applyStatusBarTopInset()
         binding.tvAppVersion.text = "v${BuildConfig.VERSION_NAME}"
-        binding.proCard.visibility =
-            if (ProUi.ENABLED && BuildConfig.ACCOUNT_UI_ENABLED) View.VISIBLE else View.GONE
+        binding.proCard.visibility = if (ProUi.ENABLED) View.VISIBLE else View.GONE
         binding.proCard.setOnClickListener { startActivity(ProActivity.intent(requireContext())) }
-        if (BuildConfig.ACCOUNT_UI_ENABLED) {
-            val openAccount = View.OnClickListener {
-                startActivity(com.plantdiseases.app.ui.account.AccountActivity.intent(requireContext()))
+        val openAccount = View.OnClickListener {
+            startActivity(com.plantdiseases.app.ui.account.AccountActivity.intent(requireContext()))
+        }
+        binding.btnManageAccount.setOnClickListener(openAccount)
+        binding.btnEditProfile.setOnClickListener(openAccount)
+        binding.profileAvatarPicker.setOnClickListener {
+            if (activeAvatarAccountId != null) {
+                avatarPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
             }
-            binding.btnManageAccount.setOnClickListener(openAccount)
-            binding.btnEditProfile.setOnClickListener(openAccount)
-            binding.profileAvatarPicker.setOnClickListener {
-                if (activeAvatarAccountId != null) {
-                    avatarPicker.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                    )
-                }
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                authRepository.state.collect { state -> renderAccountState(authRepository, state) }
             }
-            viewLifecycleOwner.lifecycleScope.launch {
-                viewLifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-                    authRepository.state.collect { state -> renderAccountState(authRepository, state) }
-                }
-            }
-            viewLifecycleOwner.lifecycleScope.launch {
-                viewLifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-                    entitlementRepository.state.collect(::renderProState)
-                }
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                entitlementRepository.state.collect(::renderProState)
             }
         }
 
@@ -179,14 +184,6 @@ class ProfileFragment : Fragment() {
         // on the plant detail with per-plant context. The
         // corresponding cardLightMeter view was deleted from the
         // layout XML in the same pass.
-
-        // Profile empty state CTA
-        binding.btnStartScan.setOnClickListener {
-            // Select the Scan bottom-nav tab (routes through MainActivity) rather
-            // than navigating the camera into Profile's own back stack.
-            requireActivity().findViewById<BottomNavigationView>(R.id.bottom_navigation)
-                ?.selectedItemId = R.id.cameraFragment
-        }
 
         // The tips library moved into the Guide handbook (Home → Guide →
         // App help) — Profile is settings + personal stats only now.
@@ -263,6 +260,7 @@ class ProfileFragment : Fragment() {
         binding.proStatus.setText(
             when {
                 EntitlementPolicy.isActivePro(state) -> R.string.pro_status_active
+                EntitlementPolicy.isActivePaid(state) -> R.string.plan_status_plus_active
                 state is EntitlementState.Checking -> R.string.pro_status_checking
                 state is EntitlementState.Unavailable -> R.string.pro_status_unavailable
                 else -> R.string.pro_profile_body
@@ -582,21 +580,45 @@ class ProfileFragment : Fragment() {
     /** Answers on the user's community posts: on by default; off stops the
      *  background check (the in-app notification centre still lists them). */
     private fun setupForumAnswerNotificationsToggle() {
+        bindForumAnswerSwitch()
+    }
+
+    /** On only while answers are wanted AND Android may post them
+     *  ([ForumNotificationPrefs.answersDelivered]); re-read on resume, since the
+     *  permission can change in system settings meanwhile. */
+    private fun bindForumAnswerSwitch() {
         val sw = binding.switchForumAnswerNotifs
-        sw.isChecked = ForumNotificationPrefs.answersEnabled(requireContext())
-        sw.setOnCheckedChangeListener { _, isChecked ->
-            val ctx = requireContext()
-            ForumNotificationPrefs.setAnswersEnabled(ctx, isChecked)
-            (ctx.applicationContext as com.plantdiseases.app.PlantDiseasesApp).scheduleForumAnswerChecks()
-            if (isChecked &&
-                android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
-                androidx.core.content.ContextCompat.checkSelfPermission(
-                    ctx,
-                    android.Manifest.permission.POST_NOTIFICATIONS,
-                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
-            ) {
-                notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-            }
+        sw.setOnCheckedChangeListener(null)
+        sw.isChecked = ForumNotificationPrefs.answersDelivered(requireContext())
+        sw.setOnCheckedChangeListener { _, isChecked -> onForumAnswerSwitch(isChecked) }
+    }
+
+    private fun onForumAnswerSwitch(isChecked: Boolean) {
+        val ctx = requireContext()
+        ForumNotificationPrefs.setAnswersEnabled(ctx, isChecked)
+        (ctx.applicationContext as PlantDiseasesApp).scheduleForumAnswerChecks()
+        // The server sends wake-ups only to a registered device: register on
+        // opt-in, and tell it to stop on opt-out.
+        PushManager.syncRegistration(ctx)
+        if (!isChecked || NotificationManagerCompat.from(ctx).areNotificationsEnabled()) return
+        val runtimeMissing = ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        val dialogCanShow = !ForumNotificationPrefs.permissionAsked(ctx) ||
+            shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+        if (runtimeMissing && dialogCanShow) {
+            ForumNotificationPrefs.markPermissionAsked(ctx)
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
+        }
+        // Refused for good, or notifications turned off in system settings: only
+        // the system screen can allow them. The switch stays off until it does
+        // (onResume re-reads it); the wish to get answers is kept.
+        bindForumAnswerSwitch()
+        runCatching {
+            startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName),
+            )
         }
     }
 
@@ -668,13 +690,11 @@ class ProfileFragment : Fragment() {
             // counts even while their short-lived correction rows persist.
             if (stats.totalScans == 0) {
                 binding.statsLayout.visibility = View.GONE
-                binding.emptyState.visibility = View.VISIBLE
-                registerOnboardingAnchors(binding.emptyState)
+                registerOnboardingAnchors(binding.rowMyScans.root)
                 return@launch
             }
 
             binding.statsLayout.visibility = View.VISIBLE
-            binding.emptyState.visibility = View.GONE
 
             // 7-day activity bar chart + top recurring issues.
             binding.barWeek.setBars(
@@ -685,8 +705,8 @@ class ProfileFragment : Fragment() {
             )
             renderTopIssues(real)
 
-            // The "Total Scans" tile matches the gallery row count (plant
-            // scans only — rejects are never saved).
+            // The "Total Scans" tile counts photo scans of plants. Live scans
+            // are in the gallery but not in these stats.
             animateCount(binding.tvTotalScans, stats.totalScans)
             animateCount(binding.tvHealthyCount, stats.healthyCount)
             animateCount(binding.tvDiseasedCount, stats.diseasedCount)
@@ -742,11 +762,12 @@ class ProfileFragment : Fragment() {
         refreshLocalAvatar()
         restoreProfileAvatar()
         bindCommunityPhotoToggle()
+        bindForumAnswerSwitch()
     }
 
     /** "Show my photo in Community": off keeps the photo on the device and withdraws it. */
     private fun bindCommunityPhotoToggle() {
-        val signedIn = BuildConfig.ACCOUNT_UI_ENABLED && communityAvatarSync.accountId() != null
+        val signedIn = communityAvatarSync.accountId() != null
         binding.communityPhotoRow.visibility = if (signedIn) View.VISIBLE else View.GONE
         val toggle = binding.switchCommunityPhoto
         toggle.setOnCheckedChangeListener(null)

@@ -273,12 +273,12 @@ def process_cleanup_jobs(*, now: int | None = None, limit: int = 20) -> dict[str
                 if scan_ids:
                     placeholders = ",".join("?" * len(scan_ids))
                     conn.execute(
-                        "DELETE FROM community_scan_views "  # nosec B608
+                        "DELETE FROM community_scan_views "
                         f"WHERE scan_id IN ({placeholders})",
                         tuple(scan_ids),
                     )
                     conn.execute(
-                        "DELETE FROM community_content_reports "  # nosec B608
+                        "DELETE FROM community_content_reports "
                         f"WHERE target_scan_id IN ({placeholders})",
                         tuple(scan_ids),
                     )

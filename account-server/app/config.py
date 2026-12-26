@@ -36,16 +36,24 @@ _DEFAULT_PRO_PRODUCTS = (
     "plantdiseases_pro_monthly",
     "plantdiseases_pro_yearly",
 )
+_DEFAULT_PLUS_PRODUCTS = (
+    "plantdiseases_plus_monthly",
+    "plantdiseases_plus_yearly",
+)
 _ENTITLEMENT_FEATURES = (
     "gamma_analysis",
     "frontier_analysis",
     "plant_identification",
     "ai_doctor",
     "care_plan",
+    "live_scan",
 )
-_DEFAULT_FREE_DAILY_LIMITS = (15, 5, 30, 15, 30)
-_DEFAULT_PRO_DAILY_LIMITS = (30, 3, 3, 15, 20)
-_DEFAULT_QUOTA_POLICY_VERSION = "launch-2026-11-v2"
+# The production limits (deploy/compose.yml). Free stays
+# above the guest allowance in server/main.py so signing in never costs a user.
+_DEFAULT_FREE_DAILY_LIMITS = (15, 5, 30, 15, 30, 3)
+_DEFAULT_PRO_DAILY_LIMITS = (60, 20, 120, 60, 120, 15)
+_DEFAULT_PLUS_DAILY_LIMITS = (30, 10, 60, 30, 60, 7)
+_DEFAULT_QUOTA_POLICY_VERSION = "launch-2026-12-v4"
 
 
 def _is_internal_service_host(hostname: str) -> bool:
@@ -104,7 +112,7 @@ def _daily_limits(
     """Parse one exact, operator-versioned feature-limit map.
 
     The compact ``feature=value`` form is intentionally easier to audit in
-    Compose and systemd environments than a JSON blob.  Requiring every
+    a Compose environment than a JSON blob.  Requiring every
     feature prevents a typo from silently falling back to a different
     commercial policy for just one endpoint.
     """
@@ -160,6 +168,22 @@ class Settings:
     yandex_client_id: str | None = None
     vk_client_id: str | None = None
     email_password_auth_enabled: bool = False
+    # Raw values: ``app.mail.build_mailer`` validates them, so that a mistake
+    # turns email sign-in off instead of stopping the service.
+    smtp_host: str | None = None
+    smtp_port: str | None = None
+    smtp_user: str | None = None
+    smtp_from: str | None = None
+    smtp_password_file: str | None = None
+    # Raw path, like the mail settings: ``app.push_sender.build_push_sender``
+    # validates the key, so a mistake turns push off instead of stopping sign-in.
+    fcm_service_account_file: str | None = None
+    email_code_ip_hourly_limit: int = 10
+    email_code_ip_daily_limit: int = 30
+    email_code_address_15m_limit: int = 3
+    email_code_address_daily_limit: int = 5
+    email_code_global_daily_limit: int = 150
+    email_code_global_hard_daily_limit: int = 250
     provider_http_timeout_seconds: int = 5
     # ``rustore_billing_enabled`` is a deprecated read-only compatibility
     # mirror of checkout availability.  New deployments must use the two
@@ -173,13 +197,16 @@ class Settings:
     rustore_notification_key_file: Path | None = None
     rustore_package_name: str = _RUSTORE_PACKAGE_NAME
     rustore_products: tuple[str, ...] = _DEFAULT_PRO_PRODUCTS
+    rustore_plus_products: tuple[str, ...] = _DEFAULT_PLUS_PRODUCTS
     rustore_allow_sandbox: bool = False
     rustore_notification_key_epoch: str = "legacy-v1"
     rustore_notification_max_attempts: int = 8
     rustore_notification_max_age_hours: int = 168
+    yookassa_sandbox_enabled: bool = False
     entitlement_quota_policy_version: str = _DEFAULT_QUOTA_POLICY_VERSION
     entitlement_free_daily_limits: tuple[int, ...] = _DEFAULT_FREE_DAILY_LIMITS
     entitlement_pro_daily_limits: tuple[int, ...] = _DEFAULT_PRO_DAILY_LIMITS
+    entitlement_plus_daily_limits: tuple[int, ...] = _DEFAULT_PLUS_DAILY_LIMITS
     plantnet_budget_enabled: bool = False
     plantnet_budget_policy_version: str | None = None
     plantnet_daily_attempt_limit: int = 0
@@ -230,6 +257,7 @@ class Settings:
 
         settings = cls(
             environment=_required(source, "ENVIRONMENT").lower(),
+            yookassa_sandbox_enabled=source.get("YOOKASSA_MODE", "off").strip().lower() == "sandbox",
             auth_provider_mode=_required(source, "AUTH_PROVIDER_MODE").lower(),
             issuer=_required(source, "ACCOUNT_ISSUER").rstrip("/"),
             audience=_required(source, "ACCOUNT_AUDIENCE"),
@@ -265,6 +293,56 @@ class Settings:
                 source,
                 "EMAIL_PASSWORD_AUTH_ENABLED",
             ),
+            smtp_host=source.get("SMTP_HOST", "").strip() or None,
+            smtp_port=source.get("SMTP_PORT", "").strip() or None,
+            smtp_user=source.get("SMTP_USER", "").strip() or None,
+            smtp_from=source.get("SMTP_FROM", "").strip() or None,
+            smtp_password_file=source.get("SMTP_PASSWORD_FILE", "").strip() or None,
+            fcm_service_account_file=(
+                source.get("FCM_SERVICE_ACCOUNT_FILE", "").strip() or None
+            ),
+            email_code_ip_hourly_limit=_bounded_int(
+                source,
+                "EMAIL_CODE_IP_HOURLY_LIMIT",
+                default=10,
+                minimum=1,
+                maximum=100_000,
+            ),
+            email_code_ip_daily_limit=_bounded_int(
+                source,
+                "EMAIL_CODE_IP_DAILY_LIMIT",
+                default=30,
+                minimum=1,
+                maximum=100_000,
+            ),
+            email_code_address_15m_limit=_bounded_int(
+                source,
+                "EMAIL_CODE_ADDRESS_15M_LIMIT",
+                default=3,
+                minimum=1,
+                maximum=100_000,
+            ),
+            email_code_address_daily_limit=_bounded_int(
+                source,
+                "EMAIL_CODE_ADDRESS_DAILY_LIMIT",
+                default=5,
+                minimum=1,
+                maximum=100_000,
+            ),
+            email_code_global_daily_limit=_bounded_int(
+                source,
+                "EMAIL_CODE_GLOBAL_DAILY_LIMIT",
+                default=150,
+                minimum=1,
+                maximum=1_000_000,
+            ),
+            email_code_global_hard_daily_limit=_bounded_int(
+                source,
+                "EMAIL_CODE_GLOBAL_HARD_DAILY_LIMIT",
+                default=250,
+                minimum=1,
+                maximum=1_000_000,
+            ),
             provider_http_timeout_seconds=_bounded_int(
                 source,
                 "PROVIDER_HTTP_TIMEOUT_SECONDS",
@@ -290,6 +368,10 @@ class Settings:
             rustore_products=(
                 _csv(source, "RUSTORE_SUBSCRIPTION_PRODUCTS")
                 or _DEFAULT_PRO_PRODUCTS
+            ),
+            rustore_plus_products=(
+                _csv(source, "RUSTORE_PLUS_SUBSCRIPTION_PRODUCTS")
+                or _DEFAULT_PLUS_PRODUCTS
             ),
             rustore_allow_sandbox=_boolean(source, "RUSTORE_ALLOW_SANDBOX"),
             rustore_notification_key_epoch=(
@@ -323,6 +405,11 @@ class Settings:
                 source,
                 "ENTITLEMENT_PRO_DAILY_LIMITS",
                 defaults=_DEFAULT_PRO_DAILY_LIMITS,
+            ),
+            entitlement_plus_daily_limits=_daily_limits(
+                source,
+                "ENTITLEMENT_PLUS_DAILY_LIMITS",
+                defaults=_DEFAULT_PLUS_DAILY_LIMITS,
             ),
             plantnet_budget_enabled=_boolean(source, "PLANTNET_BUDGET_ENABLED"),
             plantnet_budget_policy_version=(
@@ -379,6 +466,16 @@ class Settings:
             or any(_RUSTORE_PRODUCT_ID.fullmatch(item) is None for item in self.rustore_products)
         ):
             raise SettingsError("RUSTORE_SUBSCRIPTION_PRODUCTS is invalid")
+        if (
+            not self.rustore_plus_products
+            or len(set(self.rustore_plus_products)) != len(self.rustore_plus_products)
+            or any(
+                _RUSTORE_PRODUCT_ID.fullmatch(item) is None
+                for item in self.rustore_plus_products
+            )
+            or set(self.rustore_plus_products) & set(self.rustore_products)
+        ):
+            raise SettingsError("RUSTORE_PLUS_SUBSCRIPTION_PRODUCTS is invalid")
         if self.rustore_allow_sandbox and self.is_production:
             raise SettingsError("RUSTORE_ALLOW_SANDBOX is forbidden in production")
         if self.plantnet_budget_enabled:
@@ -408,14 +505,14 @@ class Settings:
                 raise SettingsError(
                     "PLANTNET_ATTEMPT_COST_MICROS must not exceed the daily cost limit"
                 )
-        if self.email_password_auth_enabled and self.is_production:
-            raise SettingsError(
-                "EMAIL_PASSWORD_AUTH_ENABLED is blocked in production until "
-                "verification and recovery gates are closed"
-            )
         if self.rustore_checkout_enabled and not self.rustore_lifecycle_enabled:
             raise SettingsError(
                 "RUSTORE_CHECKOUT_ENABLED requires RUSTORE_LIFECYCLE_ENABLED"
+            )
+        if self.email_code_global_hard_daily_limit < self.email_code_global_daily_limit:
+            raise SettingsError(
+                "EMAIL_CODE_GLOBAL_HARD_DAILY_LIMIT must not be below "
+                "EMAIL_CODE_GLOBAL_DAILY_LIMIT"
             )
         if _POLICY_VERSION.fullmatch(self.entitlement_quota_policy_version) is None:
             raise SettingsError("ENTITLEMENT_QUOTA_POLICY_VERSION is invalid")
@@ -423,6 +520,8 @@ class Settings:
             raise SettingsError("ENTITLEMENT_FREE_DAILY_LIMITS is incomplete")
         if len(self.entitlement_pro_daily_limits) != len(_ENTITLEMENT_FEATURES):
             raise SettingsError("ENTITLEMENT_PRO_DAILY_LIMITS is incomplete")
+        if len(self.entitlement_plus_daily_limits) != len(_ENTITLEMENT_FEATURES):
+            raise SettingsError("ENTITLEMENT_PLUS_DAILY_LIMITS is incomplete")
         if self.rustore_lifecycle_enabled:
             if _POLICY_VERSION.fullmatch(self.rustore_notification_key_epoch) is None:
                 raise SettingsError("RUSTORE_NOTIFICATION_KEY_EPOCH is invalid")

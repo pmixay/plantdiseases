@@ -6,8 +6,8 @@
 
     <!-- Профиль -->
     <string name="profile_my_scans">Мои сканы</string>
-    <string name="profile_my_scans_subtitle">Все ваши сканы, с фильтрами</string>
-    <string name="profile_achievements_subtitle">Ваш уровень, достижения и статистика помощи</string>
+    <string name="profile_my_scans_subtitle">Просмотр и фильтры</string>
+    <string name="profile_achievements_subtitle">Уровень и статистика помощи</string>
     <string name="profile_moderation_subtitle">Жалобы, апелляции и проверка меток</string>
 
     <!-- Лента -->
@@ -20,6 +20,7 @@
     <string name="forum_tab_needs_help">Нужна помощь</string>
     <string name="forum_tab_solved">Решённые</string>
     <string name="forum_tab_mine">Мои</string>
+    <string name="forum_tab_following">Подписки</string>
     <string name="forum_all_spaces">Все разделы</string>
     <string name="forum_spaces">Разделы</string>
     <string name="forum_sort_hot">Популярные</string>
@@ -30,6 +31,7 @@
     <string name="forum_empty_needs_help">На все свежие вопросы уже ответили. Спасибо всем, кто помогает.</string>
     <string name="forum_empty_solved">Решённых вопросов здесь пока нет.</string>
     <string name="forum_empty_mine">Вы ещё ничего не публиковали.</string>
+    <string name="forum_empty_following">Подпишитесь на раздел, чтобы видеть его посты здесь: откройте фильтры, выберите раздел и нажмите Подписаться.</string>
     <string name="forum_notif_answer_title">Новый ответ</string>
     <string name="forum_notif_reply_title">Новый ответ вам</string>
     <string name="forum_notif_accepted_title">Ваш ответ помог</string>
@@ -37,7 +39,6 @@
     <string name="forum_activity_reply">%1$s ответил(а) вам в «%2$s»</string>
     <string name="forum_activity_accepted">Ваш ответ приняли в «%1$s»</string>
     <string name="forum_my_achievements">Мои достижения</string>
-    <string name="forum_moderation_notices">Решения модераторов</string>
     <string name="forum_moderation_tools">Модерация</string>
     <string name="forum_close">Закрыть</string>
     <string name="forum_cancel">Отмена</string>
@@ -149,9 +150,9 @@
     <string name="forum_level_line">%1$s, уровень %2$d</string>
     <string name="forum_level_next">ещё %1$d листиков до уровня «%2$s»</string>
     <string name="forum_level_max">Достигнут высший уровень</string>
-    <string name="forum_stat_accepted">%1$d\nпринято</string>
-    <string name="forum_stat_saved">%1$d\nспасено растений</string>
-    <string name="forum_stat_taught">%1$d\nметок для ИИ</string>
+    <string name="forum_stat_accepted">%1$d\nПринятые ответы</string>
+    <string name="forum_stat_saved">%1$d\nСпасённые растения</string>
+    <string name="forum_stat_taught">%1$d\nВерные метки</string>
     <string name="forum_achievements_title">Достижения: %1$d из %2$d</string>
     <string name="forum_achievement_progress">%1$d / %2$d</string>
     <string name="forum_achievement_complete">Получено</string>
@@ -197,7 +198,7 @@
     <string name="forum_error_generic">Что-то пошло не так. Попробуйте ещё раз.</string>
     <string name="forum_error_offline">Нет связи с сервером. Проверьте подключение.</string>
     <string name="forum_error_muted">Пока вы не можете публиковать и отвечать. Ставить отметки и жаловаться можно.</string>
-    <string name="forum_error_banned">Ваш аккаунт не может участвовать в сообществе. Подать апелляцию можно из уведомлений сообщества (колокольчик).</string>
+    <string name="forum_error_banned">Ваш аккаунт не может участвовать в сообществе. Подать апелляцию можно в уведомлениях (колокольчик на главной).</string>
     <string name="forum_error_level_required">Отмечать ответы как «Не помогло» можно со 2-го уровня («Росток»).</string>
     <string name="forum_error_links">Ссылки можно добавлять после первой недели в сообществе.</string>
     <string name="forum_error_blocked_terms">В тексте есть недопустимые слова.</string>
@@ -290,7 +291,8 @@
     <string name="mod_action_other">решение</string>
 
     <!-- Решения и апелляции -->
-    <string name="mod_notices_empty">Модераторы не принимали решений о вас.</string>
+    <string name="mod_notice_unavailable">Не удалось загрузить подробности. Проверьте подключение и вход в аккаунт.</string>
+    <string name="mod_notice_loading">Загружаем подробности…</string>
     <string name="mod_notice_heading">%1$s: %2$s</string>
     <string name="mod_notice_post_removed">Ваша публикация удалена</string>
     <string name="mod_notice_answer_removed">Ваш ответ удалён</string>
@@ -319,6 +321,10 @@
     <string name="forum_filters_apply">Показать посты</string>
     <string name="forum_filters_reset">Сбросить</string>
     <string name="forum_filter_remove">Убрать фильтр: %1$s</string>
+    <string name="forum_follow_space">Подписаться</string>
+    <string name="forum_following_space">Вы подписаны</string>
+    <string name="forum_follow_space_description">Подписаться на раздел %1$s</string>
+    <string name="forum_unfollow_space_description">Отписаться от раздела %1$s</string>
     <string name="forum_post_edit">Редактировать</string>
     <string name="forum_compose_edit_title">Редактирование</string>
     <string name="forum_edit_saved">Изменения сохранены</string>
@@ -335,7 +341,7 @@
     <string name="community_photo_prompt_show">Показывать</string>
     <string name="community_photo_prompt_not_now">Не сейчас</string>
     <string name="community_photo_setting_title">Показывать моё фото в Сообществе</string>
-    <string name="community_photo_setting_subtitle">Фото профиля видно рядом с вашими вопросами и ответами. Если выключить, оно останется только на этом устройстве и будет удалено из Сообщества.</string>
+    <string name="community_photo_setting_subtitle">Фото видно рядом с вопросами и ответами. Если отключить, оно останется только на устройстве.</string>
     <string name="community_photo_rejected">Это фото нельзя показать в Сообществе. Выберите другое в профиле.</string>
     <string name="community_photo_failed">Не удалось обновить фото в Сообществе. Попробуем снова, когда вы откроете Сообщество.</string>
 </resources>

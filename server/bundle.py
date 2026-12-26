@@ -11,11 +11,17 @@ import hashlib
 import json
 import math
 import re
+import sys
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import cast
+from typing import BinaryIO, cast
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+# Notebook modes that swap the backbone (§1 TRAIN_MODES with a ``loader``) and the
+# one family each exports. Their preprocessing reaches the server through
+# classes.json like every other bundle's, so serving needs no other change.
+_BACKBONE_MODE_FAMILY = {"siglip2_gamma": "gamma", "siglip2_frontier": "frontier"}
 _KNOWN_ARTIFACT_ROLES = {
     "aqua_classes",
     "aqua_classifier",
@@ -28,6 +34,13 @@ _KNOWN_ARTIFACT_ROLES = {
     "ood_embedding",
     "run_manifest",
     "temperature",
+    # Optional Android live detector profile. All four records are required
+    # together when present so a stale graph or sidecar cannot become the
+    # admin-only runtime simply because it happens to sit under live/.
+    "live_detector_320",
+    "live_detector_640",
+    "live_classes",
+    "live_manifest",
 }
 _TOP_LEVEL_FIELDS = {
     "artifacts",
@@ -47,6 +60,59 @@ _TOP_LEVEL_FIELDS = {
 
 class BundleLoadError(RuntimeError):
     """A serving bundle is missing, mixed, corrupt, or contract-incompatible."""
+
+
+YOLO_LAYOUT = "yolo_cxcywh_v1"
+DETR_LAYOUT = "detr_cxcywh_v1"
+
+
+def detector_output_layout(section: object) -> str:
+    """Missing layout is the original one-output YOLO contract, never auto-detect."""
+    if section is None:
+        return YOLO_LAYOUT
+    if not isinstance(section, dict):
+        raise BundleLoadError("detector must be an object")
+    layout = section.get("output_layout", YOLO_LAYOUT)
+    if layout not in (YOLO_LAYOUT, DETR_LAYOUT):
+        raise BundleLoadError(f"Unsupported detector.output_layout: {layout!r}")
+    return layout
+
+
+def context_margin(metadata: object) -> float:
+    """Extra fraction of each box dimension, per edge, beyond legacy padding."""
+    if isinstance(metadata, dict):
+        value = metadata.get("context_margin", 0.0)
+        if type(value) in (float, int) and 0 <= value <= 1:
+            return float(value)
+    raise BundleLoadError("Invalid inference.context_margin (expected a number in [0, 1])")
+
+
+@dataclass(frozen=True)
+class Vote:
+    """One calibrated probability vote. The legacy contract needs no extra metadata."""
+
+    rule: str = "equal_mean_probabilities"
+    frame_weight: float = 1.0
+
+    @classmethod
+    def parse(cls, raw: object) -> Vote:
+        if isinstance(raw, dict):
+            if raw == {"rule": "equal_mean_probabilities"}:
+                return cls()
+            if (set(raw) == {"rule", "frame_weight"}
+                    and raw["rule"] in ("area_weighted_mean", "frame_weighted_mean")):
+                weight = raw["frame_weight"]
+                if type(weight) in (float, int) and 0 < weight <= sys.float_info.max:
+                    return cls(raw["rule"], float(weight))
+        raise BundleLoadError(f"Invalid inference.vote: {raw!r}")
+
+    @classmethod
+    def from_metadata(cls, metadata: dict) -> Vote:
+        return cls.parse(metadata["vote"]) if "vote" in metadata else cls()
+
+    def require_frame(self, enabled: bool) -> None:
+        if self.rule != "equal_mean_probabilities" and not enabled:
+            raise BundleLoadError("Weighted inference.vote requires fold_whole_frame_vote")
 
 
 @dataclass(frozen=True)
@@ -291,7 +357,7 @@ _SERVING_CONTRACT_SECTIONS = {
 }
 
 
-def _validate_serving_contract_schema(contract: object) -> None:
+def _validate_serving_contract_schema(contract: object) -> dict:
     """Structural serving-contract check that does not load graphs.
 
     Live numeric levers (detector threshold, crop padding, TTA, ...) are
@@ -322,7 +388,9 @@ def _validate_serving_contract_schema(contract: object) -> None:
     crop = contract["crop"]
     if crop.get("member_selection") != "detector_confidence_descending":
         raise BundleLoadError("serving_contract.crop.member_selection is unsupported")
-    if crop.get("vote_aggregation") != "equal_mean_probabilities":
+    if crop.get("vote_aggregation") not in (
+        "equal_mean_probabilities", "area_weighted_mean", "frame_weighted_mean",
+    ):
         raise BundleLoadError("serving_contract.crop.vote_aggregation is unsupported")
     classifier = contract["classifier"]
     if classifier.get("resize") != "shorter_side" or classifier.get("crop") != "center":
@@ -345,13 +413,119 @@ def _validate_serving_contract_schema(contract: object) -> None:
         raise BundleLoadError("serving_contract.ood.served_gate_enabled must be a boolean")
     if ood.get("served_gate") is not None and not isinstance(ood.get("served_gate"), dict):
         raise BundleLoadError("serving_contract.ood.served_gate must be an object or null")
+    return contract
+
+
+LIVE_MODEL_FILES = {320: "detector_320.tflite", 640: "detector_640.tflite"}
+_MAX_LIVE_MODEL_BYTES = 64 * 1024 * 1024
+
+
+def _validate_live_classes(meta: dict) -> None:
+    if {"_model_sha256", "_classes_sha256", "_bundle_sha256", "_model_version"} & meta.keys():
+        raise BundleLoadError("live/classes.json contains reserved Android bindings")
+    names = meta.get("class_names")
+    if (
+        not isinstance(names, list) or not names
+        or any(not isinstance(n, str) or not n or n != n.strip() for n in names)
+        or len(set(names)) != len(names)
+    ):
+        raise BundleLoadError("live/classes.json class_names must be unique trimmed strings")
+    if meta.get("model_family") != "live_detector":
+        raise BundleLoadError("live/classes.json model_family must equal live_detector")
+    version = meta.get("model_version")
+    if not isinstance(version, str) or not version.strip():
+        raise BundleLoadError("live/classes.json model_version must be non-empty")
+    training = meta.get("training")
+    size = training.get("img_size") if isinstance(training, dict) else None
+    if type(size) is not int or size not in LIVE_MODEL_FILES:
+        raise BundleLoadError("live/classes.json training.img_size must be 320 or 640")
+    inference = meta.get("inference")
+    if not isinstance(inference, dict) or inference.get("layout") != "NHWC":
+        raise BundleLoadError("live/classes.json inference.layout must equal NHWC")
+    if inference.get("output_semantics") != "boxes_cxcywh_score_pixels":
+        raise BundleLoadError("live/classes.json inference.output_semantics is invalid")
+    for key in ("normalize_mean", "normalize_std"):
+        values = inference.get(key)
+        if not isinstance(values, list) or len(values) != 3 or any(
+            type(value) not in (int, float) or not math.isfinite(value)
+            or (key == "normalize_std" and value <= 0)
+            for value in values
+        ):
+            raise BundleLoadError(f"live/classes.json inference.{key} is invalid")
+    detector = meta.get("detector", {})
+    if not isinstance(detector, dict):
+        raise BundleLoadError("live/classes.json detector must be an object")
+    for key in ("score_threshold", "nms_iou_threshold"):
+        if key in detector and (type(detector[key]) not in (int, float) or not 0 <= detector[key] <= 1):
+            raise BundleLoadError(f"live/classes.json detector.{key} is invalid")
+    limit = detector.get("max_detections", 32)
+    if type(limit) is not int or not 1 <= limit <= 256:
+        raise BundleLoadError("live/classes.json detector.max_detections is invalid")
+
+
+def verify_live_profile(directory: Path, *, bound: dict | None = None) -> dict:
+    """Check the same four files at preflight and on each live request."""
+    classes_path = directory / "classes.json"
+    manifest_path = directory / "live_manifest.json"
+    if bound is not None:
+        # Keep the HTTP profile pinned to the bundle verified at startup, even
+        # if a new, internally consistent directory appears during a rollout.
+        for role, path in (("live_classes", classes_path), ("live_manifest", manifest_path)):
+            record = bound["artifacts"].get(role)
+            if not record or record["sha256"] != _sha256_file(path):
+                raise BundleLoadError(f"Unbound or changed live artifact: {path.name}")
+    meta = _strict_json(classes_path)
+    manifest = _strict_json(manifest_path)
+    _validate_live_classes(meta)
+    if bound is not None and meta["model_version"] != bound["model_version"]:
+        raise BundleLoadError("live/classes.json model_version does not match bundle")
+    graphs = meta.get("graph_sha256")
+    if not isinstance(graphs, dict) or set(graphs) != {"320", "640"}:
+        raise BundleLoadError("live/classes.json graph_sha256 must bind both graphs")
+
+    models = {}
+    for size, name in LIVE_MODEL_FILES.items():
+        path = directory / name
+        length = path.stat().st_size
+        if not path.is_file() or not 0 < length <= _MAX_LIVE_MODEL_BYTES:
+            raise BundleLoadError(f"Invalid live detector file: {name}")
+        digest = _sha256_file(path)
+        declared = graphs[str(size)]
+        if not isinstance(declared, str) or declared.lower() != digest:
+            raise BundleLoadError(f"live/classes.json graph_sha256.{size} does not match artifact")
+        # Android hashes the size-specific copy and checks it against its tensor.
+        classes = {**meta, "training": {**meta["training"], "img_size": size}}
+        classes_sha = hashlib.sha256(_canonical_json(classes)).digest()
+        models[str(size)] = {
+            "filename": name,
+            "size_bytes": length,
+            "sha256": digest,
+            "classes": classes,
+            "classes_sha256": classes_sha.hex(),
+            "bundle_sha256": hashlib.sha256(
+                b"plantvision-live-detector-v1\0" + bytes.fromhex(digest) + classes_sha
+            ).hexdigest(),
+        }
+    expected = {
+        "available": True,
+        "version": meta["model_version"],
+        "bundle_schema_version": 1,
+        "default_input_size": 320,
+        "models": models,
+        **{key: models["320"][key] for key in ("classes", "classes_sha256", "bundle_sha256")},
+    }
+    # Compare canonical bytes because ordinary equality treats True and 1 as equal.
+    for key, value in expected.items():
+        if _canonical_json(manifest.get(key)) != _canonical_json(value):
+            raise BundleLoadError(f"live/live_manifest.json {key} disagrees with the schema 1 profile")
+    return expected
 
 
 def verify_bundle(model_dir: Path) -> VerifiedBundle:
     """Verify one notebook-produced serving bundle and resolve exact graphs.
 
     Recognised sidecars and classifier siblings may not sit outside the
-    manifest.  This prevents a stale file from a reused Colab/server directory
+    manifest.  This prevents a stale file from a reused training/server directory
     from changing behavior merely because a filename happens to exist.
     """
     root = Path(model_dir).resolve(strict=True)
@@ -393,10 +567,15 @@ def verify_bundle(model_dir: Path) -> VerifiedBundle:
     model_family = manifest.get("model_family")
     if not isinstance(run_id, str) or not run_id.strip():
         raise BundleLoadError("bundle_manifest.json -> run_id must be non-empty")
-    if train_mode not in {"gamma", "frontier", "combined"}:
+    if train_mode not in {"gamma", "frontier", "combined", *_BACKBONE_MODE_FAMILY}:
         raise BundleLoadError("bundle_manifest.json -> train_mode is unsupported")
     if model_family not in {"gamma", "frontier"}:
         raise BundleLoadError("Server bundle model_family must be gamma or frontier")
+    if train_mode in _BACKBONE_MODE_FAMILY and model_family != _BACKBONE_MODE_FAMILY[train_mode]:
+        raise BundleLoadError(
+            f"bundle_manifest.json -> train_mode {train_mode} exports the "
+            f"{_BACKBONE_MODE_FAMILY[train_mode]} family, not {model_family}"
+        )
 
     selection = manifest.get("classifier_selection")
     if not isinstance(selection, dict):
@@ -469,12 +648,23 @@ def verify_bundle(model_dir: Path) -> VerifiedBundle:
         family=model_family,
         run_id=run_id,
     )
-    temperature = resolved.get("temperature")
-    if temperature is not None and _strict_json(temperature).get("source") != fit_source:
-        raise BundleLoadError("temperature.json was not fit for the selected classifier graph")
-    conformal = resolved.get("conformal")
-    if conformal is not None and _strict_json(conformal).get("fit_source") != fit_source:
-        raise BundleLoadError("conformal.json was not fit for the selected classifier graph")
+    margin = context_margin(classes["inference"])
+    vote = Vote.from_metadata(classes["inference"])
+    for role, key in (("temperature", "source"), ("conformal", "fit_source")):
+        path = resolved.get(role)
+        if path is not None:
+            sidecar = _strict_json(path)
+            if sidecar.get(key) != fit_source:
+                raise BundleLoadError(f"{role}.json was not fit for the selected classifier graph")
+            if context_margin(sidecar) != margin:
+                raise BundleLoadError(f"{role}.json context_margin differs from inference.context_margin")
+            if Vote.from_metadata(sidecar) != vote:
+                raise BundleLoadError(f"{role}.json vote differs from inference.vote")
+    gate = classes["ood"].get("served_gate")
+    if gate is not None and context_margin(gate.get("crop", {})) != margin:
+        raise BundleLoadError("ood.served_gate.crop context_margin differs from inference.context_margin")
+    if gate is not None and Vote.from_metadata(gate) != vote:
+        raise BundleLoadError("ood.served_gate vote differs from inference.vote")
 
     emb = classes.get("ood", {}).get("embedding") if isinstance(classes.get("ood"), dict) else None
     if isinstance(emb, dict) and "bank_file" not in emb:
@@ -549,6 +739,28 @@ def verify_bundle(model_dir: Path) -> VerifiedBundle:
             if not isinstance(record, dict) or record.get("path") != expected_path:
                 raise BundleLoadError(f"Manifest artifact {role!r} must be {expected_path}")
 
+    live_roles = {
+        "live_detector_320", "live_detector_640", "live_classes", "live_manifest",
+    }
+    present_live = live_roles & set(artifacts)
+    if present_live and present_live != live_roles:
+        raise BundleLoadError("Live detector profile must bind both graphs and both sidecars together")
+    for role, expected_path in (
+        ("live_detector_320", "live/detector_320.tflite"),
+        ("live_detector_640", "live/detector_640.tflite"),
+        ("live_classes", "live/classes.json"),
+        ("live_manifest", "live/live_manifest.json"),
+    ):
+        if role in artifacts:
+            record = artifacts[role]
+            if not isinstance(record, dict) or record.get("path") != expected_path:
+                raise BundleLoadError(f"Manifest artifact {role!r} must be {expected_path}")
+    if present_live:
+        try:
+            verify_live_profile(root / "live", bound=manifest)
+        except (ValueError, OverflowError, RecursionError) as exc:
+            raise BundleLoadError("Invalid live detector metadata") from exc
+
     # A recognised optional file cannot influence the filename-based runtime
     # unless it is the exact file declared above.
     bound_paths = {path for path in resolved.values() if path is not None}
@@ -562,9 +774,31 @@ def verify_bundle(model_dir: Path) -> VerifiedBundle:
         candidate = root / name
         if candidate.is_file() and candidate.resolve() not in bound_paths:
             raise BundleLoadError(f"Recognised serving artifact is present but unbound: {candidate}")
+    for name in (
+        "detector_320.tflite", "detector_640.tflite", "classes.json", "live_manifest.json",
+    ):
+        candidate = root / "live" / name
+        if candidate.is_file() and candidate.resolve() not in bound_paths:
+            raise BundleLoadError(f"Recognised live artifact is present but unbound: {candidate}")
 
-    contract = manifest.get("serving_contract")
-    _validate_serving_contract_schema(contract)
+    contract = _validate_serving_contract_schema(manifest.get("serving_contract"))
+    layout = detector_output_layout(classes.get("detector"))
+    if detector_output_layout(contract["detector"]) != layout:
+        raise BundleLoadError("serving_contract.detector.output_layout disagrees with classes.json")
+    gate = classes["ood"].get("served_gate")
+    if gate != contract["ood"]["served_gate"]:
+        raise BundleLoadError("serving_contract.ood.served_gate disagrees with classes.json")
+    if gate is not None and detector_output_layout(gate.get("detector")) != layout:
+        raise BundleLoadError("Refit ood.served_gate for this detector.output_layout")
+
+    crop = contract["crop"]
+    if context_margin(crop) != margin:
+        raise BundleLoadError("serving_contract.crop context_margin differs from inference.context_margin")
+    vote.require_frame(crop["fold_whole_frame_vote"] is True)
+    weight = crop["whole_frame_vote_weight"]
+    if (crop["vote_aggregation"] != vote.rule or type(weight) not in (int, float)
+            or weight != vote.frame_weight):
+        raise BundleLoadError("serving_contract.crop vote differs from inference.vote")
     return VerifiedBundle(
         root=root,
         manifest=manifest,
@@ -573,3 +807,118 @@ def verify_bundle(model_dir: Path) -> VerifiedBundle:
         manifest_sha256=_sha256_file(manifest_path),
         serving_contract_sha256=hashlib.sha256(_canonical_json(contract)).hexdigest(),
     )
+
+
+# A separate, optional iPhone distribution. No general archive reader: the blob
+# is the concatenation of exactly these members, in this order, without padding.
+COREML_MEMBERS = {
+    kind: (
+        "release.json", *(("aqua.json",) if kind == "aqua" else ()), f"{kind}.f32",
+        *(f"{kind}.mlpackage/{path}"
+          for path in ("Manifest.json", "Data/com.apple.CoreML/model.mlmodel",
+                       "Data/com.apple.CoreML/weights/weight.bin")),
+    ) for kind in ("aqua", "detector")
+}
+COREML_LIMIT = 32 * 1024 * 1024
+COREML_PROBE = {
+    "pattern": "xy-v1", "pixel_atol": 2, "rtol": 0.01,
+    "score_atol": 0.01, "logit_atol": 0.05,
+}
+
+
+def coreml_release(bound: dict, kind: str, live_onnx: str | None = None) -> dict:
+    roles: tuple[str, ...]
+    if kind == "aqua":
+        roles = ("aqua_onnx", "aqua_classes")
+    elif kind == "detector":
+        roles = ("detector", "live_detector_320", "live_detector_640", "live_classes")
+    else:
+        raise BundleLoadError("Unknown Core ML pack")
+    sources = {key: bound["artifacts"][key]["sha256"] for key in roles}
+    if kind == "detector":
+        if not live_onnx or not _SHA256_RE.fullmatch(live_onnx):
+            raise BundleLoadError("Invalid Core ML detector provenance")
+        sources["live_onnx"] = live_onnx
+    return {
+        "available": True, "schema": 2, "model": kind, "version": bound["model_version"],
+        "bundle_id": bound["bundle_id"], "sources": sources, "probe": COREML_PROBE,
+    }
+
+
+def _package_paths(raw: bytes) -> None:
+    meta = json.loads(raw)
+    items = meta["itemInfoEntries"]
+    model = "com.apple.CoreML/model.mlmodel"
+    if (len(items) != 2 or items[meta["rootModelIdentifier"]]["path"] != model
+            or {item["path"] for item in items.values()} != {model, "com.apple.CoreML/weights"}):
+        raise BundleLoadError("Unexpected Core ML package layout")
+
+
+def verify_coreml_pack(directory: Path, bound: dict, kind: str, static_dir: Path,
+                       *, opened: BinaryIO | None = None) -> dict:
+    """Verify against the startup bundle and the Android files served right now."""
+    paths = COREML_MEMBERS[kind]
+    manifest = directory / f"{kind}.json"
+    blob = directory / f"{kind}.pack"
+    if (directory.is_symlink() or manifest.is_symlink() or blob.is_symlink()
+            or not manifest.is_file() or not blob.is_file() or manifest.stat().st_size > 16384):
+        raise BundleLoadError("Invalid Core ML directory")
+    payload = _strict_json(manifest)
+    header = coreml_release(bound, kind, payload["sources"]["live_onnx"] if kind == "detector" else None)
+    entries = payload["members"]
+    length = blob.stat().st_size
+    if (not 0 < length <= COREML_LIMIT or not isinstance(entries, list)
+            or len(entries) != len(paths)):
+        raise BundleLoadError("Invalid Core ML pack size")
+    if kind == "detector":
+        profile = verify_live_profile(static_dir, bound=bound)
+        training = profile["models"]["640"]["classes"]["training"]
+        if (training.get("checkpoint", "stage1") == "stage1"
+                and header["sources"]["live_onnx"] != header["sources"]["detector"]):
+            raise BundleLoadError("Core ML source differs from the release detector")
+        for size, slot in profile["models"].items():
+            if slot["sha256"] != header["sources"][f"live_detector_{size}"]:
+                raise BundleLoadError("Core ML detector release mismatch")
+    else:
+        classes = static_dir / "classes.json"
+        if (classes.is_symlink() or not classes.is_file() or classes.stat().st_size > 65536
+                or _sha256_file(classes) != header["sources"]["aqua_classes"]):
+            raise BundleLoadError("Core ML Aqua sidecar mismatch")
+    whole = hashlib.sha256()
+    checked = []
+    logits = 0
+    with (nullcontext(opened) if opened is not None else blob.open("rb")) as stream:
+        for path, entry in zip(paths, entries, strict=True):
+            count = entry["size_bytes"]
+            limit = 65536 if path.endswith(".json") else 16 * 1024 * 1024
+            if type(count) is not int or not 0 < count <= limit:
+                raise BundleLoadError("Invalid Core ML member size")
+            part = hashlib.sha256()
+            remaining = count
+            while remaining:
+                chunk = stream.read(min(remaining, 1 << 20))
+                if not chunk:
+                    raise BundleLoadError("Truncated Core ML member")
+                remaining -= len(chunk)
+                part.update(chunk)
+                whole.update(chunk)
+            checked.append({"path": path, "size_bytes": count, "sha256": part.hexdigest()})
+            if path == "release.json" and chunk != _canonical_json(header):
+                raise BundleLoadError("Stale Core ML release")
+            if path == "aqua.json":
+                aqua = json.loads(chunk)
+                if (part.hexdigest() != header["sources"]["aqua_classes"]
+                        or aqua["model_version"] != header["version"] or aqua["model_family"] != "aqua"
+                        or aqua["training"]["img_size"] != 224 or not isinstance(aqua["class_names"], list)):
+                    raise BundleLoadError("Core ML Aqua release mismatch")
+                logits = len(aqua["class_names"])
+            if path.endswith("Manifest.json"):
+                _package_paths(chunk)
+            if path.endswith(".f32") and count != 4 * (42000 if path == "detector.f32" else logits):
+                raise BundleLoadError("Invalid Core ML probe dimensions")
+        if stream.tell() != length or stream.read(1):
+            raise BundleLoadError("Invalid Core ML data length")
+    expected = {**header, "members": checked, "size_bytes": length, "sha256": whole.hexdigest()}
+    if _canonical_json(expected) != _canonical_json(payload):
+        raise BundleLoadError("Invalid Core ML manifest or bytes")
+    return expected

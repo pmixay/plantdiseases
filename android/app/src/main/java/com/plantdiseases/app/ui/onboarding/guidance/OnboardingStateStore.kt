@@ -3,7 +3,13 @@ package com.plantdiseases.app.ui.onboarding.guidance
 import android.content.Context
 import android.content.SharedPreferences
 
-/** Versioned, app-wide persistence for the independent contextual chapters. */
+/**
+ * App-wide persistence for the independent contextual chapters.
+ *
+ * Empty preferences read as guidance off: only the first-launch privacy screen
+ * turns it on, through [startForNewInstall], so an install that updates from a
+ * build without this store never starts showing guidance on its own.
+ */
 class OnboardingStateStore internal constructor(
     private val preferences: SharedPreferences,
 ) {
@@ -11,10 +17,6 @@ class OnboardingStateStore internal constructor(
     constructor(context: Context) : this(
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
     )
-
-    init {
-        migrateIfNeeded()
-    }
 
     val isAutomaticGuidanceEnabled: Boolean
         get() = preferences.getBoolean(KEY_ENABLED, false)
@@ -149,36 +151,6 @@ class OnboardingStateStore internal constructor(
             .putStringSet(shownStepsKey(chapter), emptySet())
             .putStringSet(omittedStepsKey(chapter), emptySet())
             .apply()
-    }
-
-    /**
-     * A missing schema belongs to an existing install unless the consent screen
-     * explicitly calls [startForNewInstall]. This is what prevents an upgrade
-     * from suddenly displaying guidance.
-     */
-    private fun migrateIfNeeded() = synchronized(preferences) {
-        val version = preferences.getInt(KEY_VERSION, 0)
-        if (version >= CURRENT_VERSION) return@synchronized
-        val edit = preferences.edit()
-        if (version == 0) {
-            edit.putBoolean(KEY_ENABLED, false)
-            edit.putBoolean(KEY_SKIP_ALL, false)
-        }
-        OnboardingChapter.entries.forEach { chapter ->
-            if (!preferences.contains(statusKey(chapter))) {
-                edit.putString(statusKey(chapter), defaultStatus(chapter).name)
-            }
-            if (!preferences.contains(stepKey(chapter))) {
-                edit.putString(stepKey(chapter), OnboardingCatalog.firstStep(chapter).name)
-            }
-            if (!preferences.contains(shownStepsKey(chapter))) {
-                edit.putStringSet(shownStepsKey(chapter), emptySet())
-            }
-            if (!preferences.contains(omittedStepsKey(chapter))) {
-                edit.putStringSet(omittedStepsKey(chapter), emptySet())
-            }
-        }
-        edit.putInt(KEY_VERSION, CURRENT_VERSION).apply()
     }
 
     companion object {

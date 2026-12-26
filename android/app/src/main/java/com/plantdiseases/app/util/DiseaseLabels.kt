@@ -12,8 +12,8 @@ package com.plantdiseases.app.util
  */
 object DiseaseLabels {
     fun displayName(key: String, isRu: Boolean): String? = when (key) {
-        // PlantVision v2.2 — 8 in-head classes + 2 deferred
-        // (edema, sunburn_or_scorch) accepted on the feedback path.
+        // The model's classes, the two labels only the feedback path
+        // accepts (edema, sunburn_or_scorch) and keys kept for stored scans.
         "healthy" -> if (isRu) "Здоровое растение" else "Healthy Plant"
         "powdery_mildew" -> if (isRu) "Мучнистая роса" else "Powdery Mildew"
         "gray_mold_botrytis" -> if (isRu) "Серая гниль (ботритис)" else "Gray Mold (Botrytis)"

@@ -3,6 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.ar" android:required="false" />
 
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.INTERNET" />
@@ -19,7 +20,7 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
-        android:enableOnBackInvokedCallback="true"
+        android:enableOnBackInvokedCallback="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher"
@@ -29,8 +30,21 @@
         android:networkSecurityConfig="@xml/network_security_config"
         tools:targetApi="34">
 
+        <!-- AR is a capability enhancement, never an install requirement. -->
+        <meta-data
+            android:name="com.google.ar.core"
+            android:value="optional" />
+
+        <!--
+            Predictive back stays on only for the shell (MainActivity), where it
+            previews leaving the app. Every other screen opts out: with it on, a
+            back gesture plays the system's own cross-activity animation instead
+            of navigation_back_*, so leaving a screen no longer mirrored opening
+            it (App.Animation.Navigation). Back callbacks work either way.
+        -->
         <activity
             android:name=".MainActivity"
+            android:enableOnBackInvokedCallback="true"
             android:exported="true"
             android:screenOrientation="portrait"
             android:theme="@style/Theme.PlantDiseases.Splash"
@@ -63,17 +77,15 @@
             android:screenOrientation="portrait" />
 
         <activity
+            android:name=".ui.account.EmailAuthActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".ui.pro.ProActivity"
-            android:exported="true"
-            android:launchMode="singleTop"
-            android:screenOrientation="portrait">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="${RUSTORE_PAY_SCHEME}" />
-            </intent-filter>
-        </activity>
+            android:exported="false"
+            android:screenOrientation="portrait" />
 
         <!-- The SDK dependencies remain compile-time available, but every
              provider component is disabled unless that provider's own mobile
@@ -132,6 +144,11 @@
             android:screenOrientation="portrait" />
 
         <activity
+            android:name=".ui.garden.PlantScanActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
+        <activity
             android:name=".ui.garden.PlantDetailActivity"
             android:exported="false"
             android:screenOrientation="portrait" />
@@ -168,6 +185,15 @@
             android:name=".ui.garden.PhotoCompareActivity"
             android:exported="false"
             android:screenOrientation="portrait" />
+
+        <activity
+            android:name=".ui.live.LiveScanActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
+        <activity
+            android:name=".ui.live.LiveResultActivity"
+            android:exported="false" />
 
         <activity
             android:name=".ui.camera.LightMeterActivity"
@@ -209,11 +235,6 @@
 
         <activity
             android:name=".ui.community.forum.ModerationActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
-
-        <activity
-            android:name=".ui.community.forum.ModerationNoticesActivity"
             android:exported="false"
             android:screenOrientation="portrait" />
 
@@ -278,6 +299,12 @@
         </receiver>
 
         <provider
+            android:name=".ui.live.LiveReportProvider"
+            android:authorities="${applicationId}.livereports"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+        <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
             android:exported="false"
@@ -312,25 +339,12 @@
             </intent-filter>
         </service>
 
-        <!-- Post FCM notifications on the existing community channel. -->
+        <!-- The server sends data messages only, which the app turns into its
+             own notifications. Should a notification message ever arrive, it
+             goes to the community answers channel. -->
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
-            android:value="community" />
-
-        <!-- Public RuStore Console identifiers. The Pay content provider is
-             disabled in unconfigured/recovery builds, so a blank local setup
-             remains a normal supported state and never touches the SDK. -->
-        <meta-data
-            android:name="console_app_id_value"
-            android:value="${RUSTORE_CONSOLE_APP_ID}" />
-        <meta-data
-            android:name="sdk_pay_scheme_value"
-            android:value="${RUSTORE_PAY_SCHEME}" />
-
-        <provider
-            android:name="ru.rustore.sdk.pay.RuStorePayContentProvider"
-            android:enabled="${RUSTORE_PAY_ENABLED}"
-            tools:replace="android:enabled" />
+            android:value="forum_answers" />
 
     </application>
 </manifest>

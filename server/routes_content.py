@@ -28,9 +28,10 @@ except ImportError:
     import community_geo
     import config
 try:
-    from . import community_http
+    from . import community_http, routes_live
 except ImportError:
     import community_http
+    import routes_live
 
 
 logger = logging.getLogger("plantdiseases")
@@ -288,6 +289,46 @@ def _aqua_bundle_sha256(model_sha256: str, classes_sha256: str) -> str:
     return digest.hexdigest()
 
 
+def aqua_manifest_payload(static_dir: Path) -> dict:
+    """The ``/api/aqua/manifest`` answer for the Aqua files in ``static_dir``.
+
+    ``{"available": False}`` unless both the TFLite model and a valid sidecar
+    are provisioned. Reads files and hashes the model (cached per file), so
+    async callers off the request path run it in a thread.
+    """
+    model_path = static_dir / "aqua_classifier.tflite"
+    meta_path = static_dir / "classes.json"
+    if not model_path.is_file() or not meta_path.is_file():
+        return {"available": False}
+    try:
+        meta = json.loads(
+            meta_path.read_text(encoding="utf-8"),
+            parse_constant=lambda value: (_ for _ in ()).throw(
+                ValueError(f"non-standard JSON constant {value}")
+            ),
+        )
+    except (OSError, ValueError, TypeError):
+        return {"available": False}
+    if not _valid_aqua_classes(meta):
+        return {"available": False}
+    st = model_path.stat()
+    if st.st_size <= 0 or st.st_size > 64 * 1024 * 1024:
+        return {"available": False}
+    model_sha = _aqua_model_sha256(model_path, st.st_mtime, st.st_size)
+    classes_sha = _aqua_classes_sha256(meta)
+    return {
+        "available": True,
+        "version": meta["model_version"],
+        # ``sha256`` is retained for old clients and always means model bytes.
+        "sha256": model_sha,
+        "classes_sha256": classes_sha,
+        "bundle_sha256": _aqua_bundle_sha256(model_sha, classes_sha),
+        "bundle_schema_version": 1,
+        "size_bytes": st.st_size,
+        "classes": meta,
+    }
+
+
 def register(router: APIRouter, m) -> None:
     @router.get("/plant-photo")
     async def plant_photo(request: Request, u: str | None = None,
@@ -303,7 +344,9 @@ def register(router: APIRouter, m) -> None:
 
         Only Wikimedia/Wikipedia hosts are ever fetched. 404 when the photo can't be
         cached (no image, fetch failure, or a non-raster format) — the client then
-        shows its plant placeholder, the same graceful fallback as before."""
+        shows its plant placeholder, the same graceful fallback as before. A 404
+        caused by upstream throttling carries ``Retry-After``: the photo is being
+        fetched in the background."""
         loop = asyncio.get_running_loop()
         url = (u or "").strip()
         if url:
@@ -324,7 +367,14 @@ def register(router: APIRouter, m) -> None:
             m._get_net_executor(), lambda: m.plant_photos.get_or_fetch(url),
         )
         if path is None:
-            raise HTTPException(status_code=404, detail="Photo unavailable")
+            # Never cacheable: a photo that upstream is throttling is fetched in
+            # the background and is there on a later request (Retry-After says
+            # roughly when).
+            headers = {"Cache-Control": "no-store"}
+            wait = m.plant_photos.retry_after(url)
+            if wait:
+                headers["Retry-After"] = str(wait)
+            raise HTTPException(status_code=404, detail="Photo unavailable", headers=headers)
         # Wikimedia lead images come at full resolution (often multi-MB) — the home
         # carousel pulls ~10 of them, the worst payload on the main screen for a
         # slow connection. Downscale + WebP-transcode to a phone-sized variant once
@@ -387,6 +437,32 @@ def register(router: APIRouter, m) -> None:
         )
 
 
+    def iphone_aqua(download: bool):
+        sidecar = m.AQUA_STATIC_DIR / "classes.json"
+        try:
+            if (not sidecar.is_symlink() and sidecar.is_file() and sidecar.stat().st_size <= 65536
+                    and _valid_aqua_classes(json.loads(sidecar.read_bytes()))):
+                return routes_live.coreml_response(m, "aqua", download=download)
+        except (OSError, ValueError, TypeError, OverflowError, RecursionError):
+            pass
+        return JSONResponse({"available": False}, headers={"Cache-Control": "no-store"})
+
+    @router.get("/aqua/coreml/manifest")
+    async def aqua_coreml_manifest():
+        """Public iPhone Aqua manifest for the current release, or available=false."""
+        return await asyncio.to_thread(iphone_aqua, False)
+
+    @router.get(
+        "/aqua/coreml/pack",
+        responses={200: {
+            "description": "Ordered Aqua Core ML members or JSON with available=false.",
+            "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
+        }},
+    )
+    async def aqua_coreml_pack():
+        """Download the verified offline classifier for iPhone."""
+        return await asyncio.to_thread(iphone_aqua, True)
+
     @router.get("/aqua/manifest")
     async def aqua_manifest():
         """Describe the hosted Aqua on-device model so the app can decide whether
@@ -396,37 +472,7 @@ def register(router: APIRouter, m) -> None:
         sidecar metadata (class order, input size, normalisation) the app needs to
         run the model.  ``bundle_sha256`` binds model bytes to the semantic
         sidecar, so changing class order or preprocessing also forces an update."""
-        model_path = m.AQUA_STATIC_DIR / "aqua_classifier.tflite"
-        meta_path = m.AQUA_STATIC_DIR / "classes.json"
-        if not model_path.is_file() or not meta_path.is_file():
-            return {"available": False}
-        try:
-            meta = json.loads(
-                meta_path.read_text(encoding="utf-8"),
-                parse_constant=lambda value: (_ for _ in ()).throw(
-                    ValueError(f"non-standard JSON constant {value}")
-                ),
-            )
-        except (OSError, ValueError, TypeError):
-            return {"available": False}
-        if not _valid_aqua_classes(meta):
-            return {"available": False}
-        st = model_path.stat()
-        if st.st_size <= 0 or st.st_size > 64 * 1024 * 1024:
-            return {"available": False}
-        model_sha = _aqua_model_sha256(model_path, st.st_mtime, st.st_size)
-        classes_sha = _aqua_classes_sha256(meta)
-        return {
-            "available": True,
-            "version": meta["model_version"],
-            # ``sha256`` is retained for old clients and always means model bytes.
-            "sha256": model_sha,
-            "classes_sha256": classes_sha,
-            "bundle_sha256": _aqua_bundle_sha256(model_sha, classes_sha),
-            "bundle_schema_version": 1,
-            "size_bytes": st.st_size,
-            "classes": meta,
-        }
+        return aqua_manifest_payload(m.AQUA_STATIC_DIR)
 
 
     @router.get("/aqua/model")

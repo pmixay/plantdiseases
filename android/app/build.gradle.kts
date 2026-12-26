@@ -1,5 +1,6 @@
 import java.net.URI
 import java.security.MessageDigest
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -36,30 +37,28 @@ fun sha256(value: String): String =
 val yandexClientId = "2b439944bb4c4e33b85e20290aca6c7f"
 val vkClientId = configuredValue("VKID_CLIENT_ID")
 val vkClientSecret = configuredValue("VKID_CLIENT_SECRET")
-// These are public RuStore Console identifiers, not payment credentials.
-// They remain blank in ordinary builds; protected distribution automation or
-// a developer's local Gradle properties may supply them independently.
-val rustoreConsoleAppId = configuredValue("RUSTORE_CONSOLE_APP_ID")
-val rustoreProMonthlyProductId = configuredValue("RUSTORE_PRO_MONTHLY_PRODUCT_ID")
-val rustoreProYearlyProductId = configuredValue("RUSTORE_PRO_YEARLY_PRODUCT_ID")
-val rustoreConsoleAppIdValid = rustoreConsoleAppId.isNotBlank() &&
-    rustoreConsoleAppId.all { it in '0'..'9' } &&
-    rustoreConsoleAppId.any { it in '1'..'9' }
-val rustorePayConfigured = rustoreConsoleAppIdValid &&
-    (rustoreProMonthlyProductId.isNotBlank() || rustoreProYearlyProductId.isNotBlank())
-val rustorePayScheme = "plantdiseases-rustore-pay"
+val subscriptionCatalogFile = rootProject.layout.projectDirectory
+    .file("../account-server/app/billing/subscription_catalog.properties")
+val subscriptionCatalog = Properties().apply {
+    load(providers.fileContents(subscriptionCatalogFile).asText.get().reader())
+}
+val subscriptionCurrency = subscriptionCatalog.getProperty("currency")
+require(subscriptionCurrency == "RUB") { "The subscription catalog must use RUB" }
+
+fun paidPrice(key: String): Int =
+    subscriptionCatalog.getProperty(key)?.toIntOrNull()?.takeIf { it > 0 }
+        ?: throw GradleException("Missing or invalid subscription catalog price: $key")
+
 val yandexOAuthConfigured = yandexClientId.isNotBlank()
 val vkOAuthConfigured = vkClientId.isNotBlank() && vkClientSecret.isNotBlank()
 // Every build talks to the production server. Override both URLs together
 // only for a local mock stack (-PAPP_API_BASE_URL=… -PACCOUNT_API_BASE_URL=…).
-// The recovery variant ignores the override: it always targets production.
 val productionAppApiBaseUrl = "https://pdis.arbuz.lol/"
 val productionAccountApiBaseUrl = "https://pdis.arbuz.lol/id/"
 val appApiBaseUrl = configuredValue("APP_API_BASE_URL")
     .ifBlank { productionAppApiBaseUrl }
 val accountApiBaseUrl = configuredValue("ACCOUNT_API_BASE_URL")
     .ifBlank { productionAccountApiBaseUrl }
-val recoveryVersionCode = 20
 val realOAuthEnabled = when (
     val raw = configuredValue("ACCOUNT_REAL_OAUTH").lowercase()
 ) {
@@ -75,36 +74,11 @@ val unsignedDistributionBuild = when (
     else -> throw GradleException("ANDROID_UNSIGNED_DISTRIBUTION must be true or false")
 }
 val distributionChannel = configuredValue("ANDROID_DISTRIBUTION_CHANNEL").lowercase()
-val distributionChannels = setOf("production", "recovery-production")
-if (distributionChannel.isNotBlank() && distributionChannel !in distributionChannels) {
-    throw GradleException(
-        "ANDROID_DISTRIBUTION_CHANNEL must be production or recovery-production",
-    )
+if (distributionChannel.isNotBlank() && distributionChannel != "production") {
+    throw GradleException("ANDROID_DISTRIBUTION_CHANNEL must be production")
 }
 if (unsignedDistributionBuild && distributionChannel.isBlank()) {
     throw GradleException("ANDROID_DISTRIBUTION_CHANNEL is required for an unsigned distribution build")
-}
-if (distributionChannel == "production") {
-    val missingRuStoreValues = buildList {
-        if (rustoreConsoleAppId.isBlank()) add("RUSTORE_CONSOLE_APP_ID")
-        if (rustoreProMonthlyProductId.isBlank()) add("RUSTORE_PRO_MONTHLY_PRODUCT_ID")
-        if (rustoreProYearlyProductId.isBlank()) add("RUSTORE_PRO_YEARLY_PRODUCT_ID")
-    }
-    if (missingRuStoreValues.isNotEmpty()) {
-        throw GradleException(
-            "PRO-enabled distribution requires: ${missingRuStoreValues.joinToString()}",
-        )
-    }
-    if (!rustoreConsoleAppIdValid) {
-        throw GradleException("RUSTORE_CONSOLE_APP_ID must be a non-zero decimal RuStore application ID")
-    }
-    if (rustoreProMonthlyProductId != "plantdiseases_pro_monthly" ||
-        rustoreProYearlyProductId != "plantdiseases_pro_yearly"
-    ) {
-        throw GradleException(
-            "RuStore PRO product IDs must match the account-server allowlist",
-        )
-    }
 }
 val emailPasswordAuthOverride = when (
     val raw = configuredValue("EMAIL_PASSWORD_AUTH_ENABLED").lowercase()
@@ -114,19 +88,10 @@ val emailPasswordAuthOverride = when (
     "false" -> false
     else -> throw GradleException("EMAIL_PASSWORD_AUTH_ENABLED must be true or false")
 }
-// Email/password is off unless a local mock-stack build opts in with
-// EMAIL_PASSWORD_AUTH_ENABLED=true: every ordinary build talks to the
-// production account service, which rejects it. A production distribution
-// cannot opt in at all.
-if (distributionChannel == "production" && emailPasswordAuthOverride == true) {
-    throw GradleException(
-        "EMAIL_PASSWORD_AUTH_ENABLED is blocked for production until release gates close",
-    )
-}
-val emailPasswordAuthEnabled = when (distributionChannel) {
-    "production", "recovery-production" -> false
-    else -> emailPasswordAuthOverride ?: false
-}
+// Email/password sign-in is live on the production account service and enabled
+// by default for every build. Pass EMAIL_PASSWORD_AUTH_ENABLED=false to turn it
+// off.
+val emailPasswordAuthEnabled = emailPasswordAuthOverride ?: true
 
 fun validateHttpsEndpoint(name: String, raw: String): URI {
     val uri = runCatching { URI(raw) }.getOrNull()
@@ -199,8 +164,8 @@ android {
         // on its own terms, not a side effect of a dependency refresh.
         // Compiling against a newer SDK than you target is supported.
         targetSdk = 35
-        versionCode = 19
-        versionName = "1.9"
+        versionCode = 20
+        versionName = "2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -214,7 +179,6 @@ android {
         }
         buildConfigField("String", "APP_API_BASE_URL", quotedUrl(configuredAppApiBaseUrl))
         buildConfigField("String", "ACCOUNT_API_BASE_URL", quotedUrl(configuredAccountApiBaseUrl))
-        buildConfigField("boolean", "ACCOUNT_UI_ENABLED", "true")
         buildConfigField("boolean", "SYNTHETIC_AUTH_ENABLED", (!realOAuthEnabled).toString())
         buildConfigField(
             "boolean",
@@ -240,24 +204,11 @@ android {
         )
         buildConfigField("String", "VKID_CLIENT_ID_SHA256", "\"${sha256(vkClientId)}\"")
         buildConfigField("String", "VKID_CLIENT_SECRET_SHA256", "\"${sha256(vkClientSecret)}\"")
-        fun quotedPublicIdentifier(raw: String): String =
-            "\"${raw.replace("\\", "\\\\").replace("\"", "\\\"")}\""
-        buildConfigField(
-            "String",
-            "RUSTORE_CONSOLE_APP_ID",
-            quotedPublicIdentifier(rustoreConsoleAppId),
-        )
-        buildConfigField(
-            "String",
-            "RUSTORE_PRO_MONTHLY_PRODUCT_ID",
-            quotedPublicIdentifier(rustoreProMonthlyProductId),
-        )
-        buildConfigField(
-            "String",
-            "RUSTORE_PRO_YEARLY_PRODUCT_ID",
-            quotedPublicIdentifier(rustoreProYearlyProductId),
-        )
-        buildConfigField("boolean", "RUSTORE_PAY_CONFIGURED", rustorePayConfigured.toString())
+        buildConfigField("String", "SUBSCRIPTION_CURRENCY", "\"$subscriptionCurrency\"")
+        buildConfigField("int", "SUBSCRIPTION_PLUS_MONTH_MINOR", paidPrice("plus.month").toString())
+        buildConfigField("int", "SUBSCRIPTION_PLUS_YEAR_MINOR", paidPrice("plus.year").toString())
+        buildConfigField("int", "SUBSCRIPTION_PRO_MONTH_MINOR", paidPrice("pro.month").toString())
+        buildConfigField("int", "SUBSCRIPTION_PRO_YEAR_MINOR", paidPrice("pro.year").toString())
         manifestPlaceholders += mapOf(
             "YANDEX_CLIENT_ID" to yandexClientId.ifBlank { "0" },
             "YANDEX_OAUTH_ENABLED" to yandexOAuthConfigured.toString(),
@@ -266,12 +217,6 @@ android {
             "VKIDRedirectHost" to "vk.ru",
             "VKIDRedirectScheme" to "vk${vkClientId.ifBlank { "0" }}",
             "VKID_OAUTH_ENABLED" to vkOAuthConfigured.toString(),
-            // A disabled provider must still receive a syntactically valid
-            // manifest value. BuildConfig retains the real blank so the app
-            // can render its explicit "not configured" state.
-            "RUSTORE_CONSOLE_APP_ID" to rustoreConsoleAppId.ifBlank { "0" },
-            "RUSTORE_PAY_ENABLED" to rustorePayConfigured.toString(),
-            "RUSTORE_PAY_SCHEME" to rustorePayScheme,
         )
 
         // Firebase Cloud Messaging client config. These four values are the
@@ -279,7 +224,7 @@ android {
         // normally live in google-services.json). They are NOT injected with
         // any default here — they must be supplied at build time via a Gradle
         // property, a same-named environment variable, or (in CI) a GitHub
-        // Actions variable. See DEPLOYMENT.md (Android release).
+        // Actions variable. See deploy/README.md (Android release).
         //   ./gradlew :app:assembleRelease -PFCM_APP_ID=... -PFCM_API_KEY=...
         // When any of them is blank the app builds fine and push messaging
         // simply stays dormant (PushManager.isConfigured() returns false and
@@ -295,17 +240,13 @@ android {
         buildConfigField("String", "FCM_PROJECT_ID", "\"${fcmProp("FCM_PROJECT_ID")}\"")
         buildConfigField("String", "FCM_SENDER_ID", "\"${fcmProp("FCM_SENDER_ID")}\"")
 
-        // The Aqua family runs a TFLite model on-device. Limit the bundled
-        // native .so libs to the ABIs real phones use. x86_64 is dropped: it
-        // exists only for emulators/Chromebooks and the LiteRT interpreter lib
-        // for it is ~7.6 MB — on x86_64 the app simply degrades to server
-        // inference (the documented Aqua-absent fallback). armeabi-v7a is now
-        // real: LiteRT shipped no 32-bit lib at 2.1.3, but 2.1.5 (below) does,
-        // so this filter keeps it rather than silently matching nothing.
-        // (The model itself is downloaded from the server into filesDir, not
-        // bundled in the APK — see AquaModelManager.)
+        // 64-bit ARM phones only (owner's decision, 2026-12-22): 32-bit phones
+        // are too slow for on-device models, and Android refuses to install the
+        // APK on them. x86_64 (emulators, Chromebooks) is not packaged either.
+        // The models are not in the APK: the app downloads them from the
+        // server into filesDir (see AquaModelManager).
         ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            abiFilters += "arm64-v8a"
         }
     }
 
@@ -316,7 +257,7 @@ android {
             // plain env from GitHub Actions secrets. When RELEASE_STORE_FILE is
             // absent the release build falls back to the debug key (see below),
             // which keeps local/CI sideload builds installable without a
-            // keystore. See DEPLOYMENT.md (Android release).
+            // keystore. See deploy/README.md (Android release).
             fun signProp(name: String): String? =
                 (project.findProperty(name) as String?)?.takeIf { it.isNotEmpty() }
                     ?: System.getenv(name)?.takeIf { it.isNotEmpty() }
@@ -359,30 +300,7 @@ android {
                 releaseConfig?.storeFile != null -> releaseConfig
                 else -> signingConfigs.getByName("debug")
             }
-            buildConfigField("boolean", "ACCOUNT_UI_ENABLED", "true")
             buildConfigField("boolean", "SYNTHETIC_AUTH_ENABLED", "false")
-        }
-
-        // Same-package, same-certificate emergency rollback target: versionCode
-        // 20 with the account UI disabled, always bound to the production
-        // endpoints so its encrypted vault and queued remote revocations stay
-        // with the service that issued them.
-        create("recoveryProduction") {
-            initWith(getByName("release"))
-            matchingFallbacks += listOf("release")
-            versionNameSuffix = "-recovery-production"
-            buildConfigField("String", "APP_API_BASE_URL", "\"$productionAppApiBaseUrl\"")
-            buildConfigField("String", "ACCOUNT_API_BASE_URL", "\"$productionAccountApiBaseUrl\"")
-            buildConfigField("boolean", "ACCOUNT_UI_ENABLED", "false")
-            buildConfigField("boolean", "SYNTHETIC_AUTH_ENABLED", "false")
-            buildConfigField("boolean", "EMAIL_PASSWORD_AUTH_ENABLED", "false")
-            buildConfigField("boolean", "YANDEX_OAUTH_CONFIGURED", "false")
-            buildConfigField("boolean", "VK_OAUTH_CONFIGURED", "false")
-            buildConfigField("boolean", "RUSTORE_PAY_CONFIGURED", "false")
-            manifestPlaceholders["YANDEX_OAUTH_ENABLED"] = "false"
-            manifestPlaceholders["VKID_OAUTH_ENABLED"] = "false"
-            manifestPlaceholders["RUSTORE_PAY_ENABLED"] = "false"
-            buildConfigField("int", "RECOVERY_APK_VERSION_CODE", recoveryVersionCode.toString())
         }
     }
 
@@ -392,23 +310,12 @@ android {
     }
 
     packaging {
-        jniLibs {
-            // LiteRT ships a GPU-delegate accelerator lib alongside the
-            // interpreter. AquaClassifier runs CPU-only
-            // (Interpreter.Options().setNumThreads(2), no GpuDelegate), so the
-            // accelerator is never dlopen'd — exclude it from the APK.
-            // The artefact was renamed between LiteRT 2.1.0 and 2.1.3
-            // (libLiteRtOpenClAccelerator.so → libLiteRtClGlAccelerator.so);
-            // both patterns are listed so the exclude keeps matching across the
-            // rename instead of silently shipping the lib again on a bump.
-            excludes += "**/libLiteRtOpenClAccelerator.so"
-            excludes += "**/libLiteRtClGlAccelerator.so"
-
-            // No keepDebugSymbols entries, on purpose. Two CameraX libs used
-            // to be listed here as "unstrippable"; they strip cleanly. The
-            // "Unable to strip" warning they were hiding meant AGP had found
-            // no NDK at all (see ndkVersion above), so nothing was stripped.
-        }
+        // The APK is downloaded whole, so its file size is what a user waits
+        // for. AGP stores .so files and dex uncompressed for this minSdk;
+        // compressing them more than halves both. The phone unpacks them at
+        // install, so the space the app takes there barely changes.
+        jniLibs.useLegacyPackaging = true
+        dex.useLegacyPackaging = true
     }
 
     lint {
@@ -473,18 +380,12 @@ android {
 androidComponents {
     // AGP 9 creates only the debug unit-test component by default for this
     // legacy-DSL project. Release signing depends on identity assertions for
-    // release and the recovery variant, so keep those components
-    // explicit instead of allowing the workflow tasks to disappear silently.
+    // the release variant, so keep that component explicit instead of
+    // allowing the workflow task to disappear silently.
     beforeVariants(selector().all()) { variantBuilder ->
         (variantBuilder as com.android.build.api.variant.ApplicationVariantBuilder)
             .hostTests[com.android.build.api.variant.HostTestBuilder.UNIT_TEST_TYPE]
             ?.enable = true
-    }
-
-    onVariants(selector().withBuildType("recoveryProduction")) { variant ->
-        variant.outputs.forEach { output ->
-            output.versionCode.set(recoveryVersionCode)
-        }
     }
 }
 
@@ -552,6 +453,11 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
     implementation("androidx.camera:camera-view:$cameraxVersion")
 
+    // ARCore is an optional phase-3 path. The manifest marks its camera
+    // feature and provider metadata optional, and the live screen keeps the
+    // CameraX 2D path on devices without Play Services for AR.
+    implementation("com.google.ar:core:1.49.0")
+
     // Room Database
     val roomVersion = "2.8.4"
     implementation("androidx.room:room-runtime:$roomVersion")
@@ -616,11 +522,6 @@ dependencies {
     // (RuStoreRequestLimitReached) and we throttle further locally.
     implementation("ru.rustore.sdk:review:10.0.0")
 
-    // Current RuStore Pay SDK. This is intentionally the Pay API, not the
-    // retired billingClient API. Its public Product.amountLabel is the sole
-    // source of displayed subscription prices.
-    implementation("ru.rustore.sdk:pay:11.1.0")
-
     // Glide for images. On 5.x — the app only uses the plain
     // Glide.with(...).load(...) surface (no @GlideModule / generated GlideApp),
     // which is the part Glide 5 kept source-compatible. The Glide KSP
@@ -673,36 +574,14 @@ dependencies {
     // WorkManager (plant reminders)
     implementation("androidx.work:work-runtime-ktx:2.11.2")
 
-    // LiteRT (formerly TensorFlow Lite) — on-device inference for the Aqua
-    // model family. Migrated off org.tensorflow:tensorflow-lite:2.16.1, whose
-    // prebuilt .so libs aren't 16 KB page-aligned (Google Play's Nov 2025
-    // requirement). LiteRT keeps the org.tensorflow.lite Interpreter API, so
-    // AquaClassifier's code is unchanged; only the artefact coordinate moves.
-    // The model is never bundled in the APK: the app downloads it from the
-    // server (/api/aqua/model) into filesDir/aqua/ (AquaModelManager), and
-    // AquaClassifier falls back to the server while none is installed.
-    // Was held at 2.1.3 — the newest release the old Kotlin 2.1.21 compiler
-    // could read, since 2.1.4+ moved its bundled Kotlin metadata to 2.3.0 and
-    // failed with "Module was compiled with an incompatible version of
-    // Kotlin". The Kotlin bump cleared that, so this moves to 2.1.5, which
-    // keeps the same org.tensorflow.lite Interpreter +
-    // Interpreter.Options(setNumThreads) surface AquaClassifier uses and adds
-    // an armeabi-v7a libLiteRt.so (2.1.3 was arm64-only) — so 32-bit devices
-    // now run Aqua on-device instead of degrading to server inference, which
-    // is what finally makes armeabi-v7a in the abiFilters above do something.
-    //
-    // NOT 2.1.6+ / 2.2.0, and this is an upstream packaging defect rather
-    // than a version ceiling of ours: 2.1.6 split the artefact into
-    // `litert` + `litert-api`, and BOTH AARs declare the same namespace
-    // `com.google.ai.edge.litert`. AGP 9 flipped android.uniquePackageNames
-    // to true by default, so the merger now rejects it outright:
-    //   Namespace 'com.google.ai.edge.litert' is used in multiple modules
-    //   and/or libraries: litert:2.2.0, litert-api:2.2.0
-    // The alternative is android.uniquePackageNames=false, i.e. switching a
-    // project-wide integrity check off to accommodate one vendor's mistake —
-    // not worth one minor version. Revisit when litert-api gets its own
-    // namespace.
-    implementation("com.google.ai.edge.litert:litert:2.1.5")
+    // 2.5.0 fixes the AGP 9 uniquePackageNames clash introduced by 2.1.6.
+    // litert (.impl), litert-api (com.google.ai.edge.litert) and litert-gpu
+    // (.gpu) now have distinct namespaces. Aqua keeps org.tensorflow.lite.Interpreter.
+    // Live detection uses CompiledModel and needs libLiteRtClGlAccelerator.so packaged.
+    val liteRtVersion = "2.5.0"
+    implementation("com.google.ai.edge.litert:litert:$liteRtVersion")
+    implementation("com.google.ai.edge.litert:litert-api:$liteRtVersion")
+    implementation("com.google.ai.edge.litert:litert-gpu:$liteRtVersion")
     // Pure-Java FlatBuffer metadata reader used to validate a downloaded
     // Aqua graph's tensor contract before its bundle pointer is activated.
     // This inspects shapes/dtypes only; it does not execute the model.

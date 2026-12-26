@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -18,16 +19,20 @@ from app.db.models import (
     AccountNicknameClaim,
     AccountNicknameJob,
     AccountSecurityEvent,
+    EmailCode,
+    EmailSendEvent,
     PasswordCredential,
     PendingPasswordCredential,
     PendingSignup,
     PushDevice,
+    PushNotificationJob,
     ReauthChallenge,
     RefreshToken,
     Session,
     SignupCompletion,
 )
 from app.db.repository import AccountRepository
+from app.mail import MockMailer
 from app.main import create_app
 from app.providers.registry import build_provider_registry
 from app.rate_limit import InMemoryRateLimiter
@@ -39,6 +44,28 @@ from sqlalchemy import event, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session as OrmSession
 from sqlalchemy.orm import sessionmaker
+
+from tests import app_contract
+from tests.account.push_support import RecordingPushSender
+
+
+class _ContractTestClient(TestClient):
+    """Validates every 2xx JSON response on contracted routes against Android models."""
+
+    def request(self, method: str, url: str, **kwargs):
+        response = super().request(method, url, **kwargs)
+        path = str(url).split("?", 1)[0]
+        if (
+            200 <= response.status_code < 300
+            and "application/json" in response.headers.get("content-type", "")
+        ):
+            class_name = app_contract.class_for(method, path)
+            if class_name is not None:
+                problems = app_contract.violations(response.json(), class_name)
+                assert not problems, (
+                    f"{method} {path} would not decode in the app ({class_name}): {problems}"
+                )
+        return response
 
 
 class MutableClock:
@@ -72,6 +99,8 @@ class ApiHarness:
     service: AccountService
     engine: Engine
     clock: MutableClock
+    mailer: MockMailer
+    push: RecordingPushSender
 
     def headers(self, access_token: str) -> dict[str, str]:
         return {"Authorization": f"Bearer {access_token}"}
@@ -102,6 +131,8 @@ def api(db_engine: Engine) -> Iterator[ApiHarness]:
     )
     providers = build_provider_registry(settings)
     clock = MutableClock()
+    mailer = MockMailer()
+    push = RecordingPushSender()
     token_service = TokenService(
         issuer=settings.issuer,
         audience=settings.audience,
@@ -115,7 +146,8 @@ def api(db_engine: Engine) -> Iterator[ApiHarness]:
         limiter=InMemoryRateLimiter(requests=1000, window_seconds=60),
         blocked_nicknames=settings.blocked_nicknames,
         clock=clock,
-        notification_sink=lambda targets, _payload: len(targets),
+        notification_sink=push,
+        mail_sender=mailer.send,
     )
     database = TestDatabase(factory)
     application = create_app(
@@ -124,8 +156,15 @@ def api(db_engine: Engine) -> Iterator[ApiHarness]:
         database=database,
         account_service=service,
     )
-    with TestClient(application) as client:
-        yield ApiHarness(client=client, service=service, engine=db_engine, clock=clock)
+    with _ContractTestClient(application) as client:
+        yield ApiHarness(
+            client=client,
+            service=service,
+            engine=db_engine,
+            clock=clock,
+            mailer=mailer,
+            push=push,
+        )
     assert database.closed is True
 
 
@@ -205,7 +244,9 @@ def _email_signup(
         },
     )
     assert registration.status_code == 200, registration.text
+    assert registration.json()["status"] == "verification_required"
     pending_token = registration.json()["pending_signup_token"]
+    _verify_email(api, pending_token, email=email, installation_id=installation)
     completion_id = uuid.uuid4()
     complete = api.client.post(
         "/v1/auth/signup/complete",
@@ -231,6 +272,26 @@ def _email_signup(
 
 def _error(response) -> str:
     return response.json()["error"]["code"]
+
+
+def _mailed_code(api: ApiHarness, email: str) -> str:
+    message = next(m for m in reversed(api.mailer.outbox) if m.to == email.lower())
+    return re.search(r"\b[0-9]{6}\b", message.body).group()
+
+
+def _verify_email(
+    api: ApiHarness, pending_token: str, *, email: str, installation_id: uuid.UUID
+) -> None:
+    verified = api.client.post(
+        "/v1/auth/email/verify",
+        json={
+            "pending_signup_token": pending_token,
+            "code": _mailed_code(api, email),
+            "installation_id": str(installation_id),
+        },
+    )
+    assert verified.status_code == 200, verified.text
+    assert verified.json()["status"] == "profile_required"
 
 
 def _set_email_password_auth(api: ApiHarness, *, enabled: bool) -> None:
@@ -268,7 +329,10 @@ def test_email_registration_login_and_storage_are_private(api: ApiHarness):
         assert staged.password_hash.startswith("$argon2id$")
         assert email.encode() not in staged.email_fingerprint
         assert password not in staged.password_hash
+        assert staged.email_verified_at is None
+        assert b"garden.fern" not in staged.email_ciphertext
 
+    _verify_email(api, pending_token, email=email, installation_id=installation_id)
     completion_id = uuid.uuid4()
     completed = api.client.post(
         "/v1/auth/signup/complete",
@@ -311,6 +375,15 @@ def test_email_registration_login_and_storage_are_private(api: ApiHarness):
         assert credential is not None and account is not None
         assert credential.account_id == account.id
         assert identities == []
+        assert credential.email_verified_at is not None
+        assert b"garden.fern" not in credential.email_ciphertext
+        assert (
+            api.service.push_protector.decrypt_email(
+                credential.email_ciphertext, fingerprint=credential.email_fingerprint
+            )
+            == "garden.fern@example.com"
+        )
+        assert transaction.scalar(select(PendingPasswordCredential)) is None
 
     login = api.client.post(
         "/v1/auth/email/login",
@@ -395,6 +468,12 @@ def test_disabling_email_auth_rolls_back_unconfirmed_completion(api: ApiHarness)
         },
     )
     pending_token = registration.json()["pending_signup_token"]
+    _verify_email(
+        api,
+        pending_token,
+        email="disabled-before-confirm@example.com",
+        installation_id=installation_id,
+    )
     completion_id = uuid.uuid4()
     completed = api.client.post(
         "/v1/auth/signup/complete",
@@ -466,7 +545,7 @@ def test_disabling_email_auth_does_not_block_oauth_signup_continuation(api: ApiH
     assert confirmed.status_code == 204
 
 
-def test_email_registration_validation_and_duplicate_errors_do_not_name_address_state(
+def test_email_registration_validation_and_duplicate_errors(
     api: ApiHarness,
 ):
     invalid_email = api.client.post(
@@ -481,14 +560,43 @@ def test_email_registration_validation_and_duplicate_errors_do_not_name_address_
         "/v1/auth/email/register",
         json={
             "email": "new@example.com",
-            "password": "too-short",
+            "password": "short7!",
             "installation_id": str(uuid.uuid4()),
         },
     )
-    assert invalid_email.status_code == short_password.status_code == 400
-    assert _error(invalid_email) == _error(short_password) == "invalid_registration"
+    common_password = api.client.post(
+        "/v1/auth/email/register",
+        json={
+            "email": "new@example.com",
+            "password": "password1",
+            "installation_id": str(uuid.uuid4()),
+        },
+    )
+    assert (
+        invalid_email.status_code
+        == short_password.status_code
+        == common_password.status_code
+        == 400
+    )
+    assert (
+        _error(invalid_email)
+        == _error(short_password)
+        == _error(common_password)
+        == "invalid_registration"
+    )
+
+    eight_char = api.client.post(
+        "/v1/auth/email/register",
+        json={
+            "email": "eight@example.com",
+            "password": "fern8!px",
+            "installation_id": str(uuid.uuid4()),
+        },
+    )
+    assert eight_char.status_code == 200
 
     _email_signup(api, email="taken@example.com")
+    sent_before = len(api.mailer.outbox)
     duplicate = api.client.post(
         "/v1/auth/email/register",
         json={
@@ -498,8 +606,9 @@ def test_email_registration_validation_and_duplicate_errors_do_not_name_address_
         },
     )
     assert duplicate.status_code == 409
-    assert _error(duplicate) == "registration_unavailable"
+    assert _error(duplicate) == "email_already_registered"
     assert "taken@example.com" not in duplicate.text.lower()
+    assert len(api.mailer.outbox) == sent_before
 
 
 def test_email_login_recovers_an_unconfirmed_signup_on_a_new_installation(api: ApiHarness):
@@ -514,6 +623,12 @@ def test_email_login_recovers_an_unconfirmed_signup_on_a_new_installation(api: A
             "installation_id": str(first_installation),
         },
     ).json()
+    _verify_email(
+        api,
+        registration["pending_signup_token"],
+        email=email,
+        installation_id=first_installation,
+    )
     completion_id = uuid.uuid4()
     completed = api.client.post(
         "/v1/auth/signup/complete",
@@ -2073,7 +2188,7 @@ def test_push_is_authenticated_encrypted_and_disabled_on_deletion(api: ApiHarnes
     registered = api.client.put(
         "/v1/push/device",
         headers=headers,
-        json={"fcm_token": fcm_token, "platform": "android"},
+        json={"fcm_token": fcm_token, "platform": "android", "wakeups": True},
     )
     assert registered.status_code == 200
     assert registered.json() == {"status": "registered", "platform": "android"}
@@ -2146,10 +2261,10 @@ def test_push_registration_replaces_the_only_device_for_a_session(api: ApiHarnes
     second = "synthetic-fcm-token-without-a-real-device-second"
 
     assert api.client.put(
-        "/v1/push/device", headers=headers, json={"fcm_token": first}
+        "/v1/push/device", headers=headers, json={"fcm_token": first, "wakeups": True}
     ).status_code == 200
     assert api.client.put(
-        "/v1/push/device", headers=headers, json={"fcm_token": second}
+        "/v1/push/device", headers=headers, json={"fcm_token": second, "wakeups": True}
     ).status_code == 200
 
     with api.service.repository.transaction() as transaction:
@@ -2165,13 +2280,112 @@ def test_push_path_fails_explicitly_without_a_delivery_sink(api: ApiHarness):
     response = api.client.put(
         "/v1/push/device",
         headers=api.headers(tokens["access_token"]),
-        json={"fcm_token": "synthetic-fcm-token-without-a-real-sink"},
+        json={"fcm_token": "synthetic-fcm-token-without-a-real-sink", "wakeups": True},
     )
 
     assert response.status_code == 503
     assert _error(response) == "push_unavailable"
     with api.service.repository.transaction() as transaction:
         assert transaction.scalar(select(PushDevice)) is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"fcm_token": "synthetic-fcm-token-from-an-older-app-build"},
+        {"fcm_token": "synthetic-fcm-token-from-an-older-app-build", "platform": "android"},
+        {"fcm_token": "synthetic-fcm-token-from-an-older-app-build", "wakeups": False},
+    ],
+)
+def test_a_build_that_cannot_handle_the_wake_up_is_not_registered(api: ApiHarness, body):
+    """An app released before push delivery sends no ``wakeups``: it would ignore
+    the message, and its own privacy policy does not describe a stored token.
+    It gets the answer it always got, and no token is kept."""
+    tokens = _signup(api)
+
+    response = api.client.put(
+        "/v1/push/device", headers=api.headers(tokens["access_token"]), json=body
+    )
+
+    assert response.status_code == 503
+    assert _error(response) == "push_unavailable"
+    with api.service.repository.transaction() as transaction:
+        assert transaction.scalar(select(PushDevice)) is None
+
+
+def _notify(api: ApiHarness, *actor_ids: str, token: str | None = None, **extra):
+    headers = {
+        "X-Internal-Service-Token": (
+            api.client.app.state.internal_service_token if token is None else token
+        )
+    }
+    return api.client.post(
+        "/v1/internal/push/notify",
+        headers=headers,
+        json={"actor_ids": list(actor_ids), **extra},
+    )
+
+
+def test_a_community_event_reaches_the_registered_device_as_a_bare_signal(api: ApiHarness):
+    tokens = _signup(api)
+    headers = api.headers(tokens["access_token"])
+    actor_id = api.client.get("/v1/me", headers=headers).json()["community_actor_id"]
+    device_token = "synthetic-fcm-token-without-a-real-device"
+    assert api.client.put(
+        "/v1/push/device", headers=headers, json={"fcm_token": device_token, "wakeups": True}
+    ).status_code == 200
+
+    response = _notify(api, actor_id)
+
+    assert response.status_code == 202
+    assert response.json() == {"status": "accepted", "queued": 1}
+    # Sent right after the response, without waiting for the maintenance loop.
+    assert [(push.token, push.data) for push in api.push.sent] == [
+        (device_token, {"type": "forum_activity", "actor": actor_id})
+    ]
+    with api.service.repository.transaction() as transaction:
+        assert transaction.scalar(select(PushNotificationJob)) is None
+
+
+def test_no_push_is_queued_for_a_signed_out_or_unknown_actor(api: ApiHarness):
+    tokens = _signup(api)
+    headers = api.headers(tokens["access_token"])
+    actor_id = api.client.get("/v1/me", headers=headers).json()["community_actor_id"]
+    assert api.client.put(
+        "/v1/push/device",
+        headers=headers,
+        json={"fcm_token": "synthetic-fcm-token-without-a-real-device", "wakeups": True},
+    ).status_code == 200
+    assert api.client.delete("/v1/push/device", headers=headers).status_code == 204
+
+    response = _notify(api, actor_id, str(uuid.uuid4()))
+
+    assert response.status_code == 202
+    assert response.json() == {"status": "accepted", "queued": 0}
+    assert api.push.sent == []
+
+
+def test_the_push_request_route_is_internal_and_strict(api: ApiHarness):
+    actor_id = str(uuid.uuid4())
+
+    assert _notify(api, actor_id, token="").status_code == 401
+    assert _notify(api, actor_id, token="x" * 40).status_code == 401
+    assert _notify(api).status_code == 422
+    assert _notify(api, *[str(uuid.uuid4()) for _ in range(17)]).status_code == 422
+    assert _notify(api, "not-an-actor").status_code == 422
+    assert _notify(api, actor_id, kind="marketing").status_code == 422
+    # No text may ride along with a wake-up.
+    assert _notify(api, actor_id, title="hello").status_code == 422
+    assert "/v1/internal/push/notify" not in api.client.app.openapi()["paths"]
+
+
+def test_the_push_request_route_says_so_when_push_is_off(api: ApiHarness):
+    api.client.app.state.push_delivery_service = None
+
+    response = _notify(api, str(uuid.uuid4()))
+
+    assert response.status_code == 503
+    assert _error(response) == "push_unavailable"
 
 
 def test_sensitive_mutation_rechecks_account_state_inside_its_transaction(api: ApiHarness):
@@ -2267,6 +2481,23 @@ def test_private_state_pruning_respects_expiry_and_refresh_family_lifetime(api: 
                     created_at=api.clock.now - timedelta(days=31),
                     expires_at=api.clock.now - timedelta(days=1),
                 ),
+                EmailCode(
+                    purpose="reset",
+                    email_fingerprint=b"f" * 32,
+                    code_mac=b"m" * 32,
+                    created_at=api.clock.now - timedelta(minutes=16),
+                    expires_at=api.clock.now - timedelta(minutes=1),
+                ),
+                EmailSendEvent(
+                    ip_fingerprint=b"i" * 32,
+                    address_fingerprint=b"a" * 32,
+                    created_at=api.clock.now - timedelta(hours=25),
+                ),
+                EmailSendEvent(
+                    ip_fingerprint=b"j" * 32,
+                    address_fingerprint=b"b" * 32,
+                    created_at=api.clock.now - timedelta(hours=23),
+                ),
                 AccountDeletionJob(
                     account_id=None,
                     community_actor_id=None,
@@ -2286,6 +2517,8 @@ def test_private_state_pruning_respects_expiry_and_refresh_family_lifetime(api: 
         # deliberately expired session can no longer be replayed safely.
         "pending_signups": 2,
         "reauth_challenges": 1,
+        "email_codes": 1,
+        "email_send_events": 1,
         "security_events": 1,
         "completed_deletion_jobs": 1,
         "sessions": 1,
@@ -2324,7 +2557,9 @@ def test_internal_introspection_requires_service_secret_and_live_session(api: Ap
         "actor_id",
         "nickname",
         "authorization_version",
+        "plan",
     }
+    assert verified.json()["plan"] == "free"
     assert tokens["access_token"] not in verified.text
 
     logout = api.client.post(
@@ -2556,3 +2791,136 @@ def test_unexpected_route_failure_keeps_the_redacted_envelope_and_headers(
     assert response.headers["X-Frame-Options"] == "DENY"
     assert response.headers["Referrer-Policy"] == "no-referrer"
     assert response.headers["X-Request-ID"]
+
+
+# ── Browser sessions: the refresh token lives in an HttpOnly cookie ──────────
+
+_WEB_COOKIE = "__Secure-pd-refresh"
+
+
+def _web_cookie(response) -> tuple[str, str]:
+    """``(value, attributes)`` of the refresh cookie a response sets."""
+    header = next(
+        value for name, value in response.headers.multi_items()
+        if name.lower() == "set-cookie" and value.startswith(_WEB_COOKIE + "=")
+    )
+    value, _, attributes = header.partition(";")
+    return value.split("=", 1)[1], attributes.lower()
+
+
+def _web_sign_in(api: ApiHarness) -> tuple[dict, str]:
+    """A browser sign-in for an existing account: ``(body, cookie value)``."""
+    _signup(api)
+    response = api.client.post(
+        "/v1/auth/web/yandex/exchange",
+        json={"provider_access_token": "mock-yandex-new", "installation_id": str(uuid.uuid4())},
+    )
+    assert response.status_code == 200, response.text
+    return response.json(), _web_cookie(response)[0]
+
+
+def _web_refresh(api: ApiHarness, cookie: str | None, rotation_id: uuid.UUID | None = None, **kw):
+    # The cookie is Secure and the test client speaks plain http: send it by hand.
+    headers = {"Cookie": f"{_WEB_COOKIE}={cookie}"} if cookie else {}
+    headers.update(kw.pop("headers", {}))
+    return api.client.post(
+        "/v1/auth/web/refresh",
+        json={"rotation_id": str(rotation_id or uuid.uuid4())},
+        headers=headers,
+    )
+
+
+def test_web_exchange_keeps_the_refresh_token_out_of_the_body(api: ApiHarness):
+    _signup(api)
+    response = api.client.post(
+        "/v1/auth/web/yandex/exchange",
+        json={"provider_access_token": "mock-yandex-new", "installation_id": str(uuid.uuid4())},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "authenticated"
+    assert "refresh_token" not in body and body["access_token"]
+    value, attributes = _web_cookie(response)
+    assert value and value not in response.text
+    for attribute in ("httponly", "secure", "samesite=strict", "path=/v1/auth/web"):
+        assert attribute in attributes, attributes
+    assert f"max-age={30 * 24 * 3600}" in attributes
+    assert response.headers["cache-control"] == "no-store"
+    # The access token works like any other.
+    me = api.client.get("/v1/me", headers=api.headers(body["access_token"]))
+    assert me.status_code == 200, me.text
+
+
+def test_web_exchange_without_an_account_sets_no_cookie(api: ApiHarness):
+    response = api.client.post(
+        "/v1/auth/web/yandex/exchange",
+        json={"provider_access_token": "mock-yandex-new", "installation_id": str(uuid.uuid4())},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "profile_required"
+    assert "set-cookie" not in response.headers
+
+
+def test_web_refresh_rotates_the_cookie_and_replays_a_lost_response(api: ApiHarness):
+    body, first = _web_sign_in(api)
+    rotation = uuid.uuid4()
+    refreshed = _web_refresh(api, first, rotation)
+    assert refreshed.status_code == 200, refreshed.text
+    assert "refresh_token" not in refreshed.json()
+    second, attributes = _web_cookie(refreshed)
+    assert second != first and "httponly" in attributes and "secure" in attributes
+    assert refreshed.json()["session"]["session_id"] == body["session"]["session_id"]
+    # The response was lost (the page reloaded): the same rotation id is safe.
+    replay = _web_refresh(api, first, rotation)
+    assert replay.status_code == 200, replay.text
+    assert _web_cookie(replay)[0] == second
+    # The new cookie carries the session on.
+    assert _web_refresh(api, second).status_code == 200
+
+
+def test_web_refresh_without_or_with_a_dead_cookie_is_401_and_clears_it(api: ApiHarness):
+    missing = _web_refresh(api, None)
+    assert missing.status_code == 401 and missing.json()["error"]["code"] == "refresh_expired"
+
+    _body, cookie = _web_sign_in(api)
+    assert _web_refresh(api, cookie).status_code == 200
+    # The consumed token with another rotation id is reuse: the session ends
+    # and the refusal removes the cookie.
+    reused = _web_refresh(api, cookie)
+    assert reused.status_code == 401, reused.text
+    assert reused.json()["error"]["code"] == "refresh_reused"
+    value, attributes = _web_cookie(reused)
+    assert value == "" and "max-age=0" in attributes
+
+
+def test_web_logout_ends_the_session_and_removes_the_cookie(api: ApiHarness):
+    _body, cookie = _web_sign_in(api)
+    out = api.client.post("/v1/auth/web/logout", headers={"Cookie": f"{_WEB_COOKIE}={cookie}"})
+    assert out.status_code == 204, out.text
+    value, attributes = _web_cookie(out)
+    assert value == "" and "max-age=0" in attributes
+    assert _web_refresh(api, cookie).status_code == 401
+    # Idempotent, also with no cookie at all.
+    assert api.client.post("/v1/auth/web/logout").status_code == 204
+
+
+def test_web_routes_refuse_another_sites_origin(api: ApiHarness):
+    _body, cookie = _web_sign_in(api)
+    foreign = _web_refresh(api, cookie, headers={"Origin": "https://evil.example"})
+    assert foreign.status_code == 403
+    assert foreign.json()["error"]["code"] == "origin_not_allowed"
+    # The cookie was not consumed by the refused call.
+    own = _web_refresh(api, cookie, headers={"Origin": "http://beta-account-api:8000"})
+    assert own.status_code == 200, own.text
+
+
+def test_app_refresh_route_ignores_the_browser_cookie(api: ApiHarness):
+    """The cookie is only ever read by the web routes: the app's refresh still
+    needs its token in the body."""
+    _body, cookie = _web_sign_in(api)
+    response = api.client.post(
+        "/v1/auth/refresh",
+        json={"rotation_id": str(uuid.uuid4())},
+        headers={"Cookie": f"{_WEB_COOKIE}={cookie}"},
+    )
+    assert response.status_code == 422

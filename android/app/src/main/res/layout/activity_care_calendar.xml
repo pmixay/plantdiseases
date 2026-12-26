@@ -65,6 +65,7 @@
 
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/care_calendar_today_card"
+                android:visibility="gone"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_lg"

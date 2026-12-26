@@ -73,6 +73,22 @@ class PrivacyPolicyParserTest {
     }
 
     @Test
+    fun realAsset_namesGooglesArServiceWithItsPolicy() {
+        val sections = realBlocks.dropWhile { it.en != "External processing and transfers" }.drop(1)
+        val item = sections.takeWhile { it.kind == PolicyBlockKind.BULLET }.single { "ARCore" in it.en }
+        for (text in listOf(item.en, item.ru)) {
+            val spanned = HtmlCompat.fromHtml(text, HtmlCompat.FROM_HTML_MODE_LEGACY)
+            val links = spanned.getSpans(0, spanned.length, URLSpan::class.java).map { it.url }
+            assertThat(links).containsExactly(
+                "https://play.google.com/store/apps/details?id=com.google.ar.core",
+                "https://policies.google.com/privacy",
+            )
+            assertThat(spanned.toString()).contains("2D")
+            assertThat(spanned.toString()).contains("Android")
+        }
+    }
+
+    @Test
     fun realAsset_leavesNoScriptOrNavigationChromeInTheText() {
         realBlocks.forEach { block ->
             assertThat(block.en).doesNotContain("function")

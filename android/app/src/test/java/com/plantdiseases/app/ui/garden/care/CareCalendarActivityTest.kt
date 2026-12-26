@@ -1,5 +1,6 @@
 package com.plantdiseases.app.ui.garden.care
 
+import android.view.View
 import android.widget.TextView
 import com.google.common.truth.Truth.assertThat
 import com.plantdiseases.app.R
@@ -26,8 +27,10 @@ class CareCalendarActivityTest {
         val activity = Robolectric.buildActivity(CareCalendarActivity::class.java).create().start().get()
         val subtitle = activity.findViewById<TextView>(R.id.care_calendar_today_subtitle)
         val caughtUp = activity.getString(R.string.calendar_all_caught_up)
+        val card = activity.findViewById<View>(R.id.care_calendar_today_card)
 
         awaitOnMainLooper { subtitle.text.toString() == caughtUp }
+        assertThat(card.visibility).isEqualTo(View.GONE)
 
         runBlocking {
             val db = activity.database
@@ -45,6 +48,7 @@ class CareCalendarActivityTest {
         }
 
         awaitOnMainLooper { subtitle.text.toString() != caughtUp }
+        assertThat(card.visibility).isEqualTo(View.VISIBLE)
         assertThat(subtitle.text.toString()).isNotEmpty()
     }
 

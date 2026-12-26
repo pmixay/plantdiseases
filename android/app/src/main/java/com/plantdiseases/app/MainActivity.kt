@@ -183,9 +183,9 @@ class MainActivity : AppCompatActivity() {
         setSupportActionBar(binding.toolbar)
         supportActionBar?.setDisplayShowTitleEnabled(true)
 
-        // Answers on the user's community posts: polled instead of pushed
-        // (no FCM in production), scheduled from a UI context rather than
-        // Application.onCreate, and off when the user turned them off.
+        // Answers on the user's community posts: a half-hourly check, which a
+        // server push only makes sooner. Scheduled from a UI context rather
+        // than Application.onCreate, and off when the user turned them off.
         (application as PlantDiseasesApp).scheduleForumAnswerChecks()
         // The retired second-opinion poll: remove its work from installs that
         // still have it queued, or WorkManager keeps a job for a deleted class.
@@ -193,7 +193,7 @@ class MainActivity : AppCompatActivity() {
             cancelUniqueWork("opinion_check")
             cancelUniqueWork("opinion_check_now")
         }
-        com.plantdiseases.app.push.PushManager.registerIfEnabled(this)
+        com.plantdiseases.app.push.PushManager.syncRegistration(this)
         // Warm the guide/disease example photos into Glide's disk cache so they
         // render offline (they're server-hosted, not bundled). Independent of
         // notifications — always worth doing on a connected launch.
@@ -328,6 +328,32 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** The tab whose chrome was applied last (see [applyTabChrome]). */
+    @IdRes
+    private var chromeTabId: Int = 0
+
+    /** True while the camera tab shows its permission page instead of the preview. */
+    private var cameraShowsPage = false
+
+    /** Called by the camera tab when its permission page (a plain surface, no
+     *  preview) appears or goes: that page needs dark status-bar icons in the
+     *  light theme like any other page, or they vanish white-on-white. */
+    fun setCameraShowsPage(showsPage: Boolean) {
+        if (cameraShowsPage == showsPage) return
+        cameraShowsPage = showsPage
+        if (chromeTabId == R.id.cameraFragment) applyStatusBarIcons()
+    }
+
+    // Pages are plain light surfaces with dark bar icons; the camera tab draws
+    // its black preview under the status bar and needs light ones, unless it is
+    // showing its permission page instead.
+    private fun applyStatusBarIcons() {
+        val nightMask = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+        val night = nightMask == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val preview = chromeTabId == R.id.cameraFragment && !cameraShowsPage
+        WindowCompat.getInsetsController(window, binding.root).isAppearanceLightStatusBars = !night && !preview
+    }
+
     /** Toolbar state for the shell's pager, driven by the shell.
      *
      *  The shared toolbar stays hidden on every tab: it used to carry each
@@ -339,12 +365,8 @@ class MainActivity : AppCompatActivity() {
      *  like the rest of the page content. */
     fun applyTabChrome(@IdRes tabId: Int) {
         binding.appBar.visibility = View.GONE
-        // Pages are plain light surfaces with dark bar icons; the camera tab
-        // draws its black preview under the status bar and needs light ones.
-        val nightMask = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
-        val night = nightMask == android.content.res.Configuration.UI_MODE_NIGHT_YES
-        val darkIcons = !night && tabId != R.id.cameraFragment
-        WindowCompat.getInsetsController(window, binding.root).isAppearanceLightStatusBars = darkIcons
+        chromeTabId = tabId
+        applyStatusBarIcons()
         if (tabId == R.id.profileFragment) clearGalleryBadge()
         // The Community tab has no guided tour of its own: the existing
         // Community chapter is anchored in the Nearby screen, which runs it.

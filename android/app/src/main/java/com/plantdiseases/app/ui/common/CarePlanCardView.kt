@@ -98,6 +98,11 @@ class CarePlanCardView @JvmOverloads constructor(
         setSectionExpanded(expanded = false, animate = false)
     }
 
+    /** Opens the summary for a host whose button leads to the plan. */
+    fun expand() {
+        if (!sectionExpanded) setSectionExpanded(true)
+    }
+
     private fun setSectionExpanded(expanded: Boolean, animate: Boolean = true) {
         sectionExpanded = expanded
         ExpandableSectionAnimator.update(

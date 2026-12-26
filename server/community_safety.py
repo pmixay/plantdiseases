@@ -13,6 +13,7 @@ import contextlib
 import sqlite3
 import time
 import uuid
+from collections.abc import Callable
 
 try:
     from . import community
@@ -201,8 +202,26 @@ def _delete_scan(conn: sqlite3.Connection, scan_id: str, *, now: int) -> str | N
     return str(thumb[0]) if thumb and thumb[0] else None
 
 
-def remove_scan(public_id: str, *, now: int | None = None) -> bool:
-    """Take one shared scan down from the local operator tool.
+# Called inside the removal transaction with the connection and an event
+# (``{"action": ..., "public_id": ..., "report_id": ..., "reports_closed": ...}``)
+# so the staff audit entry commits or rolls back with the removal itself.
+AuditHook = Callable[[sqlite3.Connection, dict], None]
+
+
+def _pending_reports_for(conn: sqlite3.Connection, scan_id: str) -> int:
+    return int(
+        conn.execute(
+            "SELECT COUNT(*) FROM community_content_reports "
+            "WHERE target_scan_id = ? AND state = 'pending'",
+            (scan_id,),
+        ).fetchone()[0]
+    )
+
+
+def remove_scan(
+    public_id: str, *, now: int | None = None, audit: AuditHook | None = None
+) -> bool:
+    """Take one shared scan down (the staff panel's take-down).
 
     The app has no Report control on a scan, so a scan flagged to the
     moderation contact is removed here by its public id (``cs…``, also the
@@ -224,7 +243,18 @@ def remove_scan(public_id: str, *, now: int | None = None) -> bool:
             if row is None:
                 conn.execute("COMMIT")
                 return False
+            closed = _pending_reports_for(conn, str(row[0]))
             thumb_path = _delete_scan(conn, str(row[0]), now=timestamp)
+            if audit is not None:
+                audit(
+                    conn,
+                    {
+                        "action": "remove_scan",
+                        "public_id": token,
+                        "report_id": None,
+                        "reports_closed": closed,
+                    },
+                )
             conn.execute("COMMIT")
         except Exception:
             with contextlib.suppress(sqlite3.Error):
@@ -237,9 +267,13 @@ def remove_scan(public_id: str, *, now: int | None = None) -> bool:
 
 
 def moderate_content_report(
-    report_id: int, action: str, *, now: int | None = None
+    report_id: int,
+    action: str,
+    *,
+    now: int | None = None,
+    audit: AuditHook | None = None,
 ) -> bool:
-    """Resolve a queued report from the local operator tool.
+    """Resolve a queued report (the staff panel's scan-report queue).
 
     Supported actions are ``dismiss`` and ``remove_content``.  Removing a scan
     also removes its thumbnail and views transactionally;
@@ -266,15 +300,29 @@ def moderate_content_report(
                 return False
             target_type, scan_id = str(row[0]), str(row[1])
             next_state = "dismissed"
+            closed = 1
             if resolution == "remove_content":
                 next_state = "removed"
                 if target_type == "scan":
+                    closed = _pending_reports_for(conn, scan_id)
                     thumb_path = _delete_scan(conn, scan_id, now=timestamp)
             conn.execute(
                 "UPDATE community_content_reports SET state = ?, resolved_at = ? "
                 "WHERE id = ?",
                 (next_state, timestamp, int(report_id)),
             )
+            if audit is not None:
+                audit(
+                    conn,
+                    {
+                        "action": "remove_scan"
+                        if resolution == "remove_content" and target_type == "scan"
+                        else "dismiss_scan_report",
+                        "public_id": community.public_scan_token(scan_id),
+                        "report_id": int(report_id),
+                        "reports_closed": closed,
+                    },
+                )
             conn.execute("COMMIT")
         except Exception:
             with contextlib.suppress(sqlite3.Error):
@@ -284,3 +332,149 @@ def moderate_content_report(
         with contextlib.suppress(OSError):
             (community.COMMUNITY_THUMB_DIR / thumb_path).unlink(missing_ok=True)
     return True
+
+
+_SCAN_COLUMNS = (
+    "s.id, s.scan_id, s.public_id, s.disease, s.confidence, s.species, s.country, "
+    "s.city, s.region, s.thumb_path, s.created_at"
+)
+# Same rule as the public thumbnail route: a scan of a deleted account is gone.
+_LIVE_SCAN = (
+    "(s.account_actor_id IS NULL OR s.account_actor_id NOT IN "
+    "(SELECT actor_id FROM community_deleted_actors))"
+)
+
+
+def _scan_item(row: tuple) -> dict:
+    """A scan as staff see it: no author, no actor id, no internal scan id."""
+    return {
+        "public_id": str(row[2] or community.public_scan_token(str(row[1]))),
+        "disease": str(row[3]),
+        "confidence": float(row[4]) if row[4] is not None else None,
+        "species": row[5] or None,
+        "country": row[6] or None,
+        "city": row[7] or row[8] or None,
+        "thumb": row[9] or None,
+        "created_at": int(row[10]),
+    }
+
+
+def _report_summary(conn: sqlite3.Connection, scan_ids: list[str]) -> dict[str, dict]:
+    """Pending report counts per category, keyed by internal scan id."""
+    summary: dict[str, dict] = {}
+    for start in range(0, len(scan_ids), 200):
+        chunk = scan_ids[start : start + 200]
+        marks = ", ".join("?" * len(chunk))
+        rows = conn.execute(
+            "SELECT target_scan_id, reason, COUNT(*), MIN(created_at), GROUP_CONCAT(id) "
+            f"FROM community_content_reports WHERE state = 'pending' AND target_type = 'scan' "
+            f"AND target_scan_id IN ({marks}) GROUP BY target_scan_id, reason",
+            chunk,
+        ).fetchall()
+        for scan_id, reason, n, first, ids in rows:
+            entry = summary.setdefault(
+                str(scan_id),
+                {"count": 0, "categories": {}, "report_ids": [], "first_reported_at": int(first)},
+            )
+            entry["count"] += int(n)
+            entry["categories"][str(reason)] = int(n)
+            entry["report_ids"].extend(int(i) for i in str(ids).split(","))
+            entry["first_reported_at"] = min(entry["first_reported_at"], int(first))
+    for entry in summary.values():
+        entry["report_ids"].sort()
+    return summary
+
+
+def pending_scan_reports(*, limit: int = 100) -> list[dict]:
+    """Shared scans with pending reports (filed by older app versions), one
+    item per scan, oldest report first, with category counts and report ids."""
+    community.init_db()
+    bounded = max(1, min(int(limit), 200))
+    with community._connect() as conn:
+        scan_ids = [
+            str(row[0])
+            for row in conn.execute(
+                "SELECT target_scan_id FROM community_content_reports "
+                "WHERE state = 'pending' AND target_type = 'scan' "
+                "GROUP BY target_scan_id ORDER BY MIN(created_at), MIN(id) LIMIT ?",
+                (bounded,),
+            ).fetchall()
+        ]
+        summary = _report_summary(conn, scan_ids)
+        scans: dict[str, dict] = {}
+        for start in range(0, len(scan_ids), 200):
+            chunk = scan_ids[start : start + 200]
+            marks = ", ".join("?" * len(chunk))
+            for row in conn.execute(
+                f"SELECT {_SCAN_COLUMNS} FROM community_scans s "
+                f"WHERE s.scan_id IN ({marks})",
+                chunk,
+            ).fetchall():
+                scans[str(row[1])] = _scan_item(row)
+    items = []
+    for scan_id in scan_ids:
+        report = summary[scan_id]
+        item = scans.get(scan_id) or {
+            "public_id": community.public_scan_token(scan_id),
+            "disease": None,
+            "confidence": None,
+            "species": None,
+            "country": None,
+            "city": None,
+            "thumb": None,
+            "created_at": None,
+        }
+        item["reports"] = {
+            "count": report["count"],
+            "categories": report["categories"],
+            "report_ids": report["report_ids"],
+            "first_reported_at": report["first_reported_at"],
+        }
+        items.append(item)
+    return items
+
+
+def recent_scans(
+    *, limit: int = 50, before: int | None = None, public_id: str | None = None
+) -> dict:
+    """Shared scans, newest first, for staff to find one nobody reported.
+
+    ``before`` is the ``next_before`` of the previous page; ``public_id`` finds
+    one scan. Each item carries its pending report counts, if any."""
+    community.init_db()
+    bounded = max(1, min(int(limit), 100))
+    token = (public_id or "").strip()
+    clauses = [_LIVE_SCAN]
+    params: list = []
+    if token:
+        clauses.append("s.public_id = ?")
+        params.append(token)
+    if before is not None:
+        clauses.append("s.id < ?")
+        params.append(int(before))
+    with community._connect() as conn:
+        rows = conn.execute(
+            f"SELECT {_SCAN_COLUMNS} FROM community_scans s "
+            f"WHERE {' AND '.join(clauses)} ORDER BY s.id DESC LIMIT ?",
+            (*params, bounded),
+        ).fetchall()
+        summary = _report_summary(conn, [str(row[1]) for row in rows])
+    items = []
+    for row in rows:
+        item = _scan_item(row)
+        report = summary.get(str(row[1]))
+        item["reports"] = (
+            {
+                "count": report["count"],
+                "categories": report["categories"],
+                "report_ids": report["report_ids"],
+                "first_reported_at": report["first_reported_at"],
+            }
+            if report
+            else None
+        )
+        items.append(item)
+    return {
+        "items": items,
+        "next_before": int(rows[-1][0]) if len(rows) == bounded else None,
+    }

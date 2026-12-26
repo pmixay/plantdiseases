@@ -1,0 +1,17 @@
+PlantDiseases · Guided tour
+Illustrations made for this tour with OpenAI ImageGen. The photographs below are from Gardening Stack Exchange. The resized and cropped photographs remain under CC BY-SA 4.0.
+https://creativecommons.org/licenses/by-sa/4.0/
+
+Dracaena photographs by Sal
+https://gardening.stackexchange.com/questions/63341
+https://i.sstatic.net/85MZg.jpg
+https://i.sstatic.net/ThjGu.jpg
+https://i.sstatic.net/PmAX3.jpg
+
+Peperomia photograph by Francesco
+https://gardening.stackexchange.com/questions/48147
+https://i.sstatic.net/OvQmV.jpg
+
+Monstera photograph by Karishma
+https://gardening.stackexchange.com/questions/70694
+https://i.sstatic.net/eckTE3vI.jpg

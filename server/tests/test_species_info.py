@@ -10,12 +10,14 @@ serving an English summary. External HTTP is fully mocked — no network.
 """
 from __future__ import annotations
 
+import json
 import time
 import urllib.parse
 
 import pytest
 
 import species_info
+import wikimedia_http
 
 
 @pytest.fixture(autouse=True)
@@ -583,6 +585,7 @@ def test_transient_failure_is_not_cached_like_a_real_miss(monkeypatch):
 
     # The next request retries and succeeds once the upstream recovers.
     species_info._cache[(ROSA.lower(), "en")] = (0, None)  # simulate TTL expiry
+    wikimedia_http.reset_state()  # ... and the end of Wikipedia's back-off
     _Net(monkeypatch, {
         "en.wikipedia.org/api/rest_v1/page/summary": _EN_SUMMARY,
         "/page/media-list/": {"items": []},
@@ -602,15 +605,15 @@ def test_definite_miss_cached_for_hours_not_a_week(monkeypatch):
 
 
 def test_degraded_answer_during_outage_is_retried_soon(monkeypatch):
-    """Species page 429s but the genus page answers: serve the genus, yet retry
+    """Species page fails but the genus page answers: serve the genus, yet retry
     the species lookup within minutes, not a week."""
     def summary(url, params):
-        return _GENUS_EN if url.endswith("/Rosa") else 429
+        return _GENUS_EN if url.endswith("/Rosa") else 503
 
     _Net(monkeypatch, {
         "en.wikipedia.org/api/rest_v1/page/summary": summary,
         "/page/media-list/": {"items": []},
-        "wikidata.org": 429, "api.inaturalist.org": 429,
+        "wikidata.org": 503, "api.inaturalist.org": 503,
     })
     info = species_info.fetch_species_info(ROSA, "en")
     assert info["level"] == "genus"
@@ -641,10 +644,126 @@ def test_wikidata_ignores_non_taxon_items(monkeypatch):
 
 
 def test_user_agent_is_descriptive_and_takes_deployment_contact(monkeypatch):
+    monkeypatch.delenv("ACCOUNT_ISSUER", raising=False)
     monkeypatch.setenv("SPECIES_INFO_CONTACT", "ops@example.org")
-    assert "ops@example.org" in species_info._build_user_agent()
+    agent = species_info._build_user_agent()
+    # Wikimedia's documented shape: Name/version (contact; ...) library/version.
+    assert agent.startswith("PlantDiseases/1.2 (ops@example.org; ")
+    assert " python-requests/" in agent
+    assert wikimedia_http.contact() == ("ops@example.org", "configured")
     monkeypatch.delenv("SPECIES_INFO_CONTACT")
-    assert species_info._build_user_agent().startswith("PlantDiseases/")
+    assert species_info._build_user_agent().startswith("PlantDiseases/1.2 (plant care app; ")
+    assert wikimedia_http.contact() == ("", "missing")
+
+
+def test_user_agent_falls_back_to_the_deployments_public_address(monkeypatch):
+    """A blank contact used to mean an anonymous agent, which Wikimedia puts in
+    its lowest tier. A deployment with a public HTTPS address names it."""
+    monkeypatch.delenv("SPECIES_INFO_CONTACT", raising=False)
+    monkeypatch.setenv("ACCOUNT_ISSUER", "https://plants.example.org/id")
+    assert wikimedia_http.contact() == ("https://plants.example.org/", "derived")
+    assert species_info._build_user_agent().startswith(
+        "PlantDiseases/1.2 (https://plants.example.org/; "
+    )
+    for not_public in ("http://plants.example.org/id", "https://localhost/id",
+                       "https://203.0.113.7/id", "https://account.internal/id", ""):
+        monkeypatch.setenv("ACCOUNT_ISSUER", not_public)
+        assert wikimedia_http.contact() == ("", "missing"), not_public
+    # The explicit setting always wins.
+    monkeypatch.setenv("ACCOUNT_ISSUER", "https://plants.example.org/id")
+    monkeypatch.setenv("SPECIES_INFO_CONTACT", "ops@example.org")
+    assert wikimedia_http.contact() == ("ops@example.org", "configured")
+
+
+def test_throttled_wikipedia_is_left_alone_for_the_rest_of_the_lookup(monkeypatch):
+    """One 429 ends this lookup's calls to Wikimedia: every further request
+    would be refused too and count against the same limit. iNaturalist is a
+    different service and still answers."""
+    net = _Net(monkeypatch, {
+        "wikipedia.org": 429, "wikidata.org": 429, "api.inaturalist.org": _INAT,
+    })
+    info = species_info.fetch_species_info(ROSA, "ru")
+    assert info and info["source"] == "inaturalist"
+    wikimedia_calls = [u for u in net.calls if "wikipedia.org" in u or "wikidata.org" in u]
+    assert len(wikimedia_calls) == 1
+    assert wikimedia_http.backoff_remaining("https://en.wikipedia.org/w/api.php") > 0
+    assert wikimedia_http.backoff_remaining("https://api.inaturalist.org/v1/taxa") == 0
+
+
+def test_backoff_doubles_while_throttled_and_clears_on_success():
+    url = "https://upload.wikimedia.org/a.jpg"
+    assert wikimedia_http.note_throttled(url, 10) == 10
+    assert wikimedia_http.note_throttled(url, 10) == 20
+    assert wikimedia_http.note_throttled(url, None) == 40  # default base, third strike
+    for _ in range(20):
+        wait = wikimedia_http.note_throttled(url, 10)
+    assert wait == wikimedia_http._BACKOFF_CAP_S
+    wikimedia_http.note_ok(url)
+    assert wikimedia_http.note_throttled(url, 10) == 10
+    snapshot = wikimedia_http.status_snapshot()["services"]["wikimedia_media"]
+    assert snapshot["throttled"] == 24 and snapshot["streak"] == 1
+    assert "wikimedia_api" not in wikimedia_http.status_snapshot()["services"]
+
+
+def test_definite_answer_survives_a_restart_without_asking_wikipedia_again(monkeypatch):
+    """The in-memory cache is empty after every restart. Without the on-disk
+    copy each species went back to Wikipedia at once, which is what trips the
+    rate limit."""
+    _Net(monkeypatch, {
+        "en.wikipedia.org/api/rest_v1/page/summary": _EN_SUMMARY,
+        "/page/media-list/": {"items": []},
+    })
+    first = species_info.fetch_species_info(ROSA, "en")
+    assert first and first["image_url"]
+
+    species_info._cache.clear()  # "restart"
+    net = _Net(monkeypatch, {"wikipedia.org": 429})
+    assert species_info.fetch_species_info(ROSA, "en") == first
+    assert net.calls == []
+
+
+def test_last_definite_answer_is_served_while_upstream_is_failing(monkeypatch):
+    _Net(monkeypatch, {
+        "en.wikipedia.org/api/rest_v1/page/summary": _EN_SUMMARY,
+        "/page/media-list/": {"items": []},
+    })
+    first = species_info.fetch_species_info(ROSA, "en")
+    assert first and first["image_url"]
+
+    # A week later the stored answer is due for a refresh, and Wikipedia is
+    # throttling: the card keeps its text and photo instead of going empty.
+    key = (ROSA.lower(), "en")
+    path = species_info._store_path(key)
+    envelope = json.loads(path.read_text(encoding="utf-8"))
+    envelope["saved_at"] -= species_info._CACHE_TTL_S + 60
+    path.write_text(json.dumps(envelope), encoding="utf-8")
+    species_info._cache.clear()
+    _Net(monkeypatch, {"wikipedia.org": 429, "wikidata.org": 429, "api.inaturalist.org": 503})
+    assert species_info.fetch_species_info(ROSA, "en") == first
+    # ... and a fresh answer is looked for again soon, not in a week.
+    assert species_info._cache[key][0] - _now() <= species_info._STALE_TTL_S + 1
+
+
+def test_answer_with_a_failed_part_is_not_kept_for_a_week(monkeypatch):
+    """The summary answered but the photo strip's call failed: usable now,
+    looked up again soon, and not written to the store."""
+    _Net(monkeypatch, {
+        "en.wikipedia.org/api/rest_v1/page/summary": _EN_SUMMARY,
+        "/page/media-list/": 503,
+    })
+    info = species_info.fetch_species_info(ROSA, "en")
+    assert info and info["image_url"]
+    key = (ROSA.lower(), "en")
+    assert species_info._cache[key][0] - _now() <= species_info._STALE_TTL_S + 1
+    assert species_info._store_get(key) is None
+
+
+def test_store_is_bounded(monkeypatch):
+    monkeypatch.setattr(species_info, "_STORE_MAX_FILES", 10)
+    for i in range(14):
+        species_info._store_put((f"plant {i}", "en"), {"title": str(i)})
+    kept = list(species_info.STORE_DIR.glob("*.json"))
+    assert len(kept) <= 10
 
 
 def test_species_info_endpoint_exposes_level_and_credit_and_short_cache(client, monkeypatch):

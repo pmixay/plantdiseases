@@ -122,19 +122,19 @@ def popular_snapshot(
     with community._connect() as conn:
         # where/hidden_clause use fixed predicates and allowlisted identifiers.
         total = int(conn.execute(
-            "SELECT COUNT(*) FROM community_scans WHERE 1=1"  # nosec B608
+            "SELECT COUNT(*) FROM community_scans WHERE 1=1"
             + where + hidden_clause,
             (*params, *community_feeds._HIDDEN_COMMUNITY_DISEASES),
         ).fetchone()[0])
         species_rows = conn.execute(
-            "SELECT MAX(species) AS sp, COUNT(*) AS n FROM community_scans "  # nosec B608
+            "SELECT MAX(species) AS sp, COUNT(*) AS n FROM community_scans "
             "WHERE species_lower IS NOT NULL AND species_lower != ''"
             + where + hidden_clause
             + " GROUP BY species_lower ORDER BY n DESC LIMIT ?",
             (*params, *community_feeds._HIDDEN_COMMUNITY_DISEASES, limit),
         ).fetchall()
         disease_rows = conn.execute(
-            "SELECT disease, COUNT(*) AS n FROM community_scans "  # nosec B608
+            "SELECT disease, COUNT(*) AS n FROM community_scans "
             "WHERE 1=1" + where + hidden_clause
             + " GROUP BY disease ORDER BY n DESC LIMIT ?",
             (*params, *community_feeds._HIDDEN_COMMUNITY_DISEASES, limit),

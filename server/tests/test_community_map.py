@@ -13,7 +13,13 @@ import time
 import pytest
 
 import community_feeds
-import community_scans
+from tests.community_seed import seed_scan
+from tests.conftest import _test_access_token
+from tests.conftest import _test_actor_id as _actor
+
+
+def _headers(identity):
+    return {"Authorization": f"Bearer {_test_access_token(identity)}"}
 
 
 @pytest.fixture
@@ -22,8 +28,8 @@ def mapenv(community_http_store):
 
 
 def _scan(comm, sid, lat, lon, disease="leaf_spot", user="u1"):
-    community_scans.record_scan(
-        scan_id=sid, user_pseudo_id=user, country="PL",
+    seed_scan(
+        scan_id=sid, account_actor_id=_actor(user), country="PL",
         lat=lat, lon=lon, disease=disease,
     )
 
@@ -87,10 +93,10 @@ def test_map_scans_time_window(mapenv):
 
 def test_endpoint_map_uses_public_token_and_keeps_coords(client, mapenv):
     client.post("/api/community/scan", data={
-        "scan_id": "mapscanid001", "user_pseudo_id": "pseudo-map-a",
+        "scan_id": "mapscanid001",
         "country": "PL", "region": "Warsaw", "lat": "52.23", "lon": "21.01",
         "disease": "leaf_spot",
-    })
+    }, headers=_headers("map-owner"))
     body = client.get("/api/community/map", params={
         "min_lat": 52.0, "min_lon": 20.5, "max_lat": 52.5, "max_lon": 21.5,
     }).json()
@@ -155,10 +161,10 @@ def test_density_empty_bbox(mapenv):
 def test_endpoint_heatmap_shape(client, mapenv):
     for i in range(3):
         client.post("/api/community/scan", data={
-            "scan_id": f"heatrow{i:05d}", "user_pseudo_id": "pseudo-heat-a",
+            "scan_id": f"heatrow{i:05d}",
             "country": "PL", "lat": str(52.231 + i * 0.001), "lon": "21.011",
             "disease": "leaf_spot",
-        })
+        }, headers=_headers("heat-owner"))
     body = client.get("/api/community/heatmap", params={
         "min_lat": 52.0, "min_lon": 20.5, "max_lat": 52.5, "max_lon": 21.5,
     }).json()

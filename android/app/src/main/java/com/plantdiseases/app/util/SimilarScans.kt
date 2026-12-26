@@ -32,4 +32,14 @@ object SimilarScans {
             wantSpecies == null || itemSpecies == null || itemSpecies == wantSpecies
         }
     }
+
+    /**
+     * Cells for the blurred strip a non-member sees: the strictly [similar]
+     * scans when there are any, otherwise the [recent] diagnoses of the
+     * region. The strip only has to look alive, and nothing in it is readable.
+     */
+    fun lockedStripItems(
+        similar: List<CommunityScanItem>,
+        recent: List<CommunityScanItem>,
+    ): List<CommunityScanItem> = similar.ifEmpty { recent }
 }

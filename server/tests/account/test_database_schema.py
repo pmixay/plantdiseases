@@ -10,6 +10,8 @@ EXPECTED_TABLES = {
     "refresh_tokens",
     "pending_signups",
     "pending_password_credentials",
+    "email_codes",
+    "email_send_events",
     "signup_completions",
     "reauth_challenges",
     "account_deletion_jobs",
@@ -29,6 +31,10 @@ EXPECTED_TABLES = {
     "vendor_budget_receipts",
     "community_roles",
     "community_rewards",
+    "plan_grants",
+    "yookassa_orders",
+    "yookassa_refunds",
+    "push_notification_jobs",
 }
 
 FORBIDDEN_COLUMN_NAMES = {
@@ -76,6 +82,22 @@ def test_session_and_push_columns_are_minimal_and_private():
     assert push.isdisjoint({"phone_model", "device_label", "provider_subject"})
 
 
+def test_a_queued_push_names_an_account_and_a_kind_and_carries_no_content():
+    jobs = set(Base.metadata.tables["push_notification_jobs"].columns.keys())
+    assert jobs == {
+        "id",
+        "account_id",
+        "kind",
+        "state",
+        "attempt_count",
+        "requested_at",
+        "next_attempt_at",
+        "last_error_code",
+        "created_at",
+        "updated_at",
+    }
+
+
 def test_password_tables_store_only_keyed_lookup_and_memory_hard_hashes():
     credentials = set(Base.metadata.tables["password_credentials"].columns.keys())
     pending = set(Base.metadata.tables["pending_password_credentials"].columns.keys())
@@ -83,6 +105,14 @@ def test_password_tables_store_only_keyed_lookup_and_memory_hard_hashes():
     assert {"email_fingerprint", "password_hash"} <= pending
     assert "email" not in credentials | pending
     assert "password" not in credentials | pending
+
+    send_events = set(Base.metadata.tables["email_send_events"].columns.keys())
+    assert send_events == {
+        "id",
+        "ip_fingerprint",
+        "address_fingerprint",
+        "created_at",
+    }
 
 
 def test_billing_tables_use_opaque_bindings_and_minimal_provider_state():

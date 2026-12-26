@@ -34,7 +34,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -58,8 +58,8 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response as StarletteResponse
 
 # Imports work two ways:
-#   1) Flat, from `server/` (`uvicorn main:app`, which is what `start.sh`
-#      runs) — `from ai_services import …` resolves directly.
+#   1) Flat, from `server/` (`uvicorn main:app`, which is what the Docker
+#      image runs) — `from ai_services import …` resolves directly.
 #   2) From the repo root (`python -m server.main` or `uvicorn
 #      server.main:app`) — same names live under the `server.` package.
 # The try/except below covers both without forcing PYTHONPATH gymnastics.
@@ -67,6 +67,7 @@ try:
     from . import (
         account_auth,
         account_entitlements,
+        account_push,
         account_roles,
         ai_services,
         app_version,
@@ -84,18 +85,27 @@ try:
         config,
         deps,
         feedback_labels,
+        geoip,  # noqa: F401  (routes reach it as m.geoip)
+        live_jobs,
+        moderation_ai,
         plant_doctor,
         plant_photos,
         plantnet,
         popular_bundle,
         popular_plants,
         progression,
+        routes_admin_insights,
+        routes_admin_ops,
+        routes_admin_panel,
+        routes_admin_subscriptions,
+        routes_admin_usage,
         routes_assistant,
         routes_community,
         routes_content,
         routes_diagnosis,
         routes_forum,
         routes_internal,
+        routes_live,
         routes_meta,
         routes_moderation,
         runtime_paths,
@@ -104,6 +114,9 @@ try:
         synthetic_pipeline,
         telemetry,
         training_store,
+        usage_metrics,
+        usage_snapshot,
+        wikimedia_http,  # noqa: F401  (routes reach it as m.wikimedia_http)
     )
     from . import (
         pipeline as pipeline_module,
@@ -111,6 +124,7 @@ try:
 except ImportError:
     import account_auth
     import account_entitlements
+    import account_push
     import account_roles
     import ai_services  # noqa: F401 - the routes reach it as m.ai_services
     import app_version
@@ -128,6 +142,9 @@ except ImportError:
     import config
     import deps
     import feedback_labels
+    import geoip  # noqa: F401 - the routes reach it as m.geoip
+    import live_jobs
+    import moderation_ai
     import pipeline as pipeline_module
     import plant_doctor  # noqa: F401 - the routes reach it as m.plant_doctor
     import plant_photos
@@ -135,12 +152,18 @@ except ImportError:
     import popular_bundle
     import popular_plants
     import progression  # noqa: F401 - the routes reach it as m.progression
+    import routes_admin_insights
+    import routes_admin_ops
+    import routes_admin_panel
+    import routes_admin_subscriptions
+    import routes_admin_usage
     import routes_assistant
     import routes_community
     import routes_content
     import routes_diagnosis
     import routes_forum
     import routes_internal
+    import routes_live
     import routes_meta
     import routes_moderation
     import runtime_paths
@@ -149,6 +172,9 @@ except ImportError:
     import synthetic_pipeline
     import telemetry
     import training_store
+    import usage_metrics
+    import usage_snapshot
+    import wikimedia_http  # noqa: F401 - the routes reach it as m.wikimedia_http
 
 
 # Limit Pillow decompression to prevent zip-bomb DoS
@@ -247,7 +273,7 @@ CLASSIFIER_PATH = MODELS_DIR / "classifier.onnx"
 #                artefacts. When disabled, /api/analyze?family=frontier
 #                returns a graceful ``available:false`` payload (never 500)
 #                and /api/capabilities reports it unavailable so the app can
-#                grey it out in the model picker.
+#                disable its frontier re-check button.
 KNOWN_FAMILIES = ("aqua", "gamma", "frontier")
 DEFAULT_FAMILY = "gamma"
 FRONTIER_ENABLED = config.get_bool("FRONTIER_ENABLED", False)
@@ -307,6 +333,40 @@ GUIDE_STATIC_DIR = Path(config.get_str(
 AQUA_STATIC_DIR = Path(config.get_str(
     "AQUA_STATIC_DIR", str(Path(__file__).resolve().parent / "static" / "aqua")))
 
+# Live leaf detector artefacts. The directory is provisioned out of band from a
+# verified bundle and is intentionally absent in development.
+# ``routes_live`` reports ``available:false`` until both detector sizes and the
+# sidecar are present and internally valid.
+# Optional read-only directory shared by the public Aqua and the live detector packs.
+LIVE_COREML_DIR = config.get_str("LIVE_COREML_DIR", "")
+# Image-free session reports of the admins' live scans, one file per pass (``live_reports``).
+LIVE_REPORT_DIR = Path(config.get_str(
+    "LIVE_REPORT_DIR", str(Path(__file__).resolve().parent / "live_reports")))
+LIVE_STATIC_DIR = Path(config.get_str(
+    "LIVE_STATIC_DIR", str(Path(__file__).resolve().parent / "static" / "live")))
+
+
+def _live_scan_access() -> str:
+    """Who may use the live scan routes: staff admins, or everyone."""
+    value = config.get_str("LIVE_SCAN_ACCESS", "admin").strip().lower()
+    if value not in ("admin", "all"):
+        logger.warning("LIVE_SCAN_ACCESS must be admin or all; live scan stays admin-only")
+        return "admin"
+    return value
+
+
+def _live_track_temperature() -> float:
+    """What phones divide a leaf's fused log-probabilities by; 1 changes nothing."""
+    value = config.get_float("LIVE_TRACK_TEMPERATURE", 1.0)
+    if not 0.5 <= value <= 5.0:
+        logger.warning("LIVE_TRACK_TEMPERATURE must be between 0.5 and 5; using 1.0")
+        return 1.0
+    return value
+
+
+LIVE_SCAN_ACCESS = _live_scan_access()
+LIVE_TRACK_TEMPERATURE = _live_track_temperature()
+
 # Model artefacts are NOT committed or auto-downloaded. Extract one complete
 # notebook bundle tree into MODELS_DIR. Boot is fail-fast on a missing/invalid
 # manifest, changed bytes, mixed runs, or a serving-contract mismatch.
@@ -335,6 +395,11 @@ PLANTNET_IMAGE_MAX_DIMENSION = config.get_int("PLANTNET_IMAGE_MAX_DIMENSION", 10
 # client asks the user to retake instead of trusting a fake diagnosis.
 MIN_IMAGE_DIMENSION = config.get_int("MIN_IMAGE_DIMENSION", 48)
 INFERENCE_TIMEOUT = config.get_float("INFERENCE_TIMEOUT", 30.0)
+# One live pass: up to eight Gamma frames, then Frontier with what is left.
+# Waiting for the worker counts. Below the 60 s read timeouts of the app and nginx.
+LIVE_PASS_TIMEOUT = config.get_float("LIVE_PASS_TIMEOUT", 45.0)
+# The same with up to three photos of each leaf. Its answer is a stream, so nothing waits in silence.
+LIVE_VIEWS_TIMEOUT = config.get_float("LIVE_VIEWS_TIMEOUT", 75.0)
 
 # Same-photo dedup. Users frequently re-upload the same JPEG within
 # minutes (gallery picker mis-tap, "did the verdict change?" curiosity,
@@ -422,6 +487,15 @@ class _MeteredReservation:
     feature: str
     request_id: str
     day: int = 0
+    daily_limit: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class _MeteredCaller:
+    """Whose allowance a request spends: an account, an API key or a guest address."""
+
+    source: str
+    identity: str
     daily_limit: int = 0
 
 _abuse_lock = threading.Lock()
@@ -660,11 +734,14 @@ async def _optional_account(request: Request) -> account_auth.AccountPrincipal |
 # below; these process-local counters are only a budget guard for callers that
 # deliberately use the app without an account. They are never persisted.
 _GUEST_FEATURE_LIMITS = {
-    "gamma_analysis": max(0, config.get_int("GUEST_GAMMA_ANALYSIS_DAILY_QUOTA", 5)),
-    "frontier_analysis": max(0, config.get_int("GUEST_FRONTIER_ANALYSIS_DAILY_QUOTA", 1)),
+    "gamma_analysis": max(0, config.get_int("GUEST_GAMMA_ANALYSIS_DAILY_QUOTA", 7)),
+    "frontier_analysis": max(0, config.get_int("GUEST_FRONTIER_ANALYSIS_DAILY_QUOTA", 2)),
     "plant_identification": max(0, config.get_int("GUEST_IDENTIFY_DAILY_QUOTA", 10)),
-    "ai_doctor": max(0, config.get_int("GUEST_AI_DOCTOR_DAILY_QUOTA", 5)),
+    "ai_doctor": max(0, config.get_int("GUEST_AI_DOCTOR_DAILY_QUOTA", 10)),
     "care_plan": max(0, config.get_int("GUEST_CARE_PLAN_DAILY_QUOTA", 10)),
+    # One unit is one live pass over a plant, with its server analyses and
+    # identification. Guests reach the routes only with LIVE_SCAN_ACCESS=all.
+    "live_scan": max(0, config.get_int("GUEST_LIVE_SCAN_DAILY_QUOTA", 1)),
 }
 _guest_feature_lock = threading.Lock()
 _guest_feature_counts: dict[tuple[int, str, str], int] = {}
@@ -882,52 +959,66 @@ async def _release_metered_feature_if_no_upstream_attempt(
     )
 
 
+def _metered_caller(
+    request: Request, principal: account_auth.AccountPrincipal | None,
+) -> _MeteredCaller:
+    if principal is not None:
+        return _MeteredCaller("account", principal.actor_id)
+    key = getattr(request.state, "legacy_api_key_principal", None)
+    if (
+        isinstance(key, tuple)
+        and len(key) == 2
+        and isinstance(key[0], str)
+        and type(key[1]) is int
+    ):
+        return _MeteredCaller("api_key", key[0], daily_limit=key[1])
+    return _MeteredCaller("guest", request.client.host if request.client is not None else "unknown")
+
+
 async def _authorize_metered_feature(
     request: Request,
     *,
     feature: str,
+    live_pass: "_LivePassId | None" = None,
 ) -> account_entitlements.EntitlementDecision:
-    request_id = _quota_request_id(request)
+    """Consume one unit of ``feature`` for this request, or raise 402/409/429.
+
+    With ``live_pass`` the caller and the operation id are already known, and a
+    replayed allowed decision is returned instead of 409: ``_authorize_live_pass``
+    bounds the work one id can buy.
+    """
+    request_id = live_pass.request_id if live_pass else _quota_request_id(request)
     reservation_day = int(time.time()) // 86_400
-    legacy_principal = getattr(
-        request.state,
-        "legacy_api_key_principal",
-        None,
+    caller = (
+        live_pass.caller if live_pass
+        else _metered_caller(request, await _optional_account(request))
     )
-    principal = await _optional_account(request)
-    if (
-        principal is None
-        and isinstance(legacy_principal, tuple)
-        and len(legacy_principal) == 2
-        and isinstance(legacy_principal[0], str)
-        and type(legacy_principal[1]) is int
-    ):
+    if caller.source == "api_key":
         decision = _consume_api_key_feature(
-            principal_id=legacy_principal[0],
-            daily_limit=legacy_principal[1],
+            principal_id=caller.identity,
+            daily_limit=caller.daily_limit,
             feature=feature,
             request_id=request_id,
             day=reservation_day,
         )
         reservation = _MeteredReservation(
             source="api_key",
-            identity=legacy_principal[0],
+            identity=caller.identity,
             feature=feature,
             request_id=request_id,
             day=reservation_day,
-            daily_limit=legacy_principal[1],
+            daily_limit=caller.daily_limit,
         )
-    elif principal is None:
-        address = request.client.host if request.client is not None else "unknown"
+    elif caller.source == "guest":
         decision = _consume_guest_feature(
             feature=feature,
-            address=address,
+            address=caller.identity,
             request_id=request_id,
             day=reservation_day,
         )
         reservation = _MeteredReservation(
             source="guest",
-            identity=address,
+            identity=caller.identity,
             feature=feature,
             request_id=request_id,
             day=reservation_day,
@@ -941,7 +1032,7 @@ async def _authorize_metered_feature(
                 _get_net_executor(),
                 functools.partial(
                     client.consume,
-                    actor_id=principal.actor_id,
+                    actor_id=caller.identity,
                     feature=feature,
                     request_id=request_id,
                 ),
@@ -953,7 +1044,7 @@ async def _authorize_metered_feature(
             ) from None
         reservation = _MeteredReservation(
             source="account",
-            identity=principal.actor_id,
+            identity=caller.identity,
             feature=feature,
             request_id=request_id,
         )
@@ -961,7 +1052,7 @@ async def _authorize_metered_feature(
     # unlimited-cost bypass by replaying one UUID while re-running inference.
     # The Android client preserves the UUID only across its pre-consumption
     # 401 refresh retry; a post-consumption replay starts no expensive work.
-    if decision.allowed and decision.replayed:
+    if decision.allowed and decision.replayed and (live_pass is None or decision.released):
         raise HTTPException(
             status_code=409,
             detail="operation_already_consumed",
@@ -986,6 +1077,188 @@ async def _authorize_metered_feature(
         )
     _remember_metered_reservation(request, reservation)
     return decision
+
+
+# One live pass (one scan of one plant) is one ``live_scan`` unit shared by its
+# requests, which carry the pass id as their idempotency key. Each pass gets one
+# confirmation and one PlantNet lookup; ``live_jobs`` answers a retry of either
+# with the same work. Process-local like ``_DailyQuota``: after a restart or an
+# eviction a charged id finds no record here and is refused.
+_LIVE_PASS_PARTS = frozenset({"confirm", "identify"})
+_MAX_LIVE_PASSES = 20_000
+# Analyses one pass may spend on identification. A photo that is not a plant
+# never reaches PlantNet and leaves the lookup open, but not without end.
+_MAX_LIVE_LOOKUP_TRIES = 3
+
+
+@dataclass(frozen=True, slots=True)
+class _LivePassId:
+    """A pass id belongs to the account or API key that pays for it.
+
+    A guest's pass goes by its random id alone: the address that pays for it
+    changes when the phone moves from Wi-Fi to mobile data, and the retry sent
+    from there is still the same pass.
+    """
+
+    caller: _MeteredCaller
+    request_id: str
+
+    @property
+    def key(self) -> tuple[str, str]:
+        caller = self.caller
+        payer = "guest" if caller.source == "guest" else f"{caller.source}:{caller.identity}"
+        return payer, self.request_id
+
+
+@dataclass(slots=True)
+class _LivePass:
+    """What one pass id has bought so far."""
+
+    # The UTC day it was first seen, as in the guest receipts.
+    day: int
+    parts: set[str] = field(default_factory=set)
+    # The charge and its reservation, once the charge went through.
+    decision: account_entitlements.EntitlementDecision | None = None
+    reservation: _MeteredReservation | None = None
+    # A charge was sent and never answered, so a replayed one can be this pass's own.
+    charge_sent: bool = False
+    released: bool = False
+    lookup_tries: int = 0
+
+
+_live_passes: OrderedDict[tuple[str, str], _LivePass] = OrderedDict()
+_live_pass_locks = tuple(asyncio.Lock() for _ in range(64))
+_live_jobs = live_jobs.Jobs()
+
+
+def _live_pass_id(
+    request: Request, principal: account_auth.AccountPrincipal | None,
+) -> _LivePassId:
+    return _LivePassId(_metered_caller(request, principal), _quota_request_id(request))
+
+
+def _live_pass_record(live_pass: _LivePassId) -> _LivePass:
+    """The pass's one record. Its two requests may run side by side, so both write to it."""
+    record = _live_passes.get(live_pass.key)
+    if record is None:
+        while len(_live_passes) >= _MAX_LIVE_PASSES:
+            _live_passes.popitem(last=False)
+        record = _live_passes[live_pass.key] = _LivePass(day=int(time.time()) // 86_400)
+    return record
+
+
+def _forget_old_payers() -> None:
+    """Drop live passes, guest counts and guest receipts from before yesterday.
+
+    They say who paid, a guest by address, and are of no use after a day. Yesterday's
+    stay for work that runs over midnight. Call it on the event loop.
+    """
+    yesterday = int(time.time()) // 86_400 - 1
+    for key in [key for key, record in _live_passes.items() if record.day < yesterday]:
+        del _live_passes[key]
+    with _guest_feature_lock:
+        for receipt_key in [key for key in _guest_feature_receipts if key[0] < yesterday]:
+            del _guest_feature_receipts[receipt_key]
+        for count_key in [key for key in _guest_feature_counts if key[0] < yesterday]:
+            del _guest_feature_counts[count_key]
+
+
+def _live_pass_conflict(live_pass: _LivePassId) -> HTTPException:
+    record = _live_passes.get(live_pass.key)
+    return _already_consumed(record.decision if record is not None else None)
+
+
+def _already_consumed(
+    decision: account_entitlements.EntitlementDecision | None,
+) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail="operation_already_consumed",
+        headers={
+            "X-PlantDiseases-Plan": decision.plan,
+            "X-Quota-Limit": str(decision.limit),
+            "X-Quota-Remaining": str(decision.remaining),
+            "X-Quota-Reset-At": decision.reset_at,
+        } if decision is not None else None,
+    )
+
+
+def _require_open_live_pass(live_pass: _LivePassId, *, part: str) -> None:
+    """409 when the pass has already used ``part``, before any work is done for it."""
+    record = _live_passes.get(live_pass.key)
+    if record is not None and (
+        part in record.parts
+        or record.released
+        or (part == "identify" and record.lookup_tries >= _MAX_LIVE_LOOKUP_TRIES)
+    ):
+        raise _already_consumed(record.decision)
+
+
+def _count_live_lookup_try(live_pass: _LivePassId) -> None:
+    _live_pass_record(live_pass).lookup_tries += 1
+
+
+async def _authorize_live_pass(
+    request: Request,
+    live_pass: _LivePassId,
+    *,
+    part: str,
+) -> account_entitlements.EntitlementDecision:
+    """Charge the pass's one ``live_scan`` unit and claim ``part`` of it.
+
+    A pass charged by this process is not charged again, whatever the day is by
+    then. A retry of the same photos never gets here (``live_jobs``).
+    """
+    if part not in _LIVE_PASS_PARTS:
+        raise ValueError(part)
+    # Serialize one pass id: its two requests may arrive together, and the
+    # first to be charged must record the pass before the other is judged.
+    async with _live_pass_locks[hash(live_pass.request_id) % len(_live_pass_locks)]:
+        _require_open_live_pass(live_pass, part=part)
+        record = _live_pass_record(live_pass)
+        if record.decision is None:
+            try:
+                decision = await _authorize_metered_feature(
+                    request, feature="live_scan", live_pass=live_pass,
+                )
+            except HTTPException as refused:
+                if refused.status_code == 503:
+                    # The account service may have charged before it went silent.
+                    record.charge_sent = True
+                raise
+            if decision.replayed and not record.charge_sent:
+                raise _already_consumed(decision)
+            record.decision = decision
+            record.reservation = request.state.metered_reservations["live_scan"]
+        record.parts.add(part)
+        return record.decision
+
+
+async def _release_live_pass_if_no_upstream_attempt(
+    request: Request,
+    live_pass: _LivePassId,
+    *,
+    upstream_attempted: bool | None,
+) -> bool:
+    """Refund a pass whose only work was an identification that never ran.
+
+    A pass that also confirmed frames keeps its charge. A refunded pass id is
+    closed: it cannot be charged or used again.
+    """
+    record = _live_passes.get(live_pass.key)
+    if (
+        upstream_attempted is not False
+        or record is None
+        or record.reservation is None
+        or record.released
+        or record.parts != {"identify"}
+    ):
+        return False
+    record.released = True
+    _remember_metered_reservation(request, record.reservation)
+    return await _release_metered_feature_if_no_upstream_attempt(
+        request, feature="live_scan", upstream_attempted=upstream_attempted,
+    )
 
 
 async def _authorize_optional_species_lookup(request: Request) -> dict | None:
@@ -1022,6 +1295,9 @@ async def _authorize_optional_species_lookup(request: Request) -> dict | None:
 community_roles = account_roles.community_roles_client
 # Levels gate "not helpful", auto-hide reports and label weighting.
 community_achievements.install_hooks()
+# A new answer or an accepted answer wakes the affected member's phone through
+# the account service. A no-op when that service is not configured.
+account_push.install_hooks()
 
 
 def _forum_maintenance() -> dict:
@@ -1062,11 +1338,13 @@ def _consume_daily_write(operation: str, address: str, limit: int) -> bool:
 
 # Daily per-IP allowances on the endpoints that cost money or a shared
 # upstream quota. The write quotas above stop spam; these stop one client
-# from running up the OpenRouter bill or draining PlantNet's 500-a-day pool
+# from running up the LLM bill or draining PlantNet's 500-a-day pool
 # for everyone, which a 2 req/s bucket alone allows (~170k requests a day).
 # Sized far above any real user's day; ``0`` disables one.
 ANALYZE_DAILY_QUOTA = config.get_int("ANALYZE_DAILY_QUOTA", 300)
 IDENTIFY_DAILY_QUOTA = config.get_int("IDENTIFY_DAILY_QUOTA", 150)
+# Live-scan requests (confirmation batches and identifications together).
+LIVE_DAILY_QUOTA = config.get_int("LIVE_DAILY_QUOTA", 60)
 # PlantNet calls per IP, shared by the /api/analyze fan-out and /api/identify.
 # Past it a scan still gets its diagnosis, without the species block.
 PLANTNET_DAILY_QUOTA_PER_IP = config.get_int("PLANTNET_DAILY_QUOTA_PER_IP", 100)
@@ -1116,7 +1394,6 @@ class _DailyQuota:
         self._day = ""
         self._counts: dict[str, int] = {}
         self._full_logged = False
-        self.rejections = 0
 
     def try_consume(self, key: str) -> bool:
         if self.limit <= 0:
@@ -1129,7 +1406,6 @@ class _DailyQuota:
                 self._full_logged = False
             used = self._counts.get(key, 0)
             if used >= self.limit:
-                self.rejections += 1
                 return False
             if used == 0 and len(self._counts) >= self.max_keys:
                 if not self._full_logged:
@@ -1142,34 +1418,47 @@ class _DailyQuota:
             self._counts[key] = used + 1
             return True
 
+    def exhausted(self, key: str) -> bool:
+        """Whether ``try_consume`` would refuse now. Spends nothing."""
+        with self._lock:
+            return (
+                self.limit > 0
+                and self._day == time.strftime("%Y-%m-%d", time.gmtime())
+                and self._counts.get(key, 0) >= self.limit
+            )
+
     def reset(self) -> None:
         with self._lock:
             self._day = ""
             self._counts.clear()
             self._full_logged = False
-            self.rejections = 0
 
 
 _analyze_quota = _DailyQuota("analyze", ANALYZE_DAILY_QUOTA)
 _identify_quota = _DailyQuota("identify", IDENTIFY_DAILY_QUOTA)
+_live_quota = _DailyQuota("live", LIVE_DAILY_QUOTA)
 _plantnet_quota = _DailyQuota("plantnet", PLANTNET_DAILY_QUOTA_PER_IP)
 _chat_quota = _DailyQuota("chat", CHAT_DAILY_QUOTA)
 _care_plan_quota = _DailyQuota("care_plan", CARE_PLAN_DAILY_QUOTA)
 _species_ai_quota = _DailyQuota("species_ai", SPECIES_AI_DAILY_QUOTA)
 _DAILY_QUOTAS = (
-    _analyze_quota, _identify_quota, _plantnet_quota,
+    _analyze_quota, _identify_quota, _live_quota, _plantnet_quota,
     _chat_quota, _care_plan_quota, _species_ai_quota,
 )
 
 
-def _require_daily_quota(quota: _DailyQuota, request: Request) -> None:
+def _require_daily_quota(quota: _DailyQuota, request: Request, *, spend: bool = True) -> None:
     """429 once the caller has used up ``quota`` for today (UTC).
+
+    ``spend=False`` only checks: a live scan is counted once it is known to be
+    new work and paid for.
 
     No ``Retry-After``: the app's RetryInterceptor retries a refused POST once
     either way, and with the header it would sleep up to 30 s first only to
     hit the same refusal; without it the retry comes after a 1 s backoff.
     """
-    if not quota.try_consume(_client_key(_client_ip(request))):
+    client = _client_key(_client_ip(request))
+    if (not quota.try_consume(client)) if spend else quota.exhausted(client):
         logger.warning("Daily %s quota reached for %s", quota.name, request.url.path)
         raise HTTPException(
             status_code=429,
@@ -1185,6 +1474,10 @@ TELEMETRY_CONSENT_VERSION = config.get_str(
 ).strip()
 TELEMETRY_DAILY_CAP_PER_IP = config.get_int("TELEMETRY_DAILY_CAP_PER_IP", 200)
 TELEMETRY_RETENTION_DAYS = config.get_int("TELEMETRY_RETENTION_DAYS", 30)
+# Anonymous usage totals (usage_metrics.py): daily reports per IP per UTC
+# day (past it: 200, recorded false) and how long the daily totals are kept.
+USAGE_DAILY_CAP_PER_IP = config.get_int("USAGE_DAILY_CAP_PER_IP", 50)
+USAGE_METRICS_RETENTION_DAYS = config.get_int("USAGE_METRICS_RETENTION_DAYS", 465)
 # Retention windows (days). Daily background task in the FastAPI
 # lifespan drops rows past this age.
 COMMUNITY_RETENTION_DAYS = config.get_int("COMMUNITY_RETENTION_DAYS", 90)
@@ -1205,7 +1498,7 @@ COMMUNITY_ANALYSIS_TOKEN_TTL_DAYS = config.get_int(
 # many-core host can raise this and lower ONNX_INTRA_OP_THREADS to match.
 #
 # ONLY ``pipeline.analyze`` runs on this executor. Slow external HTTP
-# (PlantNet / OpenRouter / Wikipedia) runs on the network executor below;
+# (PlantNet / the chat backend / Wikipedia) runs on the network executor below;
 # everything else that needs a thread (SQLite reads/writes, image decode /
 # hashing, FCM pushes) runs on the event loop's default thread pool —
 # putting it here would queue millisecond DB ops behind a 30-second
@@ -1215,7 +1508,7 @@ INFER_WORKERS = config.get_int("INFER_WORKERS", 1)
 _inference_executor: ThreadPoolExecutor | None = None
 _executor_lock = threading.Lock()
 
-# Dedicated pool for calls that WAIT on an external service (OpenRouter,
+# Dedicated pool for calls that WAIT on an external service (the chat backend,
 # PlantNet, Wikipedia — each can legitimately hold a thread for 10–20 s).
 # The event loop's default executor is sized from CPU count
 # (min(32, cores + 4) = 5 threads on a 1-vCPU host) and is shared by every
@@ -1273,19 +1566,17 @@ INFER_BUSY_RETRY_AFTER_SECONDS = config.get_int("INFER_BUSY_RETRY_AFTER_SECONDS"
 _admission_lock = threading.Lock()
 _inference_inflight = 0
 _inference_inflight_by_ip: dict[str, int] = {}
-_inference_busy_rejections = 0
 
 
 def _try_admit_inference(client_ip: str) -> bool:
     """Claim an inference slot for ``client_ip``; False when either cap is full."""
-    global _inference_inflight, _inference_busy_rejections
+    global _inference_inflight
     with _admission_lock:
         per_ip = _inference_inflight_by_ip.get(client_ip, 0)
         if (
             (INFER_MAX_INFLIGHT > 0 and _inference_inflight >= INFER_MAX_INFLIGHT)
             or (INFER_MAX_INFLIGHT_PER_IP > 0 and per_ip >= INFER_MAX_INFLIGHT_PER_IP)
         ):
-            _inference_busy_rejections += 1
             return False
         _inference_inflight += 1
         _inference_inflight_by_ip[client_ip] = per_ip + 1
@@ -1318,6 +1609,26 @@ class _InferenceSlot:
             _release_inference(self._key)
 
 
+def _inference_busy(request: Request) -> HTTPException:
+    logger.warning(
+        "Inference busy: rejected %s %s (inflight=%d)",
+        request.method, request.url.path, _inference_inflight,
+    )
+    return HTTPException(
+        status_code=503,
+        detail="Server busy - try again in a few seconds",
+        headers={"Retry-After": str(INFER_BUSY_RETRY_AFTER_SECONDS)},
+    )
+
+
+def _claim_inference_slot(request: Request) -> _InferenceSlot:
+    """A slot the caller has to release, or 503."""
+    client_ip = _client_key(_client_ip(request))
+    if not _try_admit_inference(client_ip):
+        raise _inference_busy(request)
+    return _InferenceSlot(client_ip)
+
+
 @asynccontextmanager
 async def _inference_slot(request: Request):
     """Hold one inference slot for the block (or until ``release()``), or 503.
@@ -1326,99 +1637,27 @@ async def _inference_slot(request: Request):
     before any wait on an external service, so a slow upstream cannot turn
     into 503s for everyone while the inference executor sits idle.
     """
-    client_ip = _client_key(_client_ip(request))
-    if not _try_admit_inference(client_ip):
-        logger.warning(
-            "Inference busy: rejected %s %s (inflight=%d)",
-            request.method, request.url.path, _inference_inflight,
-        )
-        raise HTTPException(
-            status_code=503,
-            detail="Server busy - try again in a few seconds",
-            headers={"Retry-After": str(INFER_BUSY_RETRY_AFTER_SECONDS)},
-        )
-    slot = _InferenceSlot(client_ip)
+    slot = _claim_inference_slot(request)
     try:
         yield slot
     finally:
         slot.release()
 
 
-# ── Thread-safe server metrics ──────────────────────────────────────
+# Set by the lifespan; /api/health reports uptime from it.
 SERVER_START_TIME: float = 0.0
-_metrics_lock = threading.Lock()
-_total_requests = 0
-_total_analyses = 0
-_total_errors = 0
-_latency_sum_ms = 0.0
-_latency_count = 0
-_class_counts: dict[str, int] = {}
 
-
-def _record_request() -> None:
-    global _total_requests
-    with _metrics_lock:
-        _total_requests += 1
-
-
-def _record_analysis(class_name: str, elapsed_ms: float) -> None:
-    global _total_analyses, _latency_sum_ms, _latency_count
-    with _metrics_lock:
-        _total_analyses += 1
-        _latency_sum_ms += elapsed_ms
-        _latency_count += 1
-        _class_counts[class_name] = _class_counts.get(class_name, 0) + 1
-
-
-def _record_error() -> None:
-    global _total_errors
-    with _metrics_lock:
-        _total_errors += 1
-
-
-# /api/metrics also reports two store aggregates, each several full-table
-# COUNT(*) scans over the training and community databases. They move slowly and
-# a dashboard or scraper has no use for them fresher than its own interval, so
-# requests inside the TTL share one snapshot instead of each re-scanning the
-# tables. 0 disables the cache.
-METRICS_SNAPSHOT_TTL_SECONDS = max(0.0, config.get_float("METRICS_SNAPSHOT_TTL_SECONDS", 5.0))
-_metrics_store_snapshot: tuple[float, dict, dict] | None = None
-
-
-async def _metrics_store_snapshots() -> tuple[dict, dict]:
-    """``(training, community)`` aggregates for /api/metrics, at most
-    ``METRICS_SNAPSHOT_TTL_SECONDS`` old.
-
-    No lock: two requests that both find the snapshot stale each recompute it,
-    which costs what every request cost before and cannot corrupt anything —
-    the last writer simply wins.
-    """
-    global _metrics_store_snapshot
-    ttl = METRICS_SNAPSHOT_TTL_SECONDS
-    cached = _metrics_store_snapshot
-    if ttl > 0 and cached is not None and time.monotonic() - cached[0] < ttl:
-        return cached[1], cached[2]
-    # Blocking sqlite3, so both hop to a worker thread.
-    loop = asyncio.get_running_loop()
-    training = await loop.run_in_executor(None, training_store.training_counts)
-    community_stats = await loop.run_in_executor(None, community.stats_snapshot)
-    _metrics_store_snapshot = (time.monotonic(), training, community_stats)
-    return training, community_stats
-
-
-def _snapshot_metrics() -> dict:
-    with _metrics_lock:
-        avg = _latency_sum_ms / _latency_count if _latency_count else 0.0
-        return {
-            "total_requests": _total_requests,
-            "total_analyses": _total_analyses,
-            "total_errors": _total_errors,
-            "avg_latency_ms": round(avg, 1),
-            "class_counts": dict(_class_counts),
-            "inference_inflight": _inference_inflight,
-            "inference_busy_rejections": _inference_busy_rejections,
-            "daily_quota_rejections": {q.name: q.rejections for q in _DAILY_QUOTAS},
-        }
+# The lifespan's background tasks and the prune loop's last pass (epoch
+# seconds), read by the admin status page (routes_admin_ops.py).
+_prune_task: "asyncio.Task[None] | None" = None
+_warm_task: "asyncio.Task[None] | None" = None
+# AI pre-moderation of community reports (moderation_ai.py); None when off.
+_moderation_ai_task: "asyncio.Task[None] | None" = None
+_prune_last: dict[str, float | None] = {
+    "started_at": None,
+    "finished_at": None,
+    "failed_at": None,
+}
 
 
 pipeline: pipeline_module.PlantDiseasePipeline | synthetic_pipeline.SyntheticPipeline | None = None
@@ -1459,11 +1698,13 @@ def _is_trusted_proxy(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool
 def _client_ip(request: Request) -> str:
     """Return the real client IP, honouring X-Forwarded-For only for trusted proxies.
 
-    This value is used only by in-process abuse controls. It and its hash are
-    not written to feedback, account-era community rows, or telemetry.
+    This value is used only in process: by the abuse controls and by the
+    in-memory GeoIP lookup of the anonymous usage totals (``geoip.py``). It and
+    its hash are not written to feedback, account-era community rows,
+    telemetry or the usage totals.
 
     The header is walked RIGHT-to-LEFT. The reverse proxy documented in
-    DEPLOYMENT.md forwards ``$proxy_add_x_forwarded_for``, which *appends* the
+    deploy/README.md forwards ``$proxy_add_x_forwarded_for``, which *appends* the
     real peer to whatever the client already sent: a request from 198.51.100.9
     carrying a forged ``X-Forwarded-For: 203.0.113.7`` arrives here as
     ``203.0.113.7, 198.51.100.9``. Reading left-to-right therefore returned the
@@ -1544,14 +1785,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # Health and metadata are free: both are O(1) reads of in-memory
         # state, and a client that cannot poll /api/health cannot tell "server
         # down" from "you are throttled".
-        #
-        # /api/metrics* is NOT on this list any more. Those two handlers run
-        # full-table SQLite aggregates (feedback_counts, community_stats) on
-        # the event loop, so an exemption made the single most expensive
-        # unauthenticated request in the API also the only unmetered one — a
-        # free amplifier, one cheap GET to many table scans. They are ordinary
-        # rate-limited endpoints now; at the default 2 req/s a Prometheus
-        # scrape every 15 s is nowhere near the bucket.
         path = request.url.path
         if path in ("/api/health", "/api/capabilities"):
             return await call_next(request)
@@ -1590,10 +1823,15 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "/api/internal/account-deletions",
             "/api/internal/account-nicknames",
         }
+        # Live scan is a staff route until it is opened, then a metered one.
+        live_path = path.startswith("/api/live/")
+        live_open = LIVE_SCAN_ACCESS == "all"
         protected_account_path = bool(
-            path.startswith("/api/community/") and not public_community_read
+            (path.startswith("/api/community/") and not public_community_read)
+            or path.startswith("/api/admin/")
+            or (live_path and not live_open)
         )
-        metered_account_path = path in {
+        metered_account_path = (live_path and live_open) or path in {
             "/api/analyze",
             "/api/identify",
             "/api/chat",
@@ -1849,7 +2087,6 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
         # backed by the scope dict and survives — so that handler can stamp
         # the SAME trace id on the 500 that this log line carries.
         request.state.trace_id = trace_id
-        _record_request()
         start = time.time()
         try:
             response: StarletteResponse = await call_next(request)
@@ -1870,15 +2107,17 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
             # above, so without this arm the access log simply has no line for
             # the request that failed. Log it as the 500 the client will get
             # (`_unhandled_exception_handler` produces the response), then
-            # re-raise so that handler still runs.
+            # re-raise so that handler still runs. Same shape as the success
+            # line: the route template, never the raw path (it can carry ids)
+            # and never the client IP, which is kept out of every log.
             elapsed = time.time() - start
+            route = request.scope.get("route")
             logger.info(
-                "REQUEST %s %s -> %d (%.3fs) IP=%s",
+                "REQUEST %s %s -> %d (%.3fs)",
                 request.method,
-                request.url.path,
+                getattr(route, "path", "unmatched"),
                 500,
                 elapsed,
-                _client_ip(request),
             )
             raise
         finally:
@@ -1896,6 +2135,7 @@ async def lifespan(app: FastAPI):
     notice bad diagnoses.
     """
     global pipeline, pipeline_frontier, SERVER_START_TIME, _inference_executor, _net_executor
+    global _prune_task, _warm_task, _moderation_ai_task
     SERVER_START_TIME = time.time()
     _inference_executor = _get_inference_executor()
     _net_executor = _get_net_executor()
@@ -1950,17 +2190,30 @@ async def lifespan(app: FastAPI):
     # I/O-bound (a single DELETE per table); no thread pool needed.
     # Cancelled cleanly on shutdown so the lifespan exit doesn't
     # leak the task.
-    prune_task = asyncio.create_task(_prune_loop())
+    prune_task = _prune_task = asyncio.create_task(_prune_loop())
     # Warm the curated placeholder plants' lead images so a fresh country
     # (no community scans yet) paints its popular carousel without a wait.
-    warm_task = asyncio.create_task(_warm_placeholder_images()) if POPULAR_WARM_ENABLED else None
+    warm_task = _warm_task = (
+        asyncio.create_task(_warm_placeholder_images()) if POPULAR_WARM_ENABLED else None
+    )
+    # Judges new community reports off the request path, one at a time.
+    moderation_task = _moderation_ai_task = (
+        asyncio.create_task(moderation_ai.run_worker(_get_net_executor))
+        if moderation_ai.active()
+        else None
+    )
     try:
         yield
     finally:
         logger.info("Server shutting down")
+        await _live_jobs.close()
         prune_task.cancel()
         if warm_task is not None:
             warm_task.cancel()
+        if moderation_task is not None:
+            moderation_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await moderation_task
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await prune_task
         if warm_task is not None:
@@ -1976,18 +2229,21 @@ async def lifespan(app: FastAPI):
                 _inference_executor = None
             if _net_executor is not None:
                 # In-flight external calls drain within their own budgets
-                # (OPENROUTER_TOTAL_TIMEOUT / PLANTNET_TIMEOUT).
+                # (LLM_TOTAL_TIMEOUT / PLANTNET_TIMEOUT).
                 _net_executor.shutdown(wait=True, cancel_futures=True)
                 _net_executor = None
 
 
 async def _prune_loop() -> None:
     """Background scheduler: prune training + community rows past
-    retention every ``PRUNE_INTERVAL_SECONDS``. First pass runs
+    retention, and old quota bookkeeping, every ``PRUNE_INTERVAL_SECONDS``. First pass runs
     immediately so a restart catches up on stale rows.
     """
     while True:
+        _prune_last["started_at"] = time.time()
         try:
+            # First, so that a database that cannot be pruned does not keep them.
+            _forget_old_payers()
             training_pruned = await asyncio.get_running_loop().run_in_executor(
                 None,
                 training_store.prune_training_data,
@@ -2006,6 +2262,14 @@ async def _prune_loop() -> None:
             removed_tm = await asyncio.get_running_loop().run_in_executor(
                 None, telemetry.prune_older_than, TELEMETRY_RETENTION_DAYS,
             )
+            # Usage totals: drop the expired ones, then snapshot the account
+            # and community figures (set, not added, so a rerun is harmless).
+            await asyncio.get_running_loop().run_in_executor(
+                None, usage_metrics.prune_older_than, USAGE_METRICS_RETENTION_DAYS,
+            )
+            await asyncio.get_running_loop().run_in_executor(
+                _get_net_executor(), usage_snapshot.run,
+            )
             if (
                 training_pruned["samples"]
                 or training_pruned["receipts"]
@@ -2023,9 +2287,11 @@ async def _prune_loop() -> None:
                     cleanup["completed"], cleanup["retried"],
                     forum,
                 )
+            _prune_last["finished_at"] = time.time()
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001
+            _prune_last["failed_at"] = time.time()
             logger.warning("Prune pass failed; it will retry")
         try:
             await asyncio.sleep(PRUNE_INTERVAL_SECONDS)
@@ -2039,6 +2305,11 @@ app = FastAPI(
     version=app_version.APP_VERSION,
     root_path=APP_ROOT_PATH,
     lifespan=lifespan,
+    # No public API browser or schema: the committed openapi.json is the
+    # contract (tools/export_openapi.py builds it from app.openapi()).
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
 
 
@@ -2049,10 +2320,9 @@ async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSON
     Without this, an exception escaping a handler is turned into a response by
     Starlette's ServerErrorMiddleware: a bare text/plain "Internal Server
     Error" with NO ``X-Trace-ID`` header (that is only set on the success path
-    in :class:`RequestLoggingMiddleware`) and no metrics increment — so the one
-    request the operator most needs to find is the one with nothing to grep
-    for. Here we count it, log it with a traceback under the request's trace
-    id, and hand back the same JSON ``{"detail": ...}`` shape every other error
+    in :class:`RequestLoggingMiddleware`) — so the one request the operator
+    most needs to find is the one with nothing to grep for. Here we log it
+    with a traceback under the request's trace id, and hand back the same JSON ``{"detail": ...}`` shape every other error
     on this API uses, carrying the trace id the access log line also shows.
 
     The handler runs OUTSIDE every middleware added below, so ``request_id_var``
@@ -2069,7 +2339,6 @@ async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSON
     Starlette re-raises after this returns, so uvicorn still logs the traceback
     and ``TestClient(raise_server_exceptions=True)`` still surfaces it in tests.
     """
-    _record_error()
     # Server-minted only: RequestLoggingMiddleware deliberately ignores any
     # client-supplied trace id, so this must not reintroduce one via headers.
     trace_id = getattr(request.state, "trace_id", "") or uuid.uuid4().hex
@@ -2382,12 +2651,17 @@ def _refresh_popular_bg(
 for _routes in (
     routes_meta,
     routes_diagnosis,
+    routes_live,
     routes_assistant,
     routes_internal,
     routes_community,
     routes_forum,
     routes_moderation,
     routes_content,
+    routes_admin_ops,
+    routes_admin_insights,
+    routes_admin_subscriptions,
+    routes_admin_usage,
 ):
     _registered = len(api_router.routes)
     _routes.register(api_router, sys.modules[__name__])
@@ -2396,21 +2670,21 @@ for _routes in (
 
 
 app.include_router(api_router)
+# The desktop moderation panel: static files outside /api (routes_admin_panel.py).
+routes_admin_panel.register(app)
 
 
-# Direct-run convenience only. The documented deployment paths (start.sh,
-# start.bat, the systemd unit in DEPLOYMENT.md) all exec ``uvicorn main:app``
-# and pass the host/port/forwarded-allow-ips as CLI flags from the shell
-# environment — so HOST / PORT / FORWARDED_ALLOW_IPS below are read *solely*
-# by ``python main.py``. Setting them in config.json has no effect anywhere
-# else.
+# Direct-run convenience only. The deployed containers exec ``uvicorn
+# main:app`` with the host, port and forwarded-allow-ips as command-line flags
+# (deploy/compose.yml), so HOST / PORT / FORWARDED_ALLOW_IPS below are read
+# *solely* by ``python main.py``.
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(
         app,
         # The API is intentionally reachable on the container network; the
         # reviewed ingress/firewall owns public exposure and TLS termination.
-        host=config.get_str("HOST", "0.0.0.0"),  # nosec B104
+        host=config.get_str("HOST", "0.0.0.0"),
         port=config.get_int("PORT", 8000),
         forwarded_allow_ips=config.get_str("FORWARDED_ALLOW_IPS", "127.0.0.1"),
         proxy_headers=True,

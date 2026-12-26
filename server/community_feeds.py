@@ -143,7 +143,7 @@ def _hidden_clause(table_alias: str = "") -> str:
     # SQL identifiers are allowlisted above; only the number of bound
     # placeholders is generated dynamically.
     return (
-        f" AND {prefix}disease NOT IN ({placeholders})"  # nosec B608
+        f" AND {prefix}disease NOT IN ({placeholders})"
         f" AND ({prefix}account_actor_id IS NULL OR {prefix}account_actor_id "
         "NOT IN (SELECT actor_id FROM community_deleted_actors))"
     )
@@ -153,7 +153,6 @@ def scans_by_species(
     scientific: str,
     *,
     limit: int = 12,
-    exclude_user_pseudo_id: str | None = None,
     exclude_account_actor_id: str | None = None,
     viewer_account_actor_id: str | None = None,
     country: str | None = None,
@@ -175,9 +174,6 @@ def scans_by_species(
     limit = max(1, min(int(limit), 50))
     extra = ""
     extra_params: list = []
-    if exclude_user_pseudo_id:
-        extra += " AND user_pseudo_id != ?"
-        extra_params.append(exclude_user_pseudo_id)
     if exclude_account_actor_id:
         extra += " AND (account_actor_id IS NULL OR account_actor_id != ?)"
         extra_params.append(exclude_account_actor_id)
@@ -216,7 +212,7 @@ def scans_by_species(
             take = limit * 3 if refine else limit + len(out)
             # _FEED_COLUMNS and all clauses are fixed server-owned SQL.
             rows = conn.execute(
-                f"SELECT {_FEED_COLUMNS} "  # nosec B608
+                f"SELECT {_FEED_COLUMNS} "
                 "FROM community_scans WHERE species_lower = ?"
                 + geo_clause
                 + extra
@@ -253,7 +249,6 @@ def recommended_scans(
     lon: float | None = None,
     radius_km: float = NEARBY_RADIUS_KM,
     limit: int = 20,
-    exclude_user_pseudo_id: str | None = None,
     exclude_account_actor_id: str | None = None,
     viewer_account_actor_id: str | None = None,
     scope: str = "nearby",
@@ -295,10 +290,6 @@ def recommended_scans(
     elif scope_norm != "worldwide":
         return []
 
-    viewer = (exclude_user_pseudo_id or "").strip()
-    if viewer:
-        where.append("s.user_pseudo_id != ?")
-        params.append(viewer)
     if exclude_account_actor_id:
         where.append("(s.account_actor_id IS NULL OR s.account_actor_id != ?)")
         params.append(exclude_account_actor_id)
@@ -345,10 +336,14 @@ def recommended_scans(
 
     sql = f"""
         WITH view_counts_cte AS (
-            SELECT scan_id, COUNT(DISTINCT CASE
-                WHEN viewer_author_id IS NOT NULL THEN 'a:' || viewer_author_id
-                ELSE 'p:' || viewer_pseudo_id END) AS n
-            FROM community_scan_views GROUP BY scan_id
+            -- One row per scan and viewer (unique indexes), so the row count
+            -- is the number of distinct viewers: the same number as
+            -- community_views.view_counts(), deleted accounts left out.
+            SELECT scan_id, COUNT(*) AS n
+            FROM community_scan_views
+            WHERE account_actor_id IS NULL OR account_actor_id NOT IN
+                  (SELECT actor_id FROM community_deleted_actors)
+            GROUP BY scan_id
         ), ranked AS (
             SELECT {_qualified_feed_columns('s')},
                    s.id AS row_id,
@@ -400,7 +395,6 @@ def nearby_scans(
     disease: str | None = None,
     species: str | None = None,
     limit: int = 20,
-    exclude_user_pseudo_id: str | None = None,
     exclude_account_actor_id: str | None = None,
     viewer_account_actor_id: str | None = None,
     scope: str = "nearby",
@@ -446,9 +440,6 @@ def nearby_scans(
     with community._connect() as conn:
         common = ""
         cparams: list = []
-        if exclude_user_pseudo_id:
-            common += " AND user_pseudo_id != ?"
-            cparams.append(exclude_user_pseudo_id)
         if exclude_account_actor_id:
             common += " AND (account_actor_id IS NULL OR account_actor_id != ?)"
             cparams.append(exclude_account_actor_id)
@@ -494,7 +485,7 @@ def nearby_scans(
             take = limit * 3 if refine else limit
             # The column list and clauses are fixed; all request values are bound.
             sql = (
-                f"SELECT {_FEED_COLUMNS}, id FROM community_scans WHERE 1=1"  # nosec B608
+                f"SELECT {_FEED_COLUMNS}, id FROM community_scans WHERE 1=1"
                 + geo_clause + common + dz_clause
                 + " ORDER BY created_at DESC, id DESC LIMIT ?"
             )
@@ -554,7 +545,6 @@ def map_scans(
     disease: str | None = None,
     days: int = 30,
     limit: int = 300,
-    exclude_user_pseudo_id: str | None = None,
     exclude_account_actor_id: str | None = None,
     viewer_account_actor_id: str | None = None,
 ) -> dict:
@@ -575,9 +565,6 @@ def map_scans(
         " AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND created_at >= ?"
     )
     params: list = [min_lat, max_lat, min_lon, max_lon, cutoff]
-    if exclude_user_pseudo_id:
-        clause += " AND user_pseudo_id != ?"
-        params.append(exclude_user_pseudo_id)
     if exclude_account_actor_id:
         clause += " AND (account_actor_id IS NULL OR account_actor_id != ?)"
         params.append(exclude_account_actor_id)
@@ -594,7 +581,7 @@ def map_scans(
     with community._connect() as conn:
         # The column list and clauses are fixed or allowlisted; values are bound.
         rows = conn.execute(
-            f"SELECT {_FEED_COLUMNS} FROM community_scans WHERE 1=1"  # nosec B608
+            f"SELECT {_FEED_COLUMNS} FROM community_scans WHERE 1=1"
             + clause
             + " ORDER BY created_at DESC LIMIT ?",
             (*params, limit + 1),
@@ -655,7 +642,7 @@ def density_grid(
     with community._connect() as conn:
         # The optional disease clause is fixed and all request values are bound.
         rows = conn.execute(
-            "SELECT CAST(ROUND(lat/? - 0.5) AS INTEGER) AS ilat,"  # nosec B608
+            "SELECT CAST(ROUND(lat/? - 0.5) AS INTEGER) AS ilat,"
             "       CAST(ROUND(lon/? - 0.5) AS INTEGER) AS ilon, COUNT(*) AS n "
             "FROM community_scans "
             "WHERE lat IS NOT NULL AND lon IS NOT NULL "
@@ -683,7 +670,6 @@ def region_summary(
     country: str,
     region: str | None = None,
     *,
-    exclude_user_pseudo_id: str | None = None,
     exclude_account_actor_id: str | None = None,
     viewer_account_actor_id: str | None = None,
 ) -> dict:
@@ -695,12 +681,9 @@ def region_summary(
     region_clean = (region or "").strip()
     exclude_clause = ""
     exclude_params: tuple = ()
-    if exclude_user_pseudo_id:
-        exclude_clause = " AND user_pseudo_id != ?"
-        exclude_params = (exclude_user_pseudo_id,)
     if exclude_account_actor_id:
-        exclude_clause += " AND (account_actor_id IS NULL OR account_actor_id != ?)"
-        exclude_params = (*exclude_params, exclude_account_actor_id)
+        exclude_clause = " AND (account_actor_id IS NULL OR account_actor_id != ?)"
+        exclude_params = (exclude_account_actor_id,)
     blocked_clause, blocked_params = community._blocked_actor_clause(
         viewer_account_actor_id
     )
@@ -713,18 +696,18 @@ def region_summary(
         if region_clean:
             # exclude_clause is assembled from fixed predicates; values are bound.
             total = conn.execute(
-                "SELECT COUNT(*) FROM community_scans "  # nosec B608
+                "SELECT COUNT(*) FROM community_scans "
                 "WHERE country = ? AND region = ?" + exclude_clause,
                 (country, region_clean, *exclude_params),
             ).fetchone()[0]
             last_week = conn.execute(
-                "SELECT COUNT(*) FROM community_scans "  # nosec B608
+                "SELECT COUNT(*) FROM community_scans "
                 "WHERE country = ? AND region = ? AND created_at >= ?"
                 + exclude_clause,
                 (country, region_clean, week_ago, *exclude_params),
             ).fetchone()[0]
             disease_rows = conn.execute(
-                "SELECT disease, COUNT(*) AS n FROM community_scans "  # nosec B608
+                "SELECT disease, COUNT(*) AS n FROM community_scans "
                 "WHERE country = ? AND region = ? AND created_at >= ?"
                 + exclude_clause
                 + " GROUP BY disease ORDER BY n DESC LIMIT 3",
@@ -733,23 +716,23 @@ def region_summary(
             top_region_rows: list[tuple] = []
         else:
             total = conn.execute(
-                "SELECT COUNT(*) FROM community_scans WHERE country = ?"  # nosec B608
+                "SELECT COUNT(*) FROM community_scans WHERE country = ?"
                 + exclude_clause,
                 (country, *exclude_params),
             ).fetchone()[0]
             last_week = conn.execute(
-                "SELECT COUNT(*) FROM community_scans "  # nosec B608
+                "SELECT COUNT(*) FROM community_scans "
                 "WHERE country = ? AND created_at >= ?" + exclude_clause,
                 (country, week_ago, *exclude_params),
             ).fetchone()[0]
             disease_rows = conn.execute(
-                "SELECT disease, COUNT(*) AS n FROM community_scans "  # nosec B608
+                "SELECT disease, COUNT(*) AS n FROM community_scans "
                 "WHERE country = ? AND created_at >= ?" + exclude_clause
                 + " GROUP BY disease ORDER BY n DESC LIMIT 3",
                 (country, week_ago, *exclude_params),
             ).fetchall()
             top_region_rows = conn.execute(
-                "SELECT region, COUNT(*) AS n FROM community_scans "  # nosec B608
+                "SELECT region, COUNT(*) AS n FROM community_scans "
                 "WHERE country = ? AND region != '' AND created_at >= ?"
                 + exclude_clause
                 + " GROUP BY region ORDER BY n DESC LIMIT 3",

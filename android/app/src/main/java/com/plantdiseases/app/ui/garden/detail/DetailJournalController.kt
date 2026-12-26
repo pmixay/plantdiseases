@@ -1,17 +1,15 @@
 package com.plantdiseases.app.ui.garden.detail
 
 import android.net.Uri
-import android.text.InputFilter
-import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.PopupMenu
 import androidx.core.view.setPadding
 import androidx.lifecycle.lifecycleScope
 import com.bumptech.glide.Glide
@@ -19,8 +17,6 @@ import com.bumptech.glide.load.DecodeFormat
 import com.bumptech.glide.load.resource.bitmap.CenterCrop
 import com.bumptech.glide.load.resource.bitmap.RoundedCorners
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.textfield.TextInputEditText
-import com.google.android.material.textfield.TextInputLayout
 import com.plantdiseases.app.R
 import com.plantdiseases.app.data.local.PlantJournalEntity
 import com.plantdiseases.app.data.repository.PlantRepository
@@ -202,30 +198,14 @@ class DetailJournalController(
         }
         val allowEmpty = type != PlantRepository.JournalType.NOTE
 
-        val view = activity.layoutInflater.inflate(R.layout.dialog_gradient_input, null)
-        view.findViewById<ImageView>(R.id.iv_dialog_icon).setImageResource(R.drawable.ic_note_pencil)
-        view.findViewById<TextView>(R.id.tv_dialog_title).setText(R.string.edit_entry)
-        val inputLayout = view.findViewById<TextInputLayout>(R.id.til_dialog_input).apply {
-            hint = activity.getString(hintRes)
-        }
-        val input = view.findViewById<TextInputEditText>(R.id.et_dialog_input).apply {
-            filters = arrayOf(InputFilter.LengthFilter(TEXT_FIELD_MAX_LENGTH))
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            minLines = 3
-            maxLines = 6
-            setText(entry.text.orEmpty())
-        }
-        val dialog = MaterialAlertDialogBuilder(activity)
-            .setView(view)
-            .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.save, null)
-            .show()
-        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val text = input.text?.toString()?.trim().orEmpty()
-            if (!allowEmpty && text.isEmpty()) {
-                inputLayout.error = activity.getString(R.string.journal_text_required)
-                return@setOnClickListener
-            }
+        showJournalEditor(
+            activity,
+            R.string.edit_entry,
+            hintRes,
+            R.drawable.ic_note_pencil,
+            allowEmpty = allowEmpty,
+            initial = entry.text.orEmpty(),
+        ) { text ->
             activity.lifecycleScope.launch {
                 plantRepository.updateJournalEntryText(entry.id, text)
                 Toast.makeText(
@@ -235,7 +215,6 @@ class DetailJournalController(
                 ).show()
                 onReload()
             }
-            dialog.dismiss()
         }
     }
 
@@ -272,10 +251,6 @@ class DetailJournalController(
     }
 
     private fun Int.dp(): Int = dp(activity)
-
-    private companion object {
-        private const val TEXT_FIELD_MAX_LENGTH = 1024
-    }
 }
 
 /**

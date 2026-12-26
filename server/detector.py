@@ -1,10 +1,10 @@
 """
 Stage 1 — Plant-leaf detector.
 
-YOLOv8n single-class (``plant_leaf``) leaf-localisation model. Its
+Single-class (``plant_leaf``) leaf-localisation model, YOLOv8n by default. Its
 training corpus is determined by ``train_notebook.ipynb`` §3:
 
-* **Default:** PlantDoc detection bboxes collapsed to one class
+* **Default:** PlantDoc and boxed supplement photos collapsed to one class
   (``build_yolo_detection_dataset_from_plantdoc``), with ``not_a_plant``
   frames added as explicit background negatives so the detector learns
   "no leaf here" and doesn't fire on pure noise.
@@ -37,8 +37,10 @@ import numpy as np
 from PIL import Image
 
 try:
+    from .bundle import DETR_LAYOUT, BundleLoadError, detector_output_layout
     from .config import onnx_intra_op_threads
 except ImportError:  # pragma: no cover — flat layout (run from server/)
+    from bundle import DETR_LAYOUT, BundleLoadError, detector_output_layout
     from config import onnx_intra_op_threads
 
 logger = logging.getLogger(__name__)
@@ -229,6 +231,20 @@ def _normalise_yolo_output(raw: np.ndarray) -> np.ndarray:
     return np.asarray(canonical, dtype=np.float32)
 
 
+def _normalise_detr_output(boxes: np.ndarray, scores: np.ndarray, size: int) -> np.ndarray:
+    """Raw queries -> the same letterbox-pixel (5,N) consumed by YOLO postprocessing.
+
+    Both tensors are batched. Scores are already single-class probabilities.
+    No background column, separate objectness, top-k or graph-side NMS.
+    """
+    if (boxes.ndim != 3 or boxes.shape[0] != 1 or boxes.shape[2] != 4
+            or not boxes.shape[1] or scores.shape != (*boxes.shape[:2], 1)):
+        raise RuntimeError(f"Expected boxes [1,Q,4], scores [1,Q,1], got {boxes.shape}, {scores.shape}")
+    if any(not np.isfinite(t).all() or t.min() < 0 or t.max() > 1 for t in (boxes, scores)):
+        raise RuntimeError("DETR boxes and scores must be finite and in [0,1]")
+    return np.concatenate((boxes[0] * size, scores[0]), axis=1).T
+
+
 def letterbox(img: Image.Image, target_size: int = 640) -> tuple[np.ndarray, float, tuple[int, int]]:
     """Resize keeping aspect ratio, and pad to target_size x target_size."""
     w, h = img.size
@@ -254,7 +270,7 @@ def letterbox(img: Image.Image, target_size: int = 640) -> tuple[np.ndarray, flo
 
 
 class LeafDetector:
-    """YOLOv8n-based single-class leaf detector running on raw ONNX Runtime."""
+    """Single-class leaf detector running on raw ONNX Runtime."""
 
     def __init__(self, model_path: Path | None = None):
         self.model: Any = None  # onnxruntime.InferenceSession (untyped package)
@@ -268,6 +284,10 @@ class LeafDetector:
             self.max_detections,
             self.class_name,
         ) = _resolve_detector_settings(meta)
+        try:
+            self.output_layout = detector_output_layout(meta.get("detector"))
+        except BundleLoadError as exc:
+            raise DetectorLoadError(str(exc)) from exc
 
         resolved = _resolve_detector_path(model_path)
         if resolved is None:
@@ -278,7 +298,14 @@ class LeafDetector:
         try:
             self._load_model(resolved)
         except Exception as e:
-            raise DetectorLoadError(f"Failed to load YOLO ONNX detector {resolved}: {e}") from e
+            raise DetectorLoadError(f"Failed to load ONNX detector {resolved}: {e}") from e
+
+    def _predict(self, data: np.ndarray) -> np.ndarray:
+        feed = {self.input_name: data}
+        if self.output_layout == DETR_LAYOUT:
+            boxes, scores = self.model.run(["boxes", "scores"], feed)
+            return _normalise_detr_output(boxes, scores, self.img_size)
+        return _normalise_yolo_output(self.model.run(None, feed)[0])
 
     def _load_model(self, path: Path) -> None:
         import onnxruntime as ort
@@ -289,6 +316,9 @@ class LeafDetector:
         opts.intra_op_num_threads = onnx_intra_op_threads()
         opts.inter_op_num_threads = 1
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        # Both layouts require the same fixed input on every call, including
+        # warmup. Reuse this workspace across photos in a live scan.
+        opts.enable_cpu_mem_arena = True
 
         self.model = ort.InferenceSession(
             str(path),
@@ -297,38 +327,45 @@ class LeafDetector:
         )
         inputs = self.model.get_inputs()
         outputs = self.model.get_outputs()
-        if len(inputs) != 1 or len(outputs) != 1:
+        count = 2 if self.output_layout == DETR_LAYOUT else 1
+        if len(inputs) != 1 or len(outputs) != count:
             raise DetectorLoadError(
-                f"Detector graph requires exactly one input and one output, got "
+                f"Detector graph requires exactly one input and {count} output(s), got "
                 f"{len(inputs)} and {len(outputs)}"
             )
         inp = inputs[0]
-        out = outputs[0]
         expected_shape = [1, 3, self.img_size, self.img_size]
         if inp.type != "tensor(float)" or list(inp.shape) != expected_shape:
             raise DetectorLoadError(
                 f"Detector input must be float32 NCHW {expected_shape}, got "
                 f"type={inp.type} shape={inp.shape}"
             )
-        if out.type != "tensor(float)" or len(out.shape) != 3:
+        for out in outputs:
+            if out.type != "tensor(float)" or len(out.shape) != 3 or out.shape[0] != 1:
+                raise DetectorLoadError(
+                    f"Detector output must be rank-3 float32 with batch 1, got "
+                    f"type={out.type} shape={out.shape}"
+                )
+        if self.output_layout == DETR_LAYOUT:
+            shapes = {o.name: o.shape for o in outputs}
+            q = shapes["boxes"][1] if "boxes" in shapes else None
+            if (not isinstance(q, int) or q <= 0
+                    or shapes != {"boxes": [1, q, 4], "scores": [1, q, 1]}):
+                raise DetectorLoadError(f"Expected static boxes [1,Q,4], scores [1,Q,1], got {shapes}")
+        elif 5 not in outputs[0].shape[1:]:
             raise DetectorLoadError(
-                f"Detector output must be rank-3 float32, got type={out.type} "
-                f"shape={out.shape}"
-            )
-        if out.shape[0] != 1 or 5 not in out.shape[1:]:
-            raise DetectorLoadError(
-                f"Detector output must be [1,5,N] or [1,N,5], got {out.shape}"
+                f"Detector output must be [1,5,N] or [1,N,5], got {outputs[0].shape}"
             )
         self.input_name = inp.name
 
         # Warm up so the first request isn't paying JIT/init cost.
         dummy_input = np.zeros((1, 3, self.img_size, self.img_size), dtype=np.float32)
-        warm = _normalise_yolo_output(self.model.run(None, {self.input_name: dummy_input})[0])
+        warm = self._predict(dummy_input)
         if not np.isfinite(warm).all():
             raise DetectorLoadError("Detector emits non-finite values on warmup input")
         logger.info(
-            "ONNX YOLOv8 detector loaded (img=%d conf=%.3f nms=%.3f max=%d)",
-            self.img_size, self.min_confidence, self.nms_iou, self.max_detections,
+            "ONNX detector loaded (layout=%s img=%d conf=%.3f nms=%.3f max=%d)",
+            self.output_layout, self.img_size, self.min_confidence, self.nms_iou, self.max_detections,
         )
 
     # ── public API ───────────────────────────────────────────────────
@@ -356,8 +393,7 @@ class LeafDetector:
         orig_w, orig_h = img.size
         input_data, scale, (pad_x, pad_y) = letterbox(img, self.img_size)
 
-        outputs = self.model.run(None, {self.input_name: input_data})
-        output = _normalise_yolo_output(outputs[0])
+        output = self._predict(input_data)
 
         confs = output[4, :]
         raw_boxes = output[:4, :].T

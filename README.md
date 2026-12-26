@@ -9,7 +9,7 @@
 ![Kotlin](https://img.shields.io/badge/Kotlin-Material%203-7F52FF?logo=kotlin&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-ONNX%20Runtime-009688?logo=fastapi&logoColor=white)
 ![EN · RU](https://img.shields.io/badge/UI-EN%20%C2%B7%20RU-2A6B46)
-[![License: Unlicense](https://img.shields.io/badge/license-Unlicense-blue)](https://unlicense.org)
+![License: proprietary](https://img.shields.io/badge/license-proprietary-lightgrey)
 
 [What it does](#what-it-does) · [Classes](#what-it-recognises) · [How it works](#how-it-works) · [Status](#project-status) · [Quick start](#quick-start) · [API](#api) · [Docs](#documentation)
 
@@ -26,15 +26,21 @@ a care plan you can follow.
 | | |
 |---|---|
 | 📷 **Diagnose from a photo** | 9-class verdict with calibrated confidence, top-3 alternatives and a conformal prediction set. A blur gate and an out-of-distribution gate refuse shots the model shouldn't judge. |
-| 📴 **Works offline** | Pick the on-device **Aqua** model on the scan screen: a MobileNetV3-Small TFLite file, downloaded once from your server and cached. No network at scan time. |
+| 📴 **Works offline** | With no connection the app switches to the on-device **Aqua** model by itself: a MobileNetV3-Small TFLite file, downloaded once from your server and cached. No network at scan time. |
 | 🩺 **No photo? Describe it** | Symptom triage diagnoses from a checklist when the camera or the ML pipeline can't be used. |
 | 🌍 **Bilingual care plans** | Every diagnosis ships in English and Russian: description, treatment checklist, prevention, watering / feeding / humidity schedule, red flags. |
 | 🪴 **Personal garden** | Plants grouped into rooms, scan history per plant, a month-grid care calendar, treatment plans, watering and feeding reminders, a lunar calendar, side-by-side photo comparison and a health trend. |
-| 🤖 **AI plant doctor** | Opt-in chat scoped to your scan's diagnosis (OpenRouter). |
+| 🤖 **AI plant doctor** | Opt-in chat scoped to your scan's diagnosis (any OpenAI-compatible backend; codex-lb in production). |
 | 🔎 **Species ID** | PlantNet identification fills in what the plant *is*, because that changes what you'd call the problem. |
 | 👥 **Community** | Opt-in shared scans on a map and nearby feed, plus a forum where growers answer each other. Anonymous: no account, no login. |
 
-Every optional integration (PlantNet, OpenRouter) degrades to a clear
+| Scan result | Garden | Care calendar | Community map |
+|:---:|:---:|:---:|:---:|
+| ![Leaf spot result](docs/assets/screenshots/result.png) | ![Garden with four plants](docs/assets/screenshots/garden.png) | ![Calendar with reminders](docs/assets/screenshots/calendar.png) | ![Community map](docs/assets/screenshots/map.png) |
+
+Android screenshots use demo data. Map © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+
+Every optional integration (PlantNet, the LLM backend) degrades to a clear
 "not configured" state instead of failing.
 
 ---
@@ -96,10 +102,15 @@ at runtime the manifest-bound `classes.json` is the source of truth.
 |---|---|---|
 | `aqua` | MobileNetV3-Small distilled from `gamma` → TFLite float32 | **On the phone, offline.** Blur gate and `not_a_plant` head; no calibrated OOD overlay. |
 | **`gamma`** | frozen DINOv2 ViT-S/14 + LoRA + MLP head → ONNX | **Server default.** Full pipeline above. |
-| `frontier` | frozen DINOv2 ViT-B/14 + LoRA + MLP head | Server, off by default (`FRONTIER_ENABLED`, wants a GPU). The app shows it as unavailable until enabled. |
+| `frontier` | frozen DINOv2 ViT-B/14 + LoRA + MLP head → ONNX, INT8 (smooth-mixed) | Server CPU, off unless `FRONTIER_ENABLED` (on in production since 2026-12-18, several seconds per photo). Offered as a re-check of uncertain results; the button stays disabled until it is enabled. |
+
+The app picks the tier itself, with no picker: Aqua when it is offline, Gamma otherwise.
+An uncertain Gamma result (low confidence, a two-class conformal set, "uncertain
+healthy", an inconclusive rejection) gets a "Check with the larger model" button
+that re-runs the photo on `frontier` and replaces the result.
 
 An unknown family falls back to the default; an unavailable one answers `available:false`
-rather than erroring. Training happens only in the Colab notebook
+rather than erroring. Training happens only in the notebook, on a rented GPU machine:
 [`server/train_notebook.ipynb`](server/train_notebook.ipynb) — the server and the app only
 load, verify and run models. Pipeline contract: [`MODEL_CARD.md`](server/models/MODEL_CARD.md).
 
@@ -107,21 +118,24 @@ load, verify and run models. Pipeline contract: [`MODEL_CARD.md`](server/models/
 
 ## Project status
 
-**Deployed:** model **2.7.5** (first manifest-bound bundle) · app **1.9** · 72 API operations.
+**Deployed:** model **2.7.6** (2026-12-18: gamma and Aqua from ledger #32, frontier from #35) · app **1.9** · 95 API operations.
 Per-run numbers live in [`docs/MODEL_HISTORY.md`](docs/MODEL_HISTORY.md); the roadmap
 below is a summary of [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
-<img src="docs/assets/per-class.svg" alt="Per-class precision and recall of model 2.7.5; scorch is the weak class" width="100%">
+<img src="docs/assets/per-class.svg" alt="Per-class precision and recall of model 2.7.6 gamma; gray mold recall and nutrient deficiency precision are the weakest" width="100%">
 
-Scorch is the model's weak spot: it is the class most often read as `healthy`. Closing
-that gap is a data problem first, so that is what the roadmap's critical path targets.
+On the 653-photo holdout the served 2.7.6 pipeline is right 90.0% of the time with gamma
+and 93.7% with frontier, against 76.7% for 2.7.5. Scorch, long the weak class, went from
+0.49 to 0.83 recall with gamma (0.91 with frontier). The weakest spots now are gray mold
+recall and nutrient deficiency precision; viral disease and pests cannot be judged on
+real photos yet (the holdout has 0 and 3 of them).
 
 | | Work left, by priority |
 |---|---|
-| 🔴 **Critical path** | Carve the locked test set **T_v1** from 80 export rows · collect **v9 data**: 400 early-stage scorch families with boxes · build **OOD benchmark v3** · ablate the augmentation profile · ship Aqua's OOD floor with the next run |
-| 🟠 **Unblockers** | One server CLI that exports all training material as one bundle · check that capture-family detection catches rotated copies |
-| 🟡 **Model checks** | 2.7.5 is **not** significantly better than 2.7.2 on the shared holdout (paired bootstrap, 2026-10-27) · crop-vs-whole gap · capacity and register runs |
-| 🔵 **Hardening** | Shared request-field types · ratchet detekt · check the XML-converted cards on a phone |
+| 🔴 **Critical path** | Wide whole-plant shots: label a wide-shot slice before changing the vote |
+| 🟠 **Production** | The "why not just ask a chatbot" text for the RuStore listing |
+| 🟡 **Model checks** | Compiled training on frontier and the overlap speed switches, on the GPU machine |
+| 🔵 **Product** | Check push on a real phone · check the plant health thresholds against real scan histories |
 
 Full list, rationale and the "settled — do not retry" table: [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
@@ -131,42 +145,52 @@ Full list, rationale and the "settled — do not retry" table: [`docs/ROADMAP.md
 
 ### Server
 
-```bash
-cd server
-./start.sh            # Windows: start.bat
-```
-
-Creates a virtualenv, installs the inference requirements and serves FastAPI on
-`0.0.0.0:8000` (`--port N` or `PORT` to change; `start.bat` takes `--port` only).
-
-Model weights are **not committed**. Extract one complete notebook-produced archive into a
-fresh `server/models/` and preflight it without loading any graph:
+Both services run only in Docker. The local stack needs no model weights and no
+real sign-in provider (mock sign-in, a weight-free pipeline, synthetic data):
 
 ```bash
-python tools/verify_bundle.py models/
+cd deploy/local
+cp env.example .env
+docker compose up -d --build     # app API on 127.0.0.1:18000, account API on 127.0.0.1:18001
 ```
 
-The full contract is [`DEPLOYMENT.md`](DEPLOYMENT.md) §2. Tests need no weights:
-`pip install -r requirements-dev.txt && pytest tests -q -n auto`.
+Model weights are **not committed**. The real model runs in the production stack
+([`deploy/README.md`](deploy/README.md)) from one complete notebook-produced bundle,
+which is preflighted without loading any graph:
+
+```bash
+cd server && python tools/verify_bundle.py /path/to/bundle
+```
+
+Tests need no weights and no Docker:
+`cd server && pip install -r requirements-dev.txt && pytest tests -q -n auto`.
 
 ### Android
 
 Open `android/` in current Android Studio (AGP 9.1, Gradle 9.5, JDK 17, `compileSdk` 37,
-`minSdk` 31). A fresh checkout's debug and local release builds enable real Yandex OAuth
-and use the live beta application/account URLs under `/plantdisease-test/`; no endpoint
-arguments are required. Local mock development explicitly sets `ACCOUNT_REAL_OAUTH=false`,
-`APP_API_BASE_URL` and `ACCOUNT_API_BASE_URL`.
+`minSdk` 31, 64-bit ARM phones only). Every build enables real Yandex OAuth and targets the production server
+(the URLs are fixed in `app/build.gradle.kts`); no endpoint arguments are required. A
+build for the local stack sets `ACCOUNT_REAL_OAUTH=false`, `APP_API_BASE_URL` and
+`ACCOUNT_API_BASE_URL` ([`deploy/README.md`](deploy/README.md) §9).
 
-Release signing, FCM push, and TLS are covered in
-[`DEPLOYMENT.md`](DEPLOYMENT.md).
-Production loads the optional species-ID and AI Doctor integrations from
-`PLANTNET_API_KEY_FILE` and `OPENROUTER_API_KEY_FILE`; without them, the server
+Release signing, FCM push and TLS are covered in
+[`deploy/README.md`](deploy/README.md).
+Production loads the optional species-ID integration from
+`PLANTNET_API_KEY_FILE`, and points the AI features at an OpenAI-compatible
+backend with `LLM_BASE_URL` (plus `LLM_API_KEY_FILE`); without them, the server
 runs normally and reports the corresponding feature as unavailable.
 Direct keys require an explicit `ENVIRONMENT=test` or
 `ENVIRONMENT=development`; an unset, staging, or production environment fails
 closed and accepts only the corresponding owner-only secret file.
 
 ---
+
+### iPhone
+
+`ios/` holds a SwiftUI app for iOS 18 and later with the Android app's core functions
+(scan, species, plant doctor, garden and care, community, account). Its
+[guide](ios/README.md) covers the build, installing the unsigned `.ipa` on your own
+iPhone, what differs from Android and what has not been checked on a device.
 
 ## API
 
@@ -182,9 +206,8 @@ authoritative list.
 |---|---|---|
 | `GET`  | `/api/health`              | Liveness + uptime + class count |
 | `GET`  | `/api/capabilities`        | Per-family availability (aqua / gamma / frontier) **plus** consolidated server version, model architecture, and bilingual class metadata (this folds in the former `/api/version` & `/api/classes`) |
-| `GET`  | `/api/metrics`             | JSON counters (requests, errors, latency) |
-| `GET`  | `/api/metrics/prometheus`  | Prometheus text exposition (v0.0.4) |
 | `POST` | `/api/telemetry/errors` | Consent-gated, errors-only technical reports |
+| `POST` | `/api/usage/daily` | Anonymous once-a-day usage report: counts only, no identifier; the server keeps daily totals and never the IP (`server/usage_metrics.py`) |
 
 **Diagnosis**
 
@@ -196,6 +219,15 @@ authoritative list.
 | `POST` | `/api/chat` | AI plant doctor |
 | `POST` | `/api/care-plan` · `/api/progression` | Care schedule + treatment checklist · trend across scans |
 | `POST` | `/api/feedback` · `/api/feedback/image` | "Was this right?" — append-only training signal |
+
+**[Live scan](docs/LIVE_SCAN.md)** (Android and iPhone)
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/api/live/manifest` · `/api/live/model` | Live scan: detector manifest and TFLite downloads. All `/api/live/*` routes are for staff admins until `LIVE_SCAN_ACCESS=all` opens them to members and guests (`live_scan` in `/api/capabilities`). Use `?size=320` for 2D (default) or `?size=640` for ARCore. A valid bundle without the live group returns `{"available":false}`. |
+| `GET` | `/api/live/coreml/manifest` · `/api/live/coreml/pack` | The same detector as a Core ML pack for the iPhone, from `LIVE_COREML_DIR`. Aqua's pack is public under `/api/aqua/coreml/`. `live_scan.coreml` in `/api/capabilities` is true when both can be served. |
+| `POST` | `/api/live/confirm` | Confirmation of 1 to 8 ordered JPEG frames of one live pass, streamed leaf by leaf with `Accept: application/x-ndjson`: Gamma on every frame, then Frontier on at most the two it was least sure of. One `live_scan` unit per pass id (`X-Idempotency-Key`), shared with `/api/live/identify`. The same photos under the same id are answered again for free for 15 minutes, other photos get 409. If the detector or real Gamma pipeline is unavailable, the handler returns `{"available":false}` without parsing frames or charging. |
+| `POST` | `/api/live/identify` | PlantNet identification of the pass's wide frame, the `/api/identify` path charged to the same `live_scan` unit. One lookup per pass id, a repeat returns its answer. |
 
 **Content & media**
 
@@ -218,19 +250,22 @@ authoritative list.
 | `POST` | `/api/community/view` | Record a view of a shared scan |
 | `GET` · `DELETE` | `/api/community/safety/blocks[/{block_id}]` | List or remove caller-owned blocks by opaque ID (blocks are made on forum posts and answers) |
 | `GET`  | `/api/community/thumb/{filename}` | Community scan thumbnail |
-| `GET`  | `/api/community/feed` · `/api/community/search` · `/api/community/spaces` | Forum feed (`all` / `needs_help` / `solved` / `mine`, hot/new/top), RU+EN search with "search with my scan" filters, curated spaces |
+| `GET`  | `/api/community/feed` · `/api/community/search` · `/api/community/spaces` | Forum feed (`all` / `needs_help` / `solved` / `mine` / `following`, hot/new/top), RU+EN search with "search with my scan" filters, curated spaces |
+| `GET` · `POST` | `/api/community/spaces/following` · `/api/community/spaces/{slug}/follow` | The spaces I follow; follow or unfollow one (account required) |
 | `GET` · `POST` · `PATCH` · `DELETE` | `/api/community/posts[/{post_id}]` | Forum posts (question, scan with the server's verdict, recovery update, tip) with threaded answers |
 | `POST` | `/api/community/posts/{id}/like` · `/answers` · `/accept` · `/api/community/answers/{id}/reaction` | Like a post; answer with steps, diagnosis tag and photos; accept; like or mark an answer not helpful |
 | `POST` · `GET` | `/api/community/media[/{media_id}]` | Upload a re-encoded forum photo (optionally bound to an analysis token); serve it while its post is visible |
 | `PUT` · `DELETE` | `/api/community/me/avatar` | Publish (re-encoded square JPEG, ≤ 512 px) or withdraw my Community profile photo; opt-in in the app, account required |
 | `GET`  | `/api/community/avatars/{author_token}` | A member's public profile photo (404 when none); authors in the feed and threads carry `avatar_version`, sent back as `?v=` to cache-bust |
 | `GET`  | `/api/community/helpers/{author_token}` · `/api/community/me/achievements` | Level, achievements and helper stats (own view adds the achievement discount) |
-| `*`    | `/api/community/admin/…` · `/api/community/moderation/…` | Staff tools (queue, remove/restore, lock, sanctions, appeals, roles, audit) and members' notices and appeals |
+| `*`    | `/api/community/admin/…` · `/api/community/moderation/…` | Staff tools (queue with optional AI pre-moderation verdicts, remove/restore, lock, sanctions, appeals, roles, audit, shared-scan take-down and legacy scan reports under `/scans`) and members' notices and appeals |
+| `GET`  | `/admin/` | Desktop staff panel (moderation, plus status, errors, limits and training data for admins) over the staff routes; Yandex ID sign-in in the browser (`deploy/README.md` §8.2) |
+| `GET`  | `/api/admin/status` · `/api/admin/errors/…` | Admin-only operations: service status and client error reports (not public) |
+| `GET`  | `/api/admin/usage` · `scans` · `diseases` · `geo` · `community` | Admin-only anonymous usage statistics from daily totals (not public; `server/routes_admin_usage.py`) |
 
 Response shapes and validation rules are documented inline in
 [`server/main.py`](server/main.py).
-Content criteria and the private operator workflow are documented in
-[`docs/COMMUNITY_RULES_AND_MODERATION.md`](docs/COMMUNITY_RULES_AND_MODERATION.md).
+Moderation is done in the staff panel (`/admin/`).
 
 ---
 
@@ -245,10 +280,10 @@ plantdiseases/
 │   ├── pipeline.py         Two-stage pipeline + blur/OOD gates
 │   ├── detector.py         Stage 1 — YOLOv8n
 │   ├── classifier.py       Stage 2 — frozen DINOv2 ViT-S/14 + head
-│   ├── ai_services.py      OpenRouter transport, caches, shared prompt prefix
+│   ├── ai_services.py      OpenAI-compatible chat transport, caches, shared prompt prefix
 │   ├── plantnet.py         PlantNet species identification
 │   ├── plant_doctor.py     AI Plant Doctor chat sessions
-│   ├── species_ai.py       Species common diseases + species profile (OpenRouter)
+│   ├── species_ai.py       Species common diseases + species profile (LLM)
 │   ├── care_plan.py        Rules-based care plan + optional LLM polish
 │   ├── training_store.py   Consent-gated, de-identified training samples + feedback receipts
 │   ├── account_auth.py     Verifies account tokens; account_entitlements.py consumes daily quotas
@@ -256,12 +291,11 @@ plantdiseases/
 │   ├── diseases_data.py    Bilingual disease database
 │   ├── train_notebook.ipynb End-to-end training recipe
 │   └── models/             MODEL_CARD.md + .gitkeep (weights provisioned out of band)
-├── site/                   one-page project site (static HTML)
-├── deploy/                 Compose, nginx and operator scripts for the account stack
-├── docs/                   ROADMAP · MODEL_HISTORY · DATASET_LABELING_PLAN · assets/
+├── deploy/                 The production Docker stack (both services), its guide, nginx
+│                           files, the deletion alert and the local mock stack
+├── docs/                   ROADMAP · MODEL_HISTORY · DATASET_LABELING_PLAN · LIVE_SCAN · assets/
 ├── .github/workflows/      ci.yml — push-only CI (ruff + pytest for server and account
 │                           service; ktlint + detekt + unit tests + CI-only APK builds)
-├── DEPLOYMENT.md           Production deployment guide
 ├── CLAUDE.md               Working notes for agents in this repo
 └── README.md               You are here
 ```
@@ -272,11 +306,12 @@ plantdiseases/
 
 | Doc | What's in it |
 |---|---|
-| [`DEPLOYMENT.md`](DEPLOYMENT.md) | Model bundle, production config, nginx + TLS, systemd, monitoring, Android signing and FCM |
+| [`deploy/README.md`](deploy/README.md) | The Docker stack, its one configuration, model bundle, integrations, nginx + TLS, operations, Android signing and FCM |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | Live status and open work |
 | [`docs/MODEL_HISTORY.md`](docs/MODEL_HISTORY.md) | Every archived training run with its metrics, and how to compare releases fairly |
 | [`server/models/MODEL_CARD.md`](server/models/MODEL_CARD.md) | Version-agnostic pipeline, calibration and limitations contract |
 | [`docs/DATASET_LABELING_PLAN.md`](docs/DATASET_LABELING_PLAN.md) | The data-collection and judging loop |
+| [`docs/LIVE_SCAN.md`](docs/LIVE_SCAN.md) | Live camera scan: design, phases, hardware, the closed test and who may use it |
 | [`server/train_notebook.ipynb`](server/train_notebook.ipynb) | Training, calibration, ONNX/TFLite export |
 | [`account-server/README.md`](account-server/README.md) | The account service's contract |
 
@@ -284,10 +319,10 @@ plantdiseases/
 
 ## License
 
-[Unlicense](https://unlicense.org) — public domain, free for any use.
+Proprietary, all rights reserved ([`LICENSE`](LICENSE)). No part of this repository may
+be used, copied or distributed without the owner's written permission.
 
-The Unlicense covers first-party code. Third-party model weights (DINOv2 — Apache-2.0;
-Ultralytics YOLOv8 — AGPL-3.0, used at training/export time only), datasets
+Third-party model weights (DINOv2 — Apache-2.0; Ultralytics YOLOv8 — AGPL-3.0), datasets
 (PlantVillage, PlantDoc, iNaturalist, COCO, Open Images), and runtime libraries
 (including osmdroid and the RuStore update/review SDKs in the Android app) remain under
 their own licenses.

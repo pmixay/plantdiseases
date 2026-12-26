@@ -108,22 +108,6 @@
 
         </LinearLayout>
 
-        <EditText
-            android:id="@+id/et_steps"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginHorizontal="@dimen/space_xs"
-            android:layout_marginBottom="@dimen/space_sm"
-            android:background="@drawable/bg_forum_input"
-            android:paddingHorizontal="16dp"
-            android:paddingVertical="10dp"
-            android:hint="@string/forum_steps_hint"
-            android:importantForAutofill="no"
-            android:inputType="textMultiLine|textCapSentences"
-            android:maxLines="8"
-            android:textSize="@dimen/text_body_sm"
-            android:visibility="gone" />
-
         <LinearLayout
             android:id="@+id/ll_answer_photos"
             android:layout_width="match_parent"
@@ -153,15 +137,6 @@
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/forum_add_photo"
                 android:src="@drawable/ic_image"
-                app:tint="@color/on_surface_secondary" />
-
-            <ImageButton
-                android:id="@+id/btn_steps"
-                android:layout_width="38dp"
-                android:layout_height="40dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/forum_add_steps"
-                android:src="@drawable/ic_steps"
                 app:tint="@color/on_surface_secondary" />
 
             <ImageButton

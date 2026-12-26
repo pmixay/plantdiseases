@@ -3,7 +3,6 @@ package com.plantdiseases.app.ui.notifications
 import android.content.Context
 import android.content.Intent
 import com.plantdiseases.app.data.repository.ForumNotificationSync
-import com.plantdiseases.app.ui.community.forum.ModerationNoticesActivity
 import com.plantdiseases.app.ui.community.forum.PostDetailActivity
 import com.plantdiseases.app.ui.garden.PlantDetailActivity
 
@@ -22,7 +21,8 @@ object NotificationRouter {
             ForumNotificationSync.LINK_POST -> id.split(":", limit = 2).let { parts ->
                 PostDetailActivity.intent(context, parts[0], answerId = parts.getOrNull(1))
             }
-            ForumNotificationSync.LINK_DECISION -> ModerationNoticesActivity.intent(context)
+            // A decision has no page of its own: it opens in the notification centre.
+            ForumNotificationSync.LINK_DECISION -> NotificationsActivity.intent(context, id)
             "plant" -> id.toLongOrNull()?.let { plantId ->
                 Intent(context, PlantDetailActivity::class.java)
                     .putExtra(PlantDetailActivity.EXTRA_PLANT_ID, plantId)

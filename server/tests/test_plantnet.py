@@ -4,6 +4,7 @@ import os
 
 import pytest
 
+import plantnet_budget
 from tests import module_state
 
 # Make sure env-driven config doesn't accidentally enable the live API
@@ -26,7 +27,7 @@ def _reset_module_state(monkeypatch):
         def reserve(self, *, request_id):
             self.request_ids.append(request_id)
             used = len(self.request_ids)
-            return plantnet.PlantNetBudgetDecision(
+            return plantnet_budget.PlantNetBudgetDecision(
                 allowed=True,
                 replayed=False,
                 policy_version="unit-test-v1",
@@ -183,7 +184,7 @@ def test_retry_budget_denial_preserves_prior_upstream_attempt(monkeypatch):
         def reserve(self, *, request_id):
             self.calls += 1
             if self.calls == 1:
-                return plantnet.PlantNetBudgetDecision(
+                return plantnet_budget.PlantNetBudgetDecision(
                     allowed=True,
                     replayed=False,
                     policy_version="unit-test-v1",
@@ -197,7 +198,7 @@ def test_retry_budget_denial_preserves_prior_upstream_attempt(monkeypatch):
                     remaining_cost_micros=5_000,
                     reason=None,
                 )
-            return plantnet.PlantNetBudgetDecision(
+            return plantnet_budget.PlantNetBudgetDecision(
                 allowed=False,
                 replayed=False,
                 policy_version="unit-test-v1",
@@ -252,10 +253,9 @@ def test_identify_species_fails_closed_before_network_without_budget_authority(
 
     assert out["source"] == "budget_unavailable"
     assert calls["n"] == 0
-    assert plantnet.plantnet_metrics_snapshot()["budget_unavailable_total"] == 1
 
 
-def test_identify_species_budget_denial_prevents_network_and_records_exposure(
+def test_identify_species_budget_denial_prevents_network(
     monkeypatch,
 ):
     import requests
@@ -264,7 +264,7 @@ def test_identify_species_budget_denial_prevents_network_and_records_exposure(
 
     class _DenyBudget:
         def reserve(self, *, request_id):
-            return plantnet.PlantNetBudgetDecision(
+            return plantnet_budget.PlantNetBudgetDecision(
                 allowed=False,
                 replayed=False,
                 policy_version="unit-test-v1",
@@ -290,12 +290,9 @@ def test_identify_species_budget_denial_prevents_network_and_records_exposure(
     )
 
     out = plantnet.identify_species(b"\xff\xd8\xffbudget-denied")
-    metrics = plantnet.plantnet_metrics_snapshot()
 
     assert out["source"] == "budget_exhausted"
-    assert metrics["budget_denials_total"] == 1
-    assert metrics["upstream_attempts_total"] == 0
-    assert metrics["daily_cost_exposure_micros"] == 10_000
+    assert out["_upstream_attempted"] is False
 
 
 def test_replayed_allowed_reservation_never_authorizes_a_second_network_call(
@@ -307,7 +304,7 @@ def test_replayed_allowed_reservation_never_authorizes_a_second_network_call(
 
     class _ReplayBudget:
         def reserve(self, *, request_id):
-            return plantnet.PlantNetBudgetDecision(
+            return plantnet_budget.PlantNetBudgetDecision(
                 allowed=True,
                 replayed=True,
                 policy_version="unit-test-v1",
@@ -335,4 +332,4 @@ def test_replayed_allowed_reservation_never_authorizes_a_second_network_call(
     out = plantnet.identify_species(b"\xff\xd8\xffbudget-replay")
 
     assert out["source"] == "budget_unavailable"
-    assert plantnet.plantnet_metrics_snapshot()["upstream_attempts_total"] == 0
+    assert out["_upstream_attempted"] is False

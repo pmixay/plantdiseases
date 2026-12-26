@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>NSLocationDefaultAccuracyReduced</key>
+	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Photograph a plant to check its health or identify it, or use the camera to estimate light levels.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Find nearby scans and share your approximate area with community scans you publish while signed in.</string>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>color_background</string>
+	</dict>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+</dict>
+</plist>

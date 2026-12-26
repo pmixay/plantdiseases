@@ -35,6 +35,15 @@ class AccountDisclosurePrefsTest {
         assertThat(AccountDisclosurePrefs(context).acknowledged).isFalse()
     }
 
+    @Test
+    fun acknowledgingTheOldDisclosureDoesNotAcceptTheCommunityRules() {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_VERSION, "account-identity-v1")
+            .commit()
+        assertThat(AccountDisclosurePrefs(context).acknowledged).isFalse()
+    }
+
     private companion object {
         const val PREFS_NAME = "account_disclosure_v1"
         const val KEY_VERSION = "acknowledged_version"

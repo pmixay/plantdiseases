@@ -16,6 +16,8 @@ import com.plantdiseases.app.util.AppJson
 import com.plantdiseases.app.util.AquaModelManager
 import com.plantdiseases.app.util.DefaultUploadImageSanitizer
 import com.plantdiseases.app.util.FeedbackReceiptStore
+import com.plantdiseases.app.util.ModelFamily
+import com.plantdiseases.app.util.ModelSelector
 import com.plantdiseases.app.util.NoOpFeedbackReceiptStore
 import com.plantdiseases.app.util.SanitizedImage
 import com.plantdiseases.app.util.UploadImageSanitizer
@@ -57,6 +59,9 @@ class ScanRepository(
     private val imageSanitizer: UploadImageSanitizer = DefaultUploadImageSanitizer,
     private val feedbackReceiptStore: FeedbackReceiptStore = NoOpFeedbackReceiptStore,
     authRepository: AuthRepository? = null,
+    private val liveScans: LiveScanStore? = null,
+    /** Keeps whether the server lets everybody run a live scan, see [fetchCapabilities]. */
+    private val rememberLiveScanOpen: (Boolean) -> Unit = {},
 ) {
     companion object {
         internal const val RETAINED_ANALYSIS_IMAGE_TTL_MS = 30L * 24 * 60 * 60 * 1000
@@ -205,16 +210,19 @@ class ScanRepository(
     }
 
     /**
-     * Fetch per-family availability for the scan-screen model picker.
-     * Best-effort: on any failure the caller keeps its last-known state
-     * (frontier stays disabled, aqua/gamma stay available).
+     * Fetch what the server can do right now: the model families, and whether
+     * everybody may run a live scan. Best-effort: on any failure the last-known
+     * state stands (frontier stays disabled, aqua/gamma stay available, the
+     * live scan entry stays as it was).
      */
     suspend fun fetchCapabilities(): Result<CapabilitiesResponse> =
         withContext(Dispatchers.IO) {
             try {
                 val response = apiClient.httpClient.get("api/capabilities")
                 when (response.status.value) {
-                    in 200..299 -> Result.success(response.body<CapabilitiesResponse>())
+                    in 200..299 -> Result.success(
+                        response.body<CapabilitiesResponse>().also { rememberLiveScanOpen(it.liveScan.open) },
+                    )
                     else -> Result.failure(Exception("Server error: ${response.status.value}"))
                 }
             } catch (e: Exception) {
@@ -408,6 +416,11 @@ class ScanRepository(
                 // durable warning markers so old and new rows share one policy.
                 persistedWarnings += "abstained"
                 persistedWarnings += "abstention_reason:$effectiveAbstentionReason"
+            }
+            if (result.family.equals(ModelFamily.FRONTIER.id, ignoreCase = true)) {
+                // Same no-migration rule: the frontier re-check reads this
+                // marker so it is not offered on frontier's own result.
+                persistedWarnings += ModelSelector.SERVED_FRONTIER_MARKER
             }
             val warningsJson = persistedWarnings
                 .takeIf { it.isNotEmpty() }
@@ -619,7 +632,7 @@ class ScanRepository(
         )
     }
 
-    /** Clear all scan history */
+    /** Clear all scan history, live scans included */
     suspend fun clearAll() = withContext(Dispatchers.IO) {
         scanArtifactMutex.withLock {
             clearPendingAnalysisImages()
@@ -629,6 +642,7 @@ class ScanRepository(
             }
             feedbackReceiptStore.clear()
             scanDao.deleteAll()
+            liveScans?.clearAll()
         }
     }
 
@@ -809,12 +823,10 @@ class ScanRepository(
     }
 
     /** Parse pipeline warnings JSON array (flags like "uncertain_healthy"). */
-    fun parseWarnings(json: String?): List<String> {
-        if (json.isNullOrEmpty()) return emptyList()
-        return try {
-            AppJson.decodeFromString<List<String>>(json)
-        } catch (e: Exception) {
-            emptyList()
-        }
-    }
+    fun parseWarnings(json: String?): List<String> =
+        if (json.isNullOrEmpty()) emptyList() else parseStringList(json)
+
+    /** Classes of a scan's persisted conformal prediction set ("either of these"). */
+    fun parsePredictionSet(json: String?): List<String> =
+        if (json.isNullOrEmpty()) emptyList() else parseStringList(json)
 }

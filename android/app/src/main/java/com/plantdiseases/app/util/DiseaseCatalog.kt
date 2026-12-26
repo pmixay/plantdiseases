@@ -45,7 +45,7 @@ object DiseaseCatalog {
     fun guideItemForName(context: Context, name: String): GuideItem? {
         val needle = name.trim().lowercase()
         if (needle.isEmpty()) return null
-        val languages = listOf(Locale.ENGLISH, Locale("ru")).map { resourcesIn(context, it) }
+        val languages = listOf(Locale.ENGLISH, Locale.forLanguageTag("ru")).map { resourcesIn(context, it) }
         return GuideDataProvider.getGuideItems().firstOrNull { item ->
             languages.any { it.getString(item.title).trim().lowercase() == needle }
         }

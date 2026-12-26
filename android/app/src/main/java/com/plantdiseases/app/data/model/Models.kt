@@ -144,6 +144,8 @@ data class AnalysisResponse(
     @SerialName("abstention_reason") val abstentionReason: String? = null,
     @SerialName("verdict_status") val verdictStatus: String? = null,
     @SerialName("prediction_set") val predictionSet: PredictionSet? = null,
+    /** Live scan only, for a leaf sent with several photos. */
+    @SerialName("views") val views: LiveViews? = null,
     /**
      * Toxic-to-pets surface. `toxicitySource` is `"db"` when the
      * server matched the species against its ASPCA-derived table,
@@ -339,7 +341,17 @@ data class CapabilitiesResponse(
     @SerialName("default") val default: String = "gamma",
     @SerialName("families") val families: List<FamilyCapability> = emptyList(),
     @SerialName("server_version") val serverVersion: String? = null,
+    @SerialName("live_scan") val liveScan: LiveScanCapability = LiveScanCapability(),
 )
+
+/** Whether the server can run a live scan, and for whom: `admin` or `all`. */
+@Serializable
+data class LiveScanCapability(
+    @SerialName("available") val available: Boolean = false,
+    @SerialName("access") val access: String = "admin",
+) {
+    val open get() = available && access == "all"
+}
 
 @Serializable
 data class FamilyCapability(
@@ -411,10 +423,6 @@ data class CommunityScansResponse(
     // showing a misleading "no scans near you" empty state.
     @SerialName("location_required")
     val locationRequired: Boolean = false,
-    // Legacy timestamp cursor from the pre-`next_cursor` feed. The current
-    // server no longer sends it and no client code reads it; kept only so an
-    // older deployment's `next_before` still lands somewhere typed.
-    @SerialName("next_before") val nextBefore: Long? = null,
     // Recommended pages use an opaque composite cursor because their order is
     // score + time + id, not time alone. Clients must return it unchanged.
     @SerialName("next_cursor") val nextCursor: String? = null,
@@ -765,8 +773,8 @@ data class PopularItem(
 
 /**
  * /api/species-diseases response — the conditions a species is commonly
- * affected by indoors (AI, best-effort). `available=false` (no OpenRouter
- * key or any failure) is a graceful state: the species screen then renders
+ * affected by indoors (AI, best-effort). `available=false` (no AI backend
+ * configured, or any failure) is a graceful state: the species screen then renders
  * the bundled offline disease guide instead, so the section is never empty.
  */
 @Serializable

@@ -68,6 +68,7 @@ def _pipeline(contract):
     cls = getattr(pipeline, "_RealPipelineForTests", pipeline.PlantDiseasePipeline)
     instance = cls.__new__(cls)
     instance.detector = SimpleNamespace(
+        output_layout="yolo_cxcywh_v1",
         class_name="plant_leaf",
         img_size=640,
         min_confidence=0.15,
@@ -100,3 +101,13 @@ def test_runtime_contract_rejects_one_changed_lever():
     contract["crop"]["padding_ratio"] = 0.2
     with pytest.raises(BundleLoadError, match="padding_ratio"):
         _pipeline(contract)._validate_bundle_serving_contract({"ood": {}})
+
+
+def test_runtime_contract_checks_detector_layout():
+    contract = _contract()
+    contract["detector"]["output_layout"] = "detr_cxcywh_v1"
+    instance = _pipeline(contract)
+    with pytest.raises(BundleLoadError, match="output_layout"):
+        instance._validate_bundle_serving_contract({"ood": {}})
+    instance.detector.output_layout = "detr_cxcywh_v1"
+    instance._validate_bundle_serving_contract({"ood": {}})

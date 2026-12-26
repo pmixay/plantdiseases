@@ -10,6 +10,7 @@ from contextlib import closing
 import community_feeds
 import community_scans
 import community_views
+from tests.community_seed import seed_scan
 
 _OLD_OPINION_SCHEMA = """
 CREATE TABLE community_opinions (
@@ -54,7 +55,7 @@ def test_init_db_drops_the_old_opinion_system_and_keeps_everything_else(communit
     forum.init_db()
     owner = str(uuid.uuid4())
     viewer = str(uuid.uuid4())
-    community_scans.record_scan(
+    seed_scan(
         scan_id="keeper-scan", account_actor_id=owner, nickname="Fern",
         country="GB", region="London", disease="healthy",
     )
@@ -143,7 +144,7 @@ def test_init_db_drops_the_old_scan_likes_and_keeps_the_scans(community_store):
     community.init_db()
     owner = str(uuid.uuid4())
     viewer = str(uuid.uuid4())
-    community_scans.record_scan(
+    seed_scan(
         scan_id="liked-scan", account_actor_id=owner, nickname="Fern",
         country="GB", region="London", disease="healthy",
     )

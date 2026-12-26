@@ -19,6 +19,7 @@ from __future__ import annotations
 import collections
 import csv
 import json
+from contextlib import nullcontext
 from pathlib import Path, PurePosixPath
 
 import numpy as np
@@ -155,10 +156,7 @@ def test_manifest_provenance_is_stable_not_local_tmp_path(built):
         assert row["source"] == b.SOURCE_DATASET_SLUG
         assert row["source_slug"] == b.SOURCE_DATASET_SLUG
         assert row["source_version"] == b.SOURCE_DATASET_VERSION
-        assert row["license_id"] == b.SOURCE_LICENSE_ID
-        assert row["source_url"] == b.SOURCE_URL
-        assert row["rights_status"] == b.SOURCE_RIGHTS_STATUS
-        assert row["release_eligible"] == "false"
+        assert not _RIGHTS_COLUMNS & set(row)
         assert row["source_relative_path"]
         assert len(row["capture_family_id"]) == 16
         assert int(row["source_family_size"]) >= 1
@@ -288,15 +286,15 @@ def test_undecodable_image_is_an_error_not_a_silent_drop(tmp_path):
 # ── v3: declared sources, the non-plant arm, the manifest contract ───
 
 NOTEBOOK = Path(__file__).resolve().parents[1] / "train_notebook.ipynb"
+# Retired: a row records where it came from, never a licence or a verifier.
+_RIGHTS_COLUMNS = {"license_id", "source_url", "creator", "rights_status",
+                   "release_eligible", "rights_verified_by"}
 
 
 def _first_party(root, source_id="np01", **extra):
     spec = {
         "id": source_id, "root": str(root), "origin": "first_party",
         "acquisition_batch_id": source_id, "layout": "session/condition",
-        "license_id": "project-owned",
-        "source_url": f"plantvision://acquisition/{source_id}",
-        "creator": "collector-a",
         "conditions": {
             "empty_pot": {"class": "not_a_plant"},
             "foliage_print": {"class": "not_a_plant"},
@@ -332,7 +330,6 @@ def _plant_source(root, seed=3000):
     return {
         "id": "sc01", "root": str(root), "origin": "first_party",
         "acquisition_batch_id": "sc01", "layout": "session/species/condition",
-        "license_id": "project-owned",
         "conditions": {
             "healthy": {"class": "healthy"},
             "scorch": {"class": "leaf_scorch_underwatering"},
@@ -348,9 +345,7 @@ def v3(tmp_path_factory):
     root = tmp_path_factory.mktemp("v3")
     cfg = _write_config(root, [
         _plant_source(root / "plants"),
-        _first_party(_write_non_plant(root / "nonplant"), release_eligible=True,
-                     rights_verified_by="reviewer-b",
-                     rights_status="project_owned_capture; P5 record np01"),
+        _first_party(_write_non_plant(root / "nonplant")),
     ])
     sources, _slug = b.load_config(cfg)
     out = root / "bench"
@@ -379,9 +374,10 @@ def test_non_plant_arm_alone_builds_first(tmp_path):
 def test_v3_manifest_carries_what_the_plan_and_the_readers_need(v3):
     rows = _manifest(v3)
     for column in ("capture_family_id", "family_method", "source_family_size", "species",
-                   "arm", "source_relative_path", "license_id", "source_url", "creator",
-                   "rights_status", "release_eligible", "session", "negative_kind"):
+                   "arm", "source_relative_path", "source_id", "source_origin",
+                   "acquisition_batch_id", "source_site", "session", "negative_kind"):
         assert column in rows[0], column
+    assert not _RIGHTS_COLUMNS & set(rows[0])
     for r in rows:
         assert r["filename"].split("/")[0] == r["class"]
         assert (v3 / r["filename"]).is_file()
@@ -393,10 +389,8 @@ def test_v3_manifest_carries_what_the_plan_and_the_readers_need(v3):
         ("leaf_scorch_underwatering", "necrosis"): 8,
         ("leaf_scorch_underwatering", "unassigned"): 4,     # pothos: not declared
         ("not_a_plant", "non_plant"): 12}
-    # Rights are per source, and eligibility is never inherited across sources.
-    eligible = {r["source_id"] for r in rows if r["release_eligible"] == "true"}
-    assert eligible == {"np01"}
-    assert {r["rights_verified_by"] for r in rows if r["source_id"] == "np01"} == {"reviewer-b"}
+    assert {(r["source_id"], r["acquisition_batch_id"]) for r in rows} == {
+        ("sc01", "sc01"), ("np01", "np01")}
     assert {r["source_slug"] for r in rows} == {""}, "a first-party batch has no slug"
     assert {r["family_method"] for r in rows} == {b.UNCERTIFIED_FAMILY_METHOD}, \
         "a pHash-only build must not be labelled as SIFT-audited"
@@ -466,12 +460,15 @@ def test_labels_come_from_the_classifier_taxonomy(tmp_path):
 
 @pytest.mark.parametrize("change, message", [
     ({"licence_id": "x"}, "unknown keys"),
-    ({"origin": "internet"}, "'origin' must be one of"),
+    ({"license_id": "CC0-1.0"}, "unknown keys"),
+    ({"release_eligible": True}, "unknown keys"),
+    ({"origin": "unknown"}, "'origin' must be one of"),
+    ({"origin": "internet"}, "needs 'site'"),
+    ({"origin": "internet", "site": "https://unsplash.com/photos"}, "needs 'site'"),
+    ({"site": "unsplash.com"}, "only an internet source"),
     ({"acquisition_batch_id": ""}, "needs 'acquisition_batch_id'"),
     ({"layout": "session/kind"}, "layout"),
     ({"layout": "session/condition", "session": "s9"}, "both a layout level and a constant"),
-    ({"release_eligible": True}, "rights_verified_by"),
-    ({"release_eligible": "true"}, "must be true or false"),
     ({"conditions": {"empty_pot": {"class": "healthy", "arm": "non_plant"}}}, "only"),
     ({"conditions": {"empty_pot": {"class": "not_a_plant", "arm": "difficult_plant"}}},
      "HEALTHY plant"),
@@ -484,6 +481,39 @@ def test_a_bad_source_declaration_is_refused(tmp_path, change, message):
         sources, _ = b.load_config(_write_config(tmp_path, [spec]))
         b.build_benchmark(sources, tmp_path / "bench", 10, 1, robust_dedup=False)
     assert not (tmp_path / "bench").exists()
+
+
+def _internet_source(tmp_path, site="unsplash.com"):
+    for i in range(2):
+        _img(tmp_path / "web" / f"s{i}" / "pot" / "a.jpg", seed=800 + i)
+    spec = {"id": "web", "root": "web", "origin": "internet", "site": site,
+            "layout": "session/condition", "conditions": {"pot": {"class": "not_a_plant"}}}
+    return b.load_config(_write_config(tmp_path, [spec]))[0]
+
+
+def test_an_internet_source_records_its_site_and_no_rights(tmp_path):
+    out = tmp_path / "bench"
+    b.build_benchmark(_internet_source(tmp_path), out, 10, 1, robust_dedup=False,
+                      deny_lists=_DENY)
+    rows = _manifest(out)
+    assert len(rows) == 2
+    assert {(r["source_origin"], r["source_site"]) for r in rows} == {
+        ("internet", "unsplash.com")}
+    assert not _RIGHTS_COLUMNS & set(rows[0])
+    info = json.loads((out / "build_info.json").read_text())
+    assert info["sources"][0]["site"] == "unsplash.com"
+    assert "internet photos from unsplash.com" in info["deny_list_check"][0]
+
+
+@pytest.mark.parametrize("site", ["static.inaturalist.org", "inaturalist.org"])
+def test_an_internet_source_on_a_training_site_is_refused(tmp_path, site):
+    """iNaturalist photos are training rows: a benchmark taken from there could
+    score the model on what it learnt from."""
+    out = tmp_path / "bench"
+    with pytest.raises(RuntimeError, match="one the notebook trains from"):
+        b.build_benchmark(_internet_source(tmp_path, site), out, 10, 1,
+                          robust_dedup=False, deny_lists=_DENY)
+    assert not out.exists()
 
 
 def test_two_sources_may_not_share_photographs(tmp_path):
@@ -581,12 +611,13 @@ def test_family_manifest_with_two_methods_is_refused(tmp_path):
 # ── deny-lists ───────────────────────────────────────────────────────
 
 _DENY = {"slugs": {"owner/denied"}, "folders": {"owner/partly": ("hibiscus",)},
-         "benchmark_slugs": {"me/bench-v3"}, "notebook": "nb.ipynb"}
+         "benchmark_slugs": {"me/bench-v3"}, "training_sites": {"inaturalist.org"},
+         "notebook": "nb.ipynb"}
 
 
 def _kaggle_source(root, slug):
     return {"id": "k1", "root": str(root), "origin": "kaggle", "slug": slug,
-            "version": "3", "layout": "species/condition", "license_id": "CC0-1.0",
+            "version": "3", "layout": "species/condition",
             "conditions": {"healthy": {"class": "healthy"}}}
 
 
@@ -607,6 +638,8 @@ def test_deny_lists_are_read_from_the_notebook_not_copied():
         "the v2 benchmark's own source is no longer deny-listed for training"
     assert deny["folders"]["aditisalvi04/indoor-plant-disease-dataset"] == ("hibiscus",)
     assert "maxayyt5/plantvision-ood-benchmark" in deny["benchmark_slugs"]
+    assert "inaturalist.org" in deny["training_sites"], \
+        "the notebook trains on iNaturalist; a benchmark site check that misses it is no check"
 
 
 def test_legacy_build_passes_the_real_deny_lists(src, tmp_path):
@@ -684,8 +717,8 @@ def _notebook_cell(marker):
     return next(s for s in cells if marker in s)
 
 
-def _run_section6(bench, *, require=False, slug="maxayyt5/plantvision-ood-benchmark",
-                  wrong=()):
+def _run_section6(bench, *, require=True, slug="maxayyt5/plantvision-ood-benchmark-v3",
+                  wrong=(), mode="gamma", export_family=None, state=None):
     """Exec the notebook's own §2 deny block and §6 benchmark block on `bench`.
 
     The model is a stub that predicts every row's own class, except rows whose
@@ -693,7 +726,7 @@ def _run_section6(bench, *, require=False, slug="maxayyt5/plantvision-ood-benchm
     names = b.load_class_names()
     c2 = _notebook_cell("KAGGLE_DENY_FOLDERS = {")
     start = c2.index("KAGGLE_DENY_FOLDERS = {")
-    ns: dict = {}
+    ns = {} if state is None else state
     exec(compile(c2[start:c2.index("    return True", start) + len("    return True")],
                  "<deny-list>", "exec"), ns)
     fetched = []
@@ -717,22 +750,91 @@ def _run_section6(bench, *, require=False, slug="maxayyt5/plantvision-ood-benchm
         return logits, y
 
     c6 = _notebook_cell("OOD_BENCHMARK_SLUG = '")
-    block = c6[c6.index("OOD_BENCHMARK_SLUG = '"):c6.index("model_card['ood_benchmark']")]
+    ns.update(TRAIN_MODE=mode, CLASS_LOGIT_BIAS={}, model_card={}, final_metrics={}, logs=[])
+    # Use §1's actual mode mapping, including the legacy aqua alias.
+    c1 = _notebook_cell("TRAIN_MODES = {")
+    exec(c1[c1.index("TRAIN_MODES = {"):c1.index("MODEL_FAMILIES = TRAIN_MODES")], ns)
+    exec(next(line for line in c6.splitlines() if line.startswith("_EXPORT_FAMILY = ")), ns)
+    if export_family is not None:
+        ns["_EXPORT_FAMILY"] = export_family
+    block = c6[c6.index("OOD_BENCHMARK_SLUG = '"):c6.index("_s6_memory('ood_diagnostic', 'end')")]
     for old, new in (
-            ("REQUIRE_OOD_BENCHMARK = False", f"REQUIRE_OOD_BENCHMARK = {require}"),
-            ("OOD_BENCHMARK_SLUG = 'maxayyt5/plantvision-ood-benchmark'",
+            ("REQUIRE_OOD_BENCHMARK = True", f"REQUIRE_OOD_BENCHMARK = {require}"),
+            ("OOD_BENCHMARK_SLUG = 'maxayyt5/plantvision-ood-benchmark-v3'",
              f"OOD_BENCHMARK_SLUG = {slug!r}")):
         assert block.count(old) == 1, old
         block = block.replace(old, new)
     ns.update({
         "_kaggle_download": kaggle_download, "make_eval_loader": make_eval_loader,
+        # The stub loader is a list with no workers or ORT session to release.
+        "_s6_pass": lambda *args, **kwargs: nullcontext(), "_bulk_precision": "fp32",
         "_collect_logits": collect_logits, "eval_sess": None, "IMG": 224,
         "TRAIN_CLASS_TO_IDX": {n: i for i, n in enumerate(names)}, "CLASS_NAMES": names,
-        "shipped_artifact": "stub.onnx", "log_run": lambda _d: None,
+        "shipped_artifact": "stub.onnx", "log_run": ns["logs"].append,
         "Path": Path, "PurePosixPath": PurePosixPath, "np": np})
     exec(compile(block, "<notebook §6 ood block>", "exec"), ns)
     assert fetched == [slug]
     return ns
+
+
+@pytest.mark.parametrize("mode, family, recall, accepted, reject, fire, healthy", [
+    ("gamma", "gamma", 0.68, 0.23, 0.08, 0.30, 0.21),
+    ("combined", "gamma", 0.68, 0.23, 0.08, 0.30, 0.21),
+    ("aqua", "gamma", 0.68, 0.23, 0.08, 0.30, 0.21),
+    ("frontier", "frontier", 0.74, 0.24, 0.06, 0.34, 0.26),
+])
+def test_section6_gates_the_server_head_by_default(
+        v3, capsys, mode, family, recall, accepted, reject, fire, healthy):
+    ns = _run_section6(v3, mode=mode)
+    got = ns["model_card"]["ood_benchmark"]
+    assert got["reference_family"] == ns["_EXPORT_FAMILY"] == family
+    assert got["release_blocking"] and not got["diagnostic_only"]
+    assert got["arm_floors"] == {
+        "necrosis": {"min_recall": recall},
+        "non_plant": {"max_accepted_as_plant": accepted},
+        "difficult_plant": {"max_false_reject": reject, "max_false_fire": fire},
+    }
+    assert got["max_healthy_false_fire"] == healthy
+    assert f"OOD benchmark v3 gate passed ({family}, classifier head only)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("mode, family", [
+    ("siglip2_gamma", None), ("siglip2_frontier", None), ("gamma", "unknown"),
+])
+def test_section6_unmeasured_heads_score_with_nonblocking_gamma_references(v3, capsys, mode, family):
+    wrong = {r["filename"]: "healthy" for r in _manifest(v3) if r["arm"] == "necrosis"}
+    ns = _run_section6(v3, mode=mode, export_family=family, wrong=wrong)
+    got = ns["model_card"]["ood_benchmark"]
+    assert ns["REQUIRE_OOD_BENCHMARK"] is True
+    assert got == ns["final_metrics"]["ood_benchmark"]
+    assert got["diagnostic_only"] and not got["release_blocking"]
+    assert got["reference_family"] == "gamma"
+    assert got["arm_metrics"]["necrosis"] == {"n": 8, "recall": 0.0}
+    assert got["alerts"] == ["necrosis recall=0.000 < 0.68"]
+    assert ns["logs"][-1]["release_blocking"] is False
+    assert "WARN: no measured OOD v3 limits" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("mode, message", [
+    ("combined", "SHIP GATE FAILED"), ("siglip2_frontier", "OOD DIAGNOSTIC NOT RUN"),
+])
+def test_section6_requires_the_benchmark_even_without_measured_limits(mode, message):
+    with pytest.raises(RuntimeError, match=message):
+        _run_section6(None, mode=mode)
+
+
+def test_section6_records_alerts_before_blocking(v3):
+    # 4/12 difficult false fires clear frontier's 0.34 but exceed gamma's 0.30.
+    paths = [r["filename"] for r in _manifest(v3) if r["arm"] == "difficult_plant"]
+    wrong = dict.fromkeys(paths[:4], "leaf_spot")
+    assert _run_section6(v3, mode="frontier", wrong=wrong)["ood_benchmark"]["alerts"] == []
+    ns = {}
+    with pytest.raises(RuntimeError, match="OOD benchmark gate failed: difficult_plant false_fire"):
+        _run_section6(v3, mode="combined", wrong=wrong, state=ns)
+    got = ns["model_card"]["ood_benchmark"]
+    assert got == ns["final_metrics"]["ood_benchmark"]
+    assert got["release_blocking"] and ns["logs"][-1]["release_blocking"]
+    assert got["alerts"] == ns["logs"][-1]["alerts"] == ["difficult_plant false_fire=0.333 > 0.3"]
 
 
 def test_section6_scores_a_tool_built_v3_without_edits(v3, capsys):
@@ -741,27 +843,79 @@ def test_section6_scores_a_tool_built_v3_without_edits(v3, capsys):
     leaf = next(r["filename"] for r in rows if r["negative_kind"] == "variegated")
     scorch = next(r["filename"] for r in rows if r["species"] == "hibiscus"
                   and r["class"] == "leaf_scorch_underwatering")
-    ns = _run_section6(v3, require=True, wrong={
-        pot: "healthy", leaf: "not_a_plant", scorch: "healthy"})
+    ns = _run_section6(v3, wrong={
+        pot: "healthy", leaf: "leaf_spot", scorch: "healthy"})
     got = ns["ood_benchmark"]
     assert got["independent_family_count_verified"] is True
     assert got["nominal_n"] == len(rows) and got["unlisted_images"] == 0
     assert got["undenied_source_slugs"] == []
-    assert got["scorch_recall_by_arm"]["hibiscus"] == {"n": 4, "recall": 0.75}
-    assert got["healthy_n"] == 24 and got["healthy_false_fire"] == 0.0
+    assert got["scorch_recall_by_species"]["hibiscus"] == {"n": 4, "recall": 0.75}
+    assert got["scorch_recall_by_arm"] == {
+        "necrosis": {"n": 8, "recall": 0.875}, "unassigned": {"n": 4, "recall": 1.0}}
+    assert got["arm_metrics"]["non_plant"] == {
+        "n": 12, "accepted_as_plant": pytest.approx(1 / 12)}
+    assert got["arm_metrics"]["difficult_plant"] == {
+        "n": 12, "false_reject": 0.0, "false_fire": pytest.approx(1 / 12)}
+    assert got["release_blocking"] and not got["diagnostic_only"]
+    assert got["healthy_n"] == 24 and got["healthy_false_fire"] == pytest.approx(1 / 24)
     assert got["non_plant_n"] == 12
     kinds = got["non_plant_accepted_as_plant_by_kind"]
     assert kinds["empty_pot"]["n"] == 6
     assert kinds["empty_pot"]["accepted_as_plant"] == pytest.approx(1 / 6)
     assert kinds["foliage_print"]["accepted_as_plant"] == 0.0
     assert got["difficult_plant_by_kind"]["variegated"] == {
-        "n": 12, "false_reject": pytest.approx(1 / 12), "false_fire": 0.0}
+        "n": 12, "false_reject": 0.0, "false_fire": pytest.approx(1 / 12)}
     assert got["alerts"] == []
     assert "non-plant[empty_pot" in capsys.readouterr().out
     # The fetch permission is scoped to the one call.
     assert ns["_BENCHMARK_FETCH"] == {"slug": None}
     with pytest.raises(RuntimeError, match="BENCHMARK CONTAMINATION"):
         ns["_assert_source_allowed"]("maxayyt5/plantvision-ood-benchmark")
+    # v3 itself, once §6's one sanctioned fetch is over.
+    with pytest.raises(RuntimeError, match="BENCHMARK CONTAMINATION"):
+        ns["_assert_source_allowed"]("maxayyt5/plantvision-ood-benchmark-v3")
+
+
+@pytest.mark.parametrize("arm, prediction, count, metric", [
+    ("non_plant", "healthy", 3, "accepted_as_plant"),
+    ("difficult_plant", "not_a_plant", 1, "false_reject"),
+    ("difficult_plant", "leaf_spot", 4, "false_fire"),
+    ("necrosis", "healthy", 3, "recall"),
+])
+def test_section6_arm_limits_alert_and_only_block_when_required(
+        v3, arm, prediction, count, metric):
+    # 4/12 difficult false fires pass the all-healthy check (4/24).
+    # 5/8 necrosis recall is below the floor even though 9/12 pooled passes.
+    paths = [r["filename"] for r in _manifest(v3) if r["arm"] == arm]
+    wrong = dict.fromkeys(paths[:count], prediction)
+    got = _run_section6(v3, require=False, wrong=wrong)["ood_benchmark"]
+    assert got["diagnostic_only"] and not got["release_blocking"]
+    assert got["eval_mode"] == "classifier_only"
+    assert len(got["alerts"]) == 1
+    assert f"{arm} {metric}=" in got["alerts"][0]
+    with pytest.raises(RuntimeError, match=f"OOD benchmark gate failed: {arm} {metric}="):
+        _run_section6(v3, require=True, wrong=wrong)
+
+
+def test_section6_missing_negative_arms_block_by_default(built):
+    _, bench = built
+    got = _run_section6(bench, require=False)["ood_benchmark"]
+    assert set(got["arm_metrics"]) == {"necrosis"}
+    for arm in b.NEGATIVE_ARMS:
+        assert any(f"arm '{arm}' missing" in alert for alert in got["alerts"])
+    with pytest.raises(RuntimeError, match="missing from the benchmark"):
+        _run_section6(bench)
+
+
+def test_section6_all_healthy_ceiling_still_catches_plain_plant_fires(v3):
+    plain = [r["filename"] for r in _manifest(v3) if r["class"] == "healthy" and not r["arm"]]
+    wrong = dict.fromkeys(plain[:6], "leaf_spot")
+    got = _run_section6(v3, require=False, wrong=wrong)["ood_benchmark"]
+    assert got["healthy_false_fire"] == 0.25
+    assert got["arm_metrics"]["difficult_plant"]["false_fire"] == 0.0
+    assert got["alerts"] == ["healthy false-fire=0.250 > 0.21"]
+    with pytest.raises(RuntimeError, match="healthy false-fire"):
+        _run_section6(v3, require=True, wrong=wrong)
 
 
 def test_section6_scores_a_non_plant_only_benchmark(tmp_path):
@@ -771,7 +925,7 @@ def test_section6_scores_a_non_plant_only_benchmark(tmp_path):
         tmp_path, [_first_party(_write_non_plant(tmp_path / "np"))]))
     out = tmp_path / "bench"
     b.build_benchmark(sources, out, 100, 1, robust_dedup=False)
-    got = _run_section6(out)["ood_benchmark"]
+    got = _run_section6(out, require=False)["ood_benchmark"]
     assert got["scorch_recall_pooled"] is None and got["scorch_recall_by_arm"] == {}
     assert got["non_plant_n"] == 12
     assert "NaN" not in json.dumps(got)
@@ -783,14 +937,14 @@ def test_section6_refuses_to_gate_on_an_undenied_source_or_unlisted_image(tmp_pa
     sources, _ = b.load_config(_write_config(tmp_path, [_kaggle_source(root, "owner/fresh")]))
     out = tmp_path / "bench"
     b.build_benchmark(sources, out, 100, 1, robust_dedup=False)
-    assert _run_section6(out)["ood_benchmark"]["undenied_source_slugs"] == ["owner/fresh"]
+    assert _run_section6(out, require=False)["ood_benchmark"]["undenied_source_slugs"] == ["owner/fresh"]
     with pytest.raises(RuntimeError, match="could train on them"):
         _run_section6(out, require=True)
 
     out2 = tmp_path / "bench2"
     b.build(_write_source(tmp_path / "flower"), out2, 100, 1, robust_dedup=False)
     _img(out2 / "healthy" / "stray.jpg", 77)
-    assert _run_section6(out2)["ood_benchmark"]["unlisted_images"] == 1
+    assert _run_section6(out2, require=False)["ood_benchmark"]["unlisted_images"] == 1
     with pytest.raises(RuntimeError, match="no manifest row"):
         _run_section6(out2, require=True)
 
@@ -956,3 +1110,92 @@ def test_report_on_a_tool_built_manifest_joins_every_row(v3, tmp_path, capsys):
     assert _stat(result, "healthy", "difficult_plant", "variegated", "false_reject")["b"] == 1.0
     assert _stat(result, "leaf_scorch_underwatering", "unassigned", "pothos", "recall")["n"] == 4
     assert "[unassigned]" in capsys.readouterr().out
+
+
+def test_report_splits_rejections_by_gate_when_preds_carry_reasons(tmp_path, capsys):
+    """An OOD-gate rejection of a non-plant is detection; a blur-gate one is a
+    soft photo. With per-row reasons the report says which gate turned a row away."""
+    preds, manifest = _report_fixture(tmp_path)
+    d = json.loads(preds.read_text())
+    n = len(d["items"])
+    reasons_a: list = [None] * n
+    reasons_b: list = [None] * n
+    pot = [i for i, name in enumerate(d["items"]) if "empty_pot" in name]
+    # Model b on the empty pots: [nap, -1, healthy, scorch].
+    reasons_b[pot[0]] = "not_a_plant"
+    reasons_b[pot[1]] = "image_quality"
+    nap_rows = [i for i, y in enumerate(d["y_true"]) if d["class_names"][y] == "not_a_plant"]
+    for i in nap_rows:
+        reasons_a[i] = "not_a_plant"
+    for i in nap_rows[4:]:
+        reasons_b[i] = "not_a_plant"
+    rose_abstain = next(i for i, name in enumerate(d["items"]) if name == "healthy/rose__3.jpg")
+    reasons_b[rose_abstain] = "ood"
+    d["abstention_reasons_a"], d["abstention_reasons_b"] = reasons_a, reasons_b
+    preds.write_text(json.dumps(d))
+
+    result = b.report(preds, manifest)
+    blur = _stat(result, "not_a_plant", "*", "*", "rejected_by:image_quality")
+    assert (blur["a"], blur["b"], blur["n"]) == (0.0, pytest.approx(1 / 6), 6)
+    head = _stat(result, "not_a_plant", "*", "*", "rejected_by:not_a_plant")
+    assert (head["a"], head["b"]) == (1.0, pytest.approx(3 / 6))
+    ood = _stat(result, "healthy", "*", "*", "rejected_by:ood")
+    assert (ood["a"], ood["b"], ood["n"]) == (0.0, pytest.approx(1 / 8), 8)
+    assert "rejected by image_quality" in capsys.readouterr().out
+
+
+def test_report_without_reasons_says_so_and_keeps_its_numbers(tmp_path, capsys):
+    result = b.report(*_report_fixture(tmp_path))
+    assert not [r for r in result["rows"] if r["stat"].startswith("rejected_by:")]
+    assert "no per-row reasons" in capsys.readouterr().out
+
+
+def test_report_refuses_reasons_misaligned_with_items(tmp_path):
+    preds, manifest = _report_fixture(tmp_path)
+    d = json.loads(preds.read_text())
+    d["abstention_reasons_a"] = [None]
+    preds.write_text(json.dumps(d))
+    with pytest.raises(SystemExit, match="abstention_reasons_a"):
+        b.report(preds, manifest)
+
+
+
+def test_sift_inliers_reject_many_to_one_matches(tmp_path, monkeypatch):
+    """Many left keypoints matching ONE right keypoint is not a re-capture.
+
+    RANSAC fits a homography that collapses the left photo onto that point and
+    counts every such match as an inlier; on benchmark v3 this linked unrelated
+    photos (a red maple and a variegated calathea) with 30-68 "inliers".
+    """
+    cv2 = pytest.importorskip("cv2")
+    r = np.random.default_rng(0)
+    anchor = r.uniform(0, 255, 128).astype(np.float32)
+    left_kp = [cv2.KeyPoint(float(x), float(y), 8) for x, y in r.uniform(0, 600, (50, 2))]
+    left_desc = (anchor + r.normal(0, 2, (50, 128))).astype(np.float32)
+    right_kp = [cv2.KeyPoint(300.0, 200.0, 8), cv2.KeyPoint(10.0, 10.0, 8), cv2.KeyPoint(590.0, 400.0, 8),
+                cv2.KeyPoint(100.0, 500.0, 8), cv2.KeyPoint(450.0, 90.0, 8)]
+    right_desc = np.vstack([anchor, r.uniform(0, 255, (4, 128))]).astype(np.float32)
+    feats = {tmp_path / "left": (left_kp, left_desc), tmp_path / "right": (right_kp, right_desc)}
+    monkeypatch.setattr(b, "_sift_features", lambda path, cache: feats[path])
+    # What RANSAC returned on the real pairs: a homography that collapses the
+    # left photo onto one point, with every stacked match marked an inlier.
+    collapse = np.array([[0.0, 0.0, 300.0], [0.0, 0.0, 200.0], [0.0, 0.0, 1.0]])
+    monkeypatch.setattr(cv2, "findHomography",
+                        lambda src, dst, *a, **k: (collapse, np.ones((len(src), 1), np.uint8)))
+    assert b._sift_homography_inliers(tmp_path / "left", tmp_path / "right") < b.SIFT_MIN_HOMOGRAPHY_INLIERS
+
+
+def test_sift_inliers_still_link_a_cropped_rotated_copy(tmp_path):
+    cv2 = pytest.importorskip("cv2")
+
+    r = np.random.default_rng(1)
+    img = np.zeros((480, 640, 3), np.uint8) + 40
+    for _ in range(260):
+        x, y = int(r.integers(0, 640)), int(r.integers(0, 480))
+        colour = tuple(int(c) for c in r.integers(60, 255, 3))
+        cv2.circle(img, (x, y), int(r.integers(3, 18)), colour, -1)
+        cv2.line(img, (x, y), (x + int(r.integers(-40, 40)), y + int(r.integers(-40, 40))), colour, 2)
+    first, copy = tmp_path / "first.png", tmp_path / "first_copy.jpg"
+    Image.fromarray(img).save(first)
+    Image.open(first).crop((40, 30, 600, 450)).rotate(90, expand=True).save(copy, quality=70)
+    assert b._sift_homography_inliers(first, copy) >= b.SIFT_MIN_HOMOGRAPHY_INLIERS

@@ -15,10 +15,12 @@ import java.util.concurrent.TimeUnit
  * asked to rate the app every time they hit a satisfying moment.
  *
  * Callers fire this from wherever the app already knows the user is having a
- * good moment (a confirmed-correct diagnosis, a scan attached to a garden
- * plant, a care plan turned into reminders, ...) — every call site shares this
- * one cooldown, so adding more of them only improves the odds of catching a
- * good moment soon, it never increases how often people actually get asked.
+ * good moment and nothing else is on screen: a diagnosis confirmed correct and
+ * a scan attached to a garden plant. Not when a care plan becomes reminders,
+ * because the reminder sheet opens then and the dialog would cover it. Every
+ * call site shares this one cooldown, so adding more of them only improves the
+ * odds of catching a good moment soon, it never increases how often people
+ * actually get asked.
  *
  * Everywhere else — sideloads, other stores, devices without the RuStore app,
  * a user who already reviewed — the SDK reports failure and the caller's flow

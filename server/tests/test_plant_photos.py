@@ -23,7 +23,6 @@ def photos(tmp_path, monkeypatch):
     import plant_photos as pp
 
     monkeypatch.setattr(pp, "PHOTO_CACHE_DIR", tmp_path / "photos")
-    monkeypatch.setattr(pp, "_backoff_until", 0.0)
     monkeypatch.setattr(pp, "_warm_pending", set())
     # A fresh queue and worker: an earlier test's worker may still be asleep in
     # a back-off it read before this test reset it.
@@ -437,6 +436,21 @@ def test_endpoint_404_when_uncacheable(client, monkeypatch):
         "/api/plant-photo", params={"u": "https://upload.wikimedia.org/missing.png"},
     )
     assert r.status_code == 404
+    assert r.headers["cache-control"] == "no-store"
+    assert "retry-after" not in r.headers
+
+
+def test_endpoint_tells_when_a_throttled_photo_is_worth_asking_for_again(client, monkeypatch):
+    import plant_photos
+    import wikimedia_http
+
+    url = "https://upload.wikimedia.org/wikipedia/commons/f/f0/F.png"
+    monkeypatch.setattr(plant_photos, "get_or_fetch", lambda u: None)
+    wikimedia_http.note_throttled(url, 30)
+    r = client.get("/api/plant-photo", params={"u": url})
+    assert r.status_code == 404
+    assert r.headers["cache-control"] == "no-store"
+    assert 1 <= int(r.headers["retry-after"]) <= 31
 
 
 def test_thumb_host_is_allowed_and_folds_onto_upload(photos):
@@ -479,7 +493,7 @@ def test_short_retry_after_is_waited_out_once(photos, monkeypatch):
     monkeypatch.setattr(photos, "_download_once", _once)
     assert photos._download("https://upload.wikimedia.org/a.png") == _PNG
     assert len(calls) == 2
-    assert photos._backoff_remaining() == 0
+    assert photos._backoff_remaining("https://upload.wikimedia.org/a.png") == 0
 
 
 def test_long_retry_after_backs_off_and_skips_the_original(photos, monkeypatch):
@@ -490,6 +504,8 @@ def test_long_retry_after_backs_off_and_skips_the_original(photos, monkeypatch):
         return photos._Throttled(120.0)
 
     monkeypatch.setattr(photos, "_download_once", _once)
+    later = []
+    monkeypatch.setattr(photos, "warm", lambda urls: later.extend(urls))
     thumb = (
         "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Rose.jpg/"
         "1280px-Rose.jpg"
@@ -497,10 +513,73 @@ def test_long_retry_after_backs_off_and_skips_the_original(photos, monkeypatch):
     assert photos.get_or_fetch(thumb) is None
     # One request for the thumbnail, no follow-up for the multi-MB original.
     assert len(calls) == 1
-    assert photos._backoff_remaining() > 100
+    assert photos._backoff_remaining(thumb) > 100
+    assert photos.retry_after(thumb) > 100
+    # The photo is not forgotten: it is queued to be fetched after the back-off.
+    assert later == [thumb]
     # During the back-off nothing is sent upstream at all.
     assert photos._download("https://upload.wikimedia.org/b.png") is None
     assert len(calls) == 1
+    # A throttled Wikimedia does not stop an iNaturalist photo.
+    inat = "https://static.inaturalist.org/photos/1/medium.jpg"
+    assert photos.retry_after(inat) == 0
+    assert photos._download(inat) is None  # asked, and "throttled" by the fake
+    assert calls[-1] == inat
+
+
+def test_a_plain_miss_is_not_queued_for_later(photos, monkeypatch):
+    monkeypatch.setattr(photos, "_download_once", lambda url: None)
+    later = []
+    monkeypatch.setattr(photos, "warm", lambda urls: later.extend(urls))
+    assert photos.get_or_fetch("https://upload.wikimedia.org/gone.png") is None
+    assert later == []
+
+
+def test_warm_worker_keeps_a_throttled_photo_until_it_arrives(photos, monkeypatch):
+    """Wikimedia refuses the photo twice, then serves it: the worker tries
+    again after each back-off instead of dropping it on the first refusal."""
+    import time
+
+    monkeypatch.setattr(photos, "_WARM_SPACING_S", 0.0)
+    calls = []
+
+    def _once(url):
+        calls.append(url)
+        return photos._Throttled(0.01) if len(calls) <= 4 else _PNG
+
+    monkeypatch.setattr(photos, "_download_once", _once)
+    url = "https://upload.wikimedia.org/wikipedia/commons/d/de/D.png"
+    photos.warm([url])
+    deadline = time.time() + 5
+    while photos._existing(url) is None and time.time() < deadline:
+        time.sleep(0.01)
+    assert photos._existing(url) is not None
+    deadline = time.time() + 2
+    while url in photos._warm_pending and time.time() < deadline:
+        time.sleep(0.01)
+    assert url not in photos._warm_pending
+
+
+def test_warm_worker_gives_up_on_a_photo_that_stays_throttled(photos, monkeypatch):
+    import time
+
+    monkeypatch.setattr(photos, "_WARM_SPACING_S", 0.0)
+    monkeypatch.setattr(photos, "_WARM_MAX_ATTEMPTS", 2)
+    monkeypatch.setattr(photos, "_INLINE_RETRY_MAX_S", 0.0)
+    calls = []
+
+    def _once(url):
+        calls.append(url)
+        return photos._Throttled(0.001)
+
+    monkeypatch.setattr(photos, "_download_once", _once)
+    url = "https://upload.wikimedia.org/wikipedia/commons/e/ef/E.png"
+    photos.warm([url])
+    deadline = time.time() + 5
+    while url in photos._warm_pending and time.time() < deadline:
+        time.sleep(0.01)
+    assert url not in photos._warm_pending
+    assert len(calls) == 2
 
 
 def test_at_most_two_downloads_in_flight(photos, monkeypatch):
@@ -548,9 +627,9 @@ def test_photo_proxy_and_species_info_share_one_identity(photos, monkeypatch):
 
     monkeypatch.setenv("SPECIES_INFO_CONTACT", "https://ops.example.org/")
     agent = wikimedia_http.user_agent("photo proxy")
-    assert agent.startswith("PlantDiseases/1.2 (plant care app; photo proxy")
-    assert "https://ops.example.org/" in agent
-    assert photos._USER_AGENT.startswith("PlantDiseases/1.2 (plant care app; photo proxy")
+    assert agent.startswith("PlantDiseases/1.2 (https://ops.example.org/; plant care app; photo proxy)")
+    assert photos._USER_AGENT.startswith("PlantDiseases/1.2 (")
+    assert "plant care app; photo proxy)" in photos._USER_AGENT
 
 
 def test_warm_fetches_in_the_background_and_skips_cached_and_queued(photos, monkeypatch):
@@ -561,11 +640,12 @@ def test_warm_fetches_in_the_background_and_skips_cached_and_queued(photos, monk
     fetched = []
     gate = threading.Event()
 
-    def _fake_get_or_fetch(url):
+    def _fake_fetch(url):
         gate.wait(2)
         fetched.append(url)
+        return None, False
 
-    monkeypatch.setattr(photos, "get_or_fetch", _fake_get_or_fetch)
+    monkeypatch.setattr(photos, "_fetch_into_cache", _fake_fetch)
     a = "https://upload.wikimedia.org/wikipedia/commons/a/ab/A.jpg"
     b = "https://upload.wikimedia.org/wikipedia/commons/b/bc/B.jpg"
     photos.warm([a, a, None, "https://evil.example.com/x.jpg", b])
@@ -583,7 +663,7 @@ def test_warm_skips_photos_already_cached(photos, monkeypatch):
     url = "https://upload.wikimedia.org/wikipedia/commons/c/cd/C.png"
     assert photos.get_or_fetch(url) is not None
     calls = []
-    monkeypatch.setattr(photos, "get_or_fetch", lambda u: calls.append(u))
+    monkeypatch.setattr(photos, "_fetch_into_cache", lambda u: calls.append(u))
     photos.warm([url])
     assert photos._warm_queue.qsize() == 0
     assert calls == []

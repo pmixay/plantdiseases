@@ -6,8 +6,8 @@
 
     <!-- Profile rows -->
     <string name="profile_my_scans">My scans</string>
-    <string name="profile_my_scans_subtitle">Every scan you have made, with filters</string>
-    <string name="profile_achievements_subtitle">Your level, achievements and helper stats</string>
+    <string name="profile_my_scans_subtitle">Browse and filter scans</string>
+    <string name="profile_achievements_subtitle">Level and helper stats</string>
     <string name="profile_moderation_subtitle">Reports, appeals and label review</string>
 
     <!-- Feed -->
@@ -20,6 +20,7 @@
     <string name="forum_tab_needs_help">Needs help</string>
     <string name="forum_tab_solved">Solved</string>
     <string name="forum_tab_mine">Mine</string>
+    <string name="forum_tab_following">Following</string>
     <string name="forum_all_spaces">All spaces</string>
     <string name="forum_spaces">Spaces</string>
     <string name="forum_sort_hot">Hot</string>
@@ -30,6 +31,7 @@
     <string name="forum_empty_needs_help">Every recent question has an answer. Thank you, helpers.</string>
     <string name="forum_empty_solved">No solved questions here yet.</string>
     <string name="forum_empty_mine">You haven\'t posted yet.</string>
+    <string name="forum_empty_following">Follow a space to see its posts here: open Filters, pick a space, then tap Follow.</string>
     <string name="forum_notif_answer_title">New answer</string>
     <string name="forum_notif_reply_title">New reply</string>
     <string name="forum_notif_accepted_title">Your answer helped</string>
@@ -37,7 +39,6 @@
     <string name="forum_activity_reply">%1$s replied to you on “%2$s”</string>
     <string name="forum_activity_accepted">Your answer was accepted on “%1$s”</string>
     <string name="forum_my_achievements">My achievements</string>
-    <string name="forum_moderation_notices">Moderation notices</string>
     <string name="forum_moderation_tools">Moderation tools</string>
     <string name="forum_close">Close</string>
     <string name="forum_cancel">Cancel</string>
@@ -147,9 +148,9 @@
     <string name="forum_level_line">%1$s, level %2$d</string>
     <string name="forum_level_next">%1$d leaves to %2$s</string>
     <string name="forum_level_max">Highest level reached</string>
-    <string name="forum_stat_accepted">%1$d\naccepted</string>
-    <string name="forum_stat_saved">%1$d\nplants saved</string>
-    <string name="forum_stat_taught">%1$d\nlabels taught</string>
+    <string name="forum_stat_accepted">%1$d\nAccepted answers</string>
+    <string name="forum_stat_saved">%1$d\nPlants helped</string>
+    <string name="forum_stat_taught">%1$d\nAgreed labels</string>
     <string name="forum_achievements_title">Achievements: %1$d of %2$d</string>
     <string name="forum_achievement_progress">%1$d / %2$d</string>
     <string name="forum_achievement_complete">Complete</string>
@@ -195,7 +196,7 @@
     <string name="forum_error_generic">Something went wrong. Try again.</string>
     <string name="forum_error_offline">Can\'t reach the server. Check your connection.</string>
     <string name="forum_error_muted">You are muted for now, so you can\'t post or answer. You can still like and report.</string>
-    <string name="forum_error_banned">Your account can\'t take part in the community. You can appeal from Community notifications (the bell).</string>
+    <string name="forum_error_banned">Your account can\'t take part in the community. You can appeal from Notifications (the bell on Home).</string>
     <string name="forum_error_level_required">Marking answers as not helpful unlocks at level 2 (Sprout).</string>
     <string name="forum_error_links">Links are allowed after your first week in the community.</string>
     <string name="forum_error_blocked_terms">This text contains words that aren\'t allowed here.</string>
@@ -288,7 +289,8 @@
     <string name="mod_action_other">decision</string>
 
     <!-- Member notices and appeals -->
-    <string name="mod_notices_empty">No moderation decisions about you.</string>
+    <string name="mod_notice_unavailable">Could not load the details. Check the connection and that you are signed in.</string>
+    <string name="mod_notice_loading">Loading the details…</string>
     <string name="mod_notice_heading">%1$s: %2$s</string>
     <string name="mod_notice_post_removed">Your post was removed</string>
     <string name="mod_notice_answer_removed">Your answer was removed</string>
@@ -317,6 +319,10 @@
     <string name="forum_filters_apply">Show posts</string>
     <string name="forum_filters_reset">Reset</string>
     <string name="forum_filter_remove">Remove filter: %1$s</string>
+    <string name="forum_follow_space">Follow</string>
+    <string name="forum_following_space">Following</string>
+    <string name="forum_follow_space_description">Follow %1$s</string>
+    <string name="forum_unfollow_space_description">Stop following %1$s</string>
     <string name="forum_post_edit">Edit</string>
     <string name="forum_compose_edit_title">Edit post</string>
     <string name="forum_edit_saved">Changes saved</string>
@@ -333,7 +339,7 @@
     <string name="community_photo_prompt_show">Show</string>
     <string name="community_photo_prompt_not_now">Not now</string>
     <string name="community_photo_setting_title">Show my photo in Community</string>
-    <string name="community_photo_setting_subtitle">Your profile photo appears next to your posts and answers. When off, it stays on this device and is removed from Community.</string>
+    <string name="community_photo_setting_subtitle">Shown beside your posts and answers. Turn off to keep it only on this device.</string>
     <string name="community_photo_rejected">Community can\'t show this photo. Choose another one in your profile.</string>
     <string name="community_photo_failed">Couldn\'t update your photo in Community. We\'ll try again when you open Community.</string>
 </resources>

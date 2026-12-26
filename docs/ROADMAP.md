@@ -2,14 +2,15 @@
 
 **Open work only, in priority order.** Finished work lives in git history; every model
 run, with its numbers, lives in `MODEL_HISTORY.md`. Companions: `DATASET_LABELING_PLAN.md`
-(data loop, v9 protocol), `../DEPLOYMENT.md` (deploy, Android signing/FCM),
+(data loop, v9 protocol), `../deploy/README.md` (deploy, Android signing/FCM),
 `../server/models/MODEL_CARD.md` (version-agnostic pipeline overview).
 
 ★ = needs a human decision or a human-only task. Tiers are in priority order, and so
 are the items inside each tier. Human (★) and code items run in parallel: a code item
 in a lower tier can start while a ★ item above it waits on a person. Code-checkable
-items were re-verified against the tree on 2026-11-24; data and human-task items are
-as last recorded. Line counts are approximate; re-measure before acting on one.
+items were re-verified on 2026-12-20 against the tree, the live site and the RuStore
+page; host tasks are as the owner reported them, data items as last recorded. Line
+counts are approximate; re-measure before acting on one.
 
 ---
 
@@ -17,163 +18,115 @@ as last recorded. Line counts are approximate; re-measure before acting on one.
 
 | track | now |
 |---|---|
-| **App** | 1.9 / versionCode 19 on RuStore since 2026-11-22, and it stays the current version for now (no release planned). Later app work waits on the branch for the next release. PRO stays hidden (`ProUi.ENABLED = false`). |
-| **Server** | The branch's app API and account service have the second-opinion system retired and scan likes, author profiles and scan report/block removed (72 API operations); 1.9 still calls those routes, so a deploy of this branch drops those features for 1.9 users. |
-| **Model** | 2.7.5 deployed (dataset v8). Weak spot: scorch read as healthy. A statistical tie with 2.7.2 on the shared holdout. |
-| **Accounts backend** | Live on the production VDS under `/id/`; real Yandex flow and deletion verified; privacy policy served at `/privacy.html`; a Telegram alert watches for stuck deletions. No backup job (owner's decision). |
-| **Data** | v8 is the corpus. v9 collection, locked test set T and OOD benchmark v3 are specified; none started. |
-| **Code / CI** | All work since 2026-11-19 is on `ccr-333aa3d6-u20r4l`; `main` has not moved since. The server job gates on ruff, mypy (every server module) and pytest; every app response is checked against the app's own models (`tests/app_contract.py`). |
+| **App** | 2.0 / versionCode 20 on RuStore since 2026-12-20; the listing text is left (P0). Plus and Pro are hidden in 2.0 and come back in 2.1 (`ProUi.ENABLED = false`); payment stays off (`ProUi.PAYMENTS_OPEN = false`). |
+| **Server** | `main`'s app API and account service have the second-opinion system retired and scan likes, author profiles and scan report/block removed, and following spaces added. Those routes are gone on the server, including the empty answers 1.9's reads got (removed 2026-12-21): 1.9 shows a failed action, and its signed-in installs re-poll the opinion route on backoff until they update. |
+| **Model** | 2.7.6 deployed 2026-12-21 (dataset v9; ledger and served holdout table in `MODEL_HISTORY.md`): gamma and Aqua from `combined-336-live3` (ledger #36), 91.6% accuracy on the 653-photo v9 holdout, replacing #32, and frontier remains on with ledger #35 (336 px, smooth-mixed INT8), 93.7% on that holdout. The owner judged it sound in production on 2026-12-21 and removed the FP32 frontier (#30) kept on the host for rollback. The default notebook recipe is gamma at 336 px with the area-weighted vote sealed in `classes.json`; frontier also trains at 336 px with that vote. |
+| **iPhone** | A SwiftUI app in `ios/` (iOS 18 and later, Liquid Glass on iOS 26 and later) whose screens are rebuilt after the Android app's, with its texts, icons and colours read from the Android sources at build time: scanner, result, species page, plant doctor, garden and care, guide, community with posting and the map, Yandex ID and email sign-in, the account screens. CI runs the PlantCore tests and builds an unsigned `.ipa`; the demo-mode UI tests run on a Mac with `ios/simulator.sh`. The owner has tested it on a physical iPhone; it is not on the App Store. Coverage and differences from Android: `../ios/README.md`. |
+| **Accounts backend** | Live on the production VDS under `/id/`; real Yandex flow and deletion verified; email sign-in live (owner, 2026-12-14); push wake-ups through FCM on; privacy policy served at `/privacy.html`; a Telegram alert watches for stuck deletions. No backup job (owner's decision). |
+| **Data** | Supplement v9 is published (Kaggle revision of the same handle, 2026-12-07): 3,910 rows after `filter_supplement`, 214 early-scorch and 118 houseplant `leaf_spot` families agreed by agent review, 77 v8 brown-tip negatives relabelled to scorch, leaf boxes on 419 rows. The 2.7.6 experiment batch (13 arms, none deployed) trained on v9 (14,154 train rows on the s0 snapshot; 653-photo holdout with 0 viral and 3 pests photos). OOD benchmark v3 was built and published on 2026-12-19 (private Kaggle `maxayyt5/plantvision-ood-benchmark-v3`): 649 photos, one family each, with scorch on 12 houseplant species (101 families), healthy false-fire from the same species (116), non-plant (246) and difficult plant (186). Since 2026-12-20, notebook §6 gates gamma (including combined) and frontier on their own rule A classifier-head limits (`REQUIRE_OOD_BENCHMARK = True`). Unmeasured modes report gamma references only. The locked set of real app photos (formerly T_v1) is planned as an arm of v4. |
+| **Code / CI** | Since 2026-11-24: OpenRouter replaced by an OpenAI-compatible backend (codex-lb), consented error reports enabled in production, the dataset round tool (`server/tools/dataset_round.py`), the in-app Community Rules accepted at sign-in, a prompt-cache check on the staff panel's Status page, the Plus plan and the panel's Subscriptions page, the YooKassa order ledger (merged 2026-12-14, switched off), push delivery through FCM (2026-12-14; on, with the key on the host), shared-scan moderation in the staff panel, season defaults that follow the phone's hemisphere, Android UI polish. Deployment is one Docker stack for both services (`deploy/compose.yml`, the only production configuration; the systemd unit, start scripts and `config.example.json` are gone); the host has run it since 2026-12-14, and the old install is removed. Compatibility code for app and server versions before 1.8 was removed on 2026-12-14: the app's database migrations start at schema 5 and the community store upgrades from the 1.8-era server's shape. The server job gates on ruff, mypy (every server module) and pytest; every app response is checked against the app's own models (`tests/app_contract.py`). |
 
 ---
 
 ## P0 — Production
 
-- [ ] ★ **Create the first forum admin** on production:
-      `python manage_roles.py grant --nickname … --role admin` in the account-api
-      container (migration 0011 must run first).
+- [ ] ★ **The "why not just ask a chatbot" text for the RuStore listing.** 2.0 is
+      published; its description (checked 2026-12-20) says the app runs two neural
+      networks but not why that beats sending the photo to a general chatbot.
 
 ---
 
 ## P1 — Scorch, the model's critical path
 
-Nothing done to the scorch class can be judged without T, and nothing fixes it
-without data. Specified in `DATASET_LABELING_PLAN.md`.
+Scorch is judged on the 653-photo v9 holdout, a single source mix, and on OOD
+benchmark v3. The classifier gate enabled on 2026-12-20 checks 101 scorch
+families on 12 houseplant species alongside healthy, non-plant and difficult
+plant photos. The Kaggle README holds the build, review and independence record.
 
-- [ ] ★ **Carve T_v1.** Adjudicate the 80 export rows; carve T before any export row
-      enters a supplement. It is the only slice fair to the deployed model and a
-      candidate alike.
-- [ ] ★ **Scorch data.** Real v9 collection: early-stage marginal necrosis, 400
-      families with boxes (`brown_frac < 0.05`, edge-confined, blade mostly green),
-      judged against `leaf_spot` exemplars; worth a run at ≥ 200 scorch and ≥ 100
-      houseplant `leaf_spot` families. Boxes matter: Stage 1 returns no box on 21 % of
-      scorch vs 19 % of healthy. It takes calendar time. A second synthetic batch is
-      the alternative only if it meets the conditions under "Synthetic scorch" below.
-      The production recipe needs the Kaggle houseplant supplement at v9; the private
-      one was still at v8 at the last check (2026-08-23), which fails the strict v9
-      manifest contract (a compliant v9 under the same handle is picked up
-      automatically).
-- [ ] ★ **OOD benchmark v3**: 8–12 species plus a non-plant arm (the non-plant arm
-      needs no plants; do it first). The tool is ready: declare the sources in a
-      `--config sources.json` for `tools/build_ood_benchmark.py` (layout, class map,
-      arms, rights), and §6 scores the negative arms. Put the benchmark's slug in
-      §2's `KAGGLE_BENCHMARK_SLUGS`, not `KAGGLE_DENY_SLUGS` (§6 downloads it).
-      `REQUIRE_OOD_BENCHMARK` stays `False` until it exists.
-- [ ] ★ **Augmentation ablation on Colab at `SEED=0`** (ready to run now). One `'off'`
-      run (§4 `TRAIN_AUGMENTATION`; geometry only, profile
-      `serve_parity_v2_geometry_only`) vs a default run on the same corpus; score with
-      `tools/eval_bootstrap.py` on capture families.
-- [ ] ★ **Ship Aqua's OOD floor** from the next notebook run: §5 writes it into the
-      Aqua sidecar (`ood`); copy that `classes.json` with the model into
-      `server/static/aqua/`. Until then Aqua serves without the gate, and only apps
-      from the next release (after 1.9) read it.
-- [ ] **Watch feedback correcting "healthy" to scorch** (ongoing,
-      `server/tools/analyse_training_data.py`). 15 of 2.7.5's 25 wrong "healthy" calls
-      on the holdout are scorch; production feedback is the only real-distribution
-      signal until T exists.
+- [ ] ★ **Wide whole-plant shots: the area vote lets the whole frame decide.** Audit of
+      the deployed path on 2026-12-18, after the owner's first look at 2.7.6 on internet
+      photos (a scorched *Scindapsus pictus* in a pot called healthy at 45% by gamma and
+      leaf scorch at 76% by frontier; a blotched banana called healthy at 69%). The
+      served path is what §6 measured: the notebook's served pass mirrors detector,
+      crops, vote and the app's 1024 px upload, and on `val_realworld` (#32, 2,132
+      photos, disease macro-F1) the served vote scores 0.876 against 0.867 for the whole
+      frame alone, 0.870 for the equal vote and 0.758 for the crops alone. So nothing
+      between the model and the screen makes gamma look worse than §6 says. The
+      failure is the vote's trade-off: crops weigh their share of the frame and the
+      frame weighs 1.0, so on a wide shot with small leaf boxes the frame is 80% or
+      more of the vote. On the Scindapsus (cut from the screenshot, 520 px) all four
+      leaf crops said diseased (leaf spot 0.36 to 0.65, scorch up to 0.28) and the frame
+      said healthy 0.87; served: healthy 0.715 with `uncertain_healthy`. The equal vote
+      would have said leaf spot 0.40. The banana is a plain miss: its largest crop
+      (56% of the frame) says healthy 0.96. No slice measures wide shots apart, so a
+      vote change cannot be judged yet: label the owner's evaluation photos as a
+      collection round (`DATASET_LABELING_PLAN.md`), report served accuracy on a
+      wide-shot slice, and only then try a frame weight below 1.0 as one knob.
 
 ---
 
-## P2 — Code that unblocks the data loop (no data needed)
+## P3 — Model experiments (GPU machine, 2.7.6 follow-ups)
 
-- [ ] **One server CLI that exports all training material as one bundle.** This is
-      the only path from production data to training: the owner runs the export,
-      processes the bundle offline and adds the labelled photos to the dataset.
-      No notebook cell reads a server export directly. Today there are two
-      tools with two formats: `tools/export_training_data.py` (the training store's
-      consented scans and feedback, a privacy-checked tar) and
-      `tools/export_community_labels.py` (consented forum photos that already have a
-      consensus label, a folder, whose docstring still points at notebook §2). One
-      command, run in the API container against the read-only databases, should
-      write one archive with every consented photo from both stores, one manifest,
-      the labels that exist (model verdict, user feedback, community consensus) as
-      hints rather than ground truth, capture-family ids so related photos stay in
-      one split, and today's de-identification and metadata stripping.
-- [ ] **Check that capture-family detection catches rotated copies.** In a
-      synthetic run of `build_ood_benchmark.py` a 90-degree rotated copy of an image
-      stayed its own family under SIFT/RANSAC. The matcher is unchanged and the
-      cause is not known; measure it on real photos before v3's families are
-      trusted, since a missed duplicate leaks across the split.
-- [ ] **Abstention reasons in `paired_eval`'s `preds.json`.** It writes `-1` for any
-      abstention, so `build_ood_benchmark --report` cannot tell an OOD-gate
-      rejection from a blur-gate one and counts both as a rejection.
-- [ ] **OOD benchmark v3 follow-ups that block nothing yet** (details in
-      `DATASET_LABELING_PLAN.md`): per-row rights for internet sources (a rights
-      record is per source today; the non-plant arm doesn't need it), and per-arm
-      floors, since `OOD_ARM_FLOORS` is keyed by species and scorch-only (decide when
-      `REQUIRE_OOD_BENCHMARK` returns).
+`MODEL_VERSION = '2.7.6'` (notebook §1; deployed 2026-12-18); default mode
+`combined` now trains gamma ViT-S/14 at 336 px with the area-weighted vote sealed in
+`classes.json` (plus distilled Aqua MobileNetV3-Small), and frontier trains at 336 px
+with the same vote. Read "Completed in the 2.7.6 batch" and "Settled — do not retry"
+before proposing a lever.
 
----
-
-## P3 — Model experiments (Colab, alongside the collection round)
-
-None is expected to fix scorch alone. `MODEL_VERSION = '2.7.5'` (notebook §1, matches
-the deployed bundle); default mode `combined`: gamma ViT-S/14 plus the distilled Aqua
-MobileNetV3-Small. Read "Settled — do not retry" before proposing a lever.
-
-- [ ] **Crop-vs-whole gap.** `served_vote` 0.824 vs 0.865 whole-image; nutrient loses
-      most (0.86 → 0.69). Diagnose before treating segmentation as the fix.
-- [ ] **Capacity:** `frontier` (ViT-B/14) or DINOv3 (one run; **check DINOv3's
-      licence**, not DINOv2's Apache-2.0).
-- [ ] **`USE_REGISTERS`** (§4, default `False`): one flag, one run, one paired bootstrap.
-- [ ] **Domain-robust training objective** stronger than a sampling nudge.
-
-When 2.7.5's successor ships, refresh `site/index.html` (list in `site/README.md`), the
-README status section and `docs/assets/per-class.svg` (its numbers are hand-copied into
-`generate_assets.py`).
+- [ ] **Check the 12-18 training defaults on frontier, and the overlap switches.**
+      Compiled training and the merged compiled KD teacher became the defaults after the
+      combined check (#34), but no frontier run has used compiled training. Rerun #35's
+      recipe with them plus `S6_OVERLAP_CUDA_EVAL`, and #34's with `KD_OVERLAP_DRIFT`
+      (commit c85de686, off by default, never run on a GPU); compare the holdout and the
+      time.
 
 ---
 
 ## P4 — Product
 
+- [ ] ★ **Check push delivery on a real phone.** Push is on (`deploy/README.md`
+      §5.3): the host has the Firebase key, the privacy policy with the push
+      disclosure is published, and 2.0 is the first build with the receiver (1.9 keeps
+      polling, and the account service stores none of its tokens). Check one real delivery on a phone, and one dead
+      token: the sender reads FCM's `UNREGISTERED` from the error body's `details`, a
+      shape written from the SDK's behaviour and not yet seen live (a wrong guess
+      shows as `fcm_not_found` on the status page and leaves the device registered,
+      it never removes a live one).
 - [ ] ★ **Check `util/PlantHealth.kt` thresholds against real scan histories.**
       `PlantHealth` turns a plant's scans into the one status the plant header, the
       health card and the room list show. Each scan scores 0 to 100: a healthy
       verdict 50 + 50 × confidence, a disease verdict 50 − 50 × confidence. The
       tunables: only scans from the last 60 days count; no score before 2 of them;
       HEALTHY needs the latest score ≥ 75 (healthy at ≥ 0.5 confidence) and no
-      decline; POOR needs the last 2 scores < 25 (disease at > 0.5 confidence each);
+      decline; POOR needs the last 2 or more scores < 25 (disease at > 0.5 confidence
+      each), the first of them at least a day before the latest, so retakes in one
+      sitting confirm nothing;
       a change of 10 points or more against a scan at least 7 days older is a trend,
       less is noise; under a treatment plan, RECOVERING needs ≥ 70 % of due work done
       and a healthy reading or a rising trend. They were reasoned, not measured:
       compare them with a few real plants before trusting a red "Poor condition".
-- [ ] **Following spaces** in the forum.
-- [ ] **Desktop web admin panel** for moderation.
+      Android and iOS share 13 synthetic histories in `android/app/src/test/resources/health.csv`
+      to check boundary behavior. Real-world calibration is still open.
+- [ ] ★ **Live scan: final tests, then open it ([design](LIVE_SCAN.md)).** Server,
+      Android and iPhone are ready and closed to everybody but staff admins. The owner
+      opens it with one server setting ([deploy §8.6](../deploy/README.md#86-live-scan-opening-and-closing-it)).
+      Before that, on real phones:
+      - verify the bundle from the [detector export](LIVE_DETECTOR_EXPORT.md) with both
+        TFLite sizes, and the Core ML packs for the iPhone. A valid bundle without the
+        live group leaves only framing and lighting guidance;
+      - run the [device checklist](LIVE_SCAN.md#device-acceptance-checklist) in 2D (320 px) and AR (640 px) on Android and on
+        an iPhone: speed, memory, heat, tracking loss, leaves arriving one by one, a lost
+        network, a guest who signs in, a scan from a plant's page, the doctor;
+      - ★ set the exit criteria in §4.7 before testing;
+      - collect 300 to 500 labelled passes with Android phones for the track
+        temperature (notebook §7b) and at least 50 separately labelled plants for the
+        [false red audit](LIVE_SCAN_AUDIT.md);
+      - measure how often Frontier is picked and how its answers differ from Gamma's on
+        the same frames, and validate the short-term matches on overlapping leaves.
 
----
-
-## P5 — Engineering debt
-
-Each item is its own PR; don't fold one into another.
-
-**Server**
-
-- [ ] **Shared `Annotated` types for request models.** `scan_id` is `8..64` plus a
-      charset validator in `CommunityScanRequest` and `..128` with no charset in
-      `CommunityViewRequest`; `scan_ids` items are unbounded. Standardise on the
-      looser bound (the Android client mints these ids).
-- [ ] **`community_authors.py` is dead code.** `touch_author` and `lookup_author`
-      have no callers; the split moved them rather than change behaviour. Remove
-      them, or wire them if the durable forum identity is still meant to use them.
-
-**Android**
-
-- [ ] ★ **Check the XML-converted cards on a phone.** The plant-detail extra cards
-      and the care-plan card were rebuilt from XML layouts without a device. Look
-      for: 12sp captions now bold (they were regular), the "Not now" borderless
-      button's padding, icon tints, the climate-chip gaps and the health-card heart.
-- [ ] **Ratchet detekt down** (`android/config/detekt/detekt.yml`). The XML
-      conversions shrank `DetailExtraCardsController` to ~760 body lines, so the
-      worst LargeClass is now `auth/AuthRepository` (1098 by the config's own
-      comment) under a threshold of 1200; LongMethod is 210 over
-      `ResultActivity.displayResult`'s 197. Re-measure with detekt in CI before
-      lowering either.
-
----
-
-## P6 — Documentation
-
-- [ ] ★ **README app screenshots** (scan result, garden, care calendar, community map)
-      → `docs/assets/screenshots/` + a row in "What it does". Needs a device.
+      Open after the release: recognising the same leaf again in a later scan, a
+      detector trained on video frames and an annotated spot detector. The current
+      highlights show model sensitivity only.
 
 ---
 
@@ -184,15 +137,42 @@ Each item is its own PR; don't fold one into another.
   starved classes); multi-label (sigmoid head, per-class thresholds and conformal,
   after the boundary is stable, never during); segmentation instead of a box, for
   measured lesion area and severity.
-- ★ **PRO subscriptions (distant future).** The purchase validation, callback inbox
-  and Android payment client stay in the code, switched off and invisible
-  (`ProUi.ENABLED = false`, `RUSTORE_LIFECYCLE_ENABLED` / `RUSTORE_CHECKOUT_ENABLED`
-  off). Reviving it needs RuStore keys and products, a sandbox purchase test and the
-  app switch, plus a decision on the achievement discount: the account service
-  already derives 2 % per achievement up to 40 % (`/v1/me/community-reward`), but
-  RuStore has one price per product (21 discount products per period, or coarser
-  steps; and whether a revoked discount changes an auto-renewing price).
-- **VK ID sign-in.** Merged, switched off until VK registration.
+- ★ **Selling Plus and Pro.** Blocked on an owner with a confirmed Gosuslugi
+  account. The plans come back on screen in 2.1 (`ProUi.ENABLED = true`, which also
+  locks the lunar calendar behind the plans overlay again); payment is off (`ProUi.PAYMENTS_OPEN = false`,
+  `YOOKASSA_MODE=off`, `RUSTORE_LIFECYCLE_ENABLED` / `RUSTORE_CHECKOUT_ENABLED` off).
+  Merged 2026-12-14 from `feature/yookassa-payment-v2`: checkout moved from the RuStore
+  pay sheet to a server-owned order ledger for YooKassa (one prepaid period per order,
+  no auto-renewal; migration `0016_yookassa_orders`), prices come from one catalog file
+  shared by the server and the Android build. The RuStore Pay SDK and its Restore button
+  left the Android app on 2026-12-22 (no RuStore subscription was ever sold); the account
+  server's RuStore validation and callback inbox stay in the code. What exists is the
+  ledger and its tests against an injected sandbox provider: the service only starts in
+  the `test` environment and the schema accepts sandbox orders only. Opening it needs a
+  real provider adapter (HTTP client, keys, webhook address), lifting the sandbox-only
+  constraints, a privacy-policy entry for the payment processor, a sandbox purchase test
+  and the app switch. A RuStore subscription does not gate checkout (the check was
+  removed 2026-12-14: none was ever sold). Open question from the merge review: a way
+  out of an unpaid order when a member picks another plan (today: wait until the
+  provider expires it). Runbook: `docs/YOOKASSA_DEPLOYMENT.md`. Also a
+  decision on the achievement discount: the account service
+  already derives 2 % per achievement up to 40 % (`/v1/me/community-reward`). With the
+  server setting each order's amount it no longer needs a store product per step, but
+  neither the catalog nor the order amount applies it yet.
+- ★ **VK ID sign-in.** Blocked on an owner with a confirmed Gosuslugi account.
+  Merged and switched off; it also needs VK registration.
+- **Drop the tokenless password reset** once few installs run Android 2.0: from the
+  next build on, the apps ask `with_token` and send the `reset_token` back (account
+  migration `0018`), and only 2.0's requests still use codes anyone can void with five
+  wrong guesses. The account service must be redeployed before a build that sends the
+  token ships: the running one refuses the unknown `with_token` field.
+- **OOD benchmark v4: add a real-photo arm from the app** (what was planned as the
+  separate locked test set T_v1, folded in on 2026-12-18). Consented app scans with
+  user feedback, labelled by two people blind to the model and the user, whole plants
+  kept out of every supplement and never trained on; the recipe is the carve rule in
+  `DATASET_LABELING_PLAN.md` ("Locked deployment-representative test set"). It is the
+  only slice that measures what users actually photograph; it grades nothing until
+  each scored class has about 100 plants.
 - Spider-mite split from `pests` (precision already high).
 - More UI languages (server content is already bilingual).
 - Expert-human consultation (ties into 2.8 safety escalation; builds on the forum).
@@ -204,31 +184,65 @@ Each item is its own PR; don't fold one into another.
 ### Synthetic scorch
 
 Owner's choice (2026-11-14): try generated images for the weak class. An independent
-review of batch 1 (`scorch_synthetic_100`) found the stage right (all early,
-edge-confined) but said do not train on it: only scorch is synthetic, so "generator
-look ⇒ scorch" is easier to learn than the rim; the 100 images are about 10 templates
-(lesion position tied to species, 10 fixed scenes); about 20 are ambiguous against
-healthy / `leaf_spot`; 3 fail the server's blur statistic and 11 boxes need redrawing.
-It also runs against plan rule P3 ("no … AI-looking images"): change that rule on
-purpose or not at all. Before a batch 2 is worth a run:
+review of the first synthetic batch (`scorch_synthetic_100`) found the stage right
+(all early, edge-confined) but said do not train on it as it stood: only scorch was
+synthetic, so "generator look ⇒ scorch" is easier to learn than the rim; the 100
+images are about 10 templates (lesion position tied to species, 10 fixed scenes);
+about 20 are ambiguous against healthy / `leaf_spot`; 3 fail the server's blur
+statistic and 11 boxes need redrawing.
 
-1. carve T_v1 (with ~39 unseen scorch rows in the holdout no result could be told
-   from noise);
-2. a matched synthetic *healthy* image per scorch image, same generator and scene;
-3. lesion position, extent and colour randomised independently of species, more
-   genera, fewer flat-lays, no tan backgrounds, every visible leaf boxed;
-4. human adjudication of each image;
-5. a `supplement_synthetic` source that sits in no `allowed_sources`, at reduced
-   weight, train-only, with template-level family ids.
-
-Then one paired `SEED=0` run, real-only evaluation, and stop if healthy false alarms
+The v9 minimum round (2026-11-27) settles the rule: AI-generated photos may be up to
+5 % of a round's kept photos, always `train_only`, one family per template, spread
+across classes, agent-reviewed like any other photo (`server/tools/dataset_round.py`
+enforces the cap). A larger synthetic share
+would need its own run first: a matched synthetic healthy image per scorch image,
+lesion position, extent and colour randomised independently of species, a
+`supplement_synthetic` source at reduced weight in no `allowed_sources`, then one
+paired `SEED=0` run with real-only evaluation, stopping if healthy false alarms
 rise or scorch recall's CI straddles 0.
+
+### Completed in the 2.7.6 batch (2026-12-16)
+
+Closed from P1 and P3 after the 13-arm v9 experiment batch (full ledger and served
+holdout comparison in `MODEL_HISTORY.md`):
+
+- **2.7.6 on v9 with the augmentation ablation:** 13 arms run on v9 (`SEED=0` snapshot
+  plus gamma seeds 1 and 3); `aug-off` (`serve_parity_v2_geometry_only`) was
+  inconclusive on disease F1 (+4.83 pp, CI 1.53 to 9.09, inside the 9.32 pp gamma seed
+  range) and doubled healthy false fires (4.04% to 8.08%), so default augmentation stays.
+- **Crop-vs-whole gap:** fixed by the area-weighted vote (`SERVE_VOTE =
+  area_weighted_mean`, sealed in `classes.json`), lifting the same gamma bundle from
+  0.784 to 0.887 accuracy and 0.762 to 0.852 disease F1 (+9.0 pp, CI 4.3 to 16.7), and
+  frontier from 0.877 to 0.931 accuracy and 0.873 to 0.924 disease F1 (+5.1 pp, CI 1.8
+  to 10.0) on the 653-photo holdout.
+- **Aqua distilled from the 336 px teacher:** 80.7% on the 653-photo holdout against
+  74.7% for the then-production Aqua (+6.0 pp, CI 2.9 to 9.2); it was in the
+  `combined-336` bundle (#32). The Aqua now served, from `combined-336-live3` (#36),
+  ties it (80.1%, -0.6 pp, CI -3.1 to +1.7).
+- **INT8 that frontier survives (12-18):** `INT8_RECIPE = 'smooth-mixed'` keeps the five
+  outlier projections in FP32 and passed the unchanged section 6 drift gate (+0.0050);
+  the #35 bundle scores 93.7% on the holdout, level with #30's FP32 graph.
+- **Frontier resolution:** 336 px adopted so every server family shares one input
+  size. On the holdout it ties the matched 224 px control (0.933 accuracy each).
+- **Backbone and resolution:** 336 px adopted for gamma (`gamma-336-area`: 92.19%
+  accuracy, 91.43% core F1 on the 653-photo holdout); SigLIP 2 (`siglip2-gamma`,
+  `siglip2-frontier`) did not beat DINOv2, and dynamic INT8 lost 0.435 / 0.430
+  disease F1 against the 0.05 fail limit, so both shipped FP32.
+- **`USE_REGISTERS`:** dropped by the owner (no gain on the frozen-feature screen, not
+  run on GPU).
+- **Domain-robust training objective:** cross-source SupCon at weights 0.1 and 0.3
+  (`supcon-w01`, `supcon-w03`) gave no clear gain over default gamma (+1.87 and +1.56
+  pp disease F1, both inconclusive inside the seed band).
 
 ### Settled — do not retry
 
-Each was run as a single knob and measured; re-proposing costs a run. (Scorch numbers
-come from the v2 hibiscus arm, a regression alarm rather than an independent
-instrument.)
+Each was run as a single knob and measured; re-proposing costs a run. The scorch
+numbers come from the v2 hibiscus arm, a one-species regression alarm that the
+2026-08-23 audit withdrew as evidence. So read every row but the last as "do not
+retry on the same instrument": a lever may be reopened once OOD benchmark v3 or the v9 holdout can
+judge it. Only the temperature row is arithmetic and stays closed.
+Rows marked "(2.7.6 v9)" were judged on the 653-photo v9 holdout or dropped by the
+owner.
 
 | lever | verdict | why |
 |---|---|---|
@@ -238,6 +252,9 @@ instrument.)
 | margin-preserving preprocessing | not supported | probe +0.013 vs a +0.03 bar; letterboxing made 2.7.2 worse |
 | sampler weights generally | falsified | `kaggle_ornamental` 1.0 → 0.35 left scorch flat, cost healthy recall (McNemar p=0.0074) |
 | temperature refitting | impossible | `argmax(z/T) == argmax(z)`; moves confidence only |
+| SigLIP 2 backbones (2.7.6 v9) | not supported | no better than DINOv2 on the 653-photo holdout (`siglip2-gamma` +1.83 pp, `siglip2-frontier` -1.89 pp, both inconclusive) and dynamic INT8 lost 0.435 / 0.430 disease F1 (fail limit 0.05) |
+| `USE_REGISTERS` (2.7.6) | dropped | dropped by the owner; no gain on frozen features |
+| cross-source SupCon 0.1 / 0.3 (2.7.6 v9) | not supported | +1.87 and +1.56 pp disease F1 vs gamma, both inconclusive inside the 9.32 pp seed range |
 
 Run-to-run noise is ~2 pp at `SEED=0`; read any single-knob delta inside it as noise.
 
@@ -253,21 +270,44 @@ Run-to-run noise is ~2 pp at `SEED=0`; read any single-knob delta inside it as n
 - **Knowledge cards are best-effort**, never blocking (LLM + cache, graceful `available:false`).
 - **No new disease classes** until the scorch/nutrient boundary is stable.
 - **Target store: RuStore.** No Google Play.
-- **The app stays at 1.9 for now** (owner's decision, 2026-11-24). No release is
-  planned; later app work waits on the branch for the next one.
+- **The app release after 1.9 is 2.0** (owner, 2026-12-19), published on RuStore on
+  2026-12-20.
 - **No backups of production data** (owner's decision, 2026-11-14). A lost VDS
   loses the accounts and the community store; there is nothing to restore from.
-- **Cost cap is the OpenRouter key's own spend limit**; no in-server price
-  ceiling and no dependency lockfile are planned.
+- **Cost cap is the LLM gateway's own limit** (codex-lb's per-key token/cost
+  limits and the pooled accounts' usage limits; OpenRouter is gone since
+  2026-11-27); no in-server price ceiling and no dependency lockfile are planned.
+- **No retention or training terms are required of the LLM backend** (owner's
+  decision, 2026-11-27): the privacy policy says OpenAI processes the requests
+  under its own terms.
+- **Consented error reports are recorded in production** (2026-11-26); staging
+  keeps them off.
 - **Release signing runs in CI** (owner's decision, 2026-11-14): the android job
   signs with the permanent key from repository secrets.
-- **VK ID stays switched off** until VK registration.
-- **PRO is a distant-future idea, not a plan** (owner's decision, 2026-11-16).
-  The app and server show no PRO wording and lock nothing behind it; only
-  documents may mention it, and only as something far off. Signed-in accounts
-  share one set of daily limits (2026-11-22: 15 standard and 5 larger-model
-  analyses, 30 identifications, 15 Plant Doctor messages, 30 care plans; guests
-  5, 1, 10, 5, 10). Only uncached work counts against them.
+- **Yandex is the only external sign-in** (owner's decision, 2026-11-28).
+- **Yandex verification is not pursued** (owner's decision, 2026-11-28): the app
+  works unverified.
+- **VK ID and subscriptions wait in "Later"**, blocked on an owner with a
+  confirmed Gosuslugi account (2026-11-28). VK ID stays switched off.
+- **Plus and Pro are hidden in 2.0 and come back in 2.1** (owner's decision,
+  2026-12-19, replacing "shown, not yet sold" of 2026-11-30). `ProUi.ENABLED = false`
+  removes the profile's plans card and the plans screen; a limit dialog names no
+  plan and only tells a guest that signed-in accounts get a bigger daily allowance;
+  nothing is locked behind a plan, so the full lunar calendar is open to everyone.
+  The limits themselves are unchanged and still enforced by the server. In 2.1 the
+  app lists Free, Plus and Pro again and the lunar calendar sits behind a glass
+  overlay whose button opens the plans; payment stays off
+  (`ProUi.PAYMENTS_OPEN = false`) until checkout is live. Daily limits (analyses, larger-model analyses,
+  identifications, Plant Doctor messages, care plans): guests 7, 2, 10, 10, 10
+  (owner's decision, 2026-12-21);
+  Free 15, 5, 30, 15, 30; Plus 30, 10, 60, 30, 60; Pro 60, 20, 120, 60, 120.
+  Live scans have their own limit, counted per plant fully covered by a pass:
+  guests 1, Free 3, Plus 7, Pro 15 a day (owner's decision, 2026-12-21). One
+  live scan includes the pass's Gamma analyses, up to two Frontier analyses of
+  its hardest frames and the plant's identification, and spends none of the
+  photo limits.
+  Plus and Pro questions rank higher in Community (`forum_posts.priority`).
+  Only uncached work counts against the limits.
 - **Account data stays on the German VDS** (owner's decision, 2026-11-13).
 - **Scans by area are for community members** (owner's decision, 2026-11-22).
   Joining means location access plus sharing; there is no separate sharing switch.
@@ -289,17 +329,17 @@ Run-to-run noise is ~2 pp at `SEED=0`; read any single-knob delta inside it as n
 - **Responses are checked against the app, not described in OpenAPI**
   (2026-11-24): `server/tests/app_contract.py` reads the Android DTOs and the
   test client fails any 2xx JSON response from an app route that would not
-  decode in the app (39 routes, every one exercised). No `response_model`:
+  decode in the app (49 routes). No `response_model`:
   FastAPI would validate and filter live responses, so a wrong model becomes a
   production 500 or a silently dropped field.
 - **One JSON library on Android: kotlinx.serialization** (2026-11-24). Gson is
   gone; `@SerialName` names are unchanged, so rows and cache files written by the
   Gson-era app keep decoding.
-- **No Compose rewrite, single `:app` module.**
+- **No Compose migration, single `:app` module.**
 - **Stay free and honest.** Calibrated, OOD-aware, offline-capable, privacy-first.
-  Diagnosis and Community reading need no account; Community writes need a verified
-  Yandex sign-in (no email/password in production). Posts stay linked to the
-  pseudonymous actor until the account is deleted.
+  Diagnosis and Community reading need no account; Community writes need a sign-in
+  (Yandex ID or email and password). Posts stay linked to
+  the pseudonymous actor until the account is deleted.
 - **Not planned:** a first-launch intro video; room-level care defaults
   (`RoomEntity.baselineLux` stays unused).
 - **The data loop is local.** Collect and judge offline → Kaggle supplement → notebook pulls it.
@@ -310,8 +350,9 @@ Run-to-run noise is ~2 pp at `SEED=0`; read any single-knob delta inside it as n
 
 ## Working agreements
 
-- **Training runs on Colab, never locally** (A100, ≈20–35 min per run) via
-  `server/train_notebook.ipynb`. Edit the notebook or pipeline code and hand the
+- **Training runs on a rented GPU machine, never locally** (vast.ai, RTX 4090 or 5090,
+  about 32 GB RAM and 100 GB disk; a run took ≈20–35 min on the Colab A100 used
+  before and is not timed on the new machine yet) via `server/train_notebook.ipynb`. Edit the notebook or pipeline code and hand the
   maintainer the cells.
 - **Model choice for delegated work.** Pattern already in the repo → Sonnet 5 (spell
   out scope). New architecture across many files → Opus 5 (`effort: xhigh`; state the

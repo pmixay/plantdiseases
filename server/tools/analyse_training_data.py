@@ -132,6 +132,11 @@ def analyse(database: Path) -> dict:
         },
         "feedback_quality": {
             "labelled_samples": labelled,
+            "healthy_corrected_to_scorch": sum(
+                row["predicted_class"] == "healthy" and row["user_correct"] == 0
+                and row["corrected_class"] == "leaf_scorch_underwatering"
+                for row in rows
+            ),
             "per_predicted_class": {
                 class_name: {
                     "count": len(values),

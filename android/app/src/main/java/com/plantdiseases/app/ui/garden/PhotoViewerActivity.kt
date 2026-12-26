@@ -17,6 +17,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.bumptech.glide.Glide
+import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions
 import com.plantdiseases.app.R
 import com.plantdiseases.app.databinding.ActivityPhotoViewerBinding
@@ -128,7 +129,12 @@ class PhotoViewerActivity : AppCompatActivity() {
 
         override fun onCreateViewHolder(parent: android.view.ViewGroup, viewType: Int): PageHolder {
             val container = FrameLayout(parent.context).apply {
-                layoutParams = ViewPager2_PAGE_PARAMS
+                // One instance per page: RecyclerView keeps the page's holder in it,
+                // so a shared one breaks the pager as soon as a second page binds.
+                layoutParams = RecyclerView.LayoutParams(
+                    RecyclerView.LayoutParams.MATCH_PARENT,
+                    RecyclerView.LayoutParams.MATCH_PARENT,
+                )
             }
             val image = ZoomableImageView(parent.context).apply {
                 layoutParams = FrameLayout.LayoutParams(
@@ -146,6 +152,7 @@ class PhotoViewerActivity : AppCompatActivity() {
             holder.image.reset()
             Glide.with(holder.image.context)
                 .load(items[position])
+                .diskCacheStrategy(diskCache(items[position]))
                 .transition(DrawableTransitionOptions.withCrossFade(PHOTO_FADE_MS))
                 .into(holder.image)
         }
@@ -162,6 +169,10 @@ class PhotoViewerActivity : AppCompatActivity() {
 
         private const val PHOTO_FADE_MS = 180
 
+        /** A photo from this phone needs no copy, and none may be left behind once its scan is deleted. */
+        internal fun diskCache(source: String): DiskCacheStrategy =
+            if (source.startsWith("http")) DiskCacheStrategy.AUTOMATIC else DiskCacheStrategy.NONE
+
         /**
          * Open the viewer. With [from] (the thumbnail that was tapped) the
          * viewer grows out of that thumbnail instead of sliding in.
@@ -176,11 +187,6 @@ class PhotoViewerActivity : AppCompatActivity() {
             }
             context.startActivity(intent, options)
         }
-
-        private val ViewPager2_PAGE_PARAMS = RecyclerView.LayoutParams(
-            RecyclerView.LayoutParams.MATCH_PARENT,
-            RecyclerView.LayoutParams.MATCH_PARENT,
-        )
     }
 }
 

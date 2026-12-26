@@ -33,6 +33,9 @@ NAME, so two bundles with different class ORDER compare correctly.
 
 The default scores the **full served pipeline**. ``--argmax`` is retained only
 for a historical Stage-2 diagnostic; it must not decide a deployment swap.
+For a vote diagnostic, pass the same bundle twice and e.g.
+``--vote-b '{"rule":"area_weighted_mean","frame_weight":1.0}'``. Both arms
+keep their original calibration. Use --upload-max-side 1024 for crop_gap inputs.
 
 Usage
 -----
@@ -476,6 +479,9 @@ def predict_served(
     label: str,
     classifier_path: Path | None = None,
     reasons: list[str | None] | None = None,
+    *,
+    vote: dict | None = None,
+    upload_max_side: int | None = None,
 ) -> list[str]:
     """Predicted class names through the FULL production pipeline.
 
@@ -499,12 +505,26 @@ def predict_served(
         bundle / "detector.onnx", entry,
         require_bundle_manifest=(bundle / "bundle_manifest.json").is_file(),
     )
+    if vote is not None:
+        from bundle import Vote
+        from pipeline import FOLD_WHOLE_FRAME_VOTE
+
+        # Verify the original bundle first. This instance belongs only to this arm.
+        override = Vote.parse(vote)
+        override.require_frame(FOLD_WHOLE_FRAME_VOTE)
+        pipe.vote = override
+        print(f"  [{label}] DIAGNOSTIC vote override {vote}, calibration unchanged")
     print(f"  [{label}] SERVED: detector + classifier + blur/OOD gates + abstention")
     preds: list[str] = []
     t0 = time.time()
     for i, p in enumerate(paths, 1):
-        with Image.open(p) as im:
-            r = pipe.analyze(im.convert("RGB"))
+        if upload_max_side:
+            from tools.crop_gap import load_photo
+
+            r = pipe.analyze(load_photo(p, upload_max_side)[1])
+        else:
+            with Image.open(p) as im:
+                r = pipe.analyze(im.convert("RGB"))
         pred, reason = _served_verdict(r)
         preds.append(pred)
         if reasons is not None:
@@ -549,11 +569,27 @@ def predict(
     return preds
 
 
+def _vote_arg(value: str) -> dict:
+    from bundle import BundleLoadError, Vote
+
+    try:
+        raw = json.loads(value)
+        Vote.parse(raw)
+        return raw
+    except (ValueError, BundleLoadError) as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--bundle-a", type=Path, required=True, help="incumbent bundle dir")
     ap.add_argument("--bundle-b", type=Path, help="challenger bundle dir (omit to score one)")
+    for arm in ("a", "b"):
+        ap.add_argument(f"--vote-{arm}", type=_vote_arg, metavar="JSON",
+                        help="diagnostic inference.vote override without recalibration (served only)")
+    ap.add_argument("--upload-max-side", type=int,
+                    help="simulate crop_gap app upload and EXIF orientation (served only)")
     ap.add_argument("--label-a", default="model_a")
     ap.add_argument("--label-b", default="model_b")
     ap.add_argument("--eval-dir", type=Path, required=True, help="ImageFolder <class>/<img>")
@@ -597,6 +633,13 @@ def main() -> None:
     ap.add_argument("--run-bootstrap", action="store_true",
                     help="run tools/eval_bootstrap.py on the result")
     args = ap.parse_args()
+    diagnostic = args.vote_a is not None or args.vote_b is not None
+    if args.vote_b is not None and not args.bundle_b:
+        ap.error("--vote-b needs --bundle-b")
+    if args.upload_max_side is not None and args.upload_max_side <= 0:
+        ap.error("--upload-max-side must be positive")
+    if not args.served and (diagnostic or args.upload_max_side):
+        ap.error("vote overrides and --upload-max-side require --served")
     if args.limit < 0 or args.batch <= 0:
         raise SystemExit("--limit must be non-negative and --batch must be positive")
     if args.limit and args.run_bootstrap:
@@ -691,6 +734,11 @@ def main() -> None:
                      "items": [p.relative_to(args.eval_dir).as_posix() for p in paths],
                      "label_a": args.label_a,
                      "bundle_a": _binding_payload(binding_a)}
+    if diagnostic:
+        payload.update(diagnostic=True, vote_a=args.vote_a, vote_b=args.vote_b,
+                       diagnostic_advisory="vote override with original calibration; not release evidence")
+    if args.upload_max_side:
+        payload["upload_max_side"] = args.upload_max_side
     if binding_b is not None:
         payload["bundle_b"] = _binding_payload(binding_b)
     if len(stats["group_ids"]) == len(paths) and all(stats["group_ids"]):
@@ -715,24 +763,31 @@ def main() -> None:
                   f"class outside the shared space — this is honest, not a bug)")
         return out
 
-    def _score(bundle: Path, label: str, binding: dict) -> tuple[list[str], list | None]:
+    def _score(bundle: Path, label: str, binding: dict, vote: dict | None) -> tuple[list[str], list | None]:
         if args.served:
             reasons: list[str | None] = []
             preds = predict_served(bundle, paths, label, binding["classifier_path"],
-                                   reasons=reasons)
+                                   reasons=reasons, vote=vote, upload_max_side=args.upload_max_side)
             return preds, reasons
         return predict(bundle, paths, args.batch, label, binding["classifier_path"]), None
     payload["mode"] = "served" if args.served else "argmax"
     print(f"\nscoring {args.label_a}… (mode={payload['mode']})")
-    _pred_a, _reasons_a = _score(args.bundle_a, args.label_a, binding_a)
+    _pred_a, _reasons_a = _score(args.bundle_a, args.label_a, binding_a, args.vote_a)
     payload["abstention_a"] = abstention_summary(_pred_a, _reasons_a)
     payload["y_pred_a"] = _to_idx(_pred_a, args.label_a)
+    # One reason (or null) per row, aligned with ``items``: a bare -1 cannot tell
+    # an OOD-gate rejection from a blur-gate one (``build_ood_benchmark
+    # --report`` reads this). Served mode only; argmax mode has no gates.
+    if _reasons_a is not None:
+        payload["abstention_reasons_a"] = _reasons_a
     if args.bundle_b:
         print(f"\nscoring {args.label_b}…")
         payload["label_b"] = args.label_b
-        _pred_b, _reasons_b = _score(args.bundle_b, args.label_b, binding_b)
+        _pred_b, _reasons_b = _score(args.bundle_b, args.label_b, binding_b, args.vote_b)
         payload["abstention_b"] = abstention_summary(_pred_b, _reasons_b)
         payload["y_pred_b"] = _to_idx(_pred_b, args.label_b)
+        if _reasons_b is not None:
+            payload["abstention_reasons_b"] = _reasons_b
     print(f"  abstention [{args.label_a}]: {payload['abstention_a']}")
     if args.bundle_b:
         print(f"  abstention [{args.label_b}]: {payload['abstention_b']}")

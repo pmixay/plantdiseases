@@ -1,0 +1,91 @@
+name: iOS
+on:
+  # The same push-only branch list as ci.yml, plus the iPhone work branches. There is no
+  # path filter here on purpose: a push that does not touch a listed path would get no run
+  # at all, and a branch could then show a head commit the iPhone build never saw. The
+  # `gate` job below decides instead, per branch, as ci.yml does.
+  push:
+    branches: [main, "feature/yookassa-payment-v2", "ios/**", "claude/**", "work/**", "codex/**", "ccr-*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  # Gates the build per BRANCH, not per push: paths-filter compares the whole branch
+  # with main (git diff origin/main...origin/<branch>), so once a branch touches the iPhone
+  # app or a source it is generated from, every later push there builds it. On main it
+  # compares the push itself. fetch-depth: 0 keeps the base commit in the clone, so the
+  # action never has to fetch without credentials (see the note in ci.yml).
+  gate:
+    runs-on: ubuntu-26.04
+    outputs:
+      ios: ${{ steps.filter.outputs.ios }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
+        id: filter
+        if: github.event_name == 'push'
+        with:
+          # ios/android_content.py reads the Android, account and server files below at
+          # project generation, and ios/android_resources.py reads every values file (texts
+          # and colours) and every vector drawable, so a change to one of them changes the
+          # app. The Gradle file names the Yandex library whose redirect the iPhone sign-in
+          # borrows (a core test).
+          filters: |
+            ios:
+              - 'ios/**'
+              - 'android/app/build.gradle.kts'
+              - 'android/app/src/test/resources/health.csv'
+              - 'android/app/src/main/**/OfflineScanContent.kt'
+              - 'android/app/src/main/**/SymptomCheckerActivity.kt'
+              - 'android/app/src/main/**/billing/ProUi.kt'
+              - 'android/app/src/main/res/values*/*.xml'
+              - 'android/app/src/main/res/drawable/*.xml'
+              - 'android/app/src/main/res/drawable-night/*.xml'
+              - 'android/app/src/main/assets/community_rules.html'
+              - 'android/app/src/main/assets/privacy_policy.html'
+              - 'android/app/src/main/res/drawable-nodpi/onboarding_intro_leaf.webp'
+              - 'android/app/src/main/res/drawable-nodpi/tour_*.webp'
+              - 'account-server/app/billing/subscription_catalog.properties'
+              - 'account-server/app/services/entitlements.py'
+              - 'server/main.py'
+              - 'docs/assets/classes/**'
+              - '.github/workflows/ios.yml'
+  # The PlantCore tests, then the app for a real iPhone, not code signed: sign it with your
+  # own Apple ID to install it. The UI tests are not run here: `ios/simulator.sh` runs them
+  # on a Mac.
+  ipa:
+    needs: gate
+    if: github.event_name == 'workflow_dispatch' || needs.gate.outputs.ios == 'true'
+    runs-on: xcode-27
+    env:
+      # The newest Xcode on the image, with the iOS 27 SDK. Liquid Glass needs iOS 26 or later.
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: PlantCore tests
+        run: swift test --package-path ios
+      - name: Prepare XcodeGen
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --retry 3 --output xcodegen.zip \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip" | shasum -a 256 -c -
+          unzip -q xcodegen.zip
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: Build the unsigned app
+        run: ios/package.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: PlantDiseases-unsigned-ipa
+          path: ios/artifacts/PlantDiseases-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7

@@ -62,6 +62,7 @@ import com.plantdiseases.app.util.ConnectivityObserver
 import com.plantdiseases.app.util.DiseaseCatalog
 import com.plantdiseases.app.util.DiseaseLabels
 import com.plantdiseases.app.util.FertiliserGuide
+import com.plantdiseases.app.util.Hemisphere
 import com.plantdiseases.app.util.LocaleHelper
 import com.plantdiseases.app.ui.onboarding.guidance.OnboardingStateStore
 import com.plantdiseases.app.util.PlantCategory
@@ -493,7 +494,14 @@ class SpeciesDetailActivity : AppCompatActivity() {
         return if (months.first == 1 && months.last == 12) {
             getString(R.string.feed_season_year_round)
         } else {
-            getString(R.string.feed_season_range, names[months.first - 1], names[months.last - 1])
+            // Mirrored for the southern hemisphere; a range may then wrap the year end
+            // ("September-March"), which the same label reads correctly.
+            val (start, end) = if (Hemisphere.isSouthern(this)) {
+                Hemisphere.mirrorRange(months)
+            } else {
+                months.first to months.last
+            }
+            getString(R.string.feed_season_range, names[start - 1], names[end - 1])
         }
     }
 
@@ -724,6 +732,7 @@ class SpeciesDetailActivity : AppCompatActivity() {
                     disease = "healthy",
                     species = scientificName,
                     locale = locale,
+                    season = Hemisphere.carePlanSeason(this@SpeciesDetailActivity),
                     purpose = CarePlanRequest.PURPOSE_SPECIES,
                 ),
             ).getOrNull()
@@ -916,7 +925,11 @@ class SpeciesDetailActivity : AppCompatActivity() {
             val localized = profile.localizedText.orEmpty()[locale]
             val flowering = profile.flowering
             val hasFlowering = flowering != null &&
-                binding.floweringChart.setFlowering(flowering.monthlyIntensity.orEmpty())
+                binding.floweringChart.setFlowering(
+                    flowering.monthlyIntensity.orEmpty().let {
+                        if (Hemisphere.isSouthern(this@SpeciesDetailActivity)) Hemisphere.rotateYear(it) else it
+                    },
+                )
             if (hasFlowering) {
                 val note = localized?.indoorNote.orEmpty()
                     .ifBlank { flowering.indoorNote.orEmpty() }

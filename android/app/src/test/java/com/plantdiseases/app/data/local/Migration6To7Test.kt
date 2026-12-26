@@ -8,6 +8,12 @@ import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import com.plantdiseases.app.data.model.AnalysisResponse
+import com.plantdiseases.app.data.model.LiveScanRecord
+import com.plantdiseases.app.util.live.liveAnswer
+import com.plantdiseases.app.util.live.liveScanLeaf
+import com.plantdiseases.app.util.live.resultBox
+import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -15,10 +21,10 @@ import org.robolectric.annotation.Config
 import java.util.Locale
 
 /**
- * Exercises [AppDatabase.MIGRATION_6_7], [AppDatabase.MIGRATION_7_8], and
- * [AppDatabase.MIGRATION_8_9] the way a real upgrade runs them: a v6-, v7-,
- * or v8-shaped file is built by
- * hand — `exportSchema = false`, so there is no schema JSON for Room's
+ * Exercises [AppDatabase.MIGRATION_6_7], [AppDatabase.MIGRATION_7_8],
+ * [AppDatabase.MIGRATION_8_9], [AppDatabase.MIGRATION_9_10] and
+ * [AppDatabase.MIGRATION_10_11] the way a real upgrade runs them: a file in
+ * the shape of v6 to v10 is built by hand — `exportSchema = false`, so there is no schema JSON for Room's
  * `MigrationTestHelper` to replay from — and then **opened through Room**
  * with every migration registered.
  *
@@ -206,7 +212,7 @@ class Migration6To7Test {
     }
 
     /**
-     * Writes a database file stamped at [version] (6, 7, or 8) and closes it, so
+     * Writes a database file stamped at [version] (6 to 10) and closes it, so
      * the subsequent Room open sees an un-migrated file. `migrate()` is
      * deliberately NOT called by hand for the 6→7 step under test: doing so
      * would leave `user_version` at 6, Room would re-run MIGRATION_6_7 and
@@ -226,6 +232,8 @@ class Migration6To7Test {
                             // the production migration keeps the two in step.
                             if (version >= 7) AppDatabase.MIGRATION_6_7.migrate(db)
                             if (version >= 8) AppDatabase.MIGRATION_7_8.migrate(db)
+                            if (version >= 9) AppDatabase.MIGRATION_8_9.migrate(db)
+                            if (version >= 10) AppDatabase.MIGRATION_9_10.migrate(db)
                         }
 
                         override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
@@ -245,14 +253,12 @@ class Migration6To7Test {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.databaseBuilder(ctx, AppDatabase::class.java, name)
             .addMigrations(
-                AppDatabase.MIGRATION_1_2,
-                AppDatabase.MIGRATION_2_3,
-                AppDatabase.MIGRATION_3_4,
-                AppDatabase.MIGRATION_4_5,
                 AppDatabase.MIGRATION_5_6,
                 AppDatabase.MIGRATION_6_7,
                 AppDatabase.MIGRATION_7_8,
                 AppDatabase.MIGRATION_8_9,
+                AppDatabase.MIGRATION_9_10,
+                AppDatabase.MIGRATION_10_11,
             )
             .allowMainThreadQueries()
             .build()
@@ -384,7 +390,94 @@ class Migration6To7Test {
         }
     }
 
+    @Test
+    fun migrateV9ThroughRoom_addsLiveScansAndKeepsThePhotoScans() {
+        createDatabaseFile("migration_v9_live_scans", version = 9) { db ->
+            db.execSQL("INSERT INTO `plants` (`id`, `name`, `created_at`) VALUES (1, 'Ficus', 1000)")
+            insertScan(db, id = 1, plantId = 1)
+        }
+
+        val db = openThroughRoom("migration_v9_live_scans")
+        try {
+            assertThat(count(db, "live_scans")).isEqualTo(0)
+            assertThat(count(db, "scans")).isEqualTo(1)
+            assertThat(count(db, "plants")).isEqualTo(1)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun migrateV10ThroughRoom_keepsLiveScansAndLetsAPlantOwnThem() {
+        createDatabaseFile("migration_v10_live_plant", version = 10) { db ->
+            db.execSQL("INSERT INTO `plants` (`id`, `name`, `created_at`) VALUES (1, 'Ficus', 1000)")
+            db.execSQL(
+                """
+                INSERT INTO `live_scans` (
+                    `id`, `pass_id`, `timestamp`, `class_key`, `disease_name`, `disease_name_ru`,
+                    `checked`, `healthy`, `unresolved`, `affected`, `disease_count`, `result_json`
+                ) VALUES (5, 'pass', 1000, 'pests', 'Pests', 'Вредители', 8, 3, 0, 5, 1, '{}')
+                """.trimIndent(),
+            )
+        }
+
+        val db = openThroughRoom("migration_v10_live_plant")
+        try {
+            runBlocking {
+                val before = requireNotNull(db.liveScanDao().getByPassId("pass"))
+                assertThat(before.affected).isEqualTo(5)
+                assertThat(before.uncertain).isFalse()
+                assertThat(before.plantId).isNull()
+
+                assertThat(db.liveScanDao().attach("pass", 1)).isEqualTo(1)
+                assertThat(db.liveScanDao().getCardsForPlant(1).map { it.passId }).containsExactly("pass")
+                db.plantDao().deleteById(1)
+                assertThat(db.liveScanDao().getCards().single().plantId).isNull()
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun migrateV10ThroughRoom_marksTheLiveScansWithWeakAnswers() {
+        val doubt = listOf("uncertain_healthy")
+        val scans = mapOf(
+            "weak healthy" to record(liveAnswer("healthy").copy(warnings = doubt), confirmed = false),
+            "weak disease" to record(liveAnswer("pests", 0.6f), confirmed = false),
+            "healthy" to record(liveAnswer("healthy"), confirmed = true),
+            "disease" to record(liveAnswer("pests"), confirmed = true),
+            "damaged" to "{",
+        )
+        createDatabaseFile("migration_v10_uncertain", version = 10) { db ->
+            for ((passId, json) in scans) {
+                db.execSQL(
+                    """
+                    INSERT INTO `live_scans` (
+                        `pass_id`, `timestamp`, `class_key`, `disease_name`, `disease_name_ru`,
+                        `checked`, `healthy`, `unresolved`, `affected`, `disease_count`, `result_json`
+                    ) VALUES (?, 1000, 'healthy', '', '', 1, 1, 0, 0, 0, ?)
+                    """.trimIndent(),
+                    arrayOf<Any>(passId, json),
+                )
+            }
+        }
+
+        val db = openThroughRoom("migration_v10_uncertain")
+        try {
+            val cards = runBlocking { db.liveScanDao().getCards() }
+            assertThat(cards.filter { it.uncertain }.map { it.passId }).containsExactly("weak healthy", "weak disease")
+            assertThat(cards.single { it.passId == "weak healthy" }.isHealthy).isFalse()
+        } finally {
+            db.close()
+        }
+    }
+
     // ─── Helpers ─────────────────────────────────────────────────────────
+
+    /** The stored answers of a live scan with one leaf. */
+    private fun record(answer: AnalysisResponse, confirmed: Boolean) =
+        LiveScanRecord(leaves = listOf(liveScanLeaf(1, resultBox, answer, confirmed))).toJson()
 
     private fun insertScan(db: SupportSQLiteDatabase, id: Long, plantId: Long) {
         db.execSQL(

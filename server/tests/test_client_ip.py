@@ -4,7 +4,7 @@
 as ``RateLimitMiddleware`` and daily write caps. Neither the address nor its
 hash is persisted by feedback, account-era community writes, or telemetry.
 
-The bug this file pins down: the reference nginx config in DEPLOYMENT.md sets
+The bug this file pins down: the reference nginx config in deploy/README.md sets
 
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 

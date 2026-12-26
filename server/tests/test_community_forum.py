@@ -186,6 +186,32 @@ def test_feed_tabs_and_needs_help(forum):
     assert [p["id"] for p in mine] == [answered["id"]]
 
 
+def test_plus_and_pro_questions_rank_higher_but_never_pin(forum):
+    free = _question(forum, author="free", title="Free member question")
+    plus = _question(forum, author="plus", title="Plus member question", plan="plus")
+    pro = _question(forum, author="pro", title="Pro member question", plan="pro")
+    # Same minute, same engagement: only the plan separates them.
+    hot = [p["id"] for p in forum.feed(sort="hot")["items"]]
+    assert hot.index(pro["id"]) < hot.index(plus["id"]) < hot.index(free["id"])
+    queue = [p["id"] for p in forum.feed(tab="needs_help")["items"]]
+    assert queue == [pro["id"], plus["id"], free["id"]]
+    # An urgent free question still goes first in the helpers' queue.
+    urgent = _question(forum, author="u", title="Urgent free question", urgent=True)
+    assert forum.feed(tab="needs_help")["items"][0]["id"] == urgent["id"]
+    # An answered post no longer gets the unanswered head start, and a day
+    # later the boost has decayed with everything else.
+    later = int(time.time()) + 3 * 86_400
+    fresh = _question(forum, author="fresh", title="Fresh free question", now=later)
+    aged = [p["id"] for p in forum.feed(sort="hot", now=later)["items"]]
+    assert aged.index(fresh["id"]) < aged.index(pro["id"])
+
+
+def test_an_unknown_plan_gives_no_priority(forum):
+    odd = _question(forum, author="odd", title="Odd plan question", plan="platinum")
+    free = _question(forum, author="free", title="Free member question")
+    assert [p["id"] for p in forum.feed(tab="needs_help")["items"]] == [odd["id"], free["id"]]
+
+
 def test_feed_pagination_cursor(forum):
     for index in range(5):
         forum.create_post(

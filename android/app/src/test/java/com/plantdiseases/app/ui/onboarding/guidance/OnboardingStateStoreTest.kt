@@ -165,37 +165,6 @@ class OnboardingStateStoreTest {
             .isEqualTo(OnboardingStepId.CAMERA_GALLERY)
     }
 
-    @Test
-    fun versionOneMigrationPreservesKnownProgressAndAddsMissingChapters() {
-        preferences.edit()
-            .putInt(OnboardingStateStore.KEY_VERSION, 1)
-            .putBoolean(OnboardingStateStore.KEY_ENABLED, true)
-            .putString(
-                OnboardingStateStore.statusKey(OnboardingChapter.GARDEN),
-                OnboardingChapterStatus.COMPLETED.name,
-            )
-            .putString(
-                OnboardingStateStore.stepKey(OnboardingChapter.HOME_SCAN),
-                OnboardingStepId.CAMERA_PREVIEW.name,
-            )
-            .commit()
-
-        val migrated = store()
-
-        assertThat(preferences.getInt(OnboardingStateStore.KEY_VERSION, 0))
-            .isEqualTo(OnboardingStateStore.CURRENT_VERSION)
-        assertThat(migrated.progress(OnboardingChapter.GARDEN).status)
-            .isEqualTo(OnboardingChapterStatus.COMPLETED)
-        assertThat(migrated.progress(OnboardingChapter.HOME_SCAN).currentStep)
-            .isEqualTo(OnboardingStepId.CAMERA_PREVIEW)
-        assertThat(migrated.progress(OnboardingChapter.PROFILE).status)
-            .isEqualTo(OnboardingChapterStatus.PENDING)
-        assertThat(migrated.progress(OnboardingChapter.GARDEN_PLANT_DETAILS).status)
-            .isEqualTo(OnboardingChapterStatus.PENDING)
-        assertThat(migrated.progress(OnboardingChapter.GARDEN_SCAN_ATTACH).status)
-            .isEqualTo(OnboardingChapterStatus.SKIPPED)
-    }
-
     private fun store() = OnboardingStateStore(preferences)
 }
 

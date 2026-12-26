@@ -211,7 +211,7 @@ def test_valid_legacy_api_key_uses_its_own_daily_quota_and_replay_guard(
     assert not server_main._guest_feature_counts
 
 
-def test_guest_gets_one_frontier_analysis_when_the_operator_serves_it(client, png_bytes):
+def test_guest_gets_two_frontier_analyses_when_the_operator_serves_it(client, png_bytes):
     frontier = FakePipeline()
     frontier.classifier.model_family = "frontier"
     original = server_main.pipeline_frontier
@@ -220,14 +220,16 @@ def test_guest_gets_one_frontier_analysis_when_the_operator_serves_it(client, pn
         first = _post_analyze(client, png_bytes, family="frontier")
         repeat = _post_analyze(client, png_bytes, family="frontier")
         second = _post_analyze(client, _other_png(5), family="frontier")
+        third = _post_analyze(client, _other_png(6), family="frontier")
     finally:
         server_main.pipeline_frontier = original
 
     assert first.status_code == 200
     assert repeat.status_code == 200
-    assert second.status_code == 429
-    assert second.json() == {"detail": "quota_exhausted"}
-    assert second.headers["x-quota-limit"] == "1"
+    assert second.status_code == 200
+    assert third.status_code == 429
+    assert third.json() == {"detail": "quota_exhausted"}
+    assert third.headers["x-quota-limit"] == "2"
 
 
 def test_unconfigured_plantnet_does_not_spend_identification_allowance(client, png_bytes):
@@ -541,7 +543,7 @@ def test_only_uncached_care_plan_polish_spends_allowance(client, monkeypatch):
     import care_plan
     fake = _PolishCache()
     monkeypatch.setattr(care_plan, "generate_care_plan", fake)
-    monkeypatch.setattr(ai_services, "openrouter_configured", lambda: True)
+    monkeypatch.setattr(ai_services, "llm_configured", lambda: True)
     monkeypatch.setitem(server_main._GUEST_FEATURE_LIMITS, "care_plan", 1)
 
     first = client.post("/api/care-plan", json={"disease": "unknown", "species": "Ficus elastica"})
@@ -563,7 +565,7 @@ def test_species_page_plan_is_never_metered(client, monkeypatch):
     import care_plan
     fake = _PolishCache()
     monkeypatch.setattr(care_plan, "generate_care_plan", fake)
-    monkeypatch.setattr(ai_services, "openrouter_configured", lambda: True)
+    monkeypatch.setattr(ai_services, "llm_configured", lambda: True)
     monkeypatch.setitem(server_main._GUEST_FEATURE_LIMITS, "care_plan", 1)
 
     for species in ("Ficus elastica", "Monstera deliciosa"):
@@ -586,7 +588,7 @@ def test_garden_checklist_plan_is_never_polished_or_metered(client, monkeypatch)
     import care_plan
     fake = _PolishCache()
     monkeypatch.setattr(care_plan, "generate_care_plan", fake)
-    monkeypatch.setattr(ai_services, "openrouter_configured", lambda: True)
+    monkeypatch.setattr(ai_services, "llm_configured", lambda: True)
     monkeypatch.setitem(server_main._GUEST_FEATURE_LIMITS, "care_plan", 1)
 
     for _ in range(2):
@@ -612,7 +614,7 @@ def test_unknown_care_plan_purpose_is_rejected(client):
 def test_chat_refused_before_the_model_costs_no_allowance(client, monkeypatch):
     import ai_services
     import plant_doctor
-    monkeypatch.setattr(ai_services, "openrouter_configured", lambda: True)
+    monkeypatch.setattr(ai_services, "llm_configured", lambda: True)
     monkeypatch.setattr(
         plant_doctor, "chat_reply",
         lambda **_: {"available": False, "reply": "", "reason": "session_turn_cap"},
@@ -639,12 +641,12 @@ async def test_replayed_operation_is_stopped_without_testclient_lifespan(png_byt
     original_pipeline = server_main.pipeline
     original_limit = server_main._GUEST_FEATURE_LIMITS["care_plan"]
     original_plan = care_plan.generate_care_plan
-    original_configured = ai_services.openrouter_configured
+    original_configured = ai_services.llm_configured
     server_main.pipeline = FakePipeline()
     server_main._GUEST_FEATURE_LIMITS["care_plan"] = 1
     # A paid (uncached) polish, so the care plan reaches the allowance.
     care_plan.generate_care_plan = lambda **_: {"summary_md": "rules"}
-    ai_services.openrouter_configured = lambda: True
+    ai_services.llm_configured = lambda: True
     operation_id = str(uuid.uuid4())
     transport = httpx2.ASGITransport(app=server_main.app, client=("127.0.0.1", 43123))
     try:
@@ -670,7 +672,7 @@ async def test_replayed_operation_is_stopped_without_testclient_lifespan(png_byt
         server_main.pipeline = original_pipeline
         server_main._GUEST_FEATURE_LIMITS["care_plan"] = original_limit
         care_plan.generate_care_plan = original_plan
-        ai_services.openrouter_configured = original_configured
+        ai_services.llm_configured = original_configured
 
     assert invalid.status_code == 400
     assert first.status_code == 200

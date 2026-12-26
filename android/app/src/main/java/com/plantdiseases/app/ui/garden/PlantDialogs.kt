@@ -11,6 +11,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.view.ViewCompat
@@ -25,6 +26,7 @@ import com.plantdiseases.app.data.local.PlantEntity
 import com.plantdiseases.app.data.repository.PlantRepository
 import com.plantdiseases.app.data.repository.RoomRepository
 import com.plantdiseases.app.util.ReminderManager
+import com.plantdiseases.app.util.RoomPresets
 import com.plantdiseases.app.util.SpeciesIdentity
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
@@ -49,7 +51,7 @@ fun FragmentActivity.showAddEditPlantDialog(
      *  screen. Ignored when [existing] is non-null (an edit always starts
      *  from the plant's current room, not this). */
     preselectedRoomId: Long? = null,
-    onSaved: () -> Unit,
+    onSaved: (plantId: Long, roomId: Long?) -> Unit = { _, _ -> },
 ) {
     val root = this
     val container = LinearLayout(root).apply { orientation = LinearLayout.VERTICAL }
@@ -103,7 +105,7 @@ fun FragmentActivity.showAddEditPlantDialog(
 
     val fields = LinearLayout(root).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(18.dp(root), 18.dp(root), 18.dp(root), 4.dp(root))
+        setPadding(18.dp(root), 0, 18.dp(root), 4.dp(root))
     }
     val name = inputField(root, getString(R.string.plant_name), existing?.name)
     val initialSpeciesDisplay = existing?.species
@@ -119,7 +121,7 @@ fun FragmentActivity.showAddEditPlantDialog(
     container.addView(fields)
 
     val dialog = MaterialAlertDialogBuilder(root)
-        .setView(container)
+        .setView(ScrollView(root).apply { addView(container) })
         .setNegativeButton(R.string.cancel, null)
         .setPositiveButton(R.string.save, null)
         .show()
@@ -142,7 +144,7 @@ fun FragmentActivity.showAddEditPlantDialog(
             SpeciesIdentity.canonicalDisplay(existing.scientificName, existing.commonName) == null &&
             SpeciesIdentity.displayChanged(initialSpeciesDisplay, typedSpecies)
         root.lifecycleScope.launch {
-            plantRepository.savePlant(
+            val savedId = plantRepository.savePlant(
                 plantName,
                 typedSpecies,
                 existing,
@@ -154,7 +156,7 @@ fun FragmentActivity.showAddEditPlantDialog(
                 },
             )
             awaitKeyboardClosed(root)
-            onSaved()
+            onSaved(savedId, selectedRoomId)
         }
     }
 }
@@ -207,13 +209,18 @@ internal fun buildRoomPickerRow(
     val ctx = activity
     var rooms = initialRooms
     val label = TextView(ctx).apply {
-        textSize = 13f
+        textSize = 15f
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
         setTextColor(ctx.getColor(R.color.on_surface))
     }
+    val roomIcon = ImageView(ctx)
     var currentRoomId = initialRoomId
     fun applyLabel() {
-        label.text = rooms.firstOrNull { it.room.id == currentRoomId }?.room?.name
-            ?: ctx.getString(R.string.plant_room_unassigned)
+        val room = rooms.firstOrNull { it.room.id == currentRoomId }?.room
+        roomIcon.setImageResource(RoomPresets.iconFor(ctx, room?.name, room?.icon))
+        label.text = room?.name ?: ctx.getString(R.string.plant_room)
+        label.contentDescription = room?.name ?: ctx.getString(R.string.plant_room_unassigned)
     }
     applyLabel()
 
@@ -229,28 +236,15 @@ internal fun buildRoomPickerRow(
             LinearLayout.LayoutParams.WRAP_CONTENT,
         ).apply { bottomMargin = 10.dp(ctx) }
         addView(
-            ImageView(ctx).apply {
-                setImageResource(R.drawable.ic_room)
+            roomIcon.apply {
                 setColorFilter(ctx.getColor(R.color.on_surface_secondary))
                 layoutParams = LinearLayout.LayoutParams(20.dp(ctx), 20.dp(ctx))
             }
         )
-        addView(
-            LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { marginStart = 10.dp(ctx) }
-                addView(
-                    TextView(ctx).apply {
-                        text = ctx.getString(R.string.plant_room)
-                        textSize = 12f
-                        typeface = android.graphics.Typeface.DEFAULT_BOLD
-                        setTextColor(ctx.getColor(R.color.on_surface))
-                    }
-                )
-                addView(label)
-            }
-        )
+        val labelParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = 10.dp(ctx)
+        }
+        addView(label, labelParams)
         addView(
             ImageView(ctx).apply {
                 setImageResource(R.drawable.ic_chevron_down)
@@ -270,9 +264,24 @@ internal fun buildRoomPickerRow(
             ).toTypedArray()
         val ids = listOf<Long?>(null) + rooms.map { it.room.id } + CREATE_ROOM_SENTINEL
         val checkedIndex = ids.indexOf(currentRoomId).coerceAtLeast(0)
+        val choices = object : android.widget.ArrayAdapter<String>(ctx, android.R.layout.simple_list_item_single_choice, names) {
+            override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
+                val item = super.getView(position, convertView, parent) as TextView
+                val room = rooms.getOrNull(position - 1)?.room
+                val icon = if (ids[position] == CREATE_ROOM_SENTINEL) {
+                    R.drawable.ic_add
+                } else {
+                    RoomPresets.iconFor(ctx, room?.name, room?.icon)
+                }
+                item.setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0)
+                item.compoundDrawablePadding = 14.dp(ctx)
+                item.minHeight = 56.dp(ctx)
+                return item
+            }
+        }
         MaterialAlertDialogBuilder(ctx)
             .setTitle(R.string.plant_room)
-            .setSingleChoiceItems(names, checkedIndex) { dialog, which ->
+            .setSingleChoiceItems(choices, checkedIndex) { dialog, which ->
                 val picked = ids[which]
                 if (picked == CREATE_ROOM_SENTINEL) {
                     dialog.dismiss()

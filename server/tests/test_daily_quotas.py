@@ -33,7 +33,6 @@ def test_daily_quota_counts_per_key_and_resets_each_day(m):
     assert q.try_consume("a") and q.try_consume("a")
     assert not q.try_consume("a")
     assert q.try_consume("b")
-    assert q.rejections == 1
 
     q._day = "2000-01-01"  # yesterday's counts
     assert q.try_consume("a")
@@ -115,7 +114,7 @@ def test_care_plan_past_quota_drops_only_the_llm_polish(client, m, monkeypatch):
         return {"summary_md": "rules"}
 
     monkeypatch.setattr(care_plan, "generate_care_plan", fake_plan)
-    monkeypatch.setattr(ai_services, "openrouter_configured", lambda: True)
+    monkeypatch.setattr(ai_services, "llm_configured", lambda: True)
     monkeypatch.setattr(m._care_plan_quota, "limit", 1)
     for _ in range(2):
         r = client.post("/api/care-plan", json={"disease": "leaf_spot"})
@@ -147,14 +146,6 @@ def test_species_ai_quota_is_shared_and_graceful(client, m, monkeypatch):
     again = client.get("/api/species-diseases", params={"name": "Monstera deliciosa"})
     assert again.json() == {"available": False, "diseases": [], "reason": "daily_quota"}
     assert llm_calls == ["Ficus elastica"]
-
-
-def test_quota_rejections_reach_metrics(client, m, monkeypatch):
-    monkeypatch.setattr(m._species_ai_quota, "limit", 1)
-    for _ in range(3):
-        client.get("/api/species-profile", params={"name": "Ficus elastica"})
-    body = client.get("/api/metrics").json()
-    assert body["daily_quota_rejections"]["species_ai"] == 2
 
 
 def test_a_quota_blanked_species_block_is_not_cached_for_everyone(client, m, monkeypatch):

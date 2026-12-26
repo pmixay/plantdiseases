@@ -27,11 +27,11 @@ import com.plantdiseases.app.databinding.DetailTreatmentPlanCardBinding
 import com.plantdiseases.app.databinding.DetailTreatmentStepRowBinding
 import com.plantdiseases.app.ui.common.CarePlanCardView
 import com.plantdiseases.app.ui.common.MeteredAccessUi
-import com.plantdiseases.app.ui.garden.DoctorChatSheet
 import com.plantdiseases.app.ui.garden.PlantDetailActivity
 import com.plantdiseases.app.ui.garden.PlantHealthUi
 import com.plantdiseases.app.ui.garden.ReminderScheduleSheet
 import com.plantdiseases.app.util.Haptics
+import com.plantdiseases.app.util.Hemisphere
 import com.plantdiseases.app.util.ImageUtils
 import com.plantdiseases.app.util.ImageUtils.formatRelativeDate
 import com.plantdiseases.app.util.LocaleHelper
@@ -125,6 +125,7 @@ class DetailExtraCardsController(
                 species = speciesHint,
                 light = "bright_indirect",
                 locale = if (isRu) "ru" else "en",
+                season = Hemisphere.carePlanSeason(activity),
             )
             val result = assistant.fetchCarePlan(request)
             result.onSuccess { plan ->
@@ -474,30 +475,18 @@ class DetailExtraCardsController(
             activity.startActivity(intent)
         }
 
-    fun buildDoctorEntry(plant: PlantEntity): View =
-        inflateEntry(
-            iconRes = R.drawable.ic_care,
-            title = activity.getString(R.string.doctor_title),
-            subtitle = activity.getString(R.string.doctor_stub_subtitle),
-            singleLineSubtitle = true,
-        ) {
-            DoctorChatSheet.show(activity.supportFragmentManager, plant)
-        }
-
     /** Inflates the shared [DetailEntryCardBinding] shortcut card: icon,
      *  title, subtitle and chevron, with a haptic tick before [onClick]. */
     private fun inflateEntry(
         @DrawableRes iconRes: Int,
         title: String,
         subtitle: String,
-        singleLineSubtitle: Boolean = false,
         onClick: () -> Unit,
     ): View {
         val binding = DetailEntryCardBinding.inflate(activity.layoutInflater, content, false)
         binding.detailEntryIcon.setImageResource(iconRes)
         binding.detailEntryTitle.text = title
         binding.detailEntrySubtitle.text = subtitle
-        if (singleLineSubtitle) binding.detailEntrySubtitle.maxLines = 1
         binding.root.setOnClickListener {
             Haptics.tick(activity)
             onClick()

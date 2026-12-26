@@ -46,7 +46,7 @@
         android:layout_marginTop="@dimen/space_sm"
         android:gravity="center"
         android:lineSpacingExtra="2sp"
-        android:text="@string/telemetry_prompt_body"
+        android:text="@string/telemetry_consent_subtitle"
         android:textColor="@color/on_surface"
         android:textSize="@dimen/text_body" />
 

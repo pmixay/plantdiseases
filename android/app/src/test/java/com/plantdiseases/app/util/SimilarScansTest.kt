@@ -52,4 +52,24 @@ class SimilarScansTest {
         val out = SimilarScans.filterSimilar(feed, disease = "leaf_spot", species = "   ")
         assertThat(out.map { it.scanId }).containsExactly("a", "b", "c").inOrder()
     }
+
+    @Test
+    fun lockedStripPrefersSimilarScans() {
+        val similar = SimilarScans.filterSimilar(feed, disease = "leaf_spot", species = null)
+        val out = SimilarScans.lockedStripItems(similar, feed)
+        assertThat(out.map { it.scanId }).containsExactly("a", "b", "c").inOrder()
+    }
+
+    @Test
+    fun lockedStripFallsBackToRecentWhenNothingIsSimilar() {
+        val similar = SimilarScans.filterSimilar(feed, disease = "mealybugs", species = null)
+        assertThat(similar).isEmpty()
+        val out = SimilarScans.lockedStripItems(similar, feed)
+        assertThat(out.map { it.scanId }).containsExactly("a", "b", "c", "d", "e").inOrder()
+    }
+
+    @Test
+    fun lockedStripIsEmptyOnlyWhenTheRegionHasNothing() {
+        assertThat(SimilarScans.lockedStripItems(emptyList(), emptyList())).isEmpty()
+    }
 }

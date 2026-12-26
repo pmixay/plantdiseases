@@ -147,7 +147,7 @@ def _countable_accepts(conn: sqlite3.Connection, actor: str) -> list[tuple]:
         "FROM forum_posts p JOIN forum_answers a ON a.id = p.accepted_answer_id "
         "WHERE a.author_actor_id = ? AND a.is_ai = 0 AND a.state = 'visible' "
         "AND p.state = 'visible' AND p.author_actor_id != ? "
-        f"AND p.author_actor_id {_LIVE} "  # nosec B608
+        f"AND p.author_actor_id {_LIVE} "
         "AND EXISTS (SELECT 1 FROM forum_media m WHERE m.post_id = p.id) "
         "ORDER BY COALESCE(p.accepted_at, p.last_activity_at), p.id",
         (actor, actor),
@@ -176,7 +176,7 @@ def _first_human_answers(conn: sqlite3.Connection, actor: str) -> list[tuple]:
         "FROM forum_answers a JOIN forum_posts p ON p.id = a.post_id "
         "WHERE a.author_actor_id = ? AND a.is_ai = 0 AND a.state = 'visible' "
         "AND p.state = 'visible' AND p.author_actor_id != ? "
-        f"AND p.author_actor_id {_LIVE} "  # nosec B608
+        f"AND p.author_actor_id {_LIVE} "
         "AND NOT EXISTS (SELECT 1 FROM forum_answers e WHERE e.post_id = p.id "
         "AND e.is_ai = 0 AND e.state = 'visible' AND e.id < a.id)",
         (actor, actor),
@@ -288,7 +288,7 @@ def leaves(conn: sqlite3.Connection, actor: str) -> int:
         conn.execute(
             "SELECT COUNT(*) FROM forum_posts p JOIN forum_answers a ON a.id = p.accepted_answer_id "
             "WHERE a.author_actor_id = ? AND a.is_ai = 0 AND a.state = 'visible' "
-            f"AND p.state = 'visible' AND p.author_actor_id != ? AND p.author_actor_id {_LIVE}",  # nosec B608
+            f"AND p.state = 'visible' AND p.author_actor_id != ? AND p.author_actor_id {_LIVE}",
             (actor, actor),
         ).fetchone()[0]
     )
@@ -302,13 +302,13 @@ def leaves(conn: sqlite3.Connection, actor: str) -> int:
     answer_like_days = conn.execute(
         "SELECT COUNT(*) FROM forum_answer_reactions r JOIN forum_answers a ON a.id = r.answer_id "
         "WHERE a.author_actor_id = ? AND a.state = 'visible' AND r.reaction = 'like' "
-        f"AND r.actor_id != ? AND r.actor_id {_LIVE} GROUP BY r.created_at / 86400",  # nosec B608
+        f"AND r.actor_id != ? AND r.actor_id {_LIVE} GROUP BY r.created_at / 86400",
         (actor, actor),
     ).fetchall()
     post_like_days = conn.execute(
         "SELECT COUNT(*) FROM forum_post_likes l JOIN forum_posts p ON p.id = l.post_id "
         "WHERE p.author_actor_id = ? AND p.state = 'visible' "
-        f"AND l.actor_id != ? AND l.actor_id {_LIVE} GROUP BY l.created_at / 86400",  # nosec B608
+        f"AND l.actor_id != ? AND l.actor_id {_LIVE} GROUP BY l.created_at / 86400",
         (actor, actor),
     ).fetchall()
     rescues = int(
@@ -627,7 +627,7 @@ def sync_rewards(*, report=None, limit: int = 2_000, now: int | None = None) -> 
         actors = [
             str(r[0])
             for r in conn.execute(
-                f"SELECT actor_id FROM (SELECT author_actor_id AS actor_id FROM forum_posts "  # nosec B608
+                f"SELECT actor_id FROM (SELECT author_actor_id AS actor_id FROM forum_posts "
                 "WHERE last_activity_at >= ? UNION SELECT author_actor_id FROM forum_answers "
                 "WHERE created_at >= ? AND author_actor_id IS NOT NULL "
                 "UNION SELECT actor_id FROM forum_achievements "
@@ -700,7 +700,7 @@ def _on_event(event: str, payload: dict) -> None:
 def _purge_actor(conn: sqlite3.Connection, actor: str) -> None:
     for table in ("forum_achievements", "forum_reward_freezes", "forum_reward_reports"):
         try:
-            conn.execute(f"DELETE FROM {table} WHERE actor_id = ?", (actor,))  # nosec B608
+            conn.execute(f"DELETE FROM {table} WHERE actor_id = ?", (actor,))
         except sqlite3.OperationalError:
             continue
 

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Press effect of a collapsible section header: the ripple stays inside a
+     rounded mask, so it follows the card's curve instead of a hard rectangle. -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="?attr/colorControlHighlight">
+    <item android:id="@android:id/mask">
+        <shape android:shape="rectangle">
+            <corners android:radius="@dimen/radius_section_header" />
+            <solid android:color="@android:color/white" />
+        </shape>
+    </item>
+</ripple>

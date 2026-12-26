@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    AI Plant Doctor chat bottom sheet. Drag handle, gradient header,
+    AI Plant Doctor chat bottom sheet. Drag handle, rounded header,
     a weighted scrollable message column (bubbles are built in code),
-    a horizontally-scrolling suggestion-chip row, a clear button and the
-    input row. Replaces the fully programmatic DoctorChatSheet.buildUI.
+    a clear button and the input row, whose hint is an overlay that cycles
+    through the suggested questions. Replaces the fully programmatic
+    DoctorChatSheet.buildUI.
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:background="@color/background">
+    android:orientation="vertical">
 
     <View
         android:layout_width="40dp"
@@ -21,25 +21,30 @@
         android:layout_marginBottom="@dimen/space_xs"
         android:background="@drawable/bg_handle" />
 
-    <!-- Header -->
+    <!-- Header: one pill, icon at the round start, clear action at the end. -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_marginHorizontal="@dimen/space_lg"
+        android:layout_marginTop="@dimen/space_sm"
+        android:layout_marginBottom="@dimen/space_xs"
+        android:background="@drawable/bg_doctor_pill"
         android:orientation="horizontal"
         android:gravity="center_vertical"
-        android:paddingHorizontal="@dimen/space_xl"
-        android:paddingVertical="@dimen/space_lg">
+        android:paddingStart="@dimen/space_sm"
+        android:paddingEnd="@dimen/space_xs"
+        android:paddingVertical="@dimen/space_sm">
 
         <FrameLayout
-            android:layout_width="48dp"
-            android:layout_height="48dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:background="@drawable/bg_icon_circle">
 
             <ImageView
-                android:layout_width="26dp"
-                android:layout_height="26dp"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
                 android:layout_gravity="center"
-                android:src="@drawable/ic_care"
+                android:src="@drawable/ic_doctor_chat"
                 android:contentDescription="@null"
                 app:tint="@color/primary" />
 
@@ -103,79 +108,79 @@
 
     </androidx.core.widget.NestedScrollView>
 
-    <!-- Suggestion chips. -->
-    <LinearLayout
-        android:id="@+id/chat_suggestions"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:layout_marginHorizontal="@dimen/space_xl"
-        android:layout_marginTop="@dimen/space_xs"
-        android:layout_marginBottom="@dimen/space_sm">
-
-        <HorizontalScrollView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:scrollbars="none">
-
-            <com.google.android.material.chip.ChipGroup
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                app:singleLine="true"
-                app:chipSpacingHorizontal="@dimen/space_sm">
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/chat_chip_1"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/doctor_q1" />
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/chat_chip_2"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/doctor_q2" />
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/chat_chip_3"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/doctor_q3" />
-
-            </com.google.android.material.chip.ChipGroup>
-
-        </HorizontalScrollView>
-
-    </LinearLayout>
-
-    <!-- Input row — bottom inset is applied in code. -->
+    <!-- Input row (bottom inset is applied in code): one pill holding the
+         message field and a round send arrow at its end, as in chat apps. -->
     <LinearLayout
         android:id="@+id/chat_input_row"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:background="@color/surface"
-        android:paddingHorizontal="@dimen/space_xl"
-        android:paddingTop="@dimen/space_sm"
-        android:paddingBottom="@dimen/space_md">
+        android:orientation="vertical"
+        android:paddingHorizontal="@dimen/space_lg"
+        android:paddingTop="@dimen/space_xs"
+        android:paddingBottom="@dimen/space_sm">
 
-        <com.google.android.material.textfield.TextInputEditText
-            android:id="@+id/chat_input"
-            android:layout_width="0dp"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:hint="@string/doctor_hint"
-            android:inputType="textMultiLine|textCapSentences"
-            android:maxLines="3"
-            android:imeOptions="actionSend" />
+            android:background="@drawable/bg_doctor_pill"
+            android:gravity="bottom"
+            android:minHeight="52dp"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/space_lg"
+            android:paddingEnd="6dp"
+            android:paddingVertical="6dp">
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/chat_send_btn"
-            android:layout_width="wrap_content"
-            android:layout_height="48dp"
-            android:layout_marginStart="@dimen/space_sm"
-            android:text="@string/doctor_send" />
+            <!-- The EditText keeps the accessible hint (transparent on screen);
+                 the overlay TextView shows the rotating suggestion lines in
+                 the same hint ink, so it never reads as typed text. -->
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_gravity="center_vertical">
+
+                <com.google.android.material.textfield.TextInputEditText
+                    android:id="@+id/chat_input"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@null"
+                    android:paddingVertical="@dimen/space_sm"
+                    android:hint="@string/doctor_hint"
+                    android:textColorHint="@android:color/transparent"
+                    android:textColor="@color/on_surface"
+                    android:textSize="@dimen/text_body"
+                    android:inputType="textMultiLine|textCapSentences"
+                    android:maxLines="5"
+                    android:imeOptions="actionSend" />
+
+                <TextView
+                    android:id="@+id/chat_hint_overlay"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingVertical="@dimen/space_sm"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:clickable="false"
+                    android:focusable="false"
+                    android:importantForAccessibility="no"
+                    android:text="@string/doctor_hint"
+                    android:textColor="?android:attr/textColorHint"
+                    android:textSize="@dimen/text_body" />
+
+            </FrameLayout>
+
+            <ImageButton
+                android:id="@+id/chat_send_btn"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="@dimen/space_sm"
+                android:background="@drawable/bg_doctor_send"
+                android:contentDescription="@string/doctor_send"
+                android:enabled="false"
+                android:src="@drawable/ic_arrow_up"
+                app:tint="@color/on_primary" />
+
+        </LinearLayout>
 
     </LinearLayout>
 

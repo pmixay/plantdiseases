@@ -97,6 +97,7 @@ data class EntitlementsResponse(
     @SerialName("billing_available") val billingAvailable: Boolean = false,
     @SerialName("billing_external_id") val billingExternalId: String? = null,
     val products: List<String> = emptyList(),
+    @SerialName("rustore_active") val rustoreActive: Boolean = false,
     @SerialName("quota_policy_version") val quotaPolicyVersion: String? = null,
     val quotas: List<EntitlementQuotaResponse> = emptyList(),
 )
@@ -134,6 +135,29 @@ data class NicknameResponse(
 data class DeletionResponse(val status: String)
 
 @Serializable
+data class EmailVerificationResponse(
+    val status: String,
+    val provider: String,
+    @SerialName("pending_signup_token") val pendingSignupToken: String,
+    @SerialName("expires_in") val expiresIn: Int,
+)
+
+@Serializable
+data class EmailCodeSentResponse(
+    val status: String,
+    val provider: String,
+    @SerialName("expires_in") val expiresIn: Int,
+)
+
+@Serializable
+data class PasswordResetRequestedResponse(
+    val status: String,
+    @SerialName("expires_in") val expiresIn: Int,
+    /** The code is bound to this token: only a confirm that sends it back can use the code. */
+    @SerialName("reset_token") val resetToken: String? = null,
+)
+
+@Serializable
 internal data class ExchangeRequest(
     @SerialName("provider_access_token") val providerAccessToken: String,
     @SerialName("installation_id") val installationId: String,
@@ -144,6 +168,41 @@ internal data class EmailCredentialRequest(
     val email: String,
     val password: String,
     @SerialName("installation_id") val installationId: String,
+)
+
+@Serializable
+internal data class EmailVerifyRequest(
+    @SerialName("pending_signup_token") val pendingSignupToken: String,
+    val code: String,
+    @SerialName("installation_id") val installationId: String,
+)
+
+@Serializable
+internal data class PasswordResetRequest(
+    val email: String,
+    // Asks for a reset token, so nobody else's guesses or requests can void the mailed code.
+    // No default: the account client does not encode default values.
+    @SerialName("with_token") val withToken: Boolean,
+)
+
+@Serializable
+internal data class PasswordResetConfirmRequest(
+    val email: String,
+    val code: String,
+    @SerialName("new_password") val newPassword: String,
+    @SerialName("reset_token") val resetToken: String? = null,
+)
+
+@Serializable
+internal data class EmailAddRequest(
+    val email: String,
+    val password: String,
+    @SerialName("reauth_token") val reauthToken: String,
+)
+
+@Serializable
+internal data class EmailAddConfirmRequest(
+    val code: String,
 )
 
 @Serializable
@@ -203,16 +262,31 @@ internal data class NicknameRequest(val nickname: String)
 internal data class DeletionRequest(@SerialName("reauth_token") val reauthToken: String)
 
 @Serializable
-internal data class RustoreVerificationRequest(
-    @SerialName("product_id") val productId: String,
-    @SerialName("purchase_id") val purchaseId: String,
-    val sandbox: Boolean,
+internal data class YooKassaCheckoutRequest(
+    val plan: String,
+    val period: String,
+    @SerialName("request_id") val requestId: String,
+)
+
+@Serializable
+data class YooKassaCheckout(
+    @SerialName("order_id") val orderId: String,
+    val status: String,
+    @SerialName("confirmation_url") val confirmationUrl: String? = null,
+    @SerialName("request_id") val requestId: String? = null,
+    val plan: String? = null,
+    val period: String? = null,
+    @SerialName("amount_minor") val amountMinor: Int? = null,
+    val currency: String? = null,
 )
 
 @Serializable
 internal data class PushDeviceRequest(
     @SerialName("fcm_token") val fcmToken: String,
     val platform: String,
+    // Tells the server this build handles the contentless wake-up
+    // (PlantMessagingService). The server registers no build without it.
+    val wakeups: Boolean,
 )
 
 @Serializable

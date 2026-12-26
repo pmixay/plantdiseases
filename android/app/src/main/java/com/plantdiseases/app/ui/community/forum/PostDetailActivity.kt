@@ -33,7 +33,7 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
- * One post and its answers. Answers explain what to do: text, optional steps,
+ * One post and its answers. Answers explain what to do: text,
  * an optional diagnosis tag and up to three photos. Answers can be liked or
  * marked not helpful; the asker accepts the one that solved it.
  */
@@ -132,7 +132,7 @@ class PostDetailActivity :
         adapter.guest = guest
         val locked = ColorStateList.valueOf(getColor(R.color.guest_locked))
         val tools = if (guest) locked else ColorStateList.valueOf(getColor(R.color.on_surface_secondary))
-        listOf(binding.btnPhoto, binding.btnSteps, binding.btnDiagnosis).forEach { it.imageTintList = tools }
+        listOf(binding.btnPhoto, binding.btnDiagnosis).forEach { it.imageTintList = tools }
         binding.btnSend.backgroundTintList = if (guest) locked else null
         val defaultHint = composerHintColors ?: binding.etAnswer.hintTextColors.also { composerHintColors = it }
         binding.etAnswer.apply {
@@ -325,10 +325,6 @@ class PostDetailActivity :
 
     private fun bindComposer() {
         binding.btnCancelReply.setOnClickListener { clearReply() }
-        binding.btnSteps.setOnClickListener {
-            if (!requireSignIn()) return@setOnClickListener
-            binding.etSteps.visibility = if (binding.etSteps.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-        }
         binding.btnDiagnosis.setOnClickListener { if (requireSignIn()) pickDiagnosis() }
         binding.tvDiagnosisSelected.setOnClickListener {
             diagnosis = null
@@ -402,8 +398,7 @@ class PostDetailActivity :
         val current = post ?: return
         if (!requireSignIn() || sending) return
         val body = binding.etAnswer.text.toString().trim()
-        val steps = binding.etSteps.text.toString().lines().map { it.trim() }.filter { it.isNotEmpty() }
-        if (body.isEmpty() && steps.isEmpty() && answerPhotos.isEmpty() && diagnosis == null) {
+        if (body.isEmpty() && answerPhotos.isEmpty() && diagnosis == null) {
             Toast.makeText(this, R.string.forum_error_body_required, Toast.LENGTH_SHORT).show()
             return
         }
@@ -412,7 +407,7 @@ class PostDetailActivity :
         val request = ForumAnswerCreateRequest(
             body = body,
             parentId = replyTo?.id,
-            steps = steps.take(MAX_STEPS),
+            steps = emptyList(),
             diagnosis = diagnosis,
             mediaIds = answerPhotos.map { it.second },
             // No checkbox: photos in an answer are always offered for training
@@ -423,8 +418,6 @@ class PostDetailActivity :
             forum.answer(current.id, request)
                 .onSuccess {
                     binding.etAnswer.setText("")
-                    binding.etSteps.setText("")
-                    binding.etSteps.visibility = View.GONE
                     answerPhotos.clear()
                     renderPhotos()
                     diagnosis = null
@@ -493,7 +486,6 @@ class PostDetailActivity :
         private const val EXTRA_ANSWER_ID = "extra_forum_answer_id"
         private const val HIGHLIGHT_MS = 2_500L
         private const val MAX_ANSWER_PHOTOS = 3
-        private const val MAX_STEPS = 8
         private const val MENU_DELETE = 1
         private const val MENU_REPORT = 2
         private const val MENU_BLOCK = 3

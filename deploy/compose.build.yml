@@ -1,0 +1,17 @@
+# Build overlay: builds both images from this checkout. Use it only to build:
+#
+#   docker compose --env-file <env file> -f compose.yml -f compose.build.yml \
+#       build prod-account-api prod-app-api
+#
+# The images get the names in PROD_ACCOUNT_IMAGE and PROD_APP_IMAGE. Only
+# prod-account-api carries the account build; the migration and the key
+# provisioning services reuse its image.
+services:
+  prod-account-api:
+    build:
+      context: ../account-server
+      dockerfile: Dockerfile
+  prod-app-api:
+    build:
+      context: ../server
+      dockerfile: Dockerfile

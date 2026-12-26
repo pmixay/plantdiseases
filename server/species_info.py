@@ -22,34 +22,68 @@ lookup during which any upstream call failed *transiently* (timeout, 429, 5xx)
 and which therefore came back empty, genus-only or photo-less is cached for
 only a couple of minutes, so a rate-limit blip is never remembered as "this
 species has no article". A definite miss is cached for hours, not a week.
+
+Every definite answer is also kept on disk (``STORE_DIR``). That is what makes
+the card independent of Wikimedia's mood: a restart reads its answers back
+instead of sending every species to Wikipedia again in one burst (which is
+what trips the rate limit), and while upstream is failing the last definite
+answer is served instead of an empty card.
+
+A service that answers HTTP 429 is left alone until its ``Retry-After`` has
+passed (``wikimedia_http``): the rest of the lookup skips it rather than
+spending more refused requests against the same limit.
 """
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import html as _html
+import json
 import logging
+import os
 import re
+import tempfile
 import threading
 import time
 import urllib.parse
 from collections import OrderedDict
+from pathlib import Path
 
 try:
+    from . import wikimedia_http
+    from .config import get_str
     from .text_style import plain_punctuation
-    from .wikimedia_http import user_agent
+    from .wikimedia_http import retry_after_seconds, user_agent
 except ImportError:  # flat layout (uvicorn run from server/)
+    import wikimedia_http
+    from config import get_str
     from text_style import plain_punctuation
-    from wikimedia_http import user_agent
+    from wikimedia_http import retry_after_seconds, user_agent
 
 logger = logging.getLogger("plantdiseases.species_info")
 
 _TIMEOUT_S = 4.0
 _RETRY_DELAY_S = 0.7
+# A 429 whose Retry-After is this short is waited out and retried once; a
+# longer one ends this lookup's calls to that service.
+_INLINE_WAIT_MAX_S = 1.0
 _CACHE_TTL_S = 7 * 24 * 3600
 # A definite "nothing found anywhere" (every source answered, none had it).
 _MISS_TTL_S = 6 * 3600
 # A lookup that hit a transient upstream failure and came back empty/degraded.
 _TRANSIENT_TTL_S = 120
 _CACHE_MAX = 512
+# While upstream is failing, the stored answer is served this long before the
+# next attempt at a fresh one.
+_STALE_TTL_S = 900
+# The on-disk copy of every definite answer, next to the other best-effort
+# caches. Bounded by file count: the endpoint is public, so the names asked
+# for are not ours to choose.
+STORE_DIR = Path(
+    get_str("AI_CACHE_DIR", str(Path(__file__).resolve().parent / "ai_cache")),
+) / "species_info"
+_STORE_VERSION = 1
+_STORE_MAX_FILES = 4000
 
 
 def _build_user_agent() -> str:
@@ -111,14 +145,30 @@ def _http_json(url: str, params: dict | None = None) -> dict | list | None:
         return None
     try:
         for attempt in range(2):
+            if wikimedia_http.backoff_remaining(url) > 0:
+                # This service told us to slow down: a refused request counts
+                # against the same limit, so don't send one.
+                _mark_transient()
+                return None
             r = requests.get(url, params=params, headers=_JSON_HEADERS, timeout=_TIMEOUT_S)
             status = getattr(r, "status_code", 200)
-            if status == 429 or status >= 500:
-                if attempt == 0:
-                    time.sleep(_RETRY_DELAY_S)  # one short retry for a rate-limit blip
+            if status == 429:
+                headers = getattr(r, "headers", None) or {}
+                wait = wikimedia_http.note_throttled(
+                    url, retry_after_seconds(headers.get("Retry-After")),
+                )
+                if attempt == 0 and wait <= _INLINE_WAIT_MAX_S:
+                    time.sleep(wait)  # a sub-second blip is worth waiting out
                     continue
                 _mark_transient()
                 return None
+            if status >= 500:
+                if attempt == 0:
+                    time.sleep(_RETRY_DELAY_S)  # one short retry for a blip
+                    continue
+                _mark_transient()
+                return None
+            wikimedia_http.note_ok(url)
             if not r.ok:
                 return None
             return r.json()
@@ -152,6 +202,12 @@ def fetch_species_info(scientific_name: str | None, lang: str = "en") -> dict | 
             _cache.move_to_end(key)
             return hit[1]
 
+    stored = _store_get(key)
+    if stored is not None and now - stored[0] < _CACHE_TTL_S:
+        # A definite answer from before a restart: no upstream call needed.
+        _remember(key, stored[1], stored[0] + _CACHE_TTL_S)
+        return stored[1]
+
     _state.transient = False
     try:
         payload = _resolve(name, lang)
@@ -177,18 +233,92 @@ def fetch_species_info(scientific_name: str | None, lang: str = "en") -> dict | 
     if payload is not None and payload.get("extract"):
         payload = {**payload, "extract": plain_punctuation(payload["extract"])}
 
-    if payload is None:
-        ttl = _TRANSIENT_TTL_S if transient else _MISS_TTL_S
-    elif transient and (payload.get("level") == "genus" or not payload.get("image_url")):
-        ttl = _TRANSIENT_TTL_S  # degraded answer: retry soon for the real one
+    degraded = (
+        payload is None or payload.get("level") == "genus" or not payload.get("image_url")
+    )
+    if transient and degraded:
+        if stored is not None:
+            # Upstream is failing and we have answered this before: the last
+            # definite answer beats an empty or photo-less card.
+            payload, ttl = stored[1], _STALE_TTL_S
+        else:
+            ttl = _TRANSIENT_TTL_S  # retry soon for the real answer
+    elif payload is None:
+        ttl = _MISS_TTL_S
+    elif transient:
+        # Usable, but some part of the lookup failed (the photo strip, say):
+        # serve it, and look again soon rather than keep it for a week.
+        ttl = _STALE_TTL_S
     else:
         ttl = _CACHE_TTL_S
+        _store_put(key, payload)
+    _remember(key, payload, now + ttl)
+    return payload
+
+
+def _remember(key: tuple[str, str], payload: dict | None, expiry: float) -> None:
     with _lock:
-        _cache[key] = (now + ttl, payload)
+        _cache[key] = (expiry, payload)
         _cache.move_to_end(key)
         while len(_cache) > _CACHE_MAX:
             _cache.popitem(last=False)
-    return payload
+
+
+def _store_path(key: tuple[str, str]) -> Path:
+    digest = hashlib.sha256(f"{key[0]}|{key[1]}".encode()).hexdigest()[:32]
+    return STORE_DIR / f"{digest}.json"
+
+
+def _store_get(key: tuple[str, str]) -> tuple[float, dict] | None:
+    """``(saved_at, payload)`` of the last definite answer for ``key``, however
+    old; ``None`` when there is none. Best-effort: any I/O error is a miss."""
+    try:
+        with open(_store_path(key), encoding="utf-8") as fh:
+            envelope = json.load(fh)
+        if envelope["v"] != _STORE_VERSION or not isinstance(envelope["payload"], dict):
+            return None
+        return float(envelope["saved_at"]), envelope["payload"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _store_put(key: tuple[str, str], payload: dict) -> None:
+    try:
+        STORE_DIR.mkdir(parents=True, exist_ok=True)
+        # Own temp file per writer, published atomically: two lookups of one
+        # species must not interleave their JSON, and a reader never sees half.
+        fd, tmp = tempfile.mkstemp(dir=STORE_DIR, suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(
+                    {"v": _STORE_VERSION, "saved_at": time.time(), "payload": payload},
+                    fh, ensure_ascii=False,
+                )
+            os.replace(tmp, _store_path(key))
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+            raise
+        _store_prune()
+    except OSError:
+        logger.debug("Species info store write failed")
+
+
+def _store_prune() -> None:
+    """Keep the store under its file cap, dropping the oldest tenth at once so
+    the directory is not listed again on every following write."""
+    entries = []
+    with os.scandir(STORE_DIR) as scan:
+        for entry in scan:
+            if entry.name.endswith(".json"):
+                with contextlib.suppress(OSError):
+                    entries.append((entry.stat().st_mtime, entry.path))
+    if len(entries) <= _STORE_MAX_FILES:
+        return
+    entries.sort()
+    for _mtime, path in entries[: len(entries) - _STORE_MAX_FILES + _STORE_MAX_FILES // 10]:
+        with contextlib.suppress(OSError):
+            os.unlink(path)
 
 
 def _resolve(name: str, lang: str) -> dict | None:
@@ -730,23 +860,11 @@ def _display_image(thumbnail: dict | None, original: dict | None) -> str | None:
 
 def _media_images(quoted_title: str, lang: str, limit: int = 4) -> list[str]:
     """A few example photos from the page's media-list (JPEG/PNG only),
-    for the 'example photos' strips. Best-effort — returns [] on any failure."""
-    try:
-        import requests  # lazy
-    except Exception:  # pragma: no cover
-        return []
-    url = f"https://{lang}.wikipedia.org/api/rest_v1/page/media-list/{quoted_title}"
-    try:
-        r = requests.get(
-            url,
-            headers={"User-Agent": _USER_AGENT, "Accept": "application/json"},
-            timeout=_TIMEOUT_S,
-        )
-        if not r.ok:
-            return []
-        items = r.json().get("items") or []
-    except Exception:
-        return []
+    for the 'example photos' strips. Best-effort — returns [] on any failure
+    (a transient one marks the lookup, so a strip-less answer is not kept for
+    a week)."""
+    data = _http_json(f"https://{lang}.wikipedia.org/api/rest_v1/page/media-list/{quoted_title}")
+    items = (data.get("items") if isinstance(data, dict) else None) or []
     title_text = urllib.parse.unquote(quoted_title).replace("_", " ")
     genus = title_text.split()[0].lower() if title_text.split() else ""
     sci_terms = {t.lower() for t in re.split(r"\s+", title_text) if len(t) > 2}

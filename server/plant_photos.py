@@ -15,9 +15,10 @@ Guards:
 - thumbnail widths are snapped to the ladder Wikimedia will actually render
   (see ``normalize_thumb_url``), with the full-size original as a fallback;
 - Wikimedia's robot policy: an identifying User-Agent (``wikimedia_http``), at
-  most two downloads in flight, and ``Retry-After`` honoured on HTTP 429 (a
-  throttled request backs the whole proxy off instead of retrying the
-  multi-MB original straight away).
+  most two downloads in flight, and ``Retry-After`` honoured on HTTP 429: a
+  throttled request backs that service off (longer with every repeat) instead
+  of retrying the multi-MB original straight away, and the photo is queued to
+  be fetched once the throttle lifts, so the next look at the card finds it.
 
 Best-effort throughout: any miss returns ``None`` so the card falls back to its
 placeholder, exactly as it did before this proxy existed.
@@ -37,9 +38,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 try:
+    from . import wikimedia_http
     from .config import get_str
     from .wikimedia_http import retry_after_seconds, user_agent
 except ImportError:  # flat layout (uvicorn run from server/)
+    import wikimedia_http
     from config import get_str
     from wikimedia_http import retry_after_seconds, user_agent
 
@@ -62,25 +65,28 @@ _USER_AGENT = user_agent("photo proxy")
 _MAX_CONCURRENT_DOWNLOADS = 2
 _SLOT_WAIT_S = 15.0
 _download_slots = threading.BoundedSemaphore(_MAX_CONCURRENT_DOWNLOADS)
-# HTTP 429: the whole proxy backs off for the Retry-After (capped). A request
-# meeting a back-off of up to _INLINE_RETRY_MAX_S waits it out and goes ahead
-# (Wikimedia's own throttle answers ``Retry-After: 10``); a longer one, or a
-# second 429, fails fast and the card shows its placeholder. The app gives
-# proxied photos a matching timeout (ServerConfig.PHOTO_TIMEOUT_MS).
+# HTTP 429: the throttling service is left alone for its Retry-After, doubling
+# with every repeat (wikimedia_http keeps that state per service, so a throttled
+# Wikimedia does not stop an iNaturalist photo). A request meeting a back-off
+# of up to _INLINE_RETRY_MAX_S waits it out and goes ahead (Wikimedia's own
+# throttle answers ``Retry-After: 10``); a longer one, or a second 429, fails
+# fast, the card shows its placeholder and the photo goes to the warm-up queue
+# to be fetched once the back-off ends. The app gives proxied photos a matching
+# timeout (ServerConfig.PHOTO_TIMEOUT_MS).
 _INLINE_RETRY_MAX_S = 10.0
-_DEFAULT_BACKOFF_S = 10.0
-_BACKOFF_CAP_S = 300.0
-_backoff_lock = threading.Lock()
-_backoff_until = 0.0
 # Per-thread: was the download just attempted refused with 429 (or skipped
 # during a back-off)? get_or_fetch then skips the original-file fallback.
 _fetch_state = threading.local()
 # Background warming: photos a species card is about to show are fetched into
 # the cache one at a time, spaced out, so the card's burst of requests finds
-# them cached instead of meeting Wikimedia's throttle.
+# them cached instead of meeting Wikimedia's throttle. A photo that was
+# throttled stays in the queue (as ``(url, attempt)``) and is tried again after
+# each back-off, up to _WARM_MAX_ATTEMPTS, instead of staying missing until
+# someone happens to ask for it again.
 _WARM_QUEUE_MAX = 64
 _WARM_SPACING_S = 1.0
-_warm_queue: queue.Queue[str] = queue.Queue(maxsize=_WARM_QUEUE_MAX)
+_WARM_MAX_ATTEMPTS = 6
+_warm_queue: queue.Queue[tuple[str, int]] = queue.Queue(maxsize=_WARM_QUEUE_MAX)
 _warm_pending: set[str] = set()
 _warm_lock = threading.Lock()
 _warm_thread: threading.Thread | None = None
@@ -333,9 +339,29 @@ def prune_cache() -> None:
 def get_or_fetch(url: str) -> Path | None:
     """Path to the on-disk cached image for ``url``, fetching + caching on first
     use. ``None`` when the URL isn't allowed, the fetch fails/oversizes, or the
-    bytes aren't a raster image Glide can render."""
+    bytes aren't a raster image Glide can render. A photo that could not be
+    fetched because upstream is throttling is queued to be fetched later."""
+    path, throttled = _fetch_into_cache(url)
+    if path is None and throttled:
+        warm([url])
+    return path
+
+
+def retry_after(url: str) -> int:
+    """Whole seconds until the service behind ``url`` may be asked again (0 when
+    it is not throttling us): the ``Retry-After`` of a photo that is missing
+    for now."""
     if not is_allowed_url(url):
-        return None
+        return 0
+    remaining = wikimedia_http.backoff_remaining(canonical_media_url(url))
+    return int(remaining) + 1 if remaining > 0 else 0
+
+
+def _fetch_into_cache(url: str) -> tuple[Path | None, bool]:
+    """``(path, throttled)``: the cached image for ``url`` (fetched on a miss),
+    and whether a miss was upstream telling us to slow down."""
+    if not is_allowed_url(url):
+        return None, False
     # Before anything touches the cache, so an off-ladder width and its snapped
     # form share one cache entry instead of the former permanently missing.
     url = normalize_thumb_url(canonical_media_url(url))
@@ -343,10 +369,11 @@ def get_or_fetch(url: str) -> Path | None:
     if hit is not None:
         with contextlib.suppress(OSError):
             hit.touch()  # bump mtime for the LRU prune
-        return hit
+        return hit, False
     _fetch_state.throttled = False
     data = _download(url)
-    if data is None and not getattr(_fetch_state, "throttled", False):
+    throttled = bool(getattr(_fetch_state, "throttled", False))
+    if data is None and not throttled:
         # The render was refused (or has gone away) but the file behind it
         # hasn't. Cached under the thumbnail's digest either way, so this
         # costs one extra fetch on a miss and nothing on a hit. Not after a
@@ -354,11 +381,12 @@ def get_or_fetch(url: str) -> Path | None:
         # heaviest request we could make.
         original = _original_from_thumb(url)
         data = _download(original) if original else None
+        throttled = bool(getattr(_fetch_state, "throttled", False))
     if data is None:
-        return None
+        return None, throttled
     ext = _sniff(data)
     if ext is None:
-        return None  # SVG / non-image — the app can't decode it
+        return None, False  # SVG / non-image — the app can't decode it
     out = PHOTO_CACHE_DIR / f"{_digest(url)}.{ext}"
     try:
         with _write_lock:
@@ -369,8 +397,8 @@ def get_or_fetch(url: str) -> Path | None:
             _prune()
     except OSError:
         logger.info("Plant photo cache write failed")
-        return None
-    return out
+        return None, False
+    return out, False
 
 
 @dataclass(frozen=True)
@@ -380,16 +408,9 @@ class _Throttled:
     retry_after_s: float | None
 
 
-def _backoff_remaining() -> float:
-    with _backoff_lock:
-        return max(0.0, _backoff_until - time.monotonic())
-
-
-def _note_backoff(seconds: float | None) -> None:
-    global _backoff_until
-    wait = min(_BACKOFF_CAP_S, seconds if seconds and seconds > 0 else _DEFAULT_BACKOFF_S)
-    with _backoff_lock:
-        _backoff_until = max(_backoff_until, time.monotonic() + wait)
+def _backoff_remaining(url: str) -> float:
+    """Seconds the service behind ``url`` still asks us to stay away."""
+    return wikimedia_http.backoff_remaining(url)
 
 
 def warm(urls: Iterable[str | None]) -> None:
@@ -409,7 +430,7 @@ def warm(urls: Iterable[str | None]) -> None:
             if key in _warm_pending:
                 continue
             try:
-                _warm_queue.put_nowait(key)
+                _warm_queue.put_nowait((key, 0))
             except queue.Full:
                 return
             _warm_pending.add(key)
@@ -425,28 +446,38 @@ def _ensure_warm_worker() -> None:
 
 def _warm_worker() -> None:
     while True:
-        key = _warm_queue.get()
+        key, attempt = _warm_queue.get()
+        again = False
         try:
-            wait = _backoff_remaining()
+            wait = _backoff_remaining(key)
             if wait > 0:
                 time.sleep(wait)
-            get_or_fetch(key)
+            path, throttled = _fetch_into_cache(key)
+            # Still throttled: keep the photo queued for the next window, so
+            # one refusal does not leave the card on its placeholder for good.
+            again = path is None and throttled and attempt + 1 < _WARM_MAX_ATTEMPTS
         except Exception:  # never let one photo stop the worker
             logger.info("Plant photo warm-up failed")
-        finally:
+        if again:
+            try:
+                _warm_queue.put_nowait((key, attempt + 1))
+            except queue.Full:
+                again = False
+        if not again:
             with _warm_lock:
                 _warm_pending.discard(key)
         time.sleep(_WARM_SPACING_S)
 
 
 def _download(url: str) -> bytes | None:
-    """Fetch ``url`` within Wikimedia's etiquette. Any 429 sets a proxy-wide
-    back-off for its Retry-After; a request arriving during a short back-off
-    waits it out (no slot held while sleeping) and is retried once, a long one
-    fails fast. At most two downloads are in flight. ``None`` on any miss."""
+    """Fetch ``url`` within Wikimedia's etiquette. Any 429 backs that service
+    off for its Retry-After (longer on a repeat); a request arriving during a
+    short back-off waits it out (no slot held while sleeping) and is retried
+    once, a long one fails fast. At most two downloads are in flight. ``None``
+    on any miss."""
     _fetch_state.throttled = False
     for attempt in range(2):
-        remaining = _backoff_remaining()
+        remaining = _backoff_remaining(url)
         if remaining > _INLINE_RETRY_MAX_S:
             _fetch_state.throttled = True
             return None
@@ -460,10 +491,12 @@ def _download(url: str) -> bytes | None:
         finally:
             _download_slots.release()
         if not isinstance(result, _Throttled):
+            if result is not None:
+                wikimedia_http.note_ok(url)
             return result
-        _note_backoff(result.retry_after_s)
+        wikimedia_http.note_throttled(url, result.retry_after_s)
         logger.info("Plant photo fetch throttled upstream; backing off")
-        if attempt == 0 and _backoff_remaining() <= _INLINE_RETRY_MAX_S:
+        if attempt == 0 and _backoff_remaining(url) <= _INLINE_RETRY_MAX_S:
             continue
         break
     _fetch_state.throttled = True

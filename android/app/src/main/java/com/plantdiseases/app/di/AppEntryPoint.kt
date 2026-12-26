@@ -5,10 +5,13 @@ import com.plantdiseases.app.auth.AuthRepository
 import com.plantdiseases.app.auth.InstallationIdProvider
 import com.plantdiseases.app.auth.LogoutRetryScheduler
 import com.plantdiseases.app.data.repository.ForumNotificationSync
+import com.plantdiseases.app.data.repository.LiveScanRepository
+import com.plantdiseases.app.data.repository.LiveScanStore
 import com.plantdiseases.app.data.repository.NotificationRepository
 import com.plantdiseases.app.data.repository.PlantRepository
 import com.plantdiseases.app.data.repository.SpeciesRepository
 import com.plantdiseases.app.util.AccountDisclosurePrefs
+import com.plantdiseases.app.util.usage.UsageReporter
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -62,6 +65,12 @@ interface AppEntryPoint {
     fun installationIdProvider(): InstallationIdProvider
 
     fun forumNotificationSync(): ForumNotificationSync
+
+    fun usageReporter(): UsageReporter
+
+    fun liveScanRepository(): LiveScanRepository
+
+    fun liveScanStore(): LiveScanStore
 }
 
 /** `EntryPointAccessors.fromApplication` against the given context's

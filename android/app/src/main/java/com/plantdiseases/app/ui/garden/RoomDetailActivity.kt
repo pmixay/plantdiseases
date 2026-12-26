@@ -7,8 +7,8 @@ import android.os.Bundle
 import android.view.MenuItem
 import android.view.View
 import android.widget.ImageView
-import android.widget.PopupMenu
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.PopupMenu
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -132,7 +132,9 @@ class RoomDetailActivity : AppCompatActivity() {
                 rooms,
                 existing = null,
                 preselectedRoomId = if (roomId == UNASSIGNED_ID) null else roomId,
-            ) {}
+            ) { id, selectedRoomId ->
+                openCreatedPlant(id, selectedRoomId, roomId)
+            }
         }
     }
 
@@ -152,6 +154,11 @@ class RoomDetailActivity : AppCompatActivity() {
     private fun render(plants: List<PlantRepository.PlantSummary>, isUnassigned: Boolean) {
         val name = currentRoom?.name ?: getString(R.string.plant_room_unassigned)
         binding.roomDetailTitle.text = name
+        binding.roomDetailEmptyCta.text = if (isUnassigned) {
+            getString(R.string.add_plant)
+        } else {
+            getString(R.string.room_add_plant_here, name)
+        }
         binding.roomDetailSubtitle.text =
             resources.getQuantityString(R.plurals.room_plants_count, plants.size, plants.size)
 
@@ -239,7 +246,7 @@ class RoomDetailActivity : AppCompatActivity() {
                     1 -> {
                         lifecycleScope.launch {
                             val rooms = roomRepository.getRoomsForPicker()
-                            showAddEditPlantDialog(plantRepository, roomRepository, rooms, plant) {}
+                            showAddEditPlantDialog(plantRepository, roomRepository, rooms, plant)
                         }
                         true
                     }
@@ -259,5 +266,17 @@ class RoomDetailActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_ROOM_ID = "extra_room_id"
         const val UNASSIGNED_ID = -1L
+    }
+}
+
+/** Back from a new plant opens the room chosen in the form, without duplicating an open room. */
+internal fun android.app.Activity.openCreatedPlant(plantId: Long, roomId: Long?, currentRoomId: Long? = null) {
+    val detail = Intent(this, PlantDetailActivity::class.java).putExtra(PlantDetailActivity.EXTRA_PLANT_ID, plantId)
+    val target = roomId ?: RoomDetailActivity.UNASSIGNED_ID
+    if (currentRoomId == target) {
+        startActivity(detail)
+    } else {
+        val room = Intent(this, RoomDetailActivity::class.java).putExtra(RoomDetailActivity.EXTRA_ROOM_ID, target)
+        startActivities(arrayOf(room, detail))
     }
 }

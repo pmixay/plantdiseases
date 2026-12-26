@@ -1,13 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-    Plant detail scaffold. The screen's content is large and entirely
-    data-driven (header, action row, progression, care plan, and the
-    Timeline / Photos / Journal tabs), so PlantDetailActivity still
-    builds those sections in code and appends them to detail_content.
-    What lived in buildLayout() — the gradient app bar, the toolbar with
-    its custom centred title, the scroll view and the content column —
-    now lives here as a proper layout interface.
--->
 <androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
@@ -31,21 +22,43 @@
             app:navigationIconTint="@color/toolbar_title"
             app:title="">
 
-            <TextView
-                android:id="@+id/detail_toolbar_title"
+            <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_vertical"
-                android:layout_marginStart="48dp"
-                android:maxLines="2"
-                android:ellipsize="end"
-                android:lineSpacingExtra="1dp"
-                android:text="@string/plant_detail_title"
-                android:textColor="@color/toolbar_title"
-                android:textSize="22sp"
-                android:fontFamily="sans-serif-medium"
-                tools:text="Monstera" />
+                android:layout_height="match_parent"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+                <TextView
+                    android:id="@+id/detail_toolbar_title"
+                    android:layout_weight="1"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_vertical"
+                    android:layout_marginStart="8dp"
+                    android:maxLines="2"
+                    android:ellipsize="end"
+                    android:lineSpacingExtra="1dp"
+                    android:text="@string/plant_detail_title"
+                    android:textColor="@color/toolbar_title"
+                    android:textSize="22sp"
+                    android:fontFamily="sans-serif-medium"
+                    tools:text="Monstera" />
 
+                <ImageButton
+                    android:id="@+id/open_doctor"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/doctor_title"
+                    android:src="@drawable/ic_doctor_chat" />
+                <ImageButton
+                    android:id="@+id/delete_plant"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/delete_plant"
+                    android:src="@drawable/ic_delete"
+                    app:tint="@color/toolbar_title" />
+            </LinearLayout>
         </com.google.android.material.appbar.MaterialToolbar>
 
     </com.google.android.material.appbar.AppBarLayout>

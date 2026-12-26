@@ -8,6 +8,9 @@ import com.plantdiseases.app.data.repository.NotificationRepository
 import com.plantdiseases.app.util.LocaleHelper
 import com.plantdiseases.app.util.PrivacyConsentPrefs
 import com.plantdiseases.app.util.ThemeHelper
+import com.plantdiseases.app.util.usage.AppStartCounter
+import com.plantdiseases.app.util.usage.AppStartTracker
+import com.plantdiseases.app.util.usage.UsageReporter
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +35,9 @@ class PlantDiseasesApp : Application() {
     lateinit var scanRepository: com.plantdiseases.app.data.repository.ScanRepository
 
     @Inject
+    lateinit var liveScanStore: com.plantdiseases.app.data.repository.LiveScanStore
+
+    @Inject
     lateinit var notificationRepository: NotificationRepository
 
     @Inject
@@ -39,6 +45,9 @@ class PlantDiseasesApp : Application() {
 
     @Inject
     lateinit var privacyConsentPrefs: PrivacyConsentPrefs
+
+    @Inject
+    lateinit var usageReporter: UsageReporter
 
     /**
      * Application-scoped CoroutineScope for fire-and-forget work that
@@ -169,18 +178,12 @@ class PlantDiseasesApp : Application() {
         com.plantdiseases.app.util.ResponseCache.init(this)
         purgeLegacyCommunityIdentity()
         setupTelemetry()
-        if (BuildConfig.ACCOUNT_UI_ENABLED) {
-            appScope.launch {
-                authRepository.restore()
-                if (authRepository.state.value is com.plantdiseases.app.auth.AuthState.Authenticated) {
-                    com.plantdiseases.app.push.PushManager.registerIfEnabled(this@PlantDiseasesApp)
-                }
+        trackAppStarts()
+        appScope.launch {
+            authRepository.restore()
+            if (authRepository.state.value is com.plantdiseases.app.auth.AuthState.Authenticated) {
+                com.plantdiseases.app.push.PushManager.syncRegistration(this@PlantDiseasesApp)
             }
-        } else {
-            // Recovery builds actively destroy/queue the current credential,
-            // revoke it remotely when reachable, drain every approved issuer
-            // queue, and expose Guest semantics to public/community flows.
-            appScope.launch { runCatching { authRepository.enterAccountDisabledMode() } }
         }
         purgeStaleRejectedScans()
         pruneOldNotifications()
@@ -191,6 +194,20 @@ class PlantDiseasesApp : Application() {
         // provider doesn't run under Robolectric). Scheduling is kicked off
         // from MainActivity instead — the same on-demand pattern ReminderManager
         // uses.
+    }
+
+    /**
+     * Count app starts for the anonymous daily usage report: the first visible
+     * activity of the process and a return to the foreground after 30 minutes
+     * in the background. Only the in-memory counter runs on the main thread;
+     * the stored counts and the WorkManager enqueue (which must not happen
+     * here in onCreate) run later on [appScope], after an activity started.
+     */
+    private fun trackAppStarts() {
+        val counter = AppStartCounter {
+            appScope.launch { runCatching { usageReporter.onAppStart() } }
+        }
+        registerActivityLifecycleCallbacks(AppStartTracker(counter))
     }
 
     private fun initializeVkId() {
@@ -214,12 +231,14 @@ class PlantDiseasesApp : Application() {
      * a plant"), and the persisted row backs that screen — but NAP scans
      * are hidden from the gallery and stats, so once the moment passes the
      * row is unreachable dead weight. Rows older than 48 h are deleted;
-     * the table is small, so the sweep is cheap.
+     * the table is small, so the sweep is cheap. Photos of a live scan whose
+     * save was cut short go in the same pass.
      */
     private fun purgeStaleRejectedScans() {
         appScope.launch {
             runCatching { scanRepository.purgeNotAPlantScans() }
             runCatching { scanRepository.purgeExpiredRetainedAnalysisImages() }
+            runCatching { liveScanStore.purgeOrphans() }
         }
     }
 
@@ -269,16 +288,16 @@ class PlantDiseasesApp : Application() {
 
     /** Poll Community for answers on the user's posts every half hour and
      *  notify ([com.plantdiseases.app.worker.ForumAnswerCheckWorker]), or stop
-     *  when the user turned answer notifications off in Profile. Called from
+     *  when the user turned answer notifications off in Profile. A server push
+     *  runs the same check sooner; this poll is what remains without it. Called from
      *  MainActivity and the Profile switch (not Application.onCreate, which
      *  would touch WorkManager before androidx.startup initialised it). */
     fun scheduleForumAnswerChecks() {
         val work = androidx.work.WorkManager.getInstance(this)
         val name = com.plantdiseases.app.worker.ForumAnswerCheckWorker.PERIODIC
-        if (!BuildConfig.ACCOUNT_UI_ENABLED ||
-            !com.plantdiseases.app.util.ForumNotificationPrefs.answersEnabled(this)
-        ) {
+        if (!com.plantdiseases.app.util.ForumNotificationPrefs.answersEnabled(this)) {
             work.cancelUniqueWork(name)
+            work.cancelUniqueWork(com.plantdiseases.app.worker.ForumAnswerCheckWorker.PUSHED)
             return
         }
         val request = androidx.work.PeriodicWorkRequestBuilder<

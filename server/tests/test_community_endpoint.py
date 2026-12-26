@@ -9,16 +9,18 @@ from __future__ import annotations
 import hashlib
 import io
 import sqlite3
+import time
 import uuid
 from contextlib import closing
 
 import pytest
 
 import community_deletion
-import community_feeds
 import community_scans
 import community_views
 from server.tests.conftest import _test_access_token
+from server.tests.conftest import _test_actor_id as _actor_id
+from tests.community_seed import seed_scan
 
 
 @pytest.fixture
@@ -72,37 +74,6 @@ def test_community_mutations_require_bearer_account(
     assert response.json()["detail"] == "auth_required"
 
 
-def test_signed_claims_override_spoofed_legacy_identity_fields(
-    client, isolated_community,
-):
-    db_path, _ = isolated_community
-    response = client.post(
-        "/api/community/scan",
-        headers=_account_headers("real-owner", "Signed Orchid"),
-        data=_form(
-            scan_id="claimbound01",
-            user_pseudo_id="spoofed-victim",
-            nickname="Spoofed Nickname",
-            country="GB",
-            region="London",
-            disease="healthy",
-        ),
-    )
-    assert response.status_code == 200, response.text
-    import uuid
-
-    with closing(sqlite3.connect(db_path)) as connection, connection:
-        row = connection.execute(
-            "SELECT user_pseudo_id, account_actor_id, nickname "
-            "FROM community_scans WHERE scan_id = 'claimbound01'"
-        ).fetchone()
-    assert row == (
-        None,
-        str(uuid.uuid5(uuid.NAMESPACE_URL, "test-account:real-owner")),
-        "Signed Orchid",
-    )
-
-
 def test_anonymous_reads_create_no_stable_viewer_records(client, isolated_community):
     db_path, _ = isolated_community
     uploaded = client.post(
@@ -119,11 +90,33 @@ def test_anonymous_reads_create_no_stable_viewer_records(client, isolated_commun
     feed = client.get(
         "/api/community/nearby",
         headers={"Authorization": ""},
-        params={"country": "GB", "scope": "country", "user_pseudo_id": "ignored"},
+        params={"country": "GB", "scope": "country"},
     )
     assert feed.status_code == 200 and len(feed.json()["items"]) == 1
     with closing(sqlite3.connect(db_path)) as connection, connection:
         assert connection.execute("SELECT COUNT(*) FROM community_scan_views").fetchone()[0] == 0
+
+
+def test_signed_claims_override_form_nickname(client, isolated_community):
+    db_path, _ = isolated_community
+    response = client.post(
+        "/api/community/scan",
+        headers=_account_headers("real-owner", "Signed Orchid"),
+        data=_form(
+            scan_id="claimbound01",
+            nickname="Spoofed Nickname",
+            country="GB",
+            region="London",
+            disease="healthy",
+        ),
+    )
+    assert response.status_code == 200, response.text
+    with closing(sqlite3.connect(db_path)) as connection, connection:
+        row = connection.execute(
+            "SELECT account_actor_id, nickname FROM community_scans "
+            "WHERE scan_id = 'claimbound01'"
+        ).fetchone()
+    assert row == (_actor_id("real-owner"), "Signed Orchid")
 
 
 def test_legacy_rows_remain_readable_but_are_never_mutable(
@@ -131,13 +124,18 @@ def test_legacy_rows_remain_readable_but_are_never_mutable(
 ):
     import community as comm
 
-    community_scans.record_scan(
-        scan_id="legacyreadonly1",
-        user_pseudo_id="legacy-install",
-        country="GB",
-        region="London",
-        disease="healthy",
-    )
+    # A row stored before accounts existed: owned by an install pseudo id,
+    # with no account actor.
+    comm.init_db()
+    db_path, _ = isolated_community
+    with closing(sqlite3.connect(db_path)) as connection, connection:
+        connection.execute(
+            "INSERT INTO community_scans (scan_id, user_pseudo_id, country, "
+            "region, disease, public_id, created_at) "
+            "VALUES ('legacyreadonly1', 'legacy-install', 'GB', 'London', "
+            "'healthy', ?, ?)",
+            (comm.public_scan_token("legacyreadonly1"), int(time.time())),
+        )
     feed = client.get(
         "/api/community/nearby",
         headers={"Authorization": ""},
@@ -246,10 +244,9 @@ def test_community_scan_upload_minimal(client, isolated_community):
         "/api/community/scan",
         data=_form(
             scan_id="scanabc123",
-            user_pseudo_id="pseudoabc123",
             region="London", country="GB",
             disease="powdery_mildew",
-        ),
+        ), headers=_account_headers("acct-abc123"),
     )
     assert r.status_code == 200, r.text
     body = r.json()
@@ -265,11 +262,10 @@ def test_community_scan_upload_stores_client_location(client, isolated_community
         "/api/community/scan",
         data=_form(
             scan_id="scangeo001",
-            user_pseudo_id="pseudogeo01",
             country="US", region="Austin",
             lat=30.27, lon=-97.74,
             disease="powdery_mildew",
-        ),
+        ), headers=_account_headers("acct-geo01"),
     )
     assert r.status_code == 200, r.text
     with closing(sqlite3.connect(db_path)) as conn, conn:
@@ -290,9 +286,8 @@ def test_community_scan_upload_no_location_stores_empty_country(client, isolated
         "/api/community/scan",
         data=_form(
             scan_id="scandefault1",
-            user_pseudo_id="pseudodefault1",
             disease="healthy",
-        ),
+        ), headers=_account_headers("acct-default1"),
     )
     assert r.status_code == 200, r.text
     with closing(sqlite3.connect(db_path)) as conn, conn:
@@ -318,18 +313,17 @@ def test_community_scan_upload_rejects_unissued_scan_id(
         "/api/community/scan",
         data=_form(
             scan_id="forgedid1234",
-            user_pseudo_id="pseudoforged1",
             country="NL", region="Amsterdam",
             disease="gray_mold_botrytis",
             confidence=0.99,
-        ),
+        ), headers=_account_headers("acct-forged1"),
     )
     assert r.status_code == 422, r.text
     # Nothing was written to the corpus — the id is refused before any DB
     # write, so a follow-up nearby query surfaces no such scan.
     feed = client.get(
         "/api/community/nearby",
-        params={"country": "NL", "scope": "country", "user_pseudo_id": "pseudo-check"},
+        params={"country": "NL", "scope": "country"}, headers=_account_headers("acct-check"),
     )
     assert all(item["disease"] != "gray_mold_botrytis" for item in feed.json()["items"])
 
@@ -514,9 +508,9 @@ def test_unclaimed_analysis_token_scan_id_collision_is_conflict(
         species_score=None,
         image_sha256=hashlib.sha256(image_bytes).hexdigest(),
     )
-    community_scans.record_scan(
+    seed_scan(
         scan_id="collision-analysis-1",
-        user_pseudo_id="legacy-collision",
+        account_actor_id=_actor_id("other-owner"),
         country="GB",
         disease="leaf_spot",
     )
@@ -536,14 +530,13 @@ def test_community_scan_upload_with_thumbnail(client, isolated_community):
         "/api/community/scan",
         data=_form(
             scan_id="scanthumb01",
-            user_pseudo_id="pseudothumb",
             region="Berlin", country="DE",
             disease="gray_mold_botrytis",
             confidence=0.71,
             species="Begonia",
             species_score=0.92,
             locale="en",
-        ),
+        ), headers=_account_headers("acct-thumb"),
         files={"image": ("scan.png", _png_bytes(), "image/png")},
     )
     assert r.status_code == 200
@@ -619,10 +612,9 @@ def test_community_scan_rejects_unknown_disease(client, isolated_community):
         "/api/community/scan",
         data=_form(
             scan_id="scanunknown1",
-            user_pseudo_id="pseudoabc123",
             region="London", country="GB",
             disease="alien_invasion",
-        ),
+        ), headers=_account_headers("acct-abc123"),
     )
     assert r.status_code == 422
 
@@ -632,10 +624,9 @@ def test_community_scan_rejects_bad_region(client, isolated_community):
         "/api/community/scan",
         data=_form(
             scan_id="scanregion1",
-            user_pseudo_id="pseudoabc123",
             region="bad\nregion;DROP TABLE",
             disease="healthy",
-        ),
+        ), headers=_account_headers("acct-abc123"),
     )
     assert r.status_code == 422
 
@@ -643,17 +634,16 @@ def test_community_scan_rejects_bad_region(client, isolated_community):
 def test_community_scan_accepts_unicode_region(client, isolated_community):
     """Region validation is Unicode-aware: Cyrillic / accented place names
     pass (it filters control chars + injection punctuation, not non-Latin
-    letters). The country name additionally canonicalizes to its ISO code
-    ("Россия" -> "RU") while the locality is preserved verbatim."""
+    letters). The country code is uppercased while the locality is preserved
+    verbatim."""
     db_path, _ = isolated_community
     r = client.post(
         "/api/community/scan",
         data=_form(
             scan_id="scanru000001",
-            user_pseudo_id="pseudoabc123",
-            country="Россия", region="Москва",
+            country="ru", region="Москва",
             disease="healthy",
-        ),
+        ), headers=_account_headers("acct-abc123"),
     )
     assert r.status_code == 200, r.text
     with closing(sqlite3.connect(str(db_path))) as conn, conn:
@@ -669,10 +659,9 @@ def test_community_scan_rejects_short_scan_id(client, isolated_community):
         "/api/community/scan",
         data=_form(
             scan_id="short",
-            user_pseudo_id="pseudoabc123",
             region="London", country="GB",
             disease="healthy",
-        ),
+        ), headers=_account_headers("acct-abc123"),
     )
     assert r.status_code == 422
 
@@ -686,10 +675,9 @@ def test_community_scan_thumbnail_size_limit(client, isolated_community):
         "/api/community/scan",
         data=_form(
             scan_id="scanbig00001",
-            user_pseudo_id="pseudoabc123",
             region="London", country="GB",
             disease="healthy",
-        ),
+        ), headers=_account_headers("acct-abc123"),
         files={"image": ("big.png", big, "image/png")},
     )
     assert r.status_code == 200
@@ -705,10 +693,9 @@ def test_community_thumbnail_rejects_undecodable_bytes(client, isolated_communit
         "/api/community/scan",
         data=_form(
             scan_id="scangarbage1",
-            user_pseudo_id="pseudogarba1",
             region="Berlin", country="DE",
             disease="healthy",
-        ),
+        ), headers=_account_headers("acct-garba1"),
         files={"image": ("scan.png", garbage, "image/png")},
     )
     assert r.status_code == 200, r.text
@@ -732,10 +719,9 @@ def test_community_nearby_lists_recent_rows(client, isolated_community):
             "/api/community/scan",
             data=_form(
                 scan_id=f"scanrow{i:04d}",
-                user_pseudo_id="pseudo-london-x",
                 region="London", country="GB",
                 disease=disease,
-            ),
+            ), headers=_account_headers("acct-london-x"),
         )
     r = client.get(
         "/api/community/nearby",
@@ -758,23 +744,21 @@ def test_community_nearby_excludes_signed_viewers_own_scan(
         "/api/community/scan",
         data=_form(
             scan_id="scanselfid01",
-            user_pseudo_id="pseudo-self-x",
             region="Paris", country="FR",
             disease="healthy",
-        ),
+        ), headers=_account_headers("acct-self-x"),
     )
     client.post(
         "/api/community/scan",
         data=_form(
             scan_id="scanotherid1",
-            user_pseudo_id="pseudo-other-y",
             region="Paris", country="FR",
             disease="healthy",
-        ),
+        ), headers=_account_headers("acct-other-y"),
     )
     r = client.get(
         "/api/community/nearby",
-        params={"region": "Paris", "country": "FR", "user_pseudo_id": "pseudo-self-x"},
+        params={"region": "Paris", "country": "FR"}, headers=_account_headers("acct-self-x"),
     )
     body = r.json()
     # The feed exposes the PUBLIC token in the scan_id field, never the
@@ -806,20 +790,18 @@ def test_community_nearby_hides_not_a_plant(client, isolated_community):
         "/api/community/scan",
         data=_form(
             scan_id="hidehealthy1",
-            user_pseudo_id="pseudo-feed-x",
             region="Berlin", country="DE",
             disease="healthy",
-        ),
+        ), headers=_account_headers("acct-feed-x"),
     )
     for sid in ("hidenotplant1", "hidenotplant2"):
         client.post(
             "/api/community/scan",
             data=_form(
                 scan_id=sid,
-                user_pseudo_id="pseudo-feed-x",
                 region="Berlin", country="DE",
                 disease="not_a_plant",
-            ),
+            ), headers=_account_headers("acct-feed-x"),
         )
     r = client.get(
         "/api/community/nearby",
@@ -855,10 +837,9 @@ def test_community_nearby_disease_filter_is_strict(client, isolated_community):
             "/api/community/scan",
             data=_form(
                 scan_id=f"strict{i:05d}",
-                user_pseudo_id="pseudo-strict-x",
                 region="Lyon", country="FR",
                 disease=disease,
-            ),
+            ), headers=_account_headers("acct-strict-x"),
         )
     r = client.get(
         "/api/community/nearby",
@@ -880,30 +861,26 @@ def test_community_nearby_worldwide_ignores_location(client, isolated_community)
             "/api/community/scan",
             data=_form(
                 scan_id=f"world{i:05d}",
-                user_pseudo_id="pseudo-world-up",
                 region="Somewhere", country=country,
                 disease="leaf_spot",
-            ),
+            ), headers=_account_headers("acct-world-up"),
         )
     # No country, no coords, no region — a geo-scoped feed would be empty and
     # flag location_required; worldwide fills regardless.
     r = client.get(
         "/api/community/nearby",
-        params={"scope": "worldwide", "user_pseudo_id": "pseudo-viewer-w", "limit": 10},
+        params={"scope": "worldwide", "limit": 10}, headers=_account_headers("acct-viewer-w"),
     )
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["scope"] == "worldwide"
     assert body["location_required"] is False
     assert len(body["items"]) == 4  # all four countries surfaced
-    # Backward compat: the nested summary.country must never serialize as null
-    # (older installed builds decode it as a non-null String and crash on null).
-    assert body["summary"]["country"] == ""
 
     # Country scope with no anchor still flags location_required (contrast).
     r_country = client.get(
         "/api/community/nearby",
-        params={"scope": "country", "user_pseudo_id": "pseudo-viewer-w"},
+        params={"scope": "country"}, headers=_account_headers("acct-viewer-w"),
     )
     assert r_country.json()["location_required"] is True
 
@@ -924,7 +901,7 @@ def test_community_nearby_no_location_flags_location_required(client, isolated_c
     # of a misleading "no scans near you".
     r = client.get(
         "/api/community/nearby",
-        params={"user_pseudo_id": "pseudo-no-geo"},
+        headers=_account_headers("acct-no-geo"),
     )
     assert r.status_code == 200, r.text
     body = r.json()
@@ -936,7 +913,7 @@ def test_community_nearby_with_location_not_flagged(client, isolated_community):
     # A country-scoped request has a geo anchor, so location_required is False.
     r = client.get(
         "/api/community/nearby",
-        params={"country": "US", "scope": "country", "user_pseudo_id": "pseudo-geo"},
+        params={"country": "US", "scope": "country"}, headers=_account_headers("acct-geo"),
     )
     assert r.status_code == 200, r.text
     assert r.json()["location_required"] is False
@@ -949,14 +926,13 @@ def test_community_nearby_country_param(client, isolated_community):
         "/api/community/scan",
         data=_form(
             scan_id="scangeofeed1",
-            user_pseudo_id="pseudo-other-y",
             country="US",
             disease="healthy",
-        ),
+        ), headers=_account_headers("acct-other-y"),
     )
     r = client.get(
         "/api/community/nearby",
-        params={"country": "US", "scope": "country", "user_pseudo_id": "pseudo-viewer-q"},
+        params={"country": "US", "scope": "country"}, headers=_account_headers("acct-viewer-q"),
     )
     assert r.status_code == 200, r.text
     body = r.json()
@@ -975,20 +951,19 @@ def test_community_nearby_scope_toggle(client, isolated_community):
     upload's lat/lon and the query's lat/lon."""
     # Two scans ~3 km apart in Warsaw, one ~300 km away in Gdańsk — all PL.
     client.post("/api/community/scan", data=_form(
-        scan_id="nearwarsaw01", user_pseudo_id="pseudo-near-a",
-        country="PL", region="Warsaw", lat=52.23, lon=21.01, disease="leaf_spot"))
+        scan_id="nearwarsaw01",
+        country="PL", region="Warsaw", lat=52.23, lon=21.01, disease="leaf_spot"), headers=_account_headers("acct-near-a"))
     client.post("/api/community/scan", data=_form(
-        scan_id="nearwarsaw02", user_pseudo_id="pseudo-near-a",
-        country="PL", region="Warsaw", lat=52.25, lon=21.03, disease="leaf_spot"))
+        scan_id="nearwarsaw02",
+        country="PL", region="Warsaw", lat=52.25, lon=21.03, disease="leaf_spot"), headers=_account_headers("acct-near-a"))
     client.post("/api/community/scan", data=_form(
-        scan_id="fargdansk001", user_pseudo_id="pseudo-near-a",
-        country="PL", region="Gdansk", lat=54.35, lon=18.65, disease="leaf_spot"))
+        scan_id="fargdansk001",
+        country="PL", region="Gdansk", lat=54.35, lon=18.65, disease="leaf_spot"), headers=_account_headers("acct-near-a"))
 
     import community as comm
     # nearby (within 30 km of Warsaw): only the two Warsaw scans.
     near = client.get("/api/community/nearby", params={
-        "country": "PL", "lat": 52.24, "lon": 21.02, "scope": "nearby",
-        "user_pseudo_id": "pseudo-viewer-z"}).json()
+        "country": "PL", "lat": 52.24, "lon": 21.02, "scope": "nearby"}, headers=_account_headers("acct-viewer-z")).json()
     assert near["scope"] == "nearby"
     assert {it["scan_id"] for it in near["items"]} == {
         comm.public_scan_token("nearwarsaw01"),
@@ -997,8 +972,7 @@ def test_community_nearby_scope_toggle(client, isolated_community):
 
     # country: all three PL scans regardless of distance.
     whole = client.get("/api/community/nearby", params={
-        "country": "PL", "scope": "country",
-        "user_pseudo_id": "pseudo-viewer-z"}).json()
+        "country": "PL", "scope": "country"}, headers=_account_headers("acct-viewer-z")).json()
     assert whole["scope"] == "country"
     assert {it["scan_id"] for it in whole["items"]} == {
         comm.public_scan_token("nearwarsaw01"),
@@ -1011,11 +985,10 @@ def test_community_nearby_attaches_distance_and_hides_coords(client, isolated_co
     """Nearby feed rows carry an approximate distance from the requester
     ('~5 km near you') but NEVER the other user's raw coords."""
     client.post("/api/community/scan", data=_form(
-        scan_id="distnearwarsaw", user_pseudo_id="pseudo-near-a",
-        country="PL", region="Warsaw", lat=52.23, lon=21.01, disease="leaf_spot"))
+        scan_id="distnearwarsaw",
+        country="PL", region="Warsaw", lat=52.23, lon=21.01, disease="leaf_spot"), headers=_account_headers("acct-near-a"))
     items = client.get("/api/community/nearby", params={
-        "country": "PL", "lat": 52.24, "lon": 21.02, "scope": "nearby",
-        "user_pseudo_id": "pseudo-viewer-z"}).json()["items"]
+        "country": "PL", "lat": 52.24, "lon": 21.02, "scope": "nearby"}, headers=_account_headers("acct-viewer-z")).json()["items"]
     assert len(items) == 1
     item = items[0]
     # Distance present, within the radius, and coords stripped.
@@ -1027,11 +1000,10 @@ def test_community_nearby_attaches_distance_and_hides_coords(client, isolated_co
 def test_community_nearby_no_viewer_coords_omits_distance(client, isolated_community):
     """Country scope (no requester coords) → distance is null, coords stripped."""
     client.post("/api/community/scan", data=_form(
-        scan_id="distcountry001", user_pseudo_id="pseudo-other-y",
-        country="US", disease="healthy"))
+        scan_id="distcountry001",
+        country="US", disease="healthy"), headers=_account_headers("acct-other-y"))
     item = client.get("/api/community/nearby", params={
-        "country": "US", "scope": "country",
-        "user_pseudo_id": "pseudo-viewer-q"}).json()["items"][0]
+        "country": "US", "scope": "country"}, headers=_account_headers("acct-viewer-q")).json()["items"][0]
     assert item["distance_km"] is None
     assert "lat" not in item and "lon" not in item
 
@@ -1043,12 +1015,11 @@ def test_community_nearby_localizes_item_country(client, isolated_community):
     """Feed rows carry localized country NAMES so cards render 'Poland' /
     'Польша' instead of the raw 'PL' ISO code."""
     client.post("/api/community/scan", data=_form(
-        scan_id="localename01", user_pseudo_id="pseudo-pl-b",
-        country="PL", region="Warsaw", disease="leaf_spot"))
+        scan_id="localename01",
+        country="PL", region="Warsaw", disease="leaf_spot"), headers=_account_headers("acct-pl-b"))
     item = client.get(
         "/api/community/nearby",
-        params={"country": "PL", "scope": "country",
-                "user_pseudo_id": "pseudo-viewer-x"},
+        params={"country": "PL", "scope": "country"}, headers=_account_headers("acct-viewer-x"),
     ).json()["items"][0]
     assert item["country"] == "PL"
     assert item["country_name_en"] == "Poland"
@@ -1072,25 +1043,6 @@ def test_community_thumb_404_for_missing(client, isolated_community):
     assert r.status_code == 404
 
 
-# ── /api/metrics surfaces the corpus ────────────────────────────────
-
-
-def test_metrics_surfaces_community_block(client, isolated_community):
-    client.post(
-        "/api/community/scan",
-        data=_form(
-            scan_id="scanmetric01",
-            user_pseudo_id="pseudo-metric",
-            region="Madrid", country="ES",
-            disease="healthy",
-        ),
-    )
-    m = client.get("/api/metrics").json()
-    assert "community" in m
-    assert m["community"]["total"] >= 1
-    assert m["community"]["regions"] >= 1
-
-
 def test_country_groups_with_region_breakdown(client, isolated_community):
     """The corpus stores country + city (in the ``region`` column). A
     country-scoped query returns every city and surfaces a top-cities
@@ -1107,11 +1059,10 @@ def test_country_groups_with_region_breakdown(client, isolated_community):
             "/api/community/scan",
             data=_form(
                 scan_id=w["scan_id"],
-                user_pseudo_id="pseudo-gb-mixed",
                 country=w["country"],
                 region=w["region"],
                 disease="healthy",
-            ),
+            ), headers=_account_headers("acct-gb-mixed"),
         )
         assert r.status_code == 200, r.text
 
@@ -1145,10 +1096,9 @@ def test_community_scan_rejects_non_image_thumbnail_bytes(client, isolated_commu
         "/api/community/scan",
         data=_form(
             scan_id="scanbadbytes1",
-            user_pseudo_id="pseudobadbyte",
             region="London", country="GB",
             disease="powdery_mildew",
-        ),
+        ), headers=_account_headers("acct-badbyte"),
         files={"image": ("scan.png", b"<html>not an image</html>", "image/png")},
     )
     assert r.status_code == 400
@@ -1162,12 +1112,11 @@ def test_duplicate_upload_does_not_orphan_thumbnail(client, isolated_community):
     _, thumb_dir = isolated_community
     form = _form(
         scan_id="scandup00001",
-        user_pseudo_id="pseudodup001",
         region="Berlin", country="DE",
         disease="leaf_spot",
     )
     r1 = client.post(
-        "/api/community/scan", data=form,
+        "/api/community/scan", data=form, headers=_account_headers("acct-dup001"),
         files={"image": ("a.png", _png_bytes(), "image/png")},
     )
     assert r1.status_code == 200
@@ -1178,7 +1127,7 @@ def test_duplicate_upload_does_not_orphan_thumbnail(client, isolated_community):
     buf = io.BytesIO()
     Image.new("RGB", (32, 32), color=(200, 30, 30)).save(buf, format="PNG")
     r2 = client.post(
-        "/api/community/scan", data=form,
+        "/api/community/scan", data=form, headers=_account_headers("acct-dup001"),
         files={"image": ("b.png", buf.getvalue(), "image/png")},
     )
     assert r2.status_code == 200
@@ -1328,12 +1277,11 @@ def _share(client, scan_id: str, species: str):
         "/api/community/scan",
         data=_form(
             scan_id=scan_id,
-            user_pseudo_id=f"pseudo-owner-{scan_id}",
             region="Lyon",
             country="FR",
             disease="leaf_spot",
             species=species,
-        ),
+        ), headers=_account_headers(f"acct-owner-{scan_id}"),
     )
     assert response.status_code == 200, response.text
 
@@ -1345,9 +1293,9 @@ def _recommended_species(client):
             "country": "FR",
             "scope": "country",
             "ranking": "recommended",
-            "user_pseudo_id": "pseudo-reader",
             "limit": 10,
         },
+        headers=_account_headers("acct-reader"),
     )
     assert feed.status_code == 200, feed.text
     return [row["species"] for row in feed.json()["items"]]
@@ -1435,11 +1383,10 @@ def test_recommended_feed_is_deterministic_and_composite_cursor_has_no_overlap(
             "/api/community/scan",
             data=_form(
                 scan_id=scan_id,
-                user_pseudo_id=f"pseudo-author-{index}",
                 region="Lyon",
                 country="FR",
                 disease="leaf_spot",
-            ),
+            ), headers=_account_headers(f"acct-author-{index}"),
         )
     # Force the timestamp tie that a created_at-only cursor cannot page.
     with closing(sqlite3.connect(str(db_path))) as conn, conn:
@@ -1449,17 +1396,17 @@ def test_recommended_feed_is_deterministic_and_composite_cursor_has_no_overlap(
         "country": "FR",
         "scope": "country",
         "ranking": "recommended",
-        "user_pseudo_id": "pseudo-reader",
         "limit": 2,
     }
-    first = client.get("/api/community/nearby", params=params)
+    reader = _account_headers("acct-reader")
+    first = client.get("/api/community/nearby", params=params, headers=reader)
     assert first.status_code == 200, first.text
     page1 = first.json()
     assert page1["ranking"] == "recommended"
     assert page1["next_cursor"].startswith("r1.")
 
     # Same snapshot + request produces the same order.
-    repeat = client.get("/api/community/nearby", params=params).json()
+    repeat = client.get("/api/community/nearby", params=params, headers=reader).json()
     assert [row["scan_id"] for row in repeat["items"]] == [
         row["scan_id"] for row in page1["items"]
     ]
@@ -1474,6 +1421,7 @@ def test_recommended_feed_is_deterministic_and_composite_cursor_has_no_overlap(
         page = client.get(
             "/api/community/nearby",
             params={**params, "cursor": cursor},
+            headers=reader,
         ).json()
     assert len(seen) == 5
     assert len(set(seen)) == 5
@@ -1481,6 +1429,7 @@ def test_recommended_feed_is_deterministic_and_composite_cursor_has_no_overlap(
     assert client.get(
         "/api/community/nearby",
         params={**params, "cursor": "not-a-cursor"},
+        headers=reader,
     ).status_code == 422
     tampered = page1["next_cursor"][:-1] + (
         "0" if page1["next_cursor"][-1] != "0" else "1"
@@ -1498,11 +1447,10 @@ def test_recent_composite_cursor_keeps_same_second_rows(client, isolated_communi
             "/api/community/scan",
             data=_form(
                 scan_id=f"recenttie{index:03d}",
-                user_pseudo_id=f"recent-owner-{index}",
                 country="FR",
                 region="Lyon",
                 disease="healthy",
-            ),
+            ), headers=_account_headers(f"recent-owner-{index}"),
         )
     with closing(sqlite3.connect(str(db_path))) as conn, conn:
         conn.execute("UPDATE community_scans SET created_at = ?", (1_800_000_000,))
@@ -1511,11 +1459,11 @@ def test_recent_composite_cursor_keeps_same_second_rows(client, isolated_communi
         "country": "FR",
         "scope": "country",
         "ranking": "recent",
-        "user_pseudo_id": "recent-reader",
         "limit": 2,
     }
+    reader = _account_headers("recent-reader")
     seen: list[str] = []
-    response = client.get("/api/community/nearby", params=params)
+    response = client.get("/api/community/nearby", params=params, headers=reader)
     assert response.status_code == 200, response.text
     page = response.json()
     while True:
@@ -1525,6 +1473,7 @@ def test_recent_composite_cursor_keeps_same_second_rows(client, isolated_communi
         response = client.get(
             "/api/community/nearby",
             params={**params, "cursor": page["next_cursor"]},
+            headers=reader,
         )
         assert response.status_code == 200, response.text
         page = response.json()
@@ -1537,16 +1486,15 @@ def test_batch_impression_views_counted_once(client, isolated_community):
         client.post(
             "/api/community/scan",
             data=_form(
-                scan_id=sid, user_pseudo_id="pseudo-owner-v",
+                scan_id=sid,
                 region="Turin", country="IT", disease="leaf_spot",
-            ),
+            ), headers=_account_headers("acct-owner-v"),
         )
     first = client.post(
         "/api/community/view",
         json={
             "scan_ids": ["viewbatch0001", "viewbatch0002"],
-            "user_pseudo_id": "pseudo-scroller-1",
-        },
+        }, headers=_account_headers("acct-scroller-1"),
     )
     assert first.status_code == 200, first.text
     assert first.json()["counted_n"] == 2
@@ -1556,51 +1504,11 @@ def test_batch_impression_views_counted_once(client, isolated_community):
         "/api/community/view",
         json={
             "scan_ids": ["viewbatch0001", "viewbatch0002"],
-            "user_pseudo_id": "pseudo-scroller-1",
-        },
+        }, headers=_account_headers("acct-scroller-1"),
     )
     assert second.json()["counted_n"] == 0
 
     assert community_views.view_counts(["viewbatch0001"]) == {"viewbatch0001": 1}
-
-
-def test_legacy_rows_backfilled_with_public_id_and_thumb_rename(community_store, tmp_path):
-    """Rows + thumbnails created before the public_id column existed get
-    migrated on init: token assigned, thumbnail renamed off the real id."""
-    import time as _time
-
-    comm = community_store
-
-    # Simulate a legacy DB: table without public_id, plus a legacy thumb.
-    (tmp_path / "thumbs").mkdir()
-    (tmp_path / "thumbs" / "legacyscan01_abc.jpg").write_bytes(b"\xff\xd8\xffthumb")
-    conn = sqlite3.connect(tmp_path / "community.db")
-    conn.executescript(
-        "CREATE TABLE community_scans ("
-        " id INTEGER PRIMARY KEY AUTOINCREMENT, scan_id TEXT NOT NULL,"
-        " user_pseudo_id TEXT NOT NULL, country TEXT, region TEXT NOT NULL,"
-        " disease TEXT NOT NULL, confidence REAL, species TEXT,"
-        " species_lower TEXT, species_score REAL, thumb_path TEXT,"
-        " locale TEXT, client_ip_hash TEXT,"
-        " wants_opinion INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)"
-    )
-    conn.execute(
-        "INSERT INTO community_scans (scan_id, user_pseudo_id, country, region,"
-        " disease, thumb_path, created_at) VALUES (?,?,?,?,?,?,?)",
-        ("legacyscan01", "pseudo-legacy", "FR", "Paris", "leaf_spot",
-         "legacyscan01_abc.jpg", int(_time.time())),
-    )
-    conn.commit()
-    conn.close()
-
-    comm.init_db()
-    token = comm.public_scan_token("legacyscan01")
-    assert comm.resolve_scan_token(token) == "legacyscan01"
-    rows = community_feeds.nearby_scans(country="FR")
-    assert rows[0]["public_id"] == token
-    assert rows[0]["thumb_path"] == f"{token}_abc.jpg"
-    assert (tmp_path / "thumbs" / f"{token}_abc.jpg").exists()
-    assert not (tmp_path / "thumbs" / "legacyscan01_abc.jpg").exists()
 
 
 def test_nearby_cursor_rejected_with_disease_or_species(client, isolated_community):
@@ -1609,7 +1517,7 @@ def test_nearby_cursor_rejected_with_disease_or_species(client, isolated_communi
     wrongly (duplicated rows on the next page, and a whole pass silently
     dropped)."""
     base = {
-        "country": "FR", "scope": "country", "limit": 2, "user_pseudo_id": "x",
+        "country": "FR", "scope": "country", "limit": 2,
     }
     for extra in ({"disease": "leaf_spot"}, {"species": "Ficus elastica"}):
         keyed = client.get(
@@ -1667,17 +1575,16 @@ def test_batch_view_mixes_token_forms_and_drops_self_views(client, isolated_comm
         client.post(
             "/api/community/scan",
             data=_form(
-                scan_id=sid, user_pseudo_id="pseudo-owner-m",
+                scan_id=sid,
                 region="Turin", country="IT", disease="leaf_spot",
-            ),
+            ), headers=_account_headers("acct-owner-m"),
         )
     token = comm.public_scan_token("viewmix000001")
     r = client.post(
         "/api/community/view",
         json={
             "scan_ids": [token, "viewmix000001", "viewmix000002", "neverssharedx"],
-            "user_pseudo_id": "pseudo-scroller-m",
-        },
+        }, headers=_account_headers("acct-scroller-m"),
     )
     assert r.status_code == 200, r.text
     assert r.json()["counted_n"] == 2
@@ -1686,8 +1593,7 @@ def test_batch_view_mixes_token_forms_and_drops_self_views(client, isolated_comm
         "/api/community/view",
         json={
             "scan_ids": ["viewmix000001", "viewmix000002"],
-            "user_pseudo_id": "pseudo-owner-m",
-        },
+        }, headers=_account_headers("acct-owner-m"),
     )
     assert own.json()["counted_n"] == 0
 
@@ -1702,14 +1608,13 @@ def test_feed_token_round_trip_for_views(client, isolated_community):
         "/api/community/scan",
         data=_form(
             scan_id="realscanid01",
-            user_pseudo_id="pseudo-owner-1",
             region="Paris", country="FR",
             disease="leaf_spot",
-        ),
+        ), headers=_account_headers("acct-owner-1"),
     )
     feed = client.get(
         "/api/community/nearby",
-        params={"country": "FR", "user_pseudo_id": "pseudo-viewer-1"},
+        params={"country": "FR"}, headers=_account_headers("acct-viewer-1"),
     ).json()["items"]
     token = feed[0]["scan_id"]
     assert token == comm.public_scan_token("realscanid01")
@@ -1721,7 +1626,7 @@ def test_feed_token_round_trip_for_views(client, isolated_community):
 
     r = client.post(
         "/api/community/view",
-        json={"scan_id": token, "user_pseudo_id": "pseudo-viewer-1"},
+        json={"scan_id": token}, headers=_account_headers("acct-viewer-1"),
     )
     assert r.json()["counted"] is True
     assert community_views.view_counts(["realscanid01"]) == {"realscanid01": 1}

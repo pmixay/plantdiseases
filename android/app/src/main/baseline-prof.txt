@@ -1,0 +1,12 @@
+# Methods that ART compiles ahead of time, so that the first live scan after an install or an update
+# does not start in the interpreter. Without it the pixel loops below run many times slower for the
+# first seconds. androidx.profileinstaller, which comes with activity and appcompat, installs the
+# profile when the app did not come from a store.
+HPLcom/plantdiseases/app/util/live/**->**(**)**
+HPLcom/plantdiseases/app/util/AquaClassifier;->**(**)**
+HPLcom/plantdiseases/app/util/BlurGate;->**(**)**
+HPLcom/plantdiseases/app/util/PilResize;->**(**)**
+HPLcom/plantdiseases/app/util/PilResize$Kernel;->**(**)**
+HPLcom/plantdiseases/app/ui/live/**->**(**)**
+Lcom/plantdiseases/app/util/live/**;
+Lcom/plantdiseases/app/ui/live/**;

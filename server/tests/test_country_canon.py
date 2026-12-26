@@ -1,24 +1,17 @@
 """Country bucket canonicalization to ISO-3166 alpha-2.
 
-A community country must bucket the SAME whether the client sent a code
-("RU"), an English name ("Russia") or a localized name ("Россия"). Before
-this, the corpus split one country across representations and an
-English-locale user saw a near-empty popular / nearby feed while Russian
-worked. Covers the pure mapper, the write-side canonicalization, and the
-one-off migration of legacy rows.
+Clients send the two-letter code; the bucket must be the same uppercase code
+whatever case arrives, on the write side and on the query side.
 """
 
 from __future__ import annotations
 
-import sqlite3
-import time as _time
-from contextlib import closing
-
 import pytest
 
 import community_popular
-import community_scans
 from countries import to_iso_alpha2
+from tests.community_seed import seed_scan
+from tests.conftest import _test_actor_id
 
 
 @pytest.mark.parametrize(
@@ -27,36 +20,27 @@ from countries import to_iso_alpha2
         ("RU", "RU"),
         ("ru", "RU"),
         (" ru ", "RU"),
-        ("Russia", "RU"),
-        ("россия", "RU"),
-        ("Россия", "RU"),
-        ("Russian Federation", "RU"),
-        ("USA", "US"),
-        ("United States", "US"),
-        ("США", "US"),
-        ("uk", "GB"),
-        ("England", "GB"),
         ("PL", "PL"),
         ("", ""),
         (None, ""),
-        ("Narnia", "Narnia"),  # unknown -> passthrough, still a stable bucket
+        ("Narnia", "Narnia"),  # not a code -> passthrough, still a stable bucket
     ],
 )
 def test_to_iso_alpha2(raw, expected):
     assert to_iso_alpha2(raw) == expected
 
 
-def test_record_scan_canonicalizes_country(community_store):
-    """Two uploads for the same country in different spellings land in one
-    ISO bucket, so popular_snapshot(country="RU") sees both."""
-    community_scans.record_scan(
-        scan_id="canonscan01", user_pseudo_id="pseudo-canon-a",
-        country="Russia", region="Moscow", disease="leaf_spot",
+def test_popular_snapshot_canonicalizes_country(community_store):
+    """Two scans for the same country written in different case land in one
+    ISO bucket, and the query side canonicalizes too."""
+    seed_scan(
+        scan_id="canonscan01", account_actor_id=_test_actor_id("canon-a"),
+        country="ru", region="Moscow", disease="leaf_spot",
         species="Spathiphyllum blandum",
     )
-    community_scans.record_scan(
-        scan_id="canonscan02", user_pseudo_id="pseudo-canon-b",
-        country="Россия", region="Moscow", disease="leaf_spot",
+    seed_scan(
+        scan_id="canonscan02", account_actor_id=_test_actor_id("canon-b"),
+        country="RU", region="Moscow", disease="leaf_spot",
         species="Monstera deliciosa",
     )
 
@@ -65,46 +49,6 @@ def test_record_scan_canonicalizes_country(community_store):
     species = {row["species"] for row in snap["top_species"]}
     assert species == {"Spathiphyllum blandum", "Monstera deliciosa"}
 
-    # The query side canonicalizes too, so a localized spelling finds the same
-    # bucket and an unknown country finds nothing.
-    assert community_popular.popular_snapshot(country="Россия")["total"] == 2
+    # The query side canonicalizes too, and an unknown country finds nothing.
+    assert community_popular.popular_snapshot(country="ru")["total"] == 2
     assert community_popular.popular_snapshot(country="Narnia")["total"] == 0
-
-
-def test_migration_canonicalizes_legacy_country_rows(community_store, tmp_path):
-    """Legacy rows stored under a localized country name are folded to the
-    ISO code on init_db."""
-    comm = community_store
-
-    conn = sqlite3.connect(tmp_path / "community.db")
-    conn.executescript(
-        "CREATE TABLE community_scans ("
-        " id INTEGER PRIMARY KEY AUTOINCREMENT, scan_id TEXT NOT NULL,"
-        " user_pseudo_id TEXT NOT NULL, country TEXT, region TEXT NOT NULL,"
-        " disease TEXT NOT NULL, confidence REAL, species TEXT,"
-        " species_lower TEXT, species_score REAL, thumb_path TEXT,"
-        " locale TEXT, client_ip_hash TEXT,"
-        " wants_opinion INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)"
-    )
-    now = int(_time.time())
-    conn.execute(
-        "INSERT INTO community_scans (scan_id, user_pseudo_id, country, region,"
-        " disease, created_at) VALUES (?,?,?,?,?,?)",
-        ("legacyru0001", "pseudo-legacy-ru", "Россия", "Moscow", "leaf_spot", now),
-    )
-    conn.execute(
-        "INSERT INTO community_scans (scan_id, user_pseudo_id, country, region,"
-        " disease, created_at) VALUES (?,?,?,?,?,?)",
-        ("legacyru0002", "pseudo-legacy-ru2", "Russia", "Moscow", "leaf_spot", now),
-    )
-    conn.commit()
-    conn.close()
-
-    comm.init_db()
-
-    with closing(sqlite3.connect(tmp_path / "community.db")) as conn:
-        buckets = {
-            row[0]
-            for row in conn.execute("SELECT DISTINCT country FROM community_scans")
-        }
-    assert buckets == {"RU"}

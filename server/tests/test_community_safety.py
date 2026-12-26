@@ -17,6 +17,7 @@ import community_feeds
 import community_safety
 import community_scans
 from server.tests.conftest import _test_access_token
+from tests.community_seed import seed_scan
 
 
 @pytest.fixture
@@ -64,7 +65,7 @@ def _queue_legacy_report(community, reporter: str, owner: str, scan_id: str) -> 
 
 
 def _scan(community, scan_id: str, actor: str, nickname: str = "Fern") -> str:
-    community_scans.record_scan(
+    seed_scan(
         scan_id=scan_id,
         account_actor_id=actor,
         country="RU",
@@ -220,20 +221,6 @@ def test_account_cleanup_erases_safety_data(safety_store):
         ).fetchone()[0] == 0
 
 
-def test_moderation_tool_requires_confirmation_to_remove_a_scan(safety_store, capsys):
-    from tools import community_moderation
-
-    community = safety_store
-    token = _scan(community, "tool-scan", _actor("tool-owner"))
-    with pytest.raises(SystemExit):
-        community_moderation.main(["remove-scan", token])
-    assert community_scans.scan_exists("tool-scan") is True
-    assert community_moderation.main(["remove-scan", token, "--confirm-remove"]) == 0
-    assert community_scans.scan_exists("tool-scan") is False
-    assert community_moderation.main(["remove-scan", token, "--confirm-remove"]) == 2
-    capsys.readouterr()
-
-
 @pytest.mark.parametrize(
     ("method", "path"),
     [
@@ -361,7 +348,7 @@ def test_species_scans_come_nearest_first_with_distance(safety_store):
         "near-scan": ("RU", "Moscow", 55.76, 37.63),
     }
     for scan_id, (country, city, lat, lon) in places.items():
-        community_scans.record_scan(
+        seed_scan(
             scan_id=scan_id,
             account_actor_id=_actor(scan_id),
             country=country,

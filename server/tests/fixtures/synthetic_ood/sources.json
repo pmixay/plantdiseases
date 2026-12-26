@@ -1,0 +1,40 @@
+{
+  "sources": [
+    {
+      "id": "synthetic_smoke_only",
+      "root": "scenes",
+      "origin": "first_party",
+      "acquisition_batch_id": "synthetic-single-sheet",
+      "layout": "session/condition",
+      "conditions": {
+        "cushion": {
+          "class": "not_a_plant"
+        },
+        "gloves": {
+          "class": "not_a_plant"
+        },
+        "hose": {
+          "class": "not_a_plant"
+        },
+        "origami": {
+          "class": "not_a_plant"
+        },
+        "plastic": {
+          "class": "not_a_plant"
+        },
+        "pot": {
+          "class": "not_a_plant"
+        },
+        "satin": {
+          "class": "not_a_plant"
+        },
+        "soap": {
+          "class": "not_a_plant"
+        },
+        "soil": {
+          "class": "not_a_plant"
+        }
+      }
+    }
+  ]
+}

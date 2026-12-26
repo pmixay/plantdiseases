@@ -451,3 +451,62 @@ def test_predict_served_runs_the_pipeline_and_reports_abstentions(tmp_path, monk
     assert seen["require_manifest"] is True
     assert seen["detector"] == tmp_path / "bundle" / "detector.onnx"
     assert seen["classifier"].name == "classifier_int8.onnx"
+
+
+def test_main_writes_one_abstention_reason_per_row(tmp_path, monkeypatch):
+    """preds.json carries the reason beside every row: a bare -1 cannot tell an
+    OOD-gate rejection from a blur-gate one (build_ood_benchmark --report)."""
+    import pipeline
+    from tools import paired_eval
+
+    write_bundle(tmp_path / "bundle")
+    eval_dir = tmp_path / "eval"
+    from PIL import Image
+    for cls in ("healthy", "leaf_spot", "not_a_plant"):
+        (eval_dir / cls).mkdir(parents=True)
+        Image.new("RGB", (8, 8), (10, 120, 30)).save(eval_dir / cls / "a.jpg")
+    by_class = {
+        "healthy": {"class_name": "healthy"},
+        "leaf_spot": {"class_name": "leaf_spot", "abstained": True,
+                      "abstention_reason": "image_quality"},
+        "not_a_plant": {"class_name": "healthy", "warnings": ["nap_ood_gated"]},
+    }
+    order: list[str] = []
+
+    class FakePipeline:
+        def __init__(self, *args, **kwargs):
+            self._responses = iter(by_class[c] for c in order)
+
+        def analyze(self, image):
+            return next(self._responses)
+
+    class FakeClassifier:
+        CLASS_NAMES = CLASSES
+
+        def __init__(self, model_path, *, exact_model_path):
+            assert exact_model_path is True
+
+    import classifier
+    monkeypatch.setattr(classifier, "DiseaseClassifier", FakeClassifier)
+    monkeypatch.setattr(pipeline, "PlantDiseasePipeline", FakePipeline)
+    real_collect = paired_eval.collect_eval_items
+
+    def _collect(*args, **kwargs):
+        paths, y_true, stats = real_collect(*args, **kwargs)
+        order[:] = [p.parent.name for p in paths]
+        return paths, y_true, stats
+
+    monkeypatch.setattr(paired_eval, "collect_eval_items", _collect)
+    out = tmp_path / "preds.json"
+    monkeypatch.setattr(sys, "argv", [
+        "paired_eval", "--bundle-a", str(tmp_path / "bundle"), "--eval-dir", str(eval_dir),
+        "--provenance", "", "--out", str(out)])
+    paired_eval.main()
+
+    d = json.loads(out.read_text())
+    by_item = dict(zip(d["items"], d["abstention_reasons_a"], strict=True))
+    assert by_item == {"healthy/a.jpg": None, "leaf_spot/a.jpg": "image_quality",
+                       "not_a_plant/a.jpg": "ood"}
+    assert [p for p, r in zip(d["y_pred_a"], d["abstention_reasons_a"], strict=True)
+            if r in ("ood", "image_quality")] == [-1, -1]
+    assert "abstention_reasons_b" not in d

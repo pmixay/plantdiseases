@@ -13,6 +13,7 @@ import com.plantdiseases.app.ui.community.forum.ComposePostActivity
 import com.plantdiseases.app.auth.AuthRepository
 import com.plantdiseases.app.auth.AuthState
 import com.plantdiseases.app.data.local.ScanEntity
+import com.plantdiseases.app.data.model.CommunityScanItem
 import com.plantdiseases.app.data.repository.CommunityScanRepository
 import com.plantdiseases.app.data.repository.ScanRepository
 import com.plantdiseases.app.databinding.ActivityResultBinding
@@ -83,7 +84,8 @@ class CommunityController(
         val rv = binding.rvSimilarScans
         val empty = binding.tvSimilarEmpty
         // Default state: hidden until we know what to show. Members get the
-        // nearby strip; everyone else a blurred preview under the join button.
+        // nearby strip; everyone else a blurred preview with the join button
+        // centred on it.
         card.visibility = View.GONE
         binding.similarStrip.visibility = View.GONE
         empty.visibility = View.GONE
@@ -164,25 +166,40 @@ class CommunityController(
                 // verdicts/species into a "similar to this" strip. Order stays
                 // the server's newest-first.
                 val items = SimilarScans.filterSimilar(response.items, disease, speciesScientific)
+                val shown = if (member) {
+                    items
+                } else {
+                    // Locked: the blurred strip must never be empty while the
+                    // community has any scan to show. Similar scans first, then
+                    // the country's recent diagnoses, then one request with no
+                    // disease/species narrowing.
+                    SimilarScans.lockedStripItems(items, response.items)
+                        .ifEmpty { fetchUnnarrowedRecent() }
+                }
 
-                if (items.isEmpty()) {
+                if (shown.isEmpty()) {
                     binding.tvSimilarSubtitle.text =
                         activity.getString(R.string.similar_scans_subtitle_region, label)
                     empty.text = activity.getString(R.string.similar_scans_empty)
                     empty.visibility = View.VISIBLE
                     strip.visibility = View.GONE
                 } else {
-                    // Count what the strip actually SHOWS, not the regional
-                    // all-disease total.
-                    binding.tvSimilarSubtitle.text = activity.resources.getQuantityString(
-                        R.plurals.similar_scans_subtitle_count,
-                        items.size,
-                        items.size,
-                        label,
-                    )
+                    // Members: count what the strip actually SHOWS, not the
+                    // regional all-disease total. Locked: no count, since the
+                    // cells are blurred and may not be similar scans at all.
+                    binding.tvSimilarSubtitle.text = if (member) {
+                        activity.resources.getQuantityString(
+                            R.plurals.similar_scans_subtitle_count,
+                            shown.size,
+                            shown.size,
+                            label,
+                        )
+                    } else {
+                        activity.getString(R.string.similar_scans_subtitle_region, label)
+                    }
                     strip.visibility = View.VISIBLE
                     empty.visibility = View.GONE
-                    adapter.submit(items)
+                    adapter.submit(shown)
                 }
             }.onFailure {
                 // Stay hidden on error — never surface a broken card.
@@ -190,6 +207,12 @@ class CommunityController(
             }
         }
     }
+
+    /** Recent community scans of any disease and species, for a locked strip
+     *  whose narrowed requests came back empty. Empty on failure too. */
+    private suspend fun fetchUnnarrowedRecent(): List<CommunityScanItem> =
+        communityScans.communityNearby(disease = null, species = null, limit = 12)
+            .getOrNull()?.items.orEmpty()
 
     private fun setPreviewLocked(locked: Boolean) = lockNearbyPreview(
         strip = binding.rvSimilarScans,

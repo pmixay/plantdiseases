@@ -24,7 +24,8 @@ class DesignSystemRulesTest {
     @Test
     fun stringResourcesUsePlainPunctuation() {
         val offenders = res.listFiles { f -> f.isDirectory && f.name.startsWith("values") }!!
-            .flatMap { dir -> dir.listFiles { f -> f.name.startsWith("strings") || f.name.startsWith("arrays") }!!.toList() }
+            // Every values file: strings also live outside strings.xml (onboarding_intro.xml).
+            .flatMap { dir -> dir.listFiles { f -> f.extension == "xml" }!!.toList() }
             .flatMap { file ->
                 VALUE.findAll(stripComments(file.readText()))
                     .filter { m -> FORBIDDEN.any { it in m.groupValues[2] } }

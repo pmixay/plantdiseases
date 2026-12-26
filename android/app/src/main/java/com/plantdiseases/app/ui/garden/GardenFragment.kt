@@ -11,8 +11,8 @@ import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.PopupMenu
 import android.widget.TextView
+import androidx.appcompat.widget.PopupMenu
 import androidx.core.view.children
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
@@ -127,6 +127,10 @@ class GardenFragment : Fragment() {
             showCreateRoomDialog()
         }
         binding.gardenSearchToggle.setOnClickListener {
+            android.transition.TransitionManager.beginDelayedTransition(
+                binding.gardenSearchLayout.parent as android.view.ViewGroup,
+                android.transition.AutoTransition().apply { duration = 100L },
+            )
             searchVisible = !searchVisible
             if (!searchVisible) binding.gardenSearch.text = null
             renderGarden(animate = false)
@@ -191,7 +195,7 @@ class GardenFragment : Fragment() {
     private fun applyContentVisibility(animate: Boolean = false) {
         val hasGardenContent = allSummaries.isNotEmpty() || allRooms.isNotEmpty()
         binding.gardenRoomsPane.visibility = if (hasGardenContent) View.VISIBLE else View.GONE
-        binding.gardenDoTodayCard.visibility = if (allSummaries.isNotEmpty()) View.VISIBLE else View.GONE
+        binding.gardenDoTodayCard.visibility = if (todayTasks.isNotEmpty()) View.VISIBLE else View.GONE
         renderRoomsPane(animate)
         updateFabVisibility()
     }
@@ -226,23 +230,6 @@ class GardenFragment : Fragment() {
         binding.gardenEmptyState.visibility = if (hasGardenContent) View.GONE else View.VISIBLE
         binding.gardenActionRow.visibility = if (hasGardenContent) View.VISIBLE else View.GONE
         updateFabVisibility()
-
-        // Rooms, plants and scans once the garden has any; no generic tagline
-        // for an empty garden (the empty state below says what to do).
-        val scanTotal = allSummaries.sumOf { it.scanCount }
-        binding.gardenSummaryBody.visibility = if (hasGardenContent) View.VISIBLE else View.GONE
-        if (hasGardenContent) {
-            binding.gardenSummaryBody.text = getString(
-                R.string.garden_subtitle_combined,
-                resources.getQuantityString(R.plurals.room_count, allRooms.size, allRooms.size),
-                resources.getQuantityString(
-                    R.plurals.garden_summary,
-                    allSummaries.size,
-                    allSummaries.size,
-                    resources.getQuantityString(R.plurals.scan_count, scanTotal, scanTotal),
-                ),
-            )
-        }
 
         binding.gardenSearchLayout.visibility = if (searchVisible) View.VISIBLE else View.GONE
 
@@ -532,10 +519,10 @@ class GardenFragment : Fragment() {
             summary.plantCount,
             summary.plantCount,
         )
-        row.roomIcon.setImageResource(RoomPresets.iconRes(summary.room.icon))
+        row.roomIcon.setImageResource(RoomPresets.iconFor(requireContext(), summary.room.name, summary.room.icon))
 
         row.roomThumbRow.removeAllViews()
-        if (summary.thumbnails.isEmpty()) {
+        if (summary.plantCount == 0) {
             row.roomThumbRow.visibility = View.GONE
             row.roomEmptyHintRow.visibility = View.VISIBLE
         } else {
@@ -544,7 +531,23 @@ class GardenFragment : Fragment() {
             summary.thumbnails.forEachIndexed { index, source ->
                 row.roomThumbRow.addView(buildThumb(source, marginStart = index > 0))
             }
-            val overflow = summary.plantCount - summary.thumbnails.size
+            if (summary.thumbnails.isEmpty()) {
+                val roomId = summary.room.id.takeUnless { isUnassigned }
+                val first = allSummaries.firstOrNull { it.plant.roomId == roomId }
+                val placeholder = TextView(requireContext()).apply {
+                    text = first?.plant?.name
+                    setTextColor(requireContext().getColor(R.color.on_surface))
+                    setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_garden, 0, 0, 0)
+                    compoundDrawableTintList = android.content.res.ColorStateList.valueOf(requireContext().getColor(R.color.primary_dark))
+                    compoundDrawablePadding = 8.dp()
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, 48.dp(), 1f)
+                }
+                row.roomThumbRow.addView(placeholder)
+            }
+            val overflow = summary.plantCount - summary.thumbnails.size.coerceAtLeast(1)
             if (overflow > 0) {
                 row.roomThumbRow.addView(buildOverflowPill(overflow))
             }
@@ -630,8 +633,11 @@ class GardenFragment : Fragment() {
     // ─── Add plant (FAB / empty-state CTA) ───────────────────────────────
 
     private fun openAddPlantDialog() {
-        requireActivity().showAddEditPlantDialog(plantRepository, roomRepository, allRooms, existing = null) {
-            if (_binding != null) stabilizeFloatingAddButton()
+        requireActivity().showAddEditPlantDialog(plantRepository, roomRepository, allRooms, existing = null) { id, roomId ->
+            if (_binding != null) {
+                stabilizeFloatingAddButton()
+                requireActivity().openCreatedPlant(id, roomId)
+            }
         }
     }
 

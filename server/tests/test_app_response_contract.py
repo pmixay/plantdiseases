@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 import main
@@ -14,16 +17,25 @@ def test_reads_the_apps_model_classes():
     assert not post["id"].has_default and not post["id"].nullable
     assert post["like_count"].has_default
     assert post["answers"].kotlin_type == "List<ForumAnswer>"
+    verification = {field.json_name: field for field in classes["EmailVerificationResponse"]}
+    assert not verification["pending_signup_token"].has_default
+    assert verification["expires_in"].kotlin_type == "Int"
 
 
 def test_request_paths_resolve_to_their_model():
     assert app_contract.class_for("get", "/api/community/posts/abc123") == "ForumPost"
     assert app_contract.class_for("GET", "/api/community/posts/abc/extra") is None
     assert app_contract.class_for("DELETE", "/api/community/posts/abc") is None
+    assert (
+        app_contract.class_for("POST", "/v1/auth/email/register")
+        == "EmailVerificationResponse"
+    )
 
 
 def test_every_contract_route_exists_and_names_a_known_class():
-    paths = main.app.openapi()["paths"]
+    paths = dict(main.app.openapi()["paths"])
+    account_openapi = Path(__file__).resolve().parents[2] / "account-server/openapi.json"
+    paths.update(json.loads(account_openapi.read_text(encoding="utf-8"))["paths"])
     routes = {(method.upper(), path) for path, methods in paths.items() for method in methods}
     for (method, path), class_name in app_contract.ROUTES.items():
         assert (method, path) in routes, f"{method} {path} is not a server route"

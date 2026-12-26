@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- fast_out_slow_in (0.4, 0, 0.2, 1) played backwards: the control points
+     mirrored through (0.5, 0.5). The close animations use it so leaving a
+     screen is the opening animation run in reverse, frame for frame. -->
+<pathInterpolator xmlns:android="http://schemas.android.com/apk/res/android"
+    android:controlX1="0.8"
+    android:controlY1="0"
+    android:controlX2="0.6"
+    android:controlY2="1" />

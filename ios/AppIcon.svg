@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#17964C"/>
+      <stop offset="1" stop-color="#36B46B"/>
+    </linearGradient>
+    <path id="leaf" d="M0,0 C7,-6 7,-18 0,-24 C-7,-18 -7,-6 0,0 Z"/>
+  </defs>
+  <rect width="108" height="108" fill="url(#bg)"/>
+  <g transform="translate(54 55) scale(1.2) translate(-54 -53)">
+    <path d="M54,48 L54,86" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round" fill="none"/>
+    <use href="#leaf" transform="translate(54 68) rotate(-72)" fill="#FFFFFF" fill-opacity="0.55"/>
+    <use href="#leaf" transform="translate(54 64) rotate(72)" fill="#FFFFFF"/>
+    <use href="#leaf" transform="translate(54 56) rotate(-42)" fill="#FFFFFF" fill-opacity="0.55"/>
+    <use href="#leaf" transform="translate(54 52) rotate(42)" fill="#FFFFFF"/>
+    <path d="M0,0 C7,-6 7,-18 0,-26 C-7,-18 -7,-6 0,0 Z" transform="translate(54 46)" fill="#FFFFFF"/>
+  </g>
+</svg>

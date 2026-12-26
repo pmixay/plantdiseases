@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The live scan's camera screen (LiveScanActivity). The result page's texts are in strings.xml. -->
+<resources>
+    <!-- The one instruction under the picture -->
+    <string name="live_scan_preparing">Готовимся искать листья…</string>
+    <string name="live_scan_downloading">Загружаем модель для поиска листьев. Это нужно только один раз.</string>
+    <string name="live_scan_find_leaves">Наведите камеру на листья</string>
+    <string name="live_scan_closer">Поднесите камеру ближе к листьям</string>
+    <string name="live_scan_zoom">Приблизьте картинку двумя пальцами</string>
+    <string name="live_scan_still">Держите телефон неподвижно</string>
+    <string name="live_scan_hold_leaf">Задержите камеру на выбранном листе</string>
+    <string name="live_scan_hold_photo">Не двигайтесь, снимаем всё растение</string>
+    <string name="live_scan_angle">Посмотрите на лист немного под другим углом</string>
+    <string name="live_scan_side">Медленно двигайтесь вбок, не теряя листья из виду</string>
+    <string name="live_scan_go_back">Вернитесь к листьям с незаполненным кольцом</string>
+    <string name="live_scan_fit_leaf">Поместите в кадр весь лист</string>
+    <string name="live_scan_keep_going">Медленно ведите камеру вдоль листьев</string>
+    <string name="live_scan_show_more">Покажите другие листья или проверьте эти</string>
+    <string name="live_scan_around_left">Обойдите растение слева</string>
+    <string name="live_scan_around_right">Обойдите растение справа</string>
+    <string name="live_scan_ar_tracking">Медленно поводите телефоном из стороны в сторону</string>
+    <string name="live_scan_ar_range">Смотрите на растение сбоку, с расстояния вытянутой руки</string>
+    <string name="live_scan_opening">Открываем проверку…</string>
+
+    <!-- The short label at a leaf. The others are in strings.xml. -->
+    <string name="live_pill_zoom">Приблизьте</string>
+
+    <!-- Panel -->
+    <string name="live_scan_note">В конце снимки листьев уйдут на наш сервер, а один общий снимок - через него в PlantNet, чтобы узнать название растения.</string>
+    <string name="live_scan_slots">Собрано листьев: %1$d из %2$d</string>
+    <plurals name="live_scan_check">
+        <item quantity="one">Проверить %1$d лист</item>
+        <item quantity="few">Проверить %1$d листа</item>
+        <item quantity="many">Проверить %1$d листьев</item>
+        <item quantity="other">Проверить %1$d листа</item>
+    </plurals>
+
+    <!-- Top bar -->
+    <string name="live_scan_mode_2d">2D</string>
+    <string name="live_scan_mode_ar">AR</string>
+    <string name="live_scan_light_on">Включить свет</string>
+    <string name="live_scan_light_off">Выключить свет</string>
+    <string name="live_scan_centre">Задать центр заново</string>
+    <string name="live_scan_ar_failed">AR сейчас не работает. Продолжаем в 2D.</string>
+    <string name="live_scan_restarted">Скан прервался и начинается заново</string>
+    <string name="live_scan_start_over_title">Начать заново?</string>
+    <string name="live_scan_start_over_body">Собранные листья будут удалены. Ничего ещё не отправлено.</string>
+    <string name="live_scan_ar_notice_title">Режим AR</string>
+    <string name="live_scan_ar_notice">Режим AR работает на сервисах Google Play для AR (ARCore). Их предоставляет Google, и на них распространяется политика конфиденциальности Google. Скан в 2D их не использует.</string>
+
+    <!-- When the scan cannot run -->
+    <string name="live_scan_permission_body">Живой скан находит листья в картинке с камеры. До конца скана ничего не отправляется.</string>
+    <string name="live_scan_permission_settings">Доступ к камере выключен для этого приложения. Разрешите его в настройках приложения и вернитесь сюда.</string>
+    <string name="live_scan_open_settings">Открыть настройки</string>
+    <string name="live_scan_no_finder_title">Поиск листьев недоступен</string>
+    <string name="live_scan_no_finder_body">Проверьте интернет и попробуйте ещё раз. Обычный скан по фото работает и без него.</string>
+    <string name="live_scan_camera_body">Закройте другие приложения, которые используют камеру, и попробуйте ещё раз.</string>
+    <string name="live_scan_offline_title">Нет связи</string>
+    <string name="live_scan_offline_body">Живому скану нужен интернет. Проверьте соединение и попробуйте ещё раз.</string>
+
+    <!-- Metrics, for admins only -->
+    <string name="live_scan_debug">%1$.1f кадр/с, %2$.2f мс на кадр\nНагрев %3$d из 6\nЛистьев в кадре: %4$d</string>
+    <string name="live_scan_debug_models">%1$d пикс., %2$s, %3$d МБ\nПоиск %4$.1f мс, Aqua %5$.1f мс</string>
+    <string name="live_scan_debug_tracks">%1$d ID, новых за кадр %2$.2f\nРакурсов от 0 до 4\n%3$s</string>
+    <string name="live_scan_debug_speed">%1$s поиск среднее/p90 %2$.1f/%3$.1f мс, Aqua %4$.1f/%5$.1f мс</string>
+</resources>

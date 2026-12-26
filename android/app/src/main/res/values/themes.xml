@@ -55,6 +55,42 @@
         <item name="materialButtonStyle">@style/App.Button.Filled</item>
         <item name="floatingActionButtonStyle">@style/App.FAB</item>
         <item name="extendedFloatingActionButtonStyle">@style/App.FAB.Extended</item>
+
+        <!-- Dropdown / overflow menus: one rounded card style for every
+             PopupMenu and toolbar overflow (see App.PopupMenu). -->
+        <item name="popupMenuStyle">@style/App.PopupMenu</item>
+        <item name="actionOverflowMenuStyle">@style/App.PopupMenu.Overflow</item>
+        <item name="listPopupWindowStyle">@style/App.PopupMenu</item>
+        <item name="listMenuViewStyle">@style/App.ListMenuView</item>
+        <item name="textAppearanceLargePopupMenu">@style/TextAppearance.App.PopupMenu</item>
+        <item name="textAppearanceSmallPopupMenu">@style/TextAppearance.App.PopupMenu</item>
+        <item name="dropdownListPreferredItemHeight">@dimen/popup_menu_item_height</item>
+    </style>
+
+    <!-- Dropdown / overflow menus. Rounded surface card with the card stroke
+         (bg_popup_menu). No window elevation: some phones shade a popup's
+         whole rectangle, which shows as square corners, so the stroke carries
+         the edge, like the flat cards. Rows use the body type in full ink and
+         a rounded press ripple. -->
+    <style name="App.PopupMenu" parent="Widget.Material3.PopupMenu">
+        <item name="android:popupBackground">@drawable/bg_popup_menu</item>
+        <item name="android:popupElevation">0dp</item>
+        <item name="android:overlapAnchor">false</item>
+    </style>
+
+    <style name="App.PopupMenu.Overflow" parent="Widget.Material3.PopupMenu.Overflow">
+        <item name="android:popupBackground">@drawable/bg_popup_menu</item>
+        <item name="android:popupElevation">0dp</item>
+    </style>
+
+    <style name="App.ListMenuView" parent="Widget.AppCompat.ListMenuView">
+        <item name="android:itemBackground">@drawable/bg_popup_menu_item</item>
+    </style>
+
+    <style name="TextAppearance.App.PopupMenu" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:textSize">@dimen/text_body</item>
+        <item name="android:textColor">@color/on_surface</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
     </style>
 
     <style name="TextAppearance.App.Toolbar" parent="TextAppearance.Material3.TitleLarge">
@@ -188,6 +224,26 @@
         <item name="elevation">0dp</item>
     </style>
 
+    <!-- The main button of the live scan, on the camera picture. It looks the
+         same in both themes. -->
+    <style name="App.Button.Live" parent="App.Button.Filled">
+        <item name="backgroundTint">@color/live_accent</item>
+        <item name="android:textColor">@color/live_ink</item>
+        <item name="android:minHeight">56dp</item>
+        <item name="android:paddingHorizontal">@dimen/space_md</item>
+        <item name="android:textSize">@dimen/text_title_sm</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <!-- The big centred "join" button laid over a blurred nearby-scans strip
+         (result and species screens, see lockNearbyPreview). -->
+    <style name="App.Button.NearbyJoin" parent="App.Button.Filled">
+        <item name="android:minHeight">@dimen/nearby_join_button_min_height</item>
+        <item name="android:paddingHorizontal">@dimen/space_xl</item>
+        <item name="iconGravity">textStart</item>
+        <item name="iconSize">20dp</item>
+    </style>
+
     <!-- Yandex ID's full, high-contrast main button. The 56dp height, 26dp
          mark, fixed palette, label spacing, and fully rounded shape mirror the
          official single-provider button construction. -->
@@ -212,6 +268,33 @@
 
     <style name="ShapeAppearance.App.YandexButton" parent="ShapeAppearance.Material3.Corner.Full">
         <item name="cornerSize">50%</item>
+    </style>
+
+    <style name="App.Button.ProviderOutlined" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="backgroundTint">@color/surface</item>
+        <item name="android:textColor">@color/on_surface</item>
+        <item name="iconTint">@color/on_surface</item>
+        <item name="strokeColor">@color/card_stroke</item>
+        <item name="strokeWidth">1dp</item>
+        <item name="shapeAppearanceOverlay">@style/ShapeAppearance.App.YandexButton</item>
+        <item name="android:minHeight">56dp</item>
+        <item name="android:paddingHorizontal">16dp</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="iconSize">22dp</item>
+        <item name="iconPadding">12dp</item>
+        <item name="iconGravity">textStart</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+    </style>
+
+    <style name="ShapeAppearance.App.TextInput" parent="ShapeAppearance.Material3.Corner.Medium">
+        <item name="cornerSize">@dimen/radius_md</item>
+    </style>
+
+    <style name="App.TextInputLayout.Outlined" parent="Widget.Material3.TextInputLayout.OutlinedBox">
+        <item name="shapeAppearanceOverlay">@style/ShapeAppearance.App.TextInput</item>
     </style>
 
     <style name="ShapeAppearance.App.Avatar" parent="ShapeAppearance.Material3.Corner.Full">

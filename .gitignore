@@ -15,10 +15,8 @@ android/app/build/
 *.iml
 .idea/
 
-# Release signing material. DEPLOYMENT.md walks the developer through
-# `keytool -genkeypair -keystore plantdiseases-release.jks` and
-# `base64 -w0 … > keystore.b64` using relative paths, so both can easily be
-# created inside the repo. Committing either hands over the app-signing key.
+# Release signing material: a keystore and its base64 copy are easily created
+# inside the repo. Committing either hands over the app-signing key.
 *.jks
 *.keystore
 *.p12
@@ -41,7 +39,7 @@ deploy/**/__pycache__/
 deploy/**/*.pyc
 # Model weights + calibration artefacts are NOT committed and are never
 # auto-downloaded: the server is fail-fast and refuses to boot without them
-# (see DEPLOYMENT.md). Keep only the dir placeholder and the human-authored
+# (see deploy/README.md). Keep only the dir placeholder and the human-authored
 # MODEL_CARD.md under version control.
 server/models/*
 !server/models/.gitkeep
@@ -66,6 +64,7 @@ server/training_images/
 # root (LOG_DIR defaults to a relative path).
 /logs/
 server/**/__pycache__/
+.claude/skills/**/__pycache__/
 server/.pytest_cache/
 .ruff_cache/
 
@@ -73,7 +72,7 @@ server/.pytest_cache/
 data_v2/
 server/data_v2/
 
-# Server config (contains secrets — copy from server/config.example.json)
+# Optional local server config (development only; production has none)
 server/config.json
 
 # OS
@@ -87,6 +86,10 @@ server/community_thumbs/
 server/telemetry.db
 server/telemetry.db-wal
 server/telemetry.db-shm
+server/usage_metrics.db
+server/usage_metrics.db-wal
+server/usage_metrics.db-shm
+server/live_reports/
 server/push.db
 server/push.db-wal
 server/push.db-shm

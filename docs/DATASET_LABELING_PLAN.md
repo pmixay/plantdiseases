@@ -29,7 +29,7 @@ version-agnostic and carries no run-specific numbers by design.
   → per-creator cap → vision-agent judge      user feedback → correction (weak label)
        │ manifest.csv (verified_by=agent_vision)       │
        ▼                                               ▼
-  Kaggle supplement  ◄──── fold judged ──────  tools/export_data.py (offline pull)
+  Kaggle supplement  ◄──── fold judged ──────  tools/export_training_bundle.py (offline pull)
        │ pulled by train_notebook.ipynb → model bundle
 ```
 
@@ -97,6 +97,7 @@ carry one of three statuses. Each stale section also carries an inline
 
 | section | status | why |
 |---|---|---|
+| v9 minimum round (2026-11-27, published 2026-12-07); tooling and review rules in `server/tools/dataset_round.py` | **current, overrides for its rows** | targets only the minimum strata (early/dull scorch, houseplant `leaf_spot`); agent review replaces P6's human adjudication; up to 5 % AI-generated photos (training-only) replace P3's real-photo rule |
 | Supplement routing — version-aware and fail-closed | **current** | matches notebook §2 (`STRICT_SUPPLEMENT_*`, `SUPPLEMENT_EVAL_THROUGH_MODEL_VERSION`) |
 | v9 collection protocol · OOD benchmark v3 · Locked test set · Sequencing (below) | **current** | written against the code on this branch; **P0 (2.7.5) is the minimum** — P1–P8 are the full protocol for `eval_ok` rows |
 | Acceptance criteria (every version) | **baseline, extended** | still true; the per-row contract is the light one in P0 (2.7.5), with P4 as the full record for eval rows |
@@ -270,8 +271,9 @@ What the notebook does with the id (2.7.5 — resolved, never raised):
   the server's function so this cannot drift.
 - Original capture bytes are retained privately; the published file may be a
   JPEG re-encode (the tool tolerates a pHash drift ≤ 6 against the recorded
-  digest). User-consented scans arrive already anonymised at ≤ 1024 px
-  (`SCAN_IMG_MAX_SIDE`, `server/main.py`), which still clears the floor.
+  digest). User-consented scans arrive as de-identified crops with long side
+  ≤ 1024 px (`TRAINING_IMAGE_MAX_SIDE`, `server/training_store.py`).
+  Check the actual short side separately.
 - No drawn annotations, watermarks, screenshots or AI-looking images (v8 item 7).
 
 ### P4. The per-row record a v9 row must carry
@@ -340,14 +342,16 @@ row and replaces any per-image licence string. Contents:
 
 - `batch_id`; `basis` ∈ `project_owned_capture` | `user_consented_scan` |
   `public_licensed`;
-- for `user_consented_scan`: the export archive name (e.g.
-  `plantvision_export_20260806T102212Z`), the consent instrument (the
-  `privacy_policy.html` asset version and app-version range it shipped in — the
-  in-app consent screen is the canonical disclosure), the server settings in
-  force (`SCAN_RECORDING_ENABLED`, `SCAN_RETENTION_DAYS` = 90,
-  `SCAN_COMMON_KEEP_RATE` = 0.1, `SCAN_DAILY_CAP_PER_CLASS` = 50 — defaults in
-  `server/main.py`), and the anonymisation applied (re-encode, EXIF/GPS
-  stripped, ≤ 1024 px; only linkage `scan_id`);
+- for `user_consented_scan`, record the private `training-bundle-*.tar.gz` name,
+  archive and manifest digests, capture period and consent versions
+  (`training_store.consent_version`). The operator supplies the disclosure
+  in force (the app's `privacy_policy.html` asset and app-version range) and
+  effective server settings. Defaults in `server/main.py` are
+  `TRAINING_CAPTURE_ENABLED=False`, `TRAINING_RETENTION_DAYS=90`,
+  `TRAINING_MAX_IMAGES=20000`, `TRAINING_HEALTHY_KEEP_RATE=0.1` and
+  `TRAINING_DAILY_CAP_PER_CLASS=50`. Document how the store re-encodes
+  detector crops as metadata-free JPEGs up to 1024 px. Keep sample IDs and
+  checksums private.
 - for `project_owned_capture`: collector role, device class, location class
   (indoor / garden), date range;
 - for `public_licensed`: nothing beyond the per-row columns — the row is the
@@ -355,10 +359,13 @@ row and replaces any per-image licence string. Contents:
 - row count, class × stratum counts as **families**, the date the record was
   frozen.
 
-No user identifier appears in the record. `feedback.db` holds the
-`user_pseudo_id ↔ scan_id` join and is never published; the record references
-`scan_id` at most. A batch is either supplement material or benchmark material,
-never both (disjointness is an acquisition property, not a pHash result).
+The export contains no person or device identifier. Keep only de-identified
+sample references. A short-lived receipt links a feedback tap to a sample
+inside the store. Neither the receipt nor its digest is exported. Keep
+benchmark and supplement acquisition batches disjoint. Check for overlapping
+photos across batches before freezing either set. For production exports,
+reserve T families first and give the remaining training material a separate
+batch record.
 
 ### P6. Human label adjudication
 
@@ -436,37 +443,68 @@ raises (`EVAL-ELIGIBLE SUPPLEMENT EMPTY`).
 
 ## OOD benchmark v3 — the replacement for the v2 sentinel
 
+**Status (2026-12-19): built and published**, private, as
+`maxayyt5/plantvision-ood-benchmark-v3`. 649 photos, one SIFT+RANSAC family each:
+scorch 101 families on 12 species (largest 12.9%, at least 5 per species), healthy
+false-fire 116, non-plant 246, difficult plant 186. P6 two-person review was replaced
+by a model final review on the owner's decision (`gpt-6.3-astra` at effort max,
+`claude-opus-5-5-high` for the last 4 rows), with an audit veto from another model
+family. The dataset's README holds the requirement table, the review and independence
+record, and a comparison with v2.
+
+**Release gate enabled 2026-12-20.** Notebook §6 checks the classifier head
+(`REQUIRE_OOD_BENCHMARK = True`). Rule A uses each deployed 2.7.6 INT8 head's
+95% capture-family bootstrap interval from `server/tools/score_ood_v3.py`.
+Round the lower recall bound down and the upper error bounds up to 0.01.
+Equality passes. See [the measured intervals](MODEL_HISTORY.md#ood-benchmark-v3-on-deployed-276-heads-2026-12-20).
+
+| Server family | Scorch recall ≥ | Non-plant accepted ≤ | Difficult false reject ≤ | Difficult false fire ≤ | All-healthy false fire ≤ |
+|---|---:|---:|---:|---:|---:|
+| gamma (#32) | 0.68 | 0.23 | 0.08 | 0.30 | 0.21 |
+| frontier (#35) | 0.74 | 0.24 | 0.06 | 0.34 | 0.26 |
+
+`combined` checks the gamma teacher. Both SigLIP modes reuse server family
+names but have no measured baseline. They and other unmeasured families must
+score v3 and report gamma references with a warning and `release_blocking: false`.
+
+Run `server/tools/score_ood_v3.py` on an evaluation host with the incumbent
+`--bundle NAME=DIR` first and an optional second bundle. The JSON and Markdown
+reports separate the §6 classifier head from the 1024 px served pipeline, with
+paired family intervals and two proposals for the **head-only** limits. The
+healthy ceiling covers all 302 healthy photos. The 116 empty-arm photos also
+have their own diagnostic. `--limit` suppresses intervals and proposals.
+
 **What v2 is.** `maxayyt5/plantvision-ood-benchmark` revision 2, private:
 182 images = 151 healthy + 31 hibiscus scorch, one studio source, one
 photographic session, ≥ 11 rotated/noised pseudo-replicates among the 31 that
-pHash ≤ 6 missed, `rights_status = dataset_page_declaration_only;
-per-image_rights_unverified`, `release_eligible = false` on every row. Notebook
-§6 scores it classifier-only, marks it `diagnostic_only`, and blocks on nothing.
-It stays as a regression sentinel; it grades no release.
+pHash ≤ 6 missed. Notebook
+§6 scored it classifier-only, marked it `diagnostic_only` and blocked on nothing, until
+v3 replaced it there on 2026-12-19. It stays in `KAGGLE_BENCHMARK_SLUGS`, so nothing
+trains on it; it grades no release.
 
-**What v3 must be.** No OOD floor is re-enabled (`REQUIRE_OOD_BENCHMARK = True`)
-until every item holds:
+**Collection targets and reporting rules.** The dataset README records which
+targets the published set meets.
 
 | requirement | rule |
 |---|---|
-| species | **8–12 species** on the scorch arm (the open ROADMAP item), no single species above one quarter of the arm's families (target) |
+| species | **8–12 species** on the scorch arm, no single species above one quarter of the arm's families (target) |
 | sessions | ≥ 3 capture sessions per species (target), different plants per session; the arm is families across sessions, never one sheet under one lamp |
 | morphology | the P1 early/dull definition, adjudicated by P6 with the scorch-vs-`leaf_spot` exemplar rule; `arm` declared per species in `SPECIES_ARMS`, never inferred (`brown_fraction` is recorded and nothing branches on it) |
 | healthy false-fire arm | healthy families from the **same** species and sessions where possible, so cost and benefit share one population and a recall floor cannot be met by firing `leaf_scorch` more often |
-| **non-plant / difficult-plant arm** | genuine non-plants in plant-like context (empty pots, foliage prints, textiles, plastic plants, green textures) **and** difficult plant negatives (variegated healthy, senescent-but-healthy, wet leaves, plain-ground healthy). v2 has no such arm — its own docstring says it "contains no non-plant/OOD class". This arm scores the served `not_a_plant` / OOD gate, which nothing measures today |
+| **non-plant / difficult-plant arm** | genuine non-plants in plant-like context (empty pots, foliage prints, textiles, plastic plants, green textures) **and** difficult plant negatives (variegated healthy, senescent-but-healthy, wet leaves, plain-ground healthy). Report head and served rejection rates separately. |
 | scoring unit | **families, not rows**: one representative per family (`build_ood_benchmark.py` keeps one per SIFT+RANSAC cluster), recall = families correct / families; per species, per arm, never pooled (the report prints `POOLED; read the arms below` and a between-species Student-t interval) |
-| scoring path | **served** — `tools/paired_eval.py` (served is its default; `--argmax` is the other instrument, reported separately) with `--manifest` for the family join, then `tools/eval_bootstrap.py` (resampling unit = capture family) and `build_ood_benchmark.py --report` per species — the AND-gate alone can move ornamental recall ~20 pp; the classifier-only number in §6 is a different instrument and is labelled so |
+| scoring path | §6 gates the **classifier head**. Compare **served** predictions separately with `tools/paired_eval.py --served --manifest`, then `tools/eval_bootstrap.py` by capture family and `build_ood_benchmark.py --report` per species. |
 | independence | families disjoint from every supplement family and every training source by *acquisition* (separate P5 batches, different collectors/plants), then confirmed by `filter_supplement.py --bench` against v9 and by pHash against the training corpora |
-| rights | per-row `license_id` / `source_url` / `creator` as P4, `release_eligible=true` only when a human has verified the rights; `rights_status` says what was verified |
+| source | every row records where it came from (`source_origin`, `source_id`, and the Kaggle slug, the P5 `acquisition_batch_id` or the internet `source_site`), never a licence, a creator or a rights verification: the set is private and never trained on, and its source is what keeps it apart from training data. An internet source on a site the notebook downloads from (iNaturalist among them) is refused |
 | privacy | **private** Kaggle dataset, never public, never trained, never in a supplement; the v3 slug goes into `KAGGLE_BENCHMARK_SLUGS` and every dataset it was built from into `KAGGLE_DENY_SLUGS` / `KAGGLE_DENY_FOLDERS` before the first row lands (the build refuses otherwise) |
-| manifest | built with `build_ood_benchmark.py` so every row carries `capture_family_id`, `family_method`, `source_family_size`, `species`, `arm`, `source_relative_path` and the rights columns; §6 requires a unique `capture_family_id` per row or it refuses to gate |
+| manifest | built with `build_ood_benchmark.py` so every row carries `capture_family_id`, `family_method`, `source_family_size`, `species`, `arm`, `source_relative_path` and the source columns; §6 requires a unique `capture_family_id` per row or it refuses to gate |
 
 **Tool gaps: closed 2026-11-24, and what is left.** The list that stood here
 (one hard-coded source and layout, a two-entry `CONDITION_MAP` with no
 `not_a_plant`, `manifest.csv` vs `manifest_arms.csv`) is closed:
 `build_ood_benchmark.py --config sources.json` takes any number of declared
 sources, each with its own layout (`condition`, `species`, `session`, `split`
-levels), condition -> class map, arms and rights record; `--src` is still the
+levels), condition -> class map, arms and origin; `--src` is still the
 v2 rebuild. The manifest name was already settled (§6 reads either). What the
 build does with a config:
 
@@ -484,20 +522,22 @@ build does with a config:
   ids). Claimed ids join rows; pHash and SIFT+RANSAC still run over
   everything. One `capture_family_id` per row, enforced.
 - **Deny-lists.** The build reads `KAGGLE_DENY_SLUGS` / `KAGGLE_DENY_FOLDERS`
-  from the notebook and refuses a Kaggle source that is in neither. The
+  from the notebook and refuses a Kaggle source that is in neither. It also
+  reads every host the notebook's code cells name and refuses an internet
+  source whose `site` is one of them (`static.inaturalist.org` and
+  `inaturalist.org` are one site). The
   benchmark's *own* slug goes in the new `KAGGLE_BENCHMARK_SLUGS` (§2), not in
   `KAGGLE_DENY_SLUGS`: §6 downloads the benchmark through the same choke point
   that enforces the deny-list, so a deny-listed benchmark could not be scored.
-  §6 refuses a benchmark slug that is not listed, and warns (raises once
-  `REQUIRE_OOD_BENCHMARK = True`) on a manifest `source_slug` that is not
-  denied or an image with no manifest row.
+  §6 refuses an unlisted benchmark slug, a manifest `source_slug` outside
+  the deny-lists or an image with no manifest row.
 - **Targets** (8-12 species, one species at most a quarter of an arm, three
   sessions per species, ~100 families per scored arm) are printed and written
   to `build_info.json`; they never refuse a build.
 - **Scoring.** `--report` prints, per arm and per kind, `ACCEPTED AS PLANT` for
   non-plants and `FALSE-REJECT` / `FALSE-FIRE` for healthy rows, and exits on a
-  scored image the manifest does not list. §6 reports the same two arms from
-  the classifier head only, with no reference value.
+  scored image the manifest does not list. §6 checks the classifier head
+  against the per-arm limits above and reports each kind separately.
 
 Decisions taken where this document and the notebook did not agree, all on the
 conservative side:
@@ -513,68 +553,146 @@ conservative side:
    `acquisition_batch_id` and says the supplement check
    (`filter_supplement.py --bench`) is still owed; it does not call the batch
    independent.
-4. *An abstention on a non-plant* counts as a rejection in `--report`, blur
-   gate included, because `preds.json` keeps no per-row abstention reason.
+4. *An abstention on a non-plant* prevents a diagnosis. For gate analysis,
+   `score_ood_v3.py` counts only natural `not_a_plant` and OOD as rejections
+   and reports blur and other abstentions separately.
 
-Still open (none blocks building the non-plant arm):
+**What the build cannot check.** Nothing here checks morphology, sessions or
+independence beyond what the config declares and the image measures can
+confirm; P6 adjudication and the P5 batch record remain the evidence.
 
-- `origin` is `kaggle` or `first_party` only. Internet rows with a licence,
-  URL and creator **per row** need a per-row rights file; today the rights
-  record is per source, so one source = one licence and one creator.
-- `tools/paired_eval.py` writes abstentions as `-1` without the reason, so the
-  report cannot separate the OOD gate from the blur gate on the non-plant arm.
-- `OOD_ARM_FLOORS` in §6 is still keyed by species (`hibiscus`) and reads only
-  the scorch class; v3 floors per arm are a notebook decision for when
-  `REQUIRE_OOD_BENCHMARK` returns, set from the incumbent's served score.
-- Nothing here checks morphology, sessions or independence beyond what the
-  config declares and the image measures can confirm; P6 adjudication and the
-  P5 batch record remain the evidence.
-
-**What a family-level recall floor means.** A floor *f* on arm *A* means: of
-the *n_A* independent families on that arm, at least *f·n_A* have served
-top-1 = `leaf_scorch_underwatering`, with the healthy arm's false-fire ceiling
-scored on the same species. It stays **advisory** until *n_A* is adequate,
-because a floor is a decision on a proportion: the 95 % binomial half-width at
+**What a family-level recall floor means.** A §6 floor *f* requires the
+classifier head to predict `leaf_scorch_underwatering` for at least *f·n_A*
+of the *n_A* independent scorch families. Check the same-species healthy
+diagnostic alongside the all-healthy ceiling. With 101 scorch families v3
+meets the target of roughly 100 per scored arm. The 95% binomial half-width at
 *p* ≈ 0.7 is ≈ 1.96·√(0.21/*n*) — ±0.16 at *n* = 31, ±0.09 at *n* = 100,
-±0.06 at *n* = 200. Below roughly **100 families per scored arm** (target,
-spread across the 8–12 species) a model at 0.62 and one at 0.78 are the same
-number, so a 0.70 floor would be deciding on noise; and the tool's own
-between-species rule (half-width ≤ 0.15 on the per-species mean) has to hold as
-well, or the number is a per-species result wearing a class label. Floors,
-when re-enabled, are set from the incumbent's **served** score on v3 — never
-carried over from v2.
+±0.06 at *n* = 200. Check the between-species interval too. If the half-width
+on the per-species mean exceeds 0.15, report per-species results and avoid
+claims about the class as a whole. Review served performance separately.
 
 ## Locked deployment-representative test set — carve rule
 
-The only never-trained, real-distribution eval that scales is production scans
-(2,593 counted in the August roadmap; the 2026-08-06 export holds 2,727 image files).
-The carve:
+> **2026-12-18:** no longer a separate collection. This set is planned as the
+> real-photo arm of OOD benchmark v4 (`ROADMAP.md`, "Later"); the rule below is
+> that arm's recipe, and every privacy and never-train rule in it still holds.
 
-1. **Source.** `tools/export_data.py` archive → `labeling.db` `candidates` rows
-   with `source='user_scan'` and `user_correct=1` (the user confirmed the
-   model's prediction; status `auto_yes`) **or** `source='user_feedback'` (the
-   user corrected the class), joined on `scan_id` to `feedback.db`
-   (`corrected_class`, `predicted_class`, `model_version`, `out_of_head`,
-   `image_path`). User feedback is a **prior**, not a label: all 11
-   user-positive scorch conflicts at handoff were rejected on inspection.
-2. **Adjudication.** P6, two adjudicators, against the exemplar sets. Only
-   `agreed` rows with a head-class label proceed; `is_a_plant` and other
-   `out_of_head` rows go to the supplement as `train_only` (P1).
-3. **Eligibility for candidate *c*.** `first_seen_model_version = never` —
-   the row has never been in any supplement revision or training split — and
-   `recorded_under_model_version` (from `feedback.model_version`) is recorded
-   beside it. "Later than the candidate's lineage" is operationalised the way
-   §2 does it: any `first_seen` ≤ *c*'s `MODEL_VERSION` disqualifies the row
-   for *c*; `never` qualifies it for every candidate.
-4. **Carve.** Deterministic: `sha1('locked|' + capture_family_id)` bucket
-   below `LOCKED_PERMILLE` (target 500 until the per-class family counts are
-   adequate; then a smaller share) → the locked set **T**; the remainder → v9
-   supplement as `split_hint=train_only`, never `eval_ok` (the recorded stream is
-   model-verdict-selected: healthy confident scans are kept at 0.1,
-   `not_a_plant`/blur are never recorded, disease is always kept, 50/class/day).
-   Family: one scan = one family, except rows from the same `user_pseudo_id`
-   on the same day with the same adjudicated plant, which are one family
-   (conservative; the join lives only in `feedback.db` and is not published).
+**Reserve T before any part of an export enters a supplement.** T measures
+performance on consented production crops with feedback. It cannot estimate
+the prevalence of disease across all scans. The 80 rows in the August handoff
+are a historical review queue. They still need two humans and a P5 record.
+Their count and archive format are not assumptions about a current export.
+
+### Inputs and provenance
+
+Run from `server/`. The first two commands run against the stores. Transfer
+the private archive offline for the third. Repeat `--supplement-manifest` for
+every published revision, including revisions with rows later removed.
+
+```bash
+python tools/analyse_training_data.py --db training.db
+python tools/export_training_bundle.py --output-dir exports
+python tools/carve_test_set.py --bundle exports/training-bundle-YYYYMMDDTHHMMSSZ.tar.gz \
+    --supplement-manifest v8/manifest.csv --supplement-manifest v9/manifest.csv \
+    --locked-permille 1000 --out T_v1_candidates.csv
+```
+
+`analyse_training_data.analyse` reads `training_samples` for inventory,
+feedback and calibration summaries. It supplies no row join or labels to the
+carve. The sole photo input is the read-only v1 archive. In the table, writer
+functions are in `server/tools/export_training_bundle.py`. Store writes are
+in `server/training_store.py`.
+
+| Archive field | Writer and meaning |
+|---|---|
+| `checksums.sha256`, `images/*.jpg` | `export_bundle` includes the validated JPEG bodies. `_write_archive` hashes every other member into the checksum list. The carve checks the list and each manifest image digest without unpacking. |
+| `metadata.json` fields `bundle_version`, `sample_count`, `split_policy`, `label_policy` | `export_bundle` writes version `1`, manifest count, `capture_family_locked` and `hints_only_until_offline_review`. |
+| `manifest.jsonl` fields `origin`, `sample_id`, `image`, `sha256`, `perceptual_hash` | `_training_samples` selects retained rows, sets `origin=training_store` and prefixes `image_key` with `images/`. `store_sample` or `store_feedback_upload` writes a random sample UUID and the hashes from `sanitize_training_image`. SHA-256 covers the stored JPEG. `_forum_samples` sets `origin=forum`, derives its sample ID and path from the digest, and hashes the forum JPEG. |
+| `capture_family` | `_assign_families` joins exact copies, pHash neighbours within 8 bits across stores and photos of one forum plant, transitively. It hashes sorted member IDs. Use this field on every row, including singletons. |
+| `training_store.source`, `training_store.consent_version`, `training_store.review_status` | `_training_samples` copies the store columns. `store_sample` records a consented scan and its initial review status from `route_model_review`. `store_feedback_upload` can create a pending correction. `_apply_feedback_to_sample` can change status on an existing row. |
+| `hints.model.class`, `hints.model.version` | `_training_samples` maps `predicted_class` and `model_version` written by `store_sample`. A new `feedback_upload` can have a null prediction and version `unknown`. Keep that literal version in `recorded_under_model_version`. |
+| `hints.user_feedback` and its `correct`, `corrected_class`, `out_of_head` | `_training_samples` emits null for absent `user_correct`, otherwise maps those three store fields from `_apply_feedback_to_sample` or `store_feedback_upload`. Confirmation clears the correction and out-of-head flag. |
+| `offline_usage` | `_training_usage` maps `auto_yes` to `train_only`, `offline_yes` to `evaluation_eligible` and pending, negative or unsure reviews to `review_required`. `_forum_samples` always writes `train_only`. These routing hints never count as human agreement. |
+
+### Candidate screening
+
+The CSV is a review queue. `carve_test_set.py` takes the first four bytes of
+SHA-1 of UTF-8 `locked|<capture_family_id>` as an unsigned big-endian integer
+modulo 1000 and keeps buckets below `--locked-permille` (default 500).
+The final planner uses the **full** digest. The example uses 1000 to screen
+all buckets so the queue cannot silently discard families the planner would
+lock. Freeze the archive and record both thresholds. The CSV lists candidates
+by family and sample with the full family size and screening bucket.
+
+1. **Check every member before selection.** Any supplement hit excludes the
+   entire family, including hits on a forum photo or a sibling without
+   feedback. Compare `capture_family_id` / `capture_family`, `sample_id`,
+   `sha256`, `immutable_source_id` and `source_item_id` against the exported
+   family, sample and JPEG digest (bare, `scan:<sha256>` or `sha256:<sha256>`).
+   Also compare the supplement filename stem. The normal supplement writers
+   are `tools/dataset_round.py` (`merge_round` writes `filename`, `sha256`,
+   `immutable_source_id` and `capture_family_id`, `build_revision` carries
+   earlier rows forward) and `tools/filter_supplement.py` (`_probe` computes
+   the image hash, `filter_bundle` audits `phash`). P4 curators can supply
+   `source_item_id`. The export spellings `sample_id` and `capture_family`
+   are optional extra columns on a private exclusion list.
+   Where `phash` exists, exclude Hamming distance ≤ 6 to either the store hash
+   or ImageHash pHash recomputed on the JPEG, as in the supplement filter.
+   The store can hash before JPEG encoding and uses a different DCT.
+   A row without usable identity columns needs a repaired inventory first.
+   Check every split and verdict, even `first_seen_model_version=never`.
+2. **Select review candidates.** Only `training_store` rows with explicit
+   feedback and status `pending`, `auto_yes` or `offline_yes` can enter the queue.
+   Require either a confirmed `consented_scan` with an in-head model hint or a
+   correction on a `consented_scan` or `feedback_upload` with an in-head corrected
+   class. Reject `out_of_head=true`, including `is_a_plant`, and check membership
+   against `feedback_labels.FEEDBACK_IN_HEAD_CLASSES` even if the flag is absent.
+   An automatic `auto_yes` alone supplies no feedback. A confirmation can also
+   produce `auto_yes`. The exported weak label stays train-only. The review
+   queue withholds both hints and leaves the human class blank.
+3. **Hold back all siblings** of a candidate during review, including those
+   omitted from the CSV. Count families once. The CSV starts at
+   `adjudication_status=pending`. Its `acquisition_batch_id` is `export-` plus
+   the SHA-256 of `manifest.jsonl`, pointing to the private P5 record.
+   `immutable_source_id` uses `scan:` plus the exported JPEG SHA-256.
+
+### Final eligibility and lock
+
+1. **Source.** Work on a private, extracted copy of the verified
+   `manifest.jsonl`. Check each image against its `sha256` and retain the
+   full family membership, including siblings omitted from the queue.
+   Use only `origin=training_store`, `training_store.source=consented_scan` rows
+   with explicit confirmation or an in-head correction in `hints.user_feedback`.
+   Exclude forum photos, standalone feedback uploads and out-of-head reports.
+   The export records a selected stream of consented crops. The server skips
+   abstentions, samples confident healthy results and caps each class per day.
+2. **Review.** Model and user hints are leads. Apply P6 independently of them.
+   Only `offline_usage=evaluation_eligible` (store status `offline_yes`) can
+   enter T. An automatic `auto_yes` remains training-only. Keep a private JSON
+   object keyed by `sample_id` with `sha256`, agreed head-class `label`,
+   `agreement` and `first_seen_model_version`. Mark `agreement=agreed` only
+   after both reviewers agree. Mark `first_seen_model_version=never` only after
+   checking prior supplements, training sets, calibration data, candidate
+   lineages and duplicates. The export has no training history. Keep that
+   field blank until verified. Withhold review entries for families excluded
+   by the supplement checks. Record both reviewers and quarantine disputes.
+3. **Families.** Use the export's `capture_family`. The exporter joins exact
+   copies, perceptual neighbours and related forum photos. Check cross-export
+   overlap separately because membership changes can change a family ID.
+   Reconcile all members, digests and near-duplicates against previous locks
+   and check for repeated plants that hashes missed. A conflict, missing review
+   or ineligible sibling holds back the whole family.
+   Record the source model from `hints.model.version`. No user-level join exists.
+4. **Plan.** From the repository root run
+   `python -m server.tools.plan_locked_set manifest.jsonl reviews.json > decisions.jsonl`.
+   The integer SHA-1 of `locked|` followed by the family ID, modulo 1000, assigns
+   eligible families below 500 to `locked`, the rest to `train_only`. Keep
+   `review` families out of both. Inspect the decisions and prior locks before
+   copying any images. Preserve old assignments across versions. Map the exported
+   family to `capture_family_id` in the scoring manifest. Only reviewed,
+   unreserved families that pass exclusion checks can enter a separately
+   recorded P5 training batch with `split_hint=train_only`. Absence from the
+   candidate CSV alone grants no permission to train.
 5. **Lock.** T is a separately versioned **private** artefact (T_v1, T_v2 …,
    append-only), **outside the supplement** — the supplement's
    `HOLDOUT_PERMILLE` carve is not it, and `HOLDOUT_SOURCES = {'supplement'}`
@@ -584,15 +702,22 @@ The carve:
    `contaminated_by` and is not compared on it. T never feeds
    `temperature.json` / `conformal.json` (their `source` / `fit_source` stay
    the supplement calibration split).
-6. **Scoring.** Served, through `tools/paired_eval.py --eval-dir <T> --manifest <T manifest>`
-   and `tools/eval_bootstrap.py` (paired CI; its resampling unit is the capture
-   family, and it flags rows with no family id), per class, with the recording policy
-   (step 4) printed beside every number so nobody reads T as the deployment
-   prior. Each T row carries the P5 batch record of its export.
-7. **Adequacy.** 80 candidate rows at handoff, pooled over classes, is not a
-   test set — it is advisory until per-class family counts reach the same
-   order as the benchmark rule above (target); until then T reports, it does
-   not gate.
+6. **Scoring.** Never use T for model selection. Freeze an agreed representative
+   per family with `filename` in `<class>/<file>` form, `class`, `capture_family_id`,
+   `provenance=T_v1` for the first lock, the verified history above and the
+   P5 batch reference. From `server/`, run
+   `tools/paired_eval.py --served --bundle-a <old> --bundle-b <new> --eval-dir <T> --manifest <final.csv> --eval-through-version <newest-version>`
+   and `tools/eval_bootstrap.py` for paired family intervals. The bootstrap
+   flags missing family IDs. Report per-class support, precision and recall.
+7. **Adequacy.** T stays advisory until per-class support reaches the same
+   order as the benchmark target (roughly 100 families per scored class).
+   The 80 pooled handoff rows alone cannot support a gate.
+8. **Print the sampling policy beside results.** Automatic capture requires
+   consent and a detector crop. Abstentions are skipped. Confident non-disease
+   scans are subsampled (default 0.1), with a daily cap per class (50) and
+   retention limits. User uploads can add corrections to the review queue.
+   Report the actual P5 settings, source mix and unknown recording versions.
+   Explicit feedback further selects the population.
 
 ## Sequencing
 
@@ -601,12 +726,13 @@ The carve:
    exhaustively and measured at 1–2 % of corpus volume with none in this
    stratum (§5), and every data-free lever is falsified or bounded (ROADMAP
    "Settled"). Adjudicate against `leaf_spot` from the first batch, not after.
-2. **In parallel, different collectors/plants: benchmark v3.** The scorch and
-   healthy arms need the species × session spread, which is calendar time; the
-   non-plant / difficult-plant arm needs no plants and can be done first.
-   Open the deny-list entries and the tool gaps at the same time.
+2. **Benchmark v3 is published.** Keep its families separate from training
+   and the supplement. §6 now gates the measured server heads.
 3. **In parallel, no collection needed:** adjudicate the 80 export rows and
-   carve T_v1; write the P5 record for `plantvision_export_20260806T102212Z`.
+   reserve their families for T_v1 before any fold-in. Attach the P5
+   record for the original archive `plantvision_export_20260806T102212Z`.
+   Verify any migration to the current export format against the original
+   consent and capture evidence.
    (The v8 rights re-derivation is no longer needed: every v8 row carries over
    under the 2026-09-21 policy, so `SUPPLEMENT_MIN_ROWS = 3000` is met.)
 4. **Then the supporting strata:** houseplant `leaf_spot` (the boundary
@@ -615,11 +741,10 @@ The carve:
 
 **Minimum that unblocks a first 2.7.5 candidate run:** nothing — v8 loads
 under the 2026-09-21 policy. **What makes a v9 run *worth running*** (targets): scorch early/dull ≥ 200 families and houseplant `leaf_spot`
-≥ 100 families adjudicated across the boundary, plus a family-verified v3 at
-whatever *n* exists so the run reports a family-level number (advisory). The
-**full round** is the ~1,600 families of P1, v3 at ≥ ~100 families per scored
-arm across 8–12 species, and T_v1 — and only the full round can re-enable
-`REQUIRE_OOD_BENCHMARK`.
+≥ 100 families adjudicated across the boundary, plus family-verified v3.
+The **full round** targets ~1,600 families in P1, ~100 or more families per
+scored v3 arm across 8–12 scorch species, and a locked set of app photos.
+The latter is planned for v4. The v3 gate runs independently of that work.
 
 ## What this plan could not verify from the repo alone
 
@@ -647,9 +772,12 @@ arm across 8–12 species, and T_v1 — and only the full round can re-enable
 
 ## Contract frictions found 2026-09-16 (for the notebook/tools lane)
 
+The current production contract is the v1 export described in the carve rule.
+The historical fixes below concern the supplement and evaluation instruments.
+
 Recorded here because each one decides whether a v9 row is accepted. Items
 1, 2, 3, 7 and 8 were fixed on this branch the same day (notebook §2/§6,
-`tools/analyse_feedback.py`, the skill); 5 and 6 closed with the 2026-09-21
+the original feedback tool, the skill); 5 and 6 closed with the 2026-09-21
 policy and 4 with 2.7.5.
 
 1. **Verdict vocabulary.** `filter_supplement.py` writes `missing`, `corrupt`,
@@ -679,12 +807,13 @@ policy and 4 with 2.7.5.
 6. **`SUPPLEMENT_MIN_ROWS = 3000`** was set against v8's row count; a v9 that
    drops unlicensed v8 rows may not reach it. **Closed (2026-09-21):** no row
    is dropped for its licence.
-7. **`tools/analyse_feedback.py` `IN_HEAD_CLASSES`** lists six classes and says
-   it mirrors `main._FEEDBACK_IN_HEAD_CLASSES`, which derives all nine from
-   `classifier.DEFAULT_CLASS_NAMES`; its out-of-head share is overstated for
-   `leaf_scorch_underwatering`, `nutrient_deficiency` and `pests` corrections.
-   **Fixed:** it now derives from `classifier.DEFAULT_CLASS_NAMES` (with an
-   identical nine-name fallback for snapshot runs), pinned by a test.
+7. **Feedback inventory and taxonomy.** `tools/analyse_training_data.py` reads
+   the stored `training_samples.out_of_head` flag. `routes_diagnosis.py` sets
+   it using `feedback_labels.FEEDBACK_IN_HEAD_CLASSES`, derived from
+   `classifier.DEFAULT_CLASS_NAMES`. The inventory's
+   `healthy_corrected_to_scorch` count includes every confidence band. These
+   are user corrections and require review. The carve checks today's head
+   directly and never treats the inventory as adjudication.
 8. **The skill's golden rule 3** said the OOD gate is "blocking since
    2026-08-18"; the notebook has `REQUIRE_OOD_BENCHMARK = False` and labels the
    floors advisory. **Fixed:** the rule now states the diagnostic status and
@@ -1459,8 +1588,9 @@ the safety asymmetry. Recorded so it is not re-proposed.
 **Safety asymmetry (the priority).** The harm is a *confident wrong diagnosis* — calling
 a healthy plant diseased, or diagnosing a non-plant/blur. Prefer precision + "I'm not
 sure" over recall; a false disease alarm is worse UX than a missed mild disease. Keep +
-tune the runtime guards (`pipeline.py`: blur gate, OOD AND-gate, conformal sets,
-weak-healthy reroute, low-confidence demotion). Judge a version by false-disease-fire
+tune the runtime guards (`pipeline.py`: blur gate, OOD AND-gate, conformal sets, the
+`uncertain_healthy` and `low_confidence` warnings; postprocessing warns and never
+swaps the class). Judge a version by false-disease-fire
 rate on healthy/boundary inputs ↓, healthy P/R high, conformal coverage ≥ target,
 OOD/blur still reject junk.
 
@@ -1483,24 +1613,31 @@ watch-item.
 classes. Read `supported_disease_macro_f1` (over present classes, ≈0.99), not the
 all-class number (≈0.43 from absent-class zeros). Don't backfill with agricultural studio.
 
-**Eval-integrity (mandatory).** The model never grades/calibrates on its own confident
-calls — **the fold-in contract for when production volume exists, not something the
-notebook implements today** (`auto_yes` appears nowhere in `train_notebook.ipynb`;
-the only sha-based carve is `HOLDOUT_PERMILLE = 300` over the `(source, plant_id)`
-group key): every `auto_yes` row is **train-only**; held-out splits draw only from
-vision-agent-judged rows (deterministic ~20% by sha → calibration, rest eval). Near-dup
-sweep on fold-in (pHash ≤ 6; provenance `agent_vision` > `model+user` > `model`).
+**Eval-integrity (mandatory).** The model never grades or calibrates on its own
+confident calls. Keep `auto_yes` training hints train-only. T requires a fresh
+independent P6 decision and stays outside every notebook split. Enforce this
+offline before fold-in, including a family and near-duplicate sweep (pHash ≤ 6).
+The notebook's `HOLDOUT_PERMILLE` carve only sees eligible supplement groups.
 
 ## Production signal loop (server, no review)
 
-Recorded post-response (consent-gated, anonymized: JPEG q88, EXIF/GPS stripped, ≤1024 px;
-only linkage `scan_id`):
-- **Scans:** every `/api/analyze` except `not_a_plant`/blur; uncertain (`pending`) + all
-  disease always kept, confident healthy sampled at 0.1; `pending` expires 90 days.
-- **Feedback:** negative → re-opens `pending` under `user_feedback` at the corrected
-  class; positive → promotes to `auto_yes`.
-- **Export:** `tools/export_data.py` → one `tar.gz` of `labeling.db`/`feedback.db`/
-  `community.db` (read-only); maintainer judges offline + folds in.
+Recorded post-response by `server/training_store.py` (`training.db`), off unless
+`TRAINING_CAPTURE_ENABLED`, and only with the user's consent. A stored sample is a
+detector-backed leaf crop, re-encoded with no metadata, at most 1024 px; the store has
+no account, device, IP, filename or free-text column.
+- **Scans** can be retained after a non-abstaining `/api/analyze` result.
+  A trusted singleton conformal set matching the prediction gives `auto_yes`.
+  Without a trusted nonempty set, the confidence threshold applies instead.
+  Other scans start as `pending`. Confident non-disease
+  results are sampled at `TRAINING_HEALTHY_KEEP_RATE` (0.1), with a per-class daily cap
+  and a retention window (`TRAINING_RETENTION_DAYS`, 90).
+- **Feedback:** a 30-day receipt links a feedback tap to its sample; the corrected class
+  is stored beside the model's verdict as a hint.
+- **Export:** `tools/export_training_bundle.py --output-dir DIR` writes one
+  privacy-checked archive of the training store and consented forum photos (read-only);
+  the maintainer judges offline and folds in. `tools/analyse_training_data.py` is the
+  read-only inventory. The carve rule above uses this archive. Reserve T families offline
+  before any fold-in.
 
 ## Risks
 

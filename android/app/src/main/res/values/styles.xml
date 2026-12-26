@@ -17,8 +17,10 @@
     </style>
 
     <style name="HomeToolTileIcon">
-        <item name="android:layout_width">26dp</item>
-        <item name="android:layout_height">26dp</item>
+        <item name="android:layout_width">42dp</item>
+        <item name="android:layout_height">42dp</item>
+        <item name="android:background">@drawable/bg_icon_circle</item>
+        <item name="android:padding">10dp</item>
         <item name="android:tint">@color/primary</item>
     </style>
 
@@ -41,4 +43,17 @@
         <item name="android:paddingHorizontal">@dimen/space_xxs</item>
     </style>
 
+    <style name="PlanOption">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:paddingHorizontal">6dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+        <item name="android:textColor">@color/on_surface</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
 </resources>

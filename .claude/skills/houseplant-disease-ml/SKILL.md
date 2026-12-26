@@ -1,226 +1,157 @@
 ---
 name: houseplant-disease-ml
 description: >-
-  ML-specialist playbook for PlantVision, the recognition system of the
-  PlantDiseases houseplant-disease-detection project (the `plantdiseases`
-  repo), and houseplant-disease vision ML in general — Python + Jupyter
-  focused. Use this WHENEVER the task touches: the
-  training notebook (`server/train_notebook.ipynb`, §1–§7); the two-stage
-  pipeline (YOLOv8n leaf detector → frozen DINOv2 ViT-S/14 + LoRA + MLP head);
-  the model families (aqua / gamma / frontier); training, evaluation,
-  calibration (temperature scaling, RAPS conformal sets), OOD/blur gates, or the
-  ship gate; ONNX/TFLite export and INT8 quantization; paired-bootstrap model
-  A/B testing; the `server/models/` artefact bundle or why the server won't
-  boot; or the feedback → retraining loop. Trigger even when the user names only
-  a sub-piece ("add a disease class", "INT8 drift", "why is macro-F1 down",
-  "conformal coverage", "classes.json mismatch", "is this improvement real")
-  without naming the project. Prefer this skill's discipline over ad-hoc ML
-  reasoning anywhere in this codebase.
+  ML playbook for PlantVision, the recognition system of the PlantDiseases
+  houseplant-disease project (the `plantdiseases` repo). Use this WHENEVER the
+  task touches: the training notebook (`server/train_notebook.ipynb`); the
+  two-stage pipeline (YOLOv8n leaf detector, then frozen DINOv2 + LoRA + MLP
+  head); the model families (aqua / gamma / frontier) or the distilled phone
+  student; training, evaluation, calibration (temperature, RAPS conformal),
+  the OOD and blur gates, or the ship gate; ONNX / TFLite export and INT8;
+  comparing two models; the `server/models/` bundle and `bundle_manifest.json`
+  or why the server will not boot; the supplement dataset, a collection round,
+  or production photos feeding retraining; choosing a backbone or reading a
+  metric. Trigger even when only a sub-piece is named ("add a disease class",
+  "INT8 drift", "why is macro-F1 down", "conformal coverage", "classes.json
+  mismatch", "is this improvement real", "can we use DINOv3") without naming
+  the project. Prefer this skill's discipline over ad-hoc ML reasoning
+  anywhere in this codebase.
 ---
 
-# Houseplant disease detection — ML specialist
+# PlantVision ML
 
-A repo-anchored playbook for working as the ML engineer on **PlantVision**, the
-recognition system inside the **PlantDiseases** project (the `plantdiseases`
-repo). It's built around this project's concrete files,
-constants, and conventions, but the *methodology* (group-aware splits,
-calibration discipline, paired-bootstrap ship gates, honest-uncertainty gating)
-transfers to houseplant-disease vision ML generally. Scope is **server-side
-Python + the training notebook**; ignore the Android/Kotlin client.
+PlantVision turns one phone photo of a houseplant into a diagnosis or an honest
+"not sure". Stage 1 finds leaves (YOLOv8n, one class). Stage 2 classifies each crop
+(frozen DINOv2 ViT with LoRA adapters and an MLP head), votes across crops, then
+calibrates: temperature, a conformal prediction set, and a three-signal
+out-of-distribution gate. Three families share that recipe: `gamma` (ViT-S, server
+default), `frontier` (ViT-B, opt-in), `aqua` (MobileNetV3-Small distilled from gamma,
+runs on the phone).
 
-## The system in one breath
+Nine classes, alphabetical, logit index i is name i: `gray_mold_botrytis`, `healthy`,
+`leaf_scorch_underwatering`, `leaf_spot`, `not_a_plant`, `nutrient_deficiency`,
+`pests`, `powdery_mildew`, `viral_disease`. `pests` merges mealybugs and scale,
+`leaf_spot` merges fungal and bacterial: neither pair separates on a phone photo.
+`not_a_plant` is a trained rejection class. The source of the list is
+`classifier.DEFAULT_CLASS_NAMES`.
 
-A **two-stage** pipeline: **Stage 1** YOLOv8n single-class leaf detector crops
-the leaf; **Stage 2** a **frozen DINOv2 ViT-S/14 backbone + LoRA + trained MLP
-head** classifies the crop into **9 classes** (8 conditions + a real
-`not_a_plant` rejection head). Runtime guards — blur gate, an OOD AND-gate,
-temperature scaling, RAPS conformal sets, weak-healthy reroute — make it say
-"I'm not sure" instead of guessing. Three capacity **families** share one
-recipe: `aqua` (MobileNetV3-Small distilled → TFLite INT8, **on-device**),
-**`gamma`** (DINOv2 ViT-S/14, **production default**), `frontier` (DINOv2
-ViT-B/14, GPU). The whole bundle is produced **deterministically** by
-`server/train_notebook.ipynb` and served by a **fail-fast** FastAPI app.
+The harm to avoid is a **confident wrong diagnosis**: a healthy plant called sick, or
+a diagnosis for a blurred frame or a non-plant. That is why precision, abstention and
+calibration outrank raw recall everywhere in this project.
 
-## How to use this skill
+## Where the truth is
 
-1. **Start by locating, not loading.** The training notebook has multi-thousand-
-   line cells — never read it whole. Use `scripts/nbtool.py` (`list` /
-   `section N` / `grep PATTERN`) to find the right piece first.
-2. **Open the matching reference** for the workflow, then act:
+Code first, then the docs, then this skill. When they disagree, the code is right and
+the other two need fixing.
 
-   | The task is about… | Read |
-   |---|---|
-   | running/extending the notebook, adding a class or data source, switching families, the §1–§7 map | `references/notebook-training.md` |
-   | metrics, the ship gate, temperature/conformal calibration, OOD/blur tuning, "is this improvement real?" | `references/eval-and-calibration.md` |
-   | ONNX/TFLite export, INT8 quantization + drift gate, the `models/` artefact contract, "server won't boot" | `references/export-and-quantization.md` |
-   | the serving pipeline (gates, voting, severity), the feedback/retraining loop, the test suite | `references/pipeline-and-feedback.md` |
+| Question | Source |
+|---|---|
+| What does the recipe do | `server/train_notebook.ipynb`, read through `scripts/nbtool.py` |
+| What does serving do | `server/pipeline.py`, `detector.py`, `classifier.py`, `conformal.py`, `ood.py`, `bundle.py` |
+| What is open, what is settled | `docs/ROADMAP.md` |
+| What each release measured, how to compare | `docs/MODEL_HISTORY.md` |
+| Dataset protocol and history | `docs/DATASET_LABELING_PLAN.md` |
+| Version-agnostic model description | `server/models/MODEL_CARD.md` |
 
-3. **Measure with a tool, don't eyeball.** Every question below has a tool
-   that already answers it; reinventing one is how this project got a
-   truncating lister and a strided augmentation count.
+Release numbers (versions, metrics, row counts) belong in the ROADMAP and the ledger,
+not here. This skill holds method, and `references/lab-notes.md` holds dated
+measurements with their instrument.
 
-   **In the skill** (agent workflow):
+## Hard limits
 
-   | Tool | Answers |
-   |---|---|
-   | `scripts/nbtool.py list \| section N \| grep PATTERN \| scaffold OUT.ipynb` | where is X in the notebook? what is the live value of CONST? — **never read the notebook whole**, its cells run to thousands of lines |
-   | `scripts/check_bundle.py models/` | does this bundle satisfy the fail-fast boot contract? (`classes.json` ↔ head width, missing calibration, OOD bank drift) |
-   | `assets/analysis_boilerplate.py` | canonical taxonomy + disease-macro-F1 for a new analysis notebook, so numbers stay comparable to the gate |
+- **No training, distillation or export on the session's own machine.** There is no
+  GPU here and no project artefact is produced here. Edit the notebook and the
+  pipeline, test them, and hand the user the cells to run, or, when the user gives a
+  GPU box to use, run the notebook there with `server/tools/remote_train.py`
+  (`references/notebook.md`, "Running it"). CPU-only screening on public pretrained
+  weights in a scratch directory is allowed when the user asks for experiments
+  (`scripts/backbone_probe.py`); its results are hints, never release evidence.
+- **The notebook is the only recipe.** No side scripts that train, no hand-edited
+  bundle, no artefact copied between runs. A bundle is what one run wrote.
+- **Model artefacts are never committed.** The server boots only on a manifest-bound
+  bundle and has no fallback.
+- **Privacy.** Training photos are consent-gated, de-identified crops with no account,
+  device or free-text data. Do not add a column or a log line that weakens that.
 
-   **In the repo** (`cd server`; these are lint- and CI-tested, which is why
-   they live there and not here — one copy, one source of truth):
+## Find your task
 
-   | Tool | Answers |
-   |---|---|
-   | `tools/eval_bootstrap.py` | is this A/B difference real? paired bootstrap CI — **the** answer to "did it improve" |
-   | `tools/paired_eval.py` | two bundles, one held-out set, argmax or served, abstention/coverage, capture-family IDs → `eval_bootstrap` |
-   | `tools/filter_supplement.py --root D --bench B --out R` | is a downloaded corpus what its manifest claims? benchmark leakage, duplicate clusters, blur, resolution. **Exits non-zero on leakage** |
-   | `tools/kaggle_inventory.py --list REF \| --gate REF --folder F` | what is *actually* in a Kaggle dataset, and is it the benchmark? raises rather than truncating |
-   | `tools/build_ood_benchmark.py` | build/score the never-trained OOD benchmark |
-   | `tools/analyse_feedback.py` | read-only production-feedback corpus analysis |
-   | `tools/export_data.py` | bundle the production stores for offline labelling |
+| Task | Read | Then |
+|---|---|---|
+| Change training, add a class or a source, run an ablation | `references/notebook.md` | `nbtool.py edit` + `check`, notebook tests |
+| "Is model B better", ship or not, a metric moved | `references/evaluation.md` | `paired_eval.py --served`, `eval_bootstrap.py` |
+| Calibration, conformal coverage, OOD thresholds | `references/evaluation.md` | fit on the shipped graph, served statistic |
+| Server will not boot, bundle errors, export, INT8, aqua | `references/serving.md` | `tools/verify_bundle.py models/` |
+| A pipeline threshold or warning | `references/serving.md` | change with the notebook, ship a new bundle |
+| New photos, a collection round, the supplement manifest | `references/data.md` | `tools/dataset_round.py`, `filter_supplement.py` |
+| Production feedback into retraining | `references/data.md` | `tools/export_training_bundle.py` |
+| Which backbone, which lever next, what was already tried | `references/lab-notes.md`, ROADMAP "Settled" | one knob, one run |
 
-## Golden rules (the project's discipline)
+## The discipline
 
-These are the non-obvious commitments that make this codebase trustworthy. Honor
-them even when a request doesn't mention them.
+1. **Split by plant, resample by capture family.** Photos of one plant or one burst
+   are one observation. A random split or a row-level bootstrap overstates everything.
+2. **Each slice has one job.** `val_indomain` stops training, `val_realworld` gates
+   shipping, `temperature_cal` and `conformal_cal` calibrate, `holdout` measures
+   improvement. A slice used for two jobs stops measuring the second.
+3. **A difference needs an interval.** Compare two models on the same rows with the
+   paired bootstrap and read the difference interval. A gap inside the noise (about 2
+   points run to run, more on small slices) is not a result, in either direction.
+4. **Fit on what ships.** Temperature, conformal and OOD thresholds are fitted on the
+   exported graph, through the shipped TTA, on the statistic the server computes.
+   Refit after any change to the graph, the quantisation or the preprocessing.
+5. **Say "not sure" honestly.** Postprocessing warns and abstains; it never replaces
+   the argmax with a class the model did not pick. Coverage is advertised only when an
+   out-of-sample audit backs it.
+6. **One knob per run**, against a same-seed baseline on the same corpus. Two changes
+   in one run cannot be told apart, and the run costs GPU hours either way.
+7. **A benchmark is not data.** Anything used to grade is denied as a source, along
+   with the datasets it came from.
+8. **Record the instrument with the number.** Which slice, which stage (classifier
+   only or served), how many families. A number without its instrument cannot be
+   compared with the next one, and several past conclusions were withdrawn for
+   exactly that reason.
+9. **Fail loud.** A missing source, a stale upload, a leaked duplicate or a mismatched
+   bundle stops the run or the boot. Never add a silent fallback around one.
 
-1. **A point-estimate metric gap is not evidence.** At n≈2k `val_realworld`,
-   macro-F1 noise is ≈±0.04–0.05. Before claiming any A/B win — model vs model,
-   INT8 vs FP32 — use a **paired bootstrap CI** (`tools/eval_bootstrap.py`). If
-   the difference CI straddles 0, it's noise.
-2. **`classes.json` is the boot contract.** Its class set must match the trained
-   head exactly; the server is **fail-fast** with no migration shim and no demo
-   fallback. After any taxonomy change, re-export and run `check_bundle.py`.
-3. **Nothing ships until BOTH gates pass — and the in-domain one is not
-   enough.** In-domain (`val_realworld`): disease macro-F1 ≥ **0.70**, no
-   disease class at recall 0, healthy-bias < 1.5, healthy recall ≥ 0.70.
-   Out-of-domain (§6): the never-trained OOD benchmark, **per arm, never
-   pooled** — `hibiscus` scorch recall ≥ 0.70 and healthy false-fire ≤ 0.12 on
-   the same 151 never-trained clusters. **Status since 2026-08-23:** the
-   private v2 set is a *diagnostic*, not a gate (`REQUIRE_OOD_BENCHMARK=False`
-   — its 31 scorch rows are one studio session with geometric pseudo-replicates),
-   but it must still run and land in `model_card.json` on every production run
-   (`REQUIRE_OOD_DIAGNOSTIC_RUN=True`). The blocking floor returns with a
-   family-clean v3 (`docs/DATASET_LABELING_PLAN.md`, "OOD benchmark v3").
+## Working on the notebook
 
-   The second gate exists because the first one is satisfiable by a collapsed
-   model: **2.7.0, 2.7.1 and 2.7.2 each passed in-domain while scoring ~0
-   out-of-domain**, because in-domain scorch recall went *up* (0.784 → 0.941)
-   over the same releases. An in-domain split drawn from the same supplement is
-   the same photographic regime, however carefully it is grouped.
-
-   `val_indomain` is the metric that *stops training*; keep it separate from
-   both. `val_studio` never blocks.
-4. **Calibrate, then express uncertainty.** Temperature scaling fixes
-   probabilities; conformal sets express "either of these two"; OOD/blur gates
-   refuse non-leaf/blurry inputs. `temperature.json.source` and
-   `conformal.json.fit_source` must agree (the calibration must be fit on the
-   numerics path that ships).
-5. **Honest uncertainty over confident wrongness.** Never manufacture a disease
-   false-positive on a healthy plant, never reassure on a weak-healthy one. Flag
-   (`uncertain_healthy`, `low_confidence`, `blurry_image`) rather than commit.
-6. **Don't split on the image — split on the plant.** Group-aware splits by
-   **`(source, plant_id)`** prevent same-plant/same-session leakage, the silent
-   metric inflator in plant-disease data. The supplement is **supply *and*
-   eval**, not train-only: §2 routes each row by its own `split_hint`
-   (`eval_ok` / `train_only`), and only `hn_kind=boundary` rows are forced
-   train-only (via the `supplement_boundary` source, listed in no split's
-   `allowed_sources`). A permanent holdout is carved by a stable sha1 bucket
-   over `(source, plant_id)`, so membership is a property of the row rather
-   than of the draw.
-7. **A dataset that is "never trained on" is not automatically usable — it
-   also has to not be the thing we grade with, or a re-upload of it.** pHash
-   every candidate against the OOD benchmark at Hamming ≤ 6 *before* proposing
-   it, and against the datasets the benchmark was **built from**: a re-upload of
-   the source passes a cluster-level gate while carrying the same leaves,
-   session and background. Deny at the *branch*, not the folder
-   (`KAGGLE_DENY_FOLDERS` is substring-matched). Both mistakes have been made
-   here — see the deny-list in `docs/DATASET_LABELING_PLAN.md`.
-8. **Count distinct photographs, never files, and never trust a lister that can
-   truncate.** The benchmark's own source folder is ~1,400 files and 62
-   photographs. Report pHash clusters; estimate augmentation from a *contiguous*
-   sample (a strided one steps over adjacent duplicates and reports 1.0 on a 37×
-   collapsed folder). A negative result from a capped lister is not evidence of
-   absence — one dataset re-listed uncapped went 24,000 → 49,878 files, and
-   Kaggle's *search* endpoint truncates at 20/page independently of `pageSize`.
-9. **`MODEL_VERSION` is the single source of truth.** One string in §1, written
-   into `classes.json` + `model_card.json`. Bump it on any change to shipped
-   numerics.
-10. **Determinism.** `SEED=0`; the exported ONNX (parity-checked on CPU) is the
-   stable reference, not the seeded-but-not-bitwise GPU training path.
-
-## Mental model — families & the artefact bundle
-
-| Family | Backbone | Where | Export |
-|---|---|---|---|
-| `aqua` | MobileNetV3-Small (**distilled** from gamma) | **on-device, offline** | TFLite INT8 |
-| **`gamma`** | frozen DINOv2 ViT-S/14 + MLP head | server (**production**) | ONNX INT8 |
-| `frontier` | frozen DINOv2 ViT-B/14 (~86M) + MLP head | server (GPU, gated off) | ONNX INT8 |
-
-`gamma`+`frontier` share one frozen-DINOv2 recipe; `aqua` is the only distilled
-student (its teacher *is* gamma). An `aqua` notebook run produces **both** the
-gamma server bundle and the aqua on-device model from one pass.
-
-The bundle the server loads from `models/`: `detector.onnx`,
-`classifier_int8.onnx` (or `classifier.onnx`), `classes.json`,
-`temperature.json`, `conformal.json`, `ood_embedding.npz`, plus analysis
-sidecars (`model_card.json`, `training_metrics.json`). The contract +
-per-artefact rules live in `references/export-and-quantization.md`; validate with
-`check_bundle.py`.
-
-## The 9 classes
-
-`gray_mold_botrytis, healthy, leaf_scorch_underwatering, leaf_spot,
-not_a_plant, nutrient_deficiency, pests, powdery_mildew, viral_disease`
-(alphabetical == `sorted(ImageFolder.classes)`; logit index i ↔ name i). `pests`
-merges mealybugs+scale; `leaf_spot` merges fungal+bacterial — neither pair is
-phone-photo separable. `edema` and `sunburn_or_scorch` are **deferred**: content
-cards + `/api/feedback` acceptance exist, but the head doesn't predict them yet.
-
-## Conventions cheat-sheet
-
-- **Lint/format:** `ruff` — line-length 110, target `py314`, rules `E,F,I,B`,
-  ignore `E501,B008`, notebook excluded. Run `cd server && ruff check .`.
-- **Tests:** `pytest` (45 files); `cd server && pytest -q`. Mirror existing
-  invariant tests when you touch the contract. `tests/conftest.py` swaps in a
-  `FakePipeline`, so **no trained weights are needed** to run the suite.
-- **Deps:** runtime `requirements.txt` is lean (ONNX-only; **no** torch/sklearn);
-  eval/dev tools live in `requirements-dev.txt`. Don't add a training/eval dep to
-  the runtime image.
-- **numpy 2.x** across the stack; `onnxruntime>=1.26`. The notebook leaves
-  torch/torchvision as low floors on purpose (Colab ships a CUDA-matched build).
-- **Style:** fail-fast over fallbacks; append-only feedback; read-only analysis;
-  bilingual (EN/RU) content cards in `diseases_data.py`.
-
-## Repo map (server/)
-
-```
-train_notebook.ipynb   §1–§7 end-to-end recipe (the artefact factory)
-pipeline.py            two-stage pipeline + blur/OOD/reroute/severity
-detector.py            Stage 1 YOLOv8n (640px, plant_leaf)
-classifier.py          Stage 2 DINOv2+head ONNX runtime (fail-fast)
-conformal.py  ood.py   RAPS prediction sets · embedding-kNN / MaxLogit OOD
-diseases_data.py       bilingual disease database (content cards)
-feedback.py            append-only feedback store + per-class metrics
-ai_services.py         optional PlantNet / OpenRouter / care-plan (graceful)
-labeling.py labeling_auto.py   data-collection / labelling loop
-community.py feedback.py         nearby-scans feed · append-only training signal
-tools/eval_bootstrap.py    paired-bootstrap CIs (the trustworthy A/B)
-tools/paired_eval.py       two bundles on one held-out set (argmax or served; feeds eval_bootstrap)
-tools/build_ood_benchmark.py   build/score the never-trained OOD benchmark
-tools/filter_supplement.py     QA a downloaded corpus on the bytes (leakage, dups, blur)
-tools/kaggle_inventory.py      uncapped Kaggle lister + benchmark-contamination gate
-tools/analyse_feedback.py  read-only feedback corpus analysis
-tools/export_data.py       bundle production stores for offline labelling
-models/                drop trained artefacts here (not committed); MODEL_CARD.md
-tests/                 45 pytest files encoding the invariants
+```bash
+python .claude/skills/houseplant-disease-ml/scripts/nbtool.py list
+python .claude/skills/houseplant-disease-ml/scripts/nbtool.py grep "HOLDOUT_PERMILLE"
+python .claude/skills/houseplant-disease-ml/scripts/nbtool.py dump /tmp/nb   # then Read / sed with real line numbers
+python .claude/skills/houseplant-disease-ml/scripts/nbtool.py edit edits.py  # exact replacements, all or nothing
+python .claude/skills/houseplant-disease-ml/scripts/nbtool.py check
+cd server && pytest tests/test_data_invariants.py tests/test_notebook_*.py \
+    tests/test_served_gate_mirror.py tests/test_training_boundary.py -q
 ```
 
-## Portability note
+The cells are thousands of lines long: never read the notebook whole and never
+rewrite a code cell to change a few lines. A behaviour change gets a test that
+executes the changed block (the notebook tests show how). Keep the section headers in
+step with the code; they are what the user reads before pressing Run.
 
-When the work isn't on this exact repo, keep the **principles** (golden rules,
-the two-stage + frozen-backbone + light-head pattern, group splits, calibration
-+ conformal, paired-bootstrap gating, honest-uncertainty refusal) and drop the
-repo-specific paths/constants. The references flag the transferable idea behind
-each concrete number as a *"portable principle"*.
+## The loop for a model change
+
+1. Check `docs/ROADMAP.md`: is this open, settled, or waiting on an instrument.
+2. Make the change in the notebook (and the pipeline, if serving changes), with tests.
+3. Tell the user which mode to run, what to watch in the output, and what result would
+   count as success before they spend the run.
+4. After the run: `verify_bundle.py` on the extracted tar, then the paired comparison
+   against the deployed bundle on rows neither trained on.
+5. Write the ledger row in `docs/MODEL_HISTORY.md` with the instrument, update the
+   ROADMAP, and add anything reusable to `references/lab-notes.md` with its date.
+
+## Files
+
+- `references/notebook.md`: section map, guarantees, how to make each kind of change,
+  how to run it and on what hardware, known limits.
+- `references/evaluation.md`: slices, ship gate, model comparison, thin-class trap,
+  calibration, conformal coverage bands, the OOD gate.
+- `references/serving.md`: request path and thresholds, bundle contract and boot
+  triage, export and quantisation, families.
+- `references/data.md`: source roles, supplement manifest, collection round,
+  production photos and privacy.
+- `references/lab-notes.md`: dated experiments and research: backbone screen, licences,
+  tooling versions, levers worth a GPU run and the ones that are not.
+- `scripts/nbtool.py`: notebook navigation and safe editing.
+- `scripts/backbone_probe.py`: CPU linear-probe screen for a candidate backbone.

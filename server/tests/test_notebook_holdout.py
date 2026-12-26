@@ -153,7 +153,7 @@ def _cells() -> dict[int, str]:
 
 
 def test_every_code_cell_parses():
-    """The cheapest possible guard against shipping a SyntaxError to an A100 run
+    """The cheapest possible guard against shipping a SyntaxError to a paid GPU run
     that only reaches §6 after an hour of training."""
     import ast
     for i, src in _cells().items():
@@ -220,11 +220,12 @@ def test_class_logit_bias_folds_before_calibration():
     prediction sets claiming a coverage guarantee they no longer have. It must
     land in the head's bias vector before the export, so everything downstream
     is fitted on the biased logits."""
-    c14 = next(s for s in _cells().values() if "CLASS_LOGIT_BIAS_APPLIED" in s)
-    fold = c14.index("CLASS_LOGIT_BIAS_APPLIED = {}")
-    assert fold < c14.index("torch.onnx.export(")
-    assert fold < c14.index("eval_sess = ")          # temperature + conformal read this
-    assert c14.count("_final.bias[CLASS_NAMES.index(_cname)] +=") == 1
+    cells = _cells()
+    shared, c14 = cells[12], cells[14]
+    fold = shared.index("CLASS_LOGIT_BIAS_APPLIED = {}")
+    assert fold < shared.index("torch.onnx.export(")
+    assert c14.index("_export_teacher(") < c14.index("eval_sess = ")          # temperature + conformal read this
+    assert shared.count("_final.bias[CLASS_NAMES.index(_cname)] +=") == 1
     # classes.json must record it as provenance, never as an instruction to
     # re-apply at serving time (that would double the shift).
     assert "Recorded for traceability only" in c14
@@ -305,3 +306,36 @@ def test_temperature_is_not_claimed_to_move_predictions():
     because "recalibrate temperature to fix recall" is the plausible-sounding
     wrong answer this project has to keep not taking."""
     assert "argmax(z / T) == argmax(z)" in _section_source("MODEL_VERSION =")
+
+
+def test_group_split_does_not_depend_on_directory_walk_order(tmp_path):
+    """Same seed, same corpus, same split — whatever order the filesystem lists it in.
+
+    ``make_group_split`` shuffles each class's group ids with a seeded RNG. The
+    ids used to arrive in directory-walk order, which differs between machines
+    and between two builds on one machine, so the seed alone did not pin the
+    split. Feed the same tree through two opposite walk orders and require the
+    identical held-out set."""
+    src = _section_source("def make_group_split(")
+    block = src[src.index("def make_group_split("):src.index("# ── Content-hash memo")]
+
+    def run(tag: str, reverse: bool) -> set[str]:
+        train, dest = tmp_path / tag / "train", tmp_path / tag / "val"
+        _build(train, n_per_class=40)
+
+        def iter_images(root):
+            return iter(sorted((p for p in Path(root).rglob("*") if p.suffix == ".jpg"),
+                               reverse=reverse))
+
+        def read_sidecar(p):
+            q = p.with_suffix(".json")
+            return json.loads(q.read_text()) if q.exists() else None
+
+        ns = {"CLASSES": CLASSES, "TRAIN_ROOT": train, "iter_images": iter_images,
+              "read_sidecar": read_sidecar, "random": random, "shutil": shutil, "Path": Path}
+        exec(compile(block, "<notebook make_group_split>", "exec"), ns)  # noqa: S102
+        ns["make_group_split"](dest, 0.25, 3, "probe")
+        return {p.name for p in dest.rglob("*.jpg")}
+
+    forward, backward = run("forward", reverse=False), run("backward", reverse=True)
+    assert forward and forward == backward

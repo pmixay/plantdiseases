@@ -209,8 +209,8 @@ object ReminderManager {
      * Cancel every scheduled reminder for a plant (plant deletion).
      * [reminders] is the plant's current reminder rows — needed because
      * generic reminders carry their row id in the unique work name. The
-     * legacy three names are always cancelled too, covering rows that
-     * were scheduled before the v4 generic-reminder migration.
+     * three preset names are always cancelled too, so a preset schedule
+     * whose row is missing from [reminders] does not outlive the plant.
      */
     fun cancelAll(
         context: Context,

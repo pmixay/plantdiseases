@@ -2,15 +2,26 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 
 import pytest
 
 from bundle import BundleLoadError, _validate_served_gate, verify_bundle
+from tests.bundle_fixtures import add_live_profile
 from tests.bundle_fixtures import record as _record
 from tests.bundle_fixtures import write_bundle as _bundle
 from tests.bundle_fixtures import write_manifest as _write_manifest
 from tools import verify_bundle as verify_bundle_cli
+
+
+def _record_relative(path, relative):
+    body = path.read_bytes()
+    return {
+        "path": relative,
+        "sha256": hashlib.sha256(body).hexdigest(),
+        "size_bytes": len(body),
+    }
 
 
 def test_verify_bundle_returns_only_manifest_selected_graphs(tmp_path):
@@ -20,6 +31,72 @@ def test_verify_bundle_returns_only_manifest_selected_graphs(tmp_path):
     assert verified.detector_path.name == "detector.onnx"
     assert len(verified.manifest_sha256) == 64
     assert len(verified.serving_contract_sha256) == 64
+
+
+def test_verify_bundle_accepts_complete_optional_live_profile(tmp_path, capsys):
+    manifest = add_live_profile(tmp_path, _bundle(tmp_path))
+    verified = verify_bundle(tmp_path)
+    assert verified.manifest["bundle_id"] == manifest["bundle_id"]
+    assert verify_bundle_cli.main([str(tmp_path)]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "valid"
+
+
+@pytest.mark.parametrize("override", [
+    {"inference": {}}, {"class_names": []}, {"training": {"img_size": 480}},
+    {"detector": {"max_detections": 257}}, {"detector": {"score_threshold": -0.1}},
+    {"detector": {"nms_iou_threshold": 1.1}}, {"_classes_sha256": "reserved"},
+])
+def test_preflight_rejects_consistently_hashed_but_unusable_profile(tmp_path, override):
+    add_live_profile(tmp_path, _bundle(tmp_path), **override)
+    with pytest.raises(BundleLoadError, match="live/classes.json"):
+        verify_bundle(tmp_path)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("bundle_schema_version", True), ("default_input_size", 640), ("classes", {}),
+    ("classes_sha256", "0" * 64), ("bundle_sha256", "0" * 64),
+    ("models.640.bundle_sha256", "0" * 64), ("models.640.classes_sha256", "0" * 64),
+    ("models.640.size_bytes", 12.0), ("models.640.classes.training.img_size", 320),
+])
+def test_preflight_rejects_drift_in_bound_live_manifest(tmp_path, field, value):
+    manifest = add_live_profile(tmp_path, _bundle(tmp_path))
+    path = tmp_path / "live" / "live_manifest.json"
+    payload = json.loads(path.read_text())
+    target = payload
+    *parents, key = field.split(".")
+    for parent in parents:
+        target = target[parent]
+    target[key] = value
+    path.write_text(json.dumps(payload))
+    manifest["artifacts"]["live_manifest"] = _record_relative(path, "live/live_manifest.json")
+    _write_manifest(tmp_path, manifest)
+    with pytest.raises(BundleLoadError, match="live/live_manifest.json"):
+        verify_bundle(tmp_path)
+
+
+def test_verify_bundle_requires_live_profile_all_or_none(tmp_path):
+    manifest = _bundle(tmp_path)
+    live = tmp_path / "live"
+    live.mkdir()
+    (live / "detector_320.tflite").write_bytes(b"detector-320")
+    manifest["artifacts"]["live_detector_320"] = _record_relative(
+        live / "detector_320.tflite", "live/detector_320.tflite",
+    )
+    _write_manifest(tmp_path, manifest)
+    with pytest.raises(BundleLoadError, match="both graphs and both sidecars"):
+        verify_bundle(tmp_path)
+
+
+def test_verify_bundle_rejects_live_digest_drift(tmp_path):
+    manifest = add_live_profile(tmp_path, _bundle(tmp_path))
+    classes_path = tmp_path / "live" / "classes.json"
+    classes = json.loads(classes_path.read_text())
+    classes["graph_sha256"]["320"] = "0" * 64
+    classes_path.write_text(json.dumps(classes))
+    manifest["artifacts"]["live_classes"] = _record_relative(classes_path, "live/classes.json")
+    _write_manifest(tmp_path, manifest)
+    with pytest.raises(BundleLoadError, match="graph_sha256.320"):
+        verify_bundle(tmp_path)
 
 
 def test_verify_bundle_rejects_tamper_and_stale_sibling(tmp_path):
@@ -133,3 +210,76 @@ def test_served_gate_sidecar_validation():
     ):
         with pytest.raises(BundleLoadError):
             _validate_served_gate(bad)
+
+
+def _as_backbone_mode(tmp_path, manifest, train_mode, family):
+    """Rewrite a fixture bundle as a SigLIP 2 run: its mode, family and 0.5 normalisation."""
+    run_path = tmp_path / "run_manifest.json"
+    run = json.loads(run_path.read_text())
+    run.update(train_mode=train_mode, model_family=family)
+    run_path.write_text(json.dumps(run))
+    classes_path = tmp_path / "classes.json"
+    classes = json.loads(classes_path.read_text())
+    classes["model_family"] = family
+    classes["inference"]["normalize_mean"] = [0.5, 0.5, 0.5]
+    classes["inference"]["normalize_std"] = [0.5, 0.5, 0.5]
+    classes_path.write_text(json.dumps(classes))
+    manifest["artifacts"]["run_manifest"] = _record(run_path)
+    manifest["artifacts"]["classes"] = _record(classes_path)
+    manifest["serving_contract"]["classifier"]["normalize_mean"] = [0.5, 0.5, 0.5]
+    manifest["serving_contract"]["classifier"]["normalize_std"] = [0.5, 0.5, 0.5]
+    manifest.update(train_mode=train_mode, model_family=family)
+    _write_manifest(tmp_path, manifest)
+
+
+@pytest.mark.parametrize("train_mode, family", [
+    ("siglip2_gamma", "gamma"), ("siglip2_frontier", "frontier"),
+])
+def test_verify_bundle_accepts_backbone_modes_with_their_family(tmp_path, train_mode, family):
+    _as_backbone_mode(tmp_path, _bundle(tmp_path), train_mode, family)
+    verified = verify_bundle(tmp_path)
+    assert verified.manifest["train_mode"] == train_mode
+
+
+def test_verify_bundle_rejects_backbone_mode_with_another_family(tmp_path):
+    _as_backbone_mode(tmp_path, _bundle(tmp_path), "siglip2_gamma", "frontier")
+    with pytest.raises(BundleLoadError, match="exports the gamma family"):
+        verify_bundle(tmp_path)
+
+
+def test_verify_bundle_still_rejects_unknown_train_mode(tmp_path):
+    _as_backbone_mode(tmp_path, _bundle(tmp_path), "siglip3_gamma", "gamma")
+    with pytest.raises(BundleLoadError, match="train_mode is unsupported"):
+        verify_bundle(tmp_path)
+
+
+def test_detector_layout_bound_to_metadata_and_gate(tmp_path):
+    manifest = _bundle(tmp_path)
+    path = tmp_path / "classes.json"
+    classes = json.loads(path.read_text())
+
+    def seal():
+        path.write_text(json.dumps(classes))
+        manifest["artifacts"]["classes"] = _record(path)
+        _write_manifest(tmp_path, manifest)
+
+    contract = manifest["serving_contract"]
+    for layout in ("future", None, True, []):
+        contract["detector"]["output_layout"] = layout
+        seal()
+        with pytest.raises(BundleLoadError, match="output_layout"):
+            verify_bundle(tmp_path)
+    contract["detector"]["output_layout"] = "detr_cxcywh_v1"
+    seal()
+    with pytest.raises(BundleLoadError, match="disagrees"):
+        verify_bundle(tmp_path)
+    classes["detector"] = {"output_layout": "detr_cxcywh_v1"}
+    gate = {"embedding_threshold": 0.6}
+    classes["ood"]["served_gate"] = contract["ood"]["served_gate"] = gate
+    contract["ood"]["served_gate_enabled"] = True
+    seal()
+    with pytest.raises(BundleLoadError, match="Refit"):
+        verify_bundle(tmp_path)
+    gate["detector"] = classes["detector"]
+    seal()
+    verify_bundle(tmp_path)

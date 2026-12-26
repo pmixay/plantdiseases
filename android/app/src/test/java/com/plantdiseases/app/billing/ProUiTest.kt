@@ -6,22 +6,24 @@ import org.junit.Test
 
 class ProUiTest {
     @Test
-    fun `pro is not offered in this release`() {
+    fun `plans are hidden and cannot be bought in this release`() {
         assertFalse(ProUi.ENABLED)
+        assertFalse(ProUi.PAYMENTS_OPEN)
     }
 
     @Test
-    fun `nothing is locked for a free user while pro is not offered`() {
+    fun `a free user is locked out of paid features while plans are offered`() {
         ProFeature.entries.forEach { feature ->
-            assertTrue(ProUi.allows(EntitlementState.Free, feature))
-            assertTrue(ProUi.allows(EntitlementState.Unavailable(), feature))
+            assertFalse(ProUi.allows(EntitlementState.Free, feature, offered = true))
+            assertFalse(ProUi.allows(EntitlementState.Unavailable(), feature, offered = true))
         }
     }
 
     @Test
-    fun `the entitlement gate applies again once pro is offered`() {
+    fun `nothing is locked when plans are switched off`() {
         ProFeature.entries.forEach { feature ->
-            assertFalse(ProUi.allows(EntitlementState.Free, feature, offered = true))
+            assertTrue(ProUi.allows(EntitlementState.Free, feature, offered = false))
+            assertTrue(ProUi.allows(EntitlementState.Free, feature))
         }
     }
 }

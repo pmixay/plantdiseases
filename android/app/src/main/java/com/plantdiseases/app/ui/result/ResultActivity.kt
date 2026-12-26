@@ -3,14 +3,12 @@ package com.plantdiseases.app.ui.result
 import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewGroup
-import android.view.animation.DecelerateInterpolator
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -37,6 +35,7 @@ import com.plantdiseases.app.databinding.ActivityResultBinding
 import com.plantdiseases.app.ui.analysis.AnalysisActivity
 import com.plantdiseases.app.ui.account.QuickSignIn
 import com.plantdiseases.app.ui.community.CommunityJoin
+import com.plantdiseases.app.ui.garden.PhotoViewerActivity
 import com.plantdiseases.app.ui.onboarding.guidance.OnboardingAnchorKey
 import com.plantdiseases.app.ui.onboarding.guidance.OnboardingContext
 import com.plantdiseases.app.ui.onboarding.guidance.OnboardingCoordinator
@@ -47,6 +46,8 @@ import com.plantdiseases.app.util.ImageUtils
 import com.plantdiseases.app.util.InAppReviewManager
 import com.plantdiseases.app.util.LocaleHelper
 import com.plantdiseases.app.util.ModelFamily
+import com.plantdiseases.app.util.ModelFamilyPrefs
+import com.plantdiseases.app.util.ModelSelector
 import com.plantdiseases.app.util.PrivacyConsentPrefs
 import com.plantdiseases.app.util.enableWhileOnline
 import dagger.hilt.android.AndroidEntryPoint
@@ -104,11 +105,18 @@ class ResultActivity : AppCompatActivity() {
     lateinit var privacyConsentPrefs: PrivacyConsentPrefs
 
     private var scaleFactor = 1.0f
+
+    // True from the first pinch of a touch gesture until the next finger-down:
+    // the tap that a view reports when a pinch ends must not open the viewer.
+    private var pinchedThisGesture = false
     private lateinit var scaleGestureDetector: ScaleGestureDetector
     private var skeletonAnimator: ValueAnimator? = null
     private lateinit var onboardingCoordinator: OnboardingCoordinator
 
     private var pendingScanForToolbar: ScanEntity? = null
+
+    /** One capability refresh per screen, however often the result re-binds. */
+    private var frontierCapabilityRequested = false
 
     /** True for the one render that follows a just-completed analysis; see
      *  [EXTRA_FRESH_SCAN]. Cleared as soon as it is spent. */
@@ -121,7 +129,7 @@ class ResultActivity : AppCompatActivity() {
 
     private val diagnosisContent by lazy { DiagnosisContentController(this, binding, plantRepository) }
     private val carePlan by lazy {
-        CarePlanController(this, binding, assistantRepository, plantRepository, reviewManager)
+        CarePlanController(this, binding, assistantRepository, plantRepository)
     }
     private val feedback by lazy {
         FeedbackController(
@@ -175,7 +183,7 @@ class ResultActivity : AppCompatActivity() {
         // re-firing it on the same scan.
         freshScan = savedInstanceState == null &&
             intent.getBooleanExtra(EXTRA_FRESH_SCAN, false)
-        // Edge-to-edge: let the gradient app bar fill the status-bar area.
+        // Edge-to-edge: let the app bar fill the status-bar area.
         WindowCompat.setDecorFitsSystemWindows(window, false)
         binding = ActivityResultBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -277,6 +285,11 @@ class ResultActivity : AppCompatActivity() {
         scaleGestureDetector = ScaleGestureDetector(
             this,
             object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                    pinchedThisGesture = true
+                    return true
+                }
+
                 override fun onScale(detector: ScaleGestureDetector): Boolean {
                     scaleFactor *= detector.scaleFactor
                     scaleFactor = scaleFactor.coerceIn(1.0f, 3.0f)
@@ -288,6 +301,7 @@ class ResultActivity : AppCompatActivity() {
         )
 
         binding.cardImage.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) pinchedThisGesture = false
             scaleGestureDetector.onTouchEvent(event)
             if (event.action == MotionEvent.ACTION_UP && event.pointerCount <= 1) {
                 if (scaleFactor > 1.01f) {
@@ -363,6 +377,103 @@ class ResultActivity : AppCompatActivity() {
         animator.start()
     }
 
+    /** Leaf boxes over the photo, on a disease verdict only. */
+    private fun bindLeafBoxes(
+        scan: ScanEntity,
+        repository: ScanRepository,
+        isAbstained: Boolean,
+        isHealthyVerdict: Boolean,
+    ) = with(binding) {
+        // YOLOv8 bbox overlay — only on a disease verdict with regions. The
+        // bbox coords are in the server-side image's pixel space (the scan
+        // row carries those dims); render against them directly. Stage 1 is
+        // a single-class leaf detector and "diseased" is one whole-image
+        // verdict, so mark EVERY detected leaf red (not just the primary
+        // crop) — the primary box just gets a thicker stroke.
+        val regions = repository.parseRegions(scan.regions)
+        heatmapOverlay.visibility = if (isAbstained) View.GONE else View.VISIBLE
+        if (isAbstained) tvHeatmapLabel.visibility = View.GONE
+        if (!isAbstained && !isHealthyVerdict && regions.isNotEmpty()) {
+            val primaryIdx = scan.primaryRegionIndex ?: -1
+            val overlayBoxes = regions.mapIndexed { i, r ->
+                HeatmapOverlayView.Box(
+                    x = r.x,
+                    y = r.y,
+                    width = r.width,
+                    height = r.height,
+                    diseased = true,
+                    primary = i == primaryIdx,
+                )
+            }
+            heatmapOverlay.setBoxes(overlayBoxes, scan.detectionImageWidth, scan.detectionImageHeight)
+            heatmapOverlay.postDelayed({
+                heatmapOverlay.animateIn()
+                tvHeatmapLabel.visibility = View.VISIBLE
+                tvHeatmapLabel.alpha = 0f
+                tvHeatmapLabel.animate().alpha(1f).setDuration(600).start()
+            }, 500)
+        }
+    }
+
+    /** The confidence line, bar and sticky label; hidden on an abstention. */
+    private fun bindConfidence(scan: ScanEntity, isAbstained: Boolean) = with(binding) {
+        val confidencePercent = (scan.confidence * 100).toInt()
+        // On abstention the raw confidence is diagnostic, not an accepted
+        // diagnosis score, so keep it out of the user-facing status card.
+        if (isAbstained) {
+            tvConfidence.visibility = View.GONE
+            progressConfidence.visibility = View.GONE
+            tvStickyConfidence.visibility = View.GONE
+        } else {
+            tvConfidence.visibility = View.VISIBLE
+            progressConfidence.visibility = View.VISIBLE
+            tvStickyConfidence.visibility = View.VISIBLE
+            tvConfidence.text = getString(R.string.confidence_format, confidencePercent)
+            tvStickyConfidence.text = getString(R.string.confidence_format, confidencePercent)
+            progressConfidence.fillTo(confidencePercent)
+        }
+    }
+
+    /** The verdict sets the card colour independently of the confidence warning. */
+    private fun bindStatusCard(
+        isInconclusive: Boolean,
+        isNotAPlant: Boolean,
+        isHealthyVerdict: Boolean,
+        isUncertainHealthy: Boolean,
+    ) = with(binding) {
+        val look = when {
+            isInconclusive -> ResultLook.INCONCLUSIVE
+            isNotAPlant -> ResultLook.NOT_A_PLANT
+            isUncertainHealthy -> ResultLook.UNCERTAIN_HEALTHY
+            isHealthyVerdict -> ResultLook.HEALTHY
+            else -> ResultLook.DISEASE
+        }
+        look.apply(cardStatus, tvStatusLabel, ivStatusIcon)
+    }
+
+    private fun bindFeedback(scan: ScanEntity, isAbstained: Boolean, isOfflineAqua: Boolean) = with(binding) {
+        // Toxicity renders for accepted plant verdicts only.
+        // Feedback binds to a server-issued scan_id; an offline Aqua scan
+        // has none, so it's hidden rather than offering an action that
+        // can't post. NAP gets a dedicated single-action variant: a
+        // wrongly-rejected plant photo is high-value retraining signal,
+        // so the card offers a structured "This is a plant" correction
+        // instead of the yes/no pair.
+        if (isAbstained) {
+            if (isOfflineAqua) {
+                cardFeedback.visibility = View.GONE
+            } else {
+                feedback.bindNotAPlant(scan)
+            }
+        } else {
+            if (isOfflineAqua) {
+                cardFeedback.visibility = View.GONE
+            } else {
+                feedback.bind(scan)
+            }
+        }
+    }
+
     private fun displayResult(scan: ScanEntity, repository: ScanRepository) {
         val isRu = LocaleHelper.isRussian(this)
         val isNotAPlant = repository.isNotAPlantScan(scan)
@@ -398,35 +509,18 @@ class ResultActivity : AppCompatActivity() {
                 .transform(CenterCrop(), RoundedCorners(24))
                 .into(ivPlant)
 
-            // YOLOv8 bbox overlay — only on a disease verdict with regions. The
-            // bbox coords are in the server-side image's pixel space (the scan
-            // row carries those dims); render against them directly. Stage 1 is
-            // a single-class leaf detector and "diseased" is one whole-image
-            // verdict, so mark EVERY detected leaf red (not just the primary
-            // crop) — the primary box just gets a thicker stroke.
-            val regions = repository.parseRegions(scan.regions)
-            heatmapOverlay.visibility = if (isAbstained) View.GONE else View.VISIBLE
-            if (isAbstained) tvHeatmapLabel.visibility = View.GONE
-            if (!isAbstained && !isHealthyVerdict && regions.isNotEmpty()) {
-                val primaryIdx = scan.primaryRegionIndex ?: -1
-                val overlayBoxes = regions.mapIndexed { i, r ->
-                    HeatmapOverlayView.Box(
-                        x = r.x,
-                        y = r.y,
-                        width = r.width,
-                        height = r.height,
-                        diseased = true,
-                        primary = i == primaryIdx,
-                    )
+            // A tap opens the shared full-screen viewer, growing out of the
+            // photo. The heatmap overlay has no tap action (it animates in by
+            // itself), so nothing else competes for the tap; the click a view
+            // reports at the end of a pinch-zoom is ignored.
+            cardImage.contentDescription = getString(R.string.result_photo_open_cd)
+            cardImage.setOnClickListener {
+                if (!pinchedThisGesture) {
+                    PhotoViewerActivity.open(this@ResultActivity, listOf(scan.imagePath), from = ivPlant)
                 }
-                heatmapOverlay.setBoxes(overlayBoxes, scan.detectionImageWidth, scan.detectionImageHeight)
-                heatmapOverlay.postDelayed({
-                    heatmapOverlay.animateIn()
-                    tvHeatmapLabel.visibility = View.VISIBLE
-                    tvHeatmapLabel.alpha = 0f
-                    tvHeatmapLabel.animate().alpha(1f).setDuration(600).start()
-                }, 500)
             }
+
+            bindLeafBoxes(scan, repository, isAbstained, isHealthyVerdict)
 
             tvDiseaseName.text = diseaseName
             tvStickyName.text = diseaseName
@@ -450,59 +544,16 @@ class ResultActivity : AppCompatActivity() {
                 }
             }
 
-            val confidencePercent = (scan.confidence * 100).toInt()
-            // On abstention the raw confidence is diagnostic, not an accepted
-            // diagnosis score, so keep it out of the user-facing status card.
-            if (isAbstained) {
-                tvConfidence.visibility = View.GONE
-                progressConfidence.visibility = View.GONE
-                tvStickyConfidence.visibility = View.GONE
-            } else {
-                tvConfidence.visibility = View.VISIBLE
-                progressConfidence.visibility = View.VISIBLE
-                tvStickyConfidence.visibility = View.VISIBLE
-                tvConfidence.text = getString(R.string.confidence_format, confidencePercent)
-                tvStickyConfidence.text = getString(R.string.confidence_format, confidencePercent)
-                progressConfidence.max = 100
-                progressConfidence.progress = 0
-                ValueAnimator.ofInt(0, confidencePercent).apply {
-                    duration = 800
-                    interpolator = DecelerateInterpolator(2.5f)
-                    addUpdateListener { anim -> progressConfidence.progress = anim.animatedValue as Int }
-                }.start()
-            }
+            bindConfidence(scan, isAbstained)
 
-            val statusBackgroundColor = when {
-                isInconclusive -> {
-                    tvStatusLabel.text = getString(R.string.status_inconclusive)
-                    tvStatusLabel.setTextColor(getColor(R.color.neutral_blue))
-                    ivStatusIcon.setImageResource(R.drawable.ic_warning)
-                    ivStatusIcon.setColorFilter(getColor(R.color.neutral_blue))
-                    R.color.neutral_blue_bg
-                }
-                isNotAPlant -> {
-                    tvStatusLabel.text = getString(R.string.status_not_a_plant)
-                    tvStatusLabel.setTextColor(getColor(R.color.neutral_blue))
-                    ivStatusIcon.setImageResource(R.drawable.ic_warning)
-                    ivStatusIcon.setColorFilter(getColor(R.color.neutral_blue))
-                    R.color.neutral_blue_bg
-                }
-                isHealthyVerdict -> {
-                    tvStatusLabel.text = getString(R.string.status_healthy)
-                    tvStatusLabel.setTextColor(getColor(R.color.healthy_green))
-                    ivStatusIcon.setImageResource(R.drawable.ic_healthy)
-                    ivStatusIcon.clearColorFilter()
-                    R.color.healthy_green_bg
-                }
-                else -> {
-                    tvStatusLabel.text = getString(R.string.status_disease)
-                    tvStatusLabel.setTextColor(getColor(R.color.disease_red))
-                    ivStatusIcon.setImageResource(R.drawable.ic_disease)
-                    ivStatusIcon.clearColorFilter()
-                    R.color.disease_red_bg
-                }
-            }
-            bindInlineConfidenceAdvisory(confidenceAdvisory, statusBackgroundColor)
+            // A healthy argmax the server itself hedged (`uncertain_healthy`:
+            // weak, a thin margin, or a disease with real mass) is not shown as
+            // a confident green check: the verdict stays healthy, the status
+            // says the model is not sure.
+            val isUncertainHealthy = isHealthyVerdict && "uncertain_healthy" in warnings
+            bindStatusCard(isInconclusive, isNotAPlant, isHealthyVerdict, isUncertainHealthy)
+            bindInlineConfidenceAdvisory(confidenceAdvisory)
+            bindFrontierRecheck(scan, repository, warnings)
 
             // Rejections keep only neutral retry/correction content. The raw
             // class/probabilities remain stored for audit but never leak into
@@ -534,26 +585,7 @@ class ResultActivity : AppCompatActivity() {
                 carePlan.bind(scan, repository, isRu)
             }
 
-            // Toxicity renders for accepted plant verdicts only.
-            // Feedback binds to a server-issued scan_id; an offline Aqua scan
-            // has none, so it's hidden rather than offering an action that
-            // can't post. NAP gets a dedicated single-action variant: a
-            // wrongly-rejected plant photo is high-value retraining signal,
-            // so the card offers a structured "This is a plant" correction
-            // instead of the yes/no pair.
-            if (isAbstained) {
-                if (isOfflineAqua) {
-                    cardFeedback.visibility = View.GONE
-                } else {
-                    feedback.bindNotAPlant(scan)
-                }
-            } else {
-                if (isOfflineAqua) {
-                    cardFeedback.visibility = View.GONE
-                } else {
-                    feedback.bind(scan)
-                }
-            }
+            bindFeedback(scan, isAbstained, isOfflineAqua)
 
             tvDate.text = ImageUtils.formatRelativeTime(this@ResultActivity, scan.timestamp)
 
@@ -670,17 +702,8 @@ class ResultActivity : AppCompatActivity() {
     }
 
     /** Keeps uncertainty and its recovery action in the diagnosis card. */
-    private fun bindInlineConfidenceAdvisory(
-        advisory: ConfidenceAdvisory?,
-        standardBackgroundColor: Int,
-    ) = binding.run {
-        val isVisible = advisory != null
-        statusConfidenceGradient.visibility = if (isVisible) View.VISIBLE else View.GONE
-        inlineConfidenceNotice.visibility = if (isVisible) View.VISIBLE else View.GONE
-        cardStatus.setCardBackgroundColor(
-            if (isVisible) Color.TRANSPARENT else getColor(standardBackgroundColor),
-        )
-
+    private fun bindInlineConfidenceAdvisory(advisory: ConfidenceAdvisory?) = binding.run {
+        inlineConfidenceNotice.visibility = if (advisory != null) View.VISIBLE else View.GONE
         if (advisory != null) {
             tvInlineConfidenceTitle.setText(
                 when (advisory) {
@@ -688,8 +711,59 @@ class ResultActivity : AppCompatActivity() {
                     ConfidenceAdvisory.LOW -> R.string.warning_low_confidence_title
                 },
             )
-            tvInlineConfidenceBody.setText(R.string.inline_confidence_retake)
         }
+    }
+
+    /**
+     * Offer the frontier model on an uncertain server result
+     * ([ModelSelector.offersFrontier]). The button is shown whenever it could
+     * help and enabled only while the server offers frontier; the cached
+     * capability renders at once and a fresh one replaces it when it arrives.
+     */
+    private fun bindFrontierRecheck(scan: ScanEntity, repository: ScanRepository, warnings: List<String>) {
+        val offered = ModelSelector.offersFrontier(
+            warnings = warnings,
+            abstentionReason = repository.abstentionReason(scan),
+            confidence = scan.confidence,
+            predictionSetSize = repository.parsePredictionSet(scan.predictionSet).size,
+        )
+        binding.frontierRecheck.visibility = if (offered) View.VISIBLE else View.GONE
+        if (!offered) return
+        renderFrontierAvailability(ModelFamilyPrefs.frontierAvailable(this))
+        binding.btnFrontierRecheck.setOnClickListener { recheckWithFrontier(scan) }
+        if (frontierCapabilityRequested) return
+        frontierCapabilityRequested = true
+        lifecycleScope.launch {
+            scanRepository.fetchCapabilities().onSuccess { caps ->
+                val available = caps.families.firstOrNull { it.id == ModelFamily.FRONTIER.id }?.available ?: false
+                ModelFamilyPrefs.setFrontierAvailable(this@ResultActivity, available)
+                if (!isFinishing && !isDestroyed) renderFrontierAvailability(available)
+            }
+        }
+    }
+
+    private fun renderFrontierAvailability(available: Boolean) {
+        binding.btnFrontierRecheck.isEnabled = available
+        binding.tvFrontierUnavailable.visibility = if (available) View.GONE else View.VISIBLE
+    }
+
+    /** Re-run the photo through the frontier model; its result replaces this
+     *  scan in place (the same force-family + replace-scan flow as the online
+     *  upgrade below). Metered like any larger-model analysis: the analysis
+     *  screen shows the daily-limit dialog if the allowance is used up. */
+    private fun recheckWithFrontier(scan: ScanEntity) {
+        if (!connectivity.lastKnownOnline) {
+            Toast.makeText(this, R.string.frontier_recheck_no_network, Toast.LENGTH_SHORT).show()
+            return
+        }
+        startActivity(
+            Intent(this, AnalysisActivity::class.java).apply {
+                putExtra(AnalysisActivity.EXTRA_IMAGE_PATH, scan.imagePath)
+                putExtra(AnalysisActivity.EXTRA_FORCE_FAMILY, ModelFamily.FRONTIER.id)
+                putExtra(AnalysisActivity.EXTRA_REPLACE_SCAN_ID, scan.id)
+            },
+        )
+        finish()
     }
 
     /** Re-run an offline scan's photo through the full online model. Needs the
@@ -715,28 +789,16 @@ class ResultActivity : AppCompatActivity() {
     }
 
     private fun animateCardsIn() {
-        val cards = listOf(
+        listOf(
             binding.cardStatus,
-            binding.cardSpecies,
             binding.cardPipelineWarning,
+            binding.cardSpecies,
             binding.resultActionRow,
             binding.cardDescription,
             binding.cardSimilarScans,
             binding.cardAlternatives,
             binding.cardFeedback,
-        ).filter { it.visibility == View.VISIBLE }
-
-        cards.forEachIndexed { index, view ->
-            view.translationY = 100f
-            view.alpha = 0f
-            view.animate()
-                .translationY(0f)
-                .alpha(1f)
-                .setDuration(400)
-                .setStartDelay((index * 80).toLong())
-                .setInterpolator(DecelerateInterpolator())
-                .start()
-        }
+        ).slideCardsIn()
     }
 
     override fun onDestroy() {

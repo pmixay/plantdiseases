@@ -2,7 +2,7 @@
 
 A view counts once per viewer and scan and never for the scan's owner, so a
 refresh does not inflate it. The recommendation feed in ``community_feeds``
-ranks on the same table. Connection, write lock and identity helpers stay in
+ranks on the same table. Connection, write lock and helpers stay in
 ``community.py``."""
 
 from __future__ import annotations
@@ -17,11 +17,10 @@ except ImportError:
 
 def record_view(
     scan_id: str,
-    viewer_pseudo_id: str | None = None,
     *,
     account_actor_id: str | None = None,
 ) -> bool:
-    """Record that the selected legacy-or-account actor opened ``scan_id``.
+    """Record that the account actor opened ``scan_id``.
 
     Deduped per viewer by partial unique identity indexes, so a
     given user only ever counts once no matter how many times they reopen the
@@ -31,7 +30,7 @@ def record_view(
     if not sid:
         return False
     try:
-        legacy_id, actor_id = community._identity(viewer_pseudo_id, account_actor_id)
+        actor_id = community._actor(account_actor_id)
     except ValueError:
         return False
     community.init_db()
@@ -39,34 +38,33 @@ def record_view(
         if community._actor_is_deleted(conn, actor_id):
             return False
         owner = conn.execute(
-            "SELECT user_pseudo_id, account_actor_id FROM community_scans "
+            "SELECT account_actor_id FROM community_scans "
             "WHERE scan_id = ? AND (account_actor_id IS NULL OR account_actor_id NOT IN "
             "(SELECT actor_id FROM community_deleted_actors))",
             (sid,),
         ).fetchone()
         # Only count views on a scan that exists and isn't the viewer's own.
-        if owner is None or (owner[0] == legacy_id and owner[1] == actor_id):
+        if owner is None or owner[0] == actor_id:
             return False
-        if actor_id is not None and owner[1] is not None:
+        if owner[0] is not None:
             blocked = conn.execute(
                 "SELECT 1 FROM community_actor_blocks WHERE "
                 "(blocker_actor_id = ? AND blocked_actor_id = ?) OR "
                 "(blocker_actor_id = ? AND blocked_actor_id = ?) LIMIT 1",
-                (actor_id, owner[1], owner[1], actor_id),
+                (actor_id, owner[0], owner[0], actor_id),
             ).fetchone()
             if blocked is not None:
                 return False
         cur = conn.execute(
             "INSERT OR IGNORE INTO community_scan_views "
-            "(scan_id, viewer_pseudo_id, account_actor_id, created_at) VALUES (?, ?, ?, ?)",
-            (sid, legacy_id, actor_id, int(time.time())),
+            "(scan_id, account_actor_id, created_at) VALUES (?, ?, ?)",
+            (sid, actor_id, int(time.time())),
         )
         return int(cur.rowcount or 0) > 0
 
 
 def record_views(
     tokens: list[str],
-    viewer_pseudo_id: str | None = None,
     *,
     account_actor_id: str | None = None,
 ) -> int:
@@ -84,7 +82,7 @@ def record_views(
     if not ids:
         return 0
     try:
-        legacy_id, actor_id = community._identity(viewer_pseudo_id, account_actor_id)
+        actor_id = community._actor(account_actor_id)
     except ValueError:
         return 0
     community.init_db()
@@ -94,7 +92,7 @@ def record_views(
         if community._actor_is_deleted(conn, actor_id):
             return 0
         rows = conn.execute(
-            "SELECT scan_id, user_pseudo_id, account_actor_id FROM community_scans "
+            "SELECT scan_id, account_actor_id FROM community_scans "
             f"WHERE public_id IN ({placeholders}) OR scan_id IN ({placeholders})",
             (*ids, *ids),
         ).fetchall()
@@ -103,21 +101,16 @@ def record_views(
         targets = {
             str(row[0])
             for row in rows
-            if not (actor_id is not None and row[2] is None)
-            and not (row[1] == legacy_id and row[2] == actor_id)
-            and not (
-                actor_id is not None
-                and row[2] is not None
-                and community._actors_blocked(conn, actor_id, str(row[2]))
-            )
+            if row[1] is not None
+            and row[1] != actor_id
+            and not community._actors_blocked(conn, actor_id, str(row[1]))
         }
         if not targets:
             return 0
         cur = conn.executemany(
             "INSERT OR IGNORE INTO community_scan_views "
-            "(scan_id, viewer_pseudo_id, account_actor_id, created_at) "
-            "VALUES (?, ?, ?, ?)",
-            [(sid, legacy_id, actor_id, now) for sid in sorted(targets)],
+            "(scan_id, account_actor_id, created_at) VALUES (?, ?, ?)",
+            [(sid, actor_id, now) for sid in sorted(targets)],
         )
         return int(cur.rowcount or 0)
 
@@ -132,7 +125,7 @@ def view_counts(scan_ids: list[str]) -> dict[str, int]:
     with community._connect() as conn:
         # Only the count-derived placeholder list is dynamic; values are bound.
         rows = conn.execute(
-            "SELECT scan_id, COUNT(*) FROM community_scan_views "  # nosec B608
+            "SELECT scan_id, COUNT(*) FROM community_scan_views "
             f"WHERE scan_id IN ({placeholders}) "
             "AND (account_actor_id IS NULL OR account_actor_id NOT IN "
             "(SELECT actor_id FROM community_deleted_actors)) GROUP BY scan_id",

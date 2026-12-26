@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.util.Log
 import androidx.exifinterface.media.ExifInterface
+import com.plantdiseases.app.util.live.CpuThreadRule
 import org.json.JSONObject
 import org.tensorflow.lite.DataType
 import org.tensorflow.lite.Interpreter
@@ -15,7 +16,6 @@ import java.nio.ByteOrder
 import java.nio.MappedByteBuffer
 import java.nio.channels.FileChannel
 import kotlin.math.exp
-import kotlin.math.roundToInt
 
 /**
  * On-device TFLite classifier for the **Aqua** model family.
@@ -47,10 +47,27 @@ class AquaClassifier private constructor(
      *  name in declared order) and whether the OOD gate refused the frame. */
     data class Prediction(val probabilities: Map<String, Float>, val outOfDistribution: Boolean)
 
+    // The live scan classifies up to thirty leaves a second, so its buffers are kept.
+    private var livePixels = IntArray(0)
+    private val liveInput by lazy(LazyThreadSafetyMode.NONE) { newInput() }
+
     /** Run inference on a full-frame bitmap. */
     @Synchronized
-    fun classify(bitmap: Bitmap): Prediction {
-        val input = preprocess(bitmap)
+    fun classify(bitmap: Bitmap): Prediction = predict(preprocess(bitmap))
+
+    /**
+     * Run inference on one leaf of a camera image. [scale] writes that [width] x [height] part of the
+     * image in the size it is given, so the pixels are resized once, straight from the source.
+     */
+    @Synchronized
+    internal fun classify(width: Int, height: Int, scale: (Int, Int, IntArray) -> Unit): Prediction {
+        val (resizedWidth, resizedHeight) = resizedSize(width, height, inputSize, evalResizeRatio)
+        if (livePixels.size < resizedWidth * resizedHeight) livePixels = IntArray(resizedWidth * resizedHeight)
+        scale(resizedWidth, resizedHeight, livePixels)
+        return predict(pack(livePixels, resizedWidth, resizedHeight, liveInput))
+    }
+
+    private fun predict(input: ByteBuffer): Prediction {
         val output = Array(1) { FloatArray(classNames.size) }
         interpreter.run(input, output)
         val logits = output[0]
@@ -61,43 +78,45 @@ class AquaClassifier private constructor(
         )
     }
 
+    private fun newInput(): ByteBuffer =
+        ByteBuffer.allocateDirect(4 * inputSize * inputSize * 3).order(ByteOrder.nativeOrder())
+
+    /** Mirror the notebook's Aqua view, `T.Resize(int(size * ratio))` then
+     *  `T.CenterCrop(size)` on a PIL image: the short side is resized with
+     *  Pillow's bilinear filter ([PilResize]), never with
+     *  `createScaledBitmap`, whose four-tap sampling aliases a 4x to 9x shrink
+     *  (see [PilResize]). Stretching the frame to a square would change leaf
+     *  geometry, so the aspect is kept and the centre is cropped. */
     private fun preprocess(bitmap: Bitmap): ByteBuffer {
-        require(bitmap.width > 0 && bitmap.height > 0) { "Cannot classify an empty bitmap" }
-        val prepared = resizeAndCenterCrop(bitmap)
-        try {
-            val buf = ByteBuffer.allocateDirect(4 * inputSize * inputSize * 3)
-                .order(ByteOrder.nativeOrder())
-            val pixels = IntArray(inputSize * inputSize)
-            prepared.getPixels(pixels, 0, inputSize, 0, 0, inputSize, inputSize)
-            for (p in pixels) {
+        val sourceWidth = bitmap.width
+        val sourceHeight = bitmap.height
+        require(sourceWidth > 0 && sourceHeight > 0) { "Cannot classify an empty bitmap" }
+        val (width, height) = resizedSize(sourceWidth, sourceHeight, inputSize, evalResizeRatio)
+        val resized = PilResize.resize(sourceWidth, sourceHeight, width, height) { y, into ->
+            bitmap.getPixels(into, 0, sourceWidth, 0, y, sourceWidth, 1)
+        }
+        return pack(resized, width, height, newInput())
+    }
+
+    /** The centre of the resized picture as normalised floats. */
+    private fun pack(resized: IntArray, width: Int, height: Int, into: ByteBuffer): ByteBuffer {
+        val left = centerCropOffset(width, inputSize)
+        val top = centerCropOffset(height, inputSize)
+        into.clear()
+        for (y in 0 until inputSize) {
+            val row = (top + y) * width + left
+            for (x in 0 until inputSize) {
+                val p = resized[row + x]
                 val r = ((p shr 16) and 0xFF) / 255f
                 val g = ((p shr 8) and 0xFF) / 255f
                 val b = (p and 0xFF) / 255f
-                buf.putFloat((r - mean[0]) / std[0])
-                buf.putFloat((g - mean[1]) / std[1])
-                buf.putFloat((b - mean[2]) / std[2])
+                into.putFloat((r - mean[0]) / std[0])
+                into.putFloat((g - mean[1]) / std[1])
+                into.putFloat((b - mean[2]) / std[2])
             }
-            buf.rewind()
-            return buf
-        } finally {
-            if (prepared !== bitmap) prepared.recycle()
         }
-    }
-
-    /** Mirror training/eval: resize the short side, then centre-crop square.
-     *  Stretching arbitrary phone frames directly to 224×224 changed leaf
-     *  geometry and did not match the loader used for the reported Aqua F1. */
-    private fun resizeAndCenterCrop(bitmap: Bitmap): Bitmap {
-        val targetShort = maxOf(inputSize, (inputSize * evalResizeRatio).toInt())
-        val scale = targetShort.toFloat() / minOf(bitmap.width, bitmap.height).toFloat()
-        val width = maxOf(inputSize, (bitmap.width * scale).roundToInt())
-        val height = maxOf(inputSize, (bitmap.height * scale).roundToInt())
-        val resized = Bitmap.createScaledBitmap(bitmap, width, height, true)
-        val left = (width - inputSize) / 2
-        val top = (height - inputSize) / 2
-        val cropped = Bitmap.createBitmap(resized, left, top, inputSize, inputSize)
-        if (cropped !== resized && resized !== bitmap) resized.recycle()
-        return cropped
+        into.rewind()
+        return into
     }
 
     fun close() = interpreter.close()
@@ -156,7 +175,12 @@ class AquaClassifier private constructor(
                         classNames = classes,
                     )
                 }
-                val opts = Interpreter.Options().apply { setNumThreads(2) }
+                // XNNPACK on the CPU. A 224 px graph this small gains nothing from a
+                // GPU round trip, and the live detector already owns the GPU.
+                val opts = Interpreter.Options().apply {
+                    setUseXNNPACK(true)
+                    setNumThreads(CpuThreadRule.choose(Runtime.getRuntime().availableProcessors()))
+                }
                 val interpreter = Interpreter(model, opts)
                 try {
                     validateTensorContract(interpreter, classes.size, size)
@@ -231,6 +255,24 @@ class AquaClassifier private constructor(
                 "Aqua output shape ${output.shape().contentToString()} != [1,$classes]"
             }
         }
+
+        /**
+         * torchvision `Resize(int(inputSize * ratio))` on a [width] x [height]
+         * image: the short side becomes that size and the long side is
+         * truncated, `int(short_target * long / short)`.
+         */
+        internal fun resizedSize(width: Int, height: Int, inputSize: Int, ratio: Float): Pair<Int, Int> {
+            require(width > 0 && height > 0) { "Cannot resize an empty image" }
+            val shortTarget = maxOf(inputSize, (inputSize * ratio).toInt())
+            val short = minOf(width, height)
+            val long = maxOf(width, height)
+            val longTarget = maxOf(shortTarget, (shortTarget.toDouble() * long / short).toInt())
+            return if (width <= height) shortTarget to longTarget else longTarget to shortTarget
+        }
+
+        /** torchvision `CenterCrop`: `int(round((extent - crop) / 2))`, Python's
+         *  round half to even. */
+        internal fun centerCropOffset(extent: Int, crop: Int): Int = Math.rint((extent - crop) / 2.0).toInt()
 
         fun softmax(logits: FloatArray): FloatArray {
             require(logits.isNotEmpty()) { "Cannot softmax an empty logit vector" }

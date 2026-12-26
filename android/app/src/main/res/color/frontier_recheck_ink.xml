@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Keep the re-check action legible on both verdict backgrounds. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:color="@color/guest_locked" android:state_enabled="false" />
+    <item android:color="@color/on_surface" />
+</selector>

@@ -14,7 +14,6 @@ import io.ktor.client.request.patch
 import io.ktor.client.request.post
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
-import io.ktor.client.request.url
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
@@ -92,10 +91,19 @@ class AccountApiClient(
         email: String,
         password: String,
         installationId: String,
-    ): ExchangeResult.ProfileRequired = client.post("v1/auth/email/register") {
+    ): EmailVerificationResponse = client.post("v1/auth/email/register") {
         contentType(ContentType.Application.Json)
         setBody(EmailCredentialRequest(email, password, installationId))
     }.decodeEmailRegistration()
+
+    override suspend fun verifyEmail(
+        pendingSignupToken: String,
+        code: String,
+        installationId: String,
+    ): ExchangeResult.ProfileRequired = client.post("v1/auth/email/verify") {
+        contentType(ContentType.Application.Json)
+        setBody(EmailVerifyRequest(pendingSignupToken, code, installationId))
+    }.decodeEmailVerification()
 
     override suspend fun loginEmail(
         email: String,
@@ -105,6 +113,56 @@ class AccountApiClient(
         contentType(ContentType.Application.Json)
         setBody(EmailCredentialRequest(email, password, installationId))
     }.decodeExchange()
+
+    override suspend fun requestPasswordReset(email: String): PasswordResetRequestedResponse =
+        client.post("v1/auth/email/password-reset/request") {
+            contentType(ContentType.Application.Json)
+            setBody(PasswordResetRequest(email, withToken = true))
+        }.decode<PasswordResetRequestedResponse>().also { response ->
+            if (response.status != "code_sent_if_registered" || response.expiresIn <= 0) {
+                invalidAuthResponse("invalid_password_reset_response")
+            }
+        }
+
+    override suspend fun confirmPasswordReset(
+        email: String,
+        code: String,
+        newPassword: String,
+        resetToken: String?,
+    ) {
+        client.post("v1/auth/email/password-reset/confirm") {
+            contentType(ContentType.Application.Json)
+            setBody(PasswordResetConfirmRequest(email, code, newPassword, resetToken))
+        }.requireSuccess()
+    }
+
+    override suspend fun addEmail(
+        accessToken: String,
+        email: String,
+        password: String,
+        reauthToken: String,
+    ): EmailCodeSentResponse = client.post("v1/auth/email/add") {
+        bearer(accessToken)
+        contentType(ContentType.Application.Json)
+        setBody(EmailAddRequest(email, password, reauthToken))
+    }.decode<EmailCodeSentResponse>().also { response ->
+        if (
+            response.status != "verification_required" ||
+            response.provider != AuthProvider.EMAIL.wireName ||
+            response.expiresIn <= 0
+        ) {
+            invalidAuthResponse("invalid_email_add_response")
+        }
+    }
+
+    override suspend fun confirmAddEmail(
+        accessToken: String,
+        code: String,
+    ): LinkResponse = client.post("v1/auth/email/add/confirm") {
+        bearer(accessToken)
+        contentType(ContentType.Application.Json)
+        setBody(EmailAddConfirmRequest(code))
+    }.decode()
 
     override suspend fun completeSignup(
         pendingSignupToken: String,
@@ -207,16 +265,22 @@ class AccountApiClient(
     override suspend fun entitlements(accessToken: String): EntitlementsResponse =
         client.get("v1/entitlements") { bearer(accessToken) }.decode()
 
-    override suspend fun verifyRustorePurchase(
+    override suspend fun startYooKassaCheckout(
         accessToken: String,
-        productId: String,
-        purchaseId: String,
-        sandbox: Boolean,
-    ): EntitlementsResponse = client.post("v1/billing/rustore/verify") {
+        plan: String,
+        period: String,
+        requestId: String,
+    ): YooKassaCheckout = client.post("v1/billing/yookassa/payments") {
         bearer(accessToken)
         contentType(ContentType.Application.Json)
-        setBody(RustoreVerificationRequest(productId, purchaseId, sandbox))
+        setBody(YooKassaCheckoutRequest(plan, period, requestId))
     }.decode()
+
+    override suspend fun yooKassaCheckoutStatus(accessToken: String, orderId: String): YooKassaCheckout =
+        client.get("v1/billing/yookassa/payments/$orderId") { bearer(accessToken) }.decode()
+
+    override suspend fun currentYooKassaCheckout(accessToken: String): YooKassaCheckout? =
+        client.get("v1/billing/yookassa/payments/current") { bearer(accessToken) }.decode()
 
     override suspend fun changeNickname(accessToken: String, nickname: String): NicknameResponse =
         client.patch("v1/me/nickname") {
@@ -236,7 +300,7 @@ class AccountApiClient(
         client.put("v1/push/device") {
             bearer(accessToken)
             contentType(ContentType.Application.Json)
-            setBody(PushDeviceRequest(fcmToken, platform = "android"))
+            setBody(PushDeviceRequest(fcmToken, platform = "android", wakeups = true))
         }.requireSuccess()
     }
 
@@ -272,10 +336,30 @@ class AccountApiClient(
         }
     }
 
-    private suspend fun HttpResponse.decodeEmailRegistration(): ExchangeResult.ProfileRequired {
+    private suspend fun HttpResponse.decodeEmailRegistration(): EmailVerificationResponse {
+        if (!status.isSuccess()) throw asException()
+        val payload = body<AuthResponse>()
+        val token = payload.pendingSignupToken
+        if (
+            payload.status != "verification_required" ||
+            payload.provider != AuthProvider.EMAIL.wireName ||
+            token.isNullOrBlank() ||
+            payload.expiresIn <= 0
+        ) {
+            invalidAuthResponse("invalid_email_registration_response")
+        }
+        return EmailVerificationResponse(
+            status = payload.status,
+            provider = payload.provider,
+            pendingSignupToken = token,
+            expiresIn = payload.expiresIn,
+        )
+    }
+
+    private suspend fun HttpResponse.decodeEmailVerification(): ExchangeResult.ProfileRequired {
         val result = decodeExchange()
         if (result !is ExchangeResult.ProfileRequired || result.provider != AuthProvider.EMAIL) {
-            invalidAuthResponse("invalid_email_registration_response")
+            invalidAuthResponse("invalid_email_verification_response")
         }
         return result
     }

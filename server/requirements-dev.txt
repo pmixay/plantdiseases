@@ -4,6 +4,8 @@
 # The account service's tests live in tests/account and run in this same suite.
 -r ../account-server/requirements.txt
 PyYAML>=6.0.3,<7
+# Construct tiny constant detector graphs for ONNX Runtime contract tests.
+onnx>=1.20
 pytest>=9.2.0
 # Runs the suite across the runner's cores (`pytest tests -q -n auto`). Every
 # test is already hermetic per process — conftest redirects each DB and cache
@@ -26,8 +28,6 @@ httpx2>=2.16.0
 ruff>=0.17.4
 # Type checker, gated in CI (config: [tool.mypy] in pyproject.toml).
 mypy>=2.3.0
-bandit==1.9.4
-pip-audit==2.10.1
 # Used by tools/eval_bootstrap.py (paired-bootstrap eval) and its tests for
 # macro-F1; an eval/report-only dependency, deliberately kept out of the
 # runtime requirements.txt so it never lands in the production image.

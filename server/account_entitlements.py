@@ -33,6 +33,7 @@ ALLOWED_METERED_FEATURES = frozenset(
         "plant_identification",
         "ai_doctor",
         "care_plan",
+        "live_scan",
     }
 )
 _ENVIRONMENTS = frozenset({"test", "development", "staging", "production"})
@@ -247,7 +248,7 @@ class AccountEntitlementClient:
         if (
             type(allowed) is not bool
             or type(replayed) is not bool
-            or plan not in {"free", "pro"}
+            or plan not in {"free", "plus", "pro"}
             or feature != expected_feature
             or type(limit) is not int
             or type(remaining) is not int

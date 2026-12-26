@@ -1,0 +1,9 @@
+<resources>
+    <item type="id" name="tour_first"/>
+    <item type="id" name="tour_second"/>
+    <item type="id" name="tour_more"/>
+    <item type="id" name="tour_art"/>
+    <item type="id" name="tour_extra"/>
+    <item type="id" name="intro_scene_body"/>
+    <item type="id" name="intro_scene_title"/>
+</resources>
