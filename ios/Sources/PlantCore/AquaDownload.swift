@@ -9,56 +9,68 @@ enum AquaSync: Equatable {
   case withdrawn
 }
 
-/// Shared by the launch task, connectivity changes and Profile. A deliberate removal
-/// survives relaunches, but a failed automatic download can be retried. An installed model
-/// is checked again on every automatic run, so a new server release replaces it.
+/// Keeps the phone's Aqua the server's: installs a missing model and replaces an outdated
+/// one, with nothing for the person to do. Runs at launch, on return to the front and when
+/// the network comes back.
 @available(macOS 14, *)
 @MainActor
 @Observable
 final class AquaDownload {
-  private static let removedKey = "aqua.removed"
-  private let defaults: UserDefaults
+  /// Seconds before each new attempt while the app stays open and online. The list ends, so
+  /// a release that keeps failing its checks is not downloaded over and over.
+  static let retries: [TimeInterval] = [30, 120, 600]
+
   private(set) var installed: Bool
   private(set) var version: String?
-  /// A download the user can see: nothing is installed yet.
-  private(set) var fetching = false
-  /// Any check or download is running, including the quiet update check.
+  /// A check or a download is running.
   private(set) var busy = false
+  @ObservationIgnored private var running: Task<Bool, Never>?
 
   init(installed: Bool, version: String? = nil, defaults: UserDefaults = .standard) {
     self.installed = installed
     self.version = installed ? version : nil
-    self.defaults = defaults
+    // Earlier versions had a Remove button that also stopped the automatic download.
+    defaults.removeObject(forKey: "aqua.removed")
   }
 
-  /// `automatic`: launch and reconnects. They install a missing model unless the user
-  /// removed it, and update an installed one. A manual request only installs.
-  func install(automatic: Bool, using sync: () async throws -> AquaSync) async throws {
-    guard !busy else { return }
-    if automatic && defaults.bool(forKey: Self.removedKey) { return }
-    if installed && !automatic { return }
+  /// One check and, if needed, one download. False when it failed; an installed model stays.
+  /// A second caller waits for the first. The transfer outlives a cancelled caller.
+  func update(using sync: @escaping @MainActor () async throws -> AquaSync) async -> Bool {
+    if let running { return await running.value }
     busy = true
-    fetching = !installed
-    defer {
-      busy = false
-      fetching = false
+    let task = Task { @MainActor () -> Bool in
+      defer {
+        busy = false
+        running = nil
+      }
+      do {
+        switch try await sync() {
+        case .ready(let version):
+          installed = true
+          self.version = version
+        case .withdrawn:
+          installed = false
+          version = nil
+        }
+        return true
+      } catch {
+        return false
+      }
     }
-    switch try await sync() {
-    case .ready(let version):
-      defaults.removeObject(forKey: Self.removedKey)
-      installed = true
-      self.version = version
-    case .withdrawn:
-      installed = false
-      version = nil
-    }
+    running = task
+    return await task.value
   }
 
-  func remove(using delete: () throws -> Void) throws {
-    guard installed, !busy else { return }
-    try delete()
-    defaults.set(true, forKey: Self.removedKey)
-    installed = false
-    version = nil
+  /// Updates, and tries again after a failure. `pause` throws when the app left the front or
+  /// lost the network, which ends the attempts until the next start.
+  func keepCurrent(
+    pause: (TimeInterval) async throws -> Void,
+    using sync: @escaping @MainActor () async throws -> AquaSync
+  ) async {
+    for delay in Self.retries {
+      if await update(using: sync) { return }
+      do { try await pause(delay) } catch { return }
+    }
+    _ = await update(using: sync)
   }
 }

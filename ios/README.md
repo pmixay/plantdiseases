@@ -114,8 +114,7 @@ states slow the worker. Critical heat suspends inference.
 The `/api/aqua/coreml/` and `/api/live/coreml/` routes each
 provide a `manifest` and `pack`. The app checks sizes, paths, SHA-256,
 release bindings and golden predictions before activating each compiled
-model. Live scan needs a matching installed Aqua and detector. If Aqua
-was removed, download it from Profile first. Without a verified pack,
+model. Live scan needs a matching installed Aqua and detector. Without a verified pack,
 the corresponding feature is unavailable. A failed transfer leaves the
 previous install in place.
 
@@ -184,14 +183,16 @@ runtime need the Apple build.
 
 The app uses Apple's frameworks for on-device inference. It downloads Aqua
 automatically after onboarding when online,
-including over cellular. If the transfer fails, the app tries again when it returns to the
-foreground or reconnects. Each of those also checks the server's manifest, so a new Aqua
-release replaces the installed one, and a manifest without a model removes it. How the model
+including over cellular. Launch, a return to the foreground and a reconnect each check the
+server's manifest, so a new Aqua release replaces the installed one, and a manifest without a
+model removes it. A failed transfer is tried again after 30 seconds, 2 minutes and 10 minutes
+while the app stays open, then at the next of those moments. Nothing in the app downloads or
+removes the model by hand. How the model
 is fed (class order, input size, resize, normalization, the out-of-distribution floor) comes
 from the server's sidecar with Android's rules, and the photo is shrunk with Pillow's
 bilinear resize, the one the model was trained with (`Sources/PlantCore/AquaRelease.swift`,
 `PilResize.swift`). A release whose class list differs from the app's waits for an app
-update. Removing Aqua in Profile stops automatic downloads until a manual download succeeds.
+update.
 
 ## Android resources
 
@@ -325,7 +326,7 @@ They use no network and no account.
 | Reminders | Reminder sheet of the plant page (More, Reminders) with the list and its switches, editor (name, description, icon, every N days, time), editable times for watering and feeding (09:00 by default), local notifications with Android's texts, Done and Snooze 1d. Done records care and starts the next interval. Snooze adds one alert 24 hours later | The app queues up to 60 alerts across the garden. Each plant gets its next alert first while space lasts. The queue refills at launch, on return to the foreground and after care changes. If the queue runs out, open the app to refill it |
 | Lunar calendar | Per plant, on the plant page only: month grid coloured by rating, day panel with a drawn moon phase, sign and advice, legend, upcoming favourable days. Today's phase is always visible; the month and the advice sit under a glass panel with "See plans" for the free tier while plans are on screen (open to everyone while Android's `ProUi.ENABLED` is false) | The hemisphere comes from the time zone. The moon has no texture or libration wobble, and picking an upcoming day does not scroll to the day panel |
 | Community | Android's feed page (rules book, overflow menu, search bar, Filters sheet, removable active filters with Follow, the moderator-decision popup), search with the last-scan card and highlighted words, threads with the inline answer bar (reply, diagnosis, photos; a guest sees the tools locked), the post composer with similar solved questions, likes, accepted answers, editing and deleting your own posts, report and block for members, community membership (sharing on plus a coarse location; a member's accepted scans are shared once on their own, as on Android), blocked authors, helper profiles with achievements, the map with the heat grid and pins, the staff moderation queue | No push: new answers are asked for when the app opens or returns to the front, the tab shows their count and a bell in the Community header opens them. The overflow menu also lists blocked authors. The map uses Apple's map tiles, not OpenStreetMap. No profile-photo prompt. Answers cannot be edited, as on Android. Post and answer photos are sent with `training_consent` false |
-| Account | Profile tab in Android's order (avatar with the name and a member's edit button beside it, account button, plans card while plans are on screen, language and theme, my scans, my achievements, replay guidance, privacy policy, statistics once there are scans, version), quick sign-in sheet in place of every guest action, account disclosure with the community rules, Yandex and email sign-in, registration and password reset, account screen (nickname, linked methods, devices, sign out, deletion with re-authentication), plans screen, the daily-limit dialog | Plans follow Android's `ProUi.ENABLED` (hidden while it is false, then the dialogs name no plan) and are never sold (as on Android while payments are closed). The plans screen is Android's comparison table with the plan choice below it, but has no Subscribe, restore or manage-subscription buttons, and switches Plus and Pro without the sliding indicator. No VK, no linking of a second sign-in method. Generic Android device labels appear as Other device. The Profile settings have no autosave, answer-notification, telemetry or community-photo switches and no moderation row; Profile has controls to remove or retry Aqua |
+| Account | Profile tab in Android's order (avatar with the name and a member's edit button beside it, account button, plans card while plans are on screen, language and theme, my scans, my achievements, replay guidance, privacy policy, statistics once there are scans, version), quick sign-in sheet in place of every guest action, account disclosure with the community rules, Yandex and email sign-in, registration and password reset, account screen (nickname, linked methods, devices, sign out, deletion with re-authentication), plans screen, the daily-limit dialog | Plans follow Android's `ProUi.ENABLED` (hidden while it is false, then the dialogs name no plan) and are never sold (as on Android while payments are closed). The plans screen is Android's comparison table with the plan choice below it, but has no Subscribe, restore or manage-subscription buttons, and switches Plus and Pro without the sliding indicator. No VK, no linking of a second sign-in method. Generic Android device labels appear as Other device. The Profile settings have no autosave, answer-notification, telemetry or community-photo switches and no moderation row |
 | Offline | Aqua download and updates checked against the manifest's digests, the model fed by its sidecar (Pillow's resize, the out-of-distribution floor), blur gate, on-device inference, basic offline care | A release with classes the app does not know is not installed (Android installs it) |
 | Guide, symptoms, notifications, legal, my scans | Android's plant-care guide (26 articles in five tabs, search with highlight and recent searches, article sheet and article page with in-text links), the symptom checker, the notification centre, the privacy policy and community rules as native text with a RU/EN switch, my scans with filters, delete and clear history | Notifications are what the app finds when the screen opens (due care reminders, Community answers and moderators' decisions), not pushes. A decision opens in its row, as on Android, with its post, an active mute or ban and the Appeal button. The privacy policy is the Android app's text. Guide photos other than the eight bundled class photos come from the server and are not cached for offline |
 

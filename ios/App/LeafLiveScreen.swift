@@ -413,8 +413,8 @@ struct LeafLiveScreen: View {
         stop()
         if Aqua.installed { failure = noFinder }
         else {
-          failure = (s.t("Live scan needs Aqua. Download it in Profile or use a photo scan.",
-                         "Для живого скана нужна Aqua. Скачайте её в профиле или сделайте обычный снимок."), "")
+          failure = (s.t("Live scan needs the Aqua model, which downloads by itself when you are online. Try again in a moment or use a photo scan.",
+                         "Для живого скана нужна модель Aqua, она скачивается сама, когда есть интернет. Попробуйте чуть позже или сделайте обычный снимок."), "")
         }
         return
       }

@@ -6,93 +6,105 @@ import XCTest
 @available(macOS 14, *)
 final class AquaDownloadTests: XCTestCase {
   @MainActor
-  func testAutomaticAndManualRequestsShareOneInstall() async throws {
-    let suite = UUID().uuidString
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let model = AquaDownload(installed: false, defaults: defaults)
-    try await model.install(automatic: true) {
-      XCTAssertTrue(model.fetching)
-      try await model.install(automatic: false) {
-        XCTFail("Concurrent download")
-        return .withdrawn
-      }
+  private final class Counter { var runs = 0 }
+
+  @MainActor
+  func testInstallsAMissingModelAndReplacesAnOldOne() async {
+    let model = AquaDownload(installed: false)
+    let first = await model.update {
+      XCTAssertTrue(model.busy)
       return .ready(version: "2.7.6")
     }
-    XCTAssertFalse(model.fetching)
+    XCTAssertTrue(first)
     XCTAssertFalse(model.busy)
     XCTAssertTrue(model.installed)
     XCTAssertEqual(model.version, "2.7.6")
-    try await model.install(automatic: false) {
-      XCTFail("A manual request does not update")
-      return .withdrawn
-    }
-  }
-
-  @MainActor
-  func testAutomaticRunsUpdateAnInstalledModelQuietly() async throws {
-    let suite = UUID().uuidString
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let model = AquaDownload(installed: true, version: "2.7.6", defaults: defaults)
-    try await model.install(automatic: true) {
-      XCTAssertFalse(model.fetching, "An update check shows no download")
-      XCTAssertTrue(model.busy)
-      return .ready(version: "2.7.7")
-    }
-    XCTAssertTrue(model.installed)
-    XCTAssertEqual(model.version, "2.7.7")
-    // A failed check keeps the installed model.
-    do {
-      try await model.install(automatic: true) { throw URLError(.notConnectedToInternet) }
-      XCTFail("Expected the error")
-    } catch URLError.notConnectedToInternet {}
-    XCTAssertTrue(model.installed)
+    let second = await model.update { .ready(version: "2.7.7") }
+    XCTAssertTrue(second)
     XCTAssertEqual(model.version, "2.7.7")
   }
 
   @MainActor
-  func testAWithdrawnModelComesBackOnTheNextRelease() async throws {
-    let suite = UUID().uuidString
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let model = AquaDownload(installed: true, version: "2.7.6", defaults: defaults)
-    try await model.install(automatic: true) { .withdrawn }
+  func testAFailedCheckKeepsTheInstalledModel() async {
+    let model = AquaDownload(installed: true, version: "2.7.6")
+    let done = await model.update { throw URLError(.notConnectedToInternet) }
+    XCTAssertFalse(done)
+    XCTAssertFalse(model.busy)
+    XCTAssertTrue(model.installed)
+    XCTAssertEqual(model.version, "2.7.6")
+  }
+
+  @MainActor
+  func testAWithdrawnModelComesBackOnTheNextRelease() async {
+    let model = AquaDownload(installed: true, version: "2.7.6")
+    _ = await model.update { .withdrawn }
     XCTAssertFalse(model.installed)
     XCTAssertNil(model.version)
-    // The server withdrew it, the user did not remove it: the next run installs again.
-    try await model.install(automatic: true) { .ready(version: "2.7.7") }
+    _ = await model.update { .ready(version: "2.7.7") }
     XCTAssertTrue(model.installed)
   }
 
   @MainActor
-  func testRetryAndExplicitRemovalAcrossLaunches() async throws {
+  func testTwoCallersShareOneDownload() async {
+    let model = AquaDownload(installed: false)
+    let counter = Counter()
+    let sync: @MainActor () async throws -> AquaSync = {
+      counter.runs += 1
+      try await Task.sleep(nanoseconds: 20_000_000)
+      return .ready(version: "2.7.6")
+    }
+    let first = Task { @MainActor in await model.update(using: sync) }
+    let second = Task { @MainActor in await model.update(using: sync) }
+    let results = [await first.value, await second.value]
+    XCTAssertEqual(results, [true, true])
+    XCTAssertEqual(counter.runs, 1)
+  }
+
+  @MainActor
+  func testAFailureIsRetriedUntilItWorks() async {
+    let model = AquaDownload(installed: false)
+    var attempts = 0
+    var pauses = [TimeInterval]()
+    await model.keepCurrent(pause: { pauses.append($0) }) {
+      attempts += 1
+      if attempts < 3 { throw URLError(.timedOut) }
+      return .ready(version: "2.7.6")
+    }
+    XCTAssertTrue(model.installed)
+    XCTAssertEqual(attempts, 3)
+    XCTAssertEqual(pauses, Array(AquaDownload.retries.prefix(2)))
+  }
+
+  @MainActor
+  func testAReleaseThatKeepsFailingIsLeftAlone() async {
+    let model = AquaDownload(installed: true, version: "2.7.6")
+    var attempts = 0
+    await model.keepCurrent(pause: { _ in }) {
+      attempts += 1
+      throw URLError(.badServerResponse)
+    }
+    XCTAssertEqual(attempts, AquaDownload.retries.count + 1)
+    XCTAssertEqual(model.version, "2.7.6")
+  }
+
+  @MainActor
+  func testLeavingTheAppEndsTheAttempts() async {
+    let model = AquaDownload(installed: false)
+    var attempts = 0
+    await model.keepCurrent(pause: { _ in throw CancellationError() }) {
+      attempts += 1
+      throw URLError(.timedOut)
+    }
+    XCTAssertEqual(attempts, 1)
+  }
+
+  @MainActor
+  func testAnEarlierRemovalNoLongerStopsTheDownload() throws {
     let suite = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
-    let model = AquaDownload(installed: false, defaults: defaults)
-    do {
-      try await model.install(automatic: true) { throw URLError(.timedOut) }
-      XCTFail("Expected a timeout")
-    } catch URLError.timedOut {}
-    XCTAssertFalse(model.fetching)
-    XCTAssertFalse(model.installed)
-    try await model.install(automatic: true) { .ready(version: "2.7.6") }
-    XCTAssertTrue(model.installed)
-    XCTAssertThrowsError(try model.remove { throw CocoaError(.fileWriteNoPermission) })
-    XCTAssertTrue(model.installed)
-    try model.remove {}
-    XCTAssertFalse(model.installed)
-    XCTAssertNil(model.version)
-    let relaunched = AquaDownload(installed: false, defaults: defaults)
-    try await relaunched.install(automatic: true) {
-      XCTFail("User removed Aqua")
-      return .withdrawn
-    }
-    try await relaunched.install(automatic: false) { .ready(version: "2.7.6") }
-    XCTAssertTrue(relaunched.installed)
-    let missing = AquaDownload(installed: false, defaults: defaults)
-    try await missing.install(automatic: true) { .ready(version: "2.7.6") }
-    XCTAssertTrue(missing.installed)
+    defaults.set(true, forKey: "aqua.removed")
+    _ = AquaDownload(installed: false, defaults: defaults)
+    XCTAssertNil(defaults.object(forKey: "aqua.removed"))
   }
 }

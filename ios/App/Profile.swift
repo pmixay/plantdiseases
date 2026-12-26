@@ -29,8 +29,6 @@ struct Profile: View {
         ProfileSettingsCard()
           .padding(.top, Space.md)
         links
-        ProfileAquaCard()
-          .padding(.top, Space.md)
         ProfileStatsSection()
           .padding(.top, Space.md)
         Text("v" + ProfileStatsSection.version).appFont(.caption).foregroundStyle(ink)
@@ -282,42 +280,6 @@ enum ProfileTheme: String, CaseIterable {
     case .dark: return .dark
     case .system: return .unspecified
     }
-  }
-}
-
-/// The automatic download and the manual controls share one installation; launches and
-/// reconnects also replace it with a newer server release.
-private struct ProfileAquaCard: View {
-  @EnvironmentObject var s: Store
-
-  var body: some View {
-    HStack(spacing: Space.md) {
-      Icon("ic_offline", size: 32, tinted: true).foregroundStyle(leaf)
-      VStack(alignment: .leading, spacing: Space.xxs) {
-        Text(s.aqua.version.map { "Aqua \($0)" } ?? "Aqua").appFont(.title).foregroundStyle(ink)
-        Text(s.aqua.installed ? s.t("Available offline", "Доступно офлайн") : s.t("Offline model", "Офлайн-модель"))
-          .appFont(.body).foregroundStyle(ink)
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      if s.aqua.fetching {
-        ProgressView().tint(tone("primary"))
-      } else if s.aqua.installed {
-        Button(s.t("Remove", "Удалить")) { remove() }
-          .appButton(.text)
-      } else {
-        Button(s.t("Download", "Скачать")) { s.downloadAqua(automatic: false) }
-          .appButton(.tonal)
-      }
-    }
-    .surfaceCard()
-    .accessibilityIdentifier("profileAqua")
-  }
-
-  private func remove() {
-    guard !s.demo else { return }
-    do {
-      try s.aqua.remove { try Aqua.remove() }
-    } catch { s.report(error) }
   }
 }
 

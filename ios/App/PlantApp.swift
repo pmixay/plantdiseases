@@ -114,8 +114,8 @@ final class Store: ObservableObject {
       message = t("Request limit reached. Try later.", "Лимит запросов исчерпан. Попробуйте позже.")
     case APIError.unavailable:
       message = t(
-        "Model unavailable. Check your connection or download Aqua in Profile.",
-        "Модель недоступна. Проверьте подключение или скачайте Aqua в профиле.")
+        "Model unavailable. Check your connection and try again.",
+        "Модель недоступна. Проверьте подключение и повторите попытку.")
     case APIError.signInRequired:
       message = t("Sign in to continue.", "Войдите, чтобы продолжить.")
     case APIError.invalid, is DecodingError:
@@ -129,16 +129,11 @@ final class Store: ObservableObject {
     }
   }
 
-  func downloadAqua(automatic: Bool) {
+  /// Keeps the offline model the server's, for as long as the app is in front and online.
+  func keepAqua() async {
     guard !demo else { return }
-    // Keep the transfer alive when the user switches tabs or opens another screen.
-    Task {
-      do {
-        try await aqua.install(automatic: automatic, using: Aqua.sync)
-      } catch {
-        if !automatic { report(error) }
-      }
-    }
+    await aqua.keepCurrent(
+      pause: { try await Task.sleep(for: .seconds($0)) }, using: { try await Aqua.sync() })
   }
 
   func refresh() async {
@@ -247,8 +242,10 @@ struct RootTabs: View {
     .tabBarShrinksOnScroll()
     .onChange(of: phase == .active && network.online, initial: true) { _, ready in
       guard ready else { return }
-      s.downloadAqua(automatic: true)
       Task { await s.refresh() }
+    }
+    .task(id: phase == .active && network.online) {
+      if phase == .active && network.online { await s.keepAqua() }
     }
     .onChange(of: phase == .active && network.online ? session.member?.actorID : nil, initial: true) { _, member in
       if !s.demo, member != nil { session.sendLeafReports(s.leafArchive) }
